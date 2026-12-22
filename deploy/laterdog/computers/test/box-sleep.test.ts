@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { BOX_INSTANCE, PersonalBox } from "../src/box";
+import { SEND_TRIES } from "../src/box-keeping";
 import { OWNER_BOX, SLEEP_AFTER_MS, SLEEP_RETRY_MS, maySleep, type SleepFacts } from "../src/box-sleep";
 import { FakeContainer, fakeState } from "./fakes";
 
@@ -58,7 +59,7 @@ class Agent {
   };
 }
 
-function quietBox(options: { person: string; load?: number; working?: string[]; desktops?: string[]; charged?: Array<{ person: string; spend: unknown }> }) {
+function quietBox(options: { person: string; load?: number; working?: string[]; unsent?: string[]; desktops?: string[]; charged?: Array<{ person: string; spend: unknown }> }) {
   const container = new FakeContainer();
   container.running = true;
   container.agent = new Agent(options.desktops);
@@ -69,6 +70,7 @@ function quietBox(options: { person: string; load?: number; working?: string[]; 
     const uid = /ps -o comm= -U (\d+)/.exec(script)?.[1];
     if (uid) return { stdout: Object.entries(uids).some(([dog, id]) => String(id) === uid && options.working?.includes(dog)) ? "node x2, sleep x1\n" : "" };
     if (/-newermt/.test(script)) return { stdout: "" };
+    if (script.includes("flush-all") && options.unsent?.some((dog) => script.includes(`'${dog}'`))) return { exitCode: 1, stderr: "the home did not answer" };
     return undefined;
   };
   const registry = { recordPersonSpend: async (input: { person: string; spend: unknown }) => { options.charged?.push(input); return true; } };
@@ -76,8 +78,8 @@ function quietBox(options: { person: string; load?: number; working?: string[]; 
   const instance = new PersonalBox(fakeState({ alarm: null } as never, container), env);
   const storage = (instance as unknown as { ctx: DurableObjectState }).ctx.storage;
   storage.kv.put("box", { person: options.person, generation: 3, startedAt: 1, key: "a".repeat(64), image: "laterdog-box:test", instance: BOX_INSTANCE });
-  storage.kv.put("dog-users", { next: 2003, dogs: { "dog-a": 2001, "dog-b": 2002 } });
-  Object.assign(uids, { "dog-a": 2001, "dog-b": 2002 });
+  storage.kv.put("dog-users", { next: 30003, dogs: { "dog-a": 30001, "dog-b": 30002 } });
+  Object.assign(uids, { "dog-a": 30001, "dog-b": 30002 });
   storage.kv.put("asked-at", START - SLEEP_AFTER_MS - 60_000);
   storage.kv.put("saved-at", START + 24 * 60 * 60_000);
   storage.kv.put("room-checked-at", START + 24 * 60 * 60_000);
@@ -162,6 +164,31 @@ describe("a customer's idle box goes to sleep", () => {
     expect(container.running).toBe(false);
     expect(said.filter((line) => line.includes("sleeps with programs"))).toEqual([
       "laterdog computers: [box] generation 3 sleeps with programs still running after 6 h with no request (dog-b: node x2, sleep x1); their files are saved first",
+    ]);
+  }));
+
+  it("stays awake while a dog's working folder files cannot be sent home, and says which", () => timed(async (said) => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const { container, instance } = quietBox({ person: "trial:trl_a", unsent: ["dog-b"] });
+    await instance.alarm();
+    expect(container.running).toBe(true);
+    expect(said.filter((line) => line.includes("stays awake"))).toEqual([
+      "laterdog computers: [box] generation 3 stays awake: working folder files of 1 of its dogs could not be sent home (dog-b); it tries again after 30 min",
+    ]);
+  }));
+
+  it("sleeps at the fourth try though a dog's working folder files cannot be sent home, and says they do not come back", () => timed(async (said) => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const { container, instance } = quietBox({ person: "trial:trl_a", unsent: ["dog-b"] });
+    for (let tried = 1; tried < SEND_TRIES; tried++) {
+      await instance.alarm();
+      expect(container.running).toBe(true);
+      vi.setSystemTime(Date.now() + SLEEP_RETRY_MS + 1000);
+    }
+    await instance.alarm();
+    expect(container.running).toBe(false);
+    expect(said.filter((line) => line.includes("do not come back"))).toEqual([
+      "laterdog computers: [box] generation 3 goes ahead though the working folder files of 1 of its dogs could not be sent home in 4 tries (dog-b); those files do not come back",
     ]);
   }));
 

@@ -16,7 +16,7 @@ export const WORK_FOLDER_FLUSH_COMMAND =
 export function flushDogWorkFoldersScript(
   dog: string,
   uid: number,
-  paths: { profiles?: string; places?: string } = {},
+  paths: { profiles?: string; places?: string; boxStopping?: boolean } = {},
 ): string {
   if (!DOG_ID.test(dog) || !Number.isSafeInteger(uid) || uid < FIRST_DOG_UID) return "exit 0";
   const profiles = checkedPath(paths.profiles ?? BOX_PROFILES, "profiles");
@@ -24,11 +24,13 @@ export function flushDogWorkFoldersScript(
   const place = `${places}/${dog}`;
   const home = paths.profiles ? `${profiles}/${dog}/home` : boxHome(dog);
   const inner = WORK_FOLDER_FLUSH_COMMAND.replace(/'/g, "'\\''");
+  const idle = paths.boxStopping ? "" : `! pgrep -U ${uid} >/dev/null 2>&1`;
   return [
     "set -u",
     `d='${place}/engine-upper/work-folders'`,
-    `[ -d "$d" ] && mountpoint -q '${place}/engine' && [ -e '/run/netns/ldbox${uid}' ] && ! pgrep -U ${uid} >/dev/null 2>&1 || exit 0`,
     `compgen -G "$d/*/grant.json" >/dev/null || exit 0`,
+    `mountpoint -q '${place}/engine' && [ -e '/run/netns/ldbox${uid}' ] || exit ${paths.boxStopping ? 1 : 0}`,
+    ...(idle ? [`${idle} || exit 0`] : []),
     `exec env HOME='${home}' USER=dog LOGNAME=dog SHELL=/bin/bash LANG=C.UTF-8 TZ=UTC NO_AT_BRIDGE=1 LATERDOG_BOX_DOG='${dog}' LATERDOG_CWD='${home}' '${ENTER_DOG}' '${dog}' '${uid}' bash -c '${inner}'`,
   ].join("\n");
 }

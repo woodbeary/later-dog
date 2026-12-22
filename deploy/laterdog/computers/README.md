@@ -396,19 +396,23 @@ engines, folder helpers and desktops, so it keeps them apart:
   delete records its retire claim first, as an API delete does, and the package stays in storage. Every run logs one
   `[retire-daily]` line per person and one per computer it held back, with the reason.
 - **Moving to a new box program.** A box started by an earlier version (no key), on an older image or on a smaller machine restarts on its
-  next use. It first holds every dog's programs (`SIGSTOP` to each dog's user), so no file changes under the save, then
-  saves each dog whose home changed since its own last save, and restarts only when every one of those saves succeeded.
-  When one fails, or the box does not say which dogs are on it, it restarts nothing: the dogs' programs go on, the log
-  and the journal say `keeps running and does not restart` with the dogs that could not be saved and how full the
-  box's disk is, and the next use after 30 minutes tries again. A save packs a dog's home into a file on the box's own
-  disk before sending it, so it needs that much free room; the box packs one dog at a time, and the 10-minute round
-  leaves its saves for the next round while a restart is saving. A failed save's line names the disk's use as well.
+  next use. It first sends each dog's changed working folder files to its home, because a restart does not bring the
+  working folders back. It then holds every dog's programs (`SIGSTOP` to each dog's user), so no file changes under
+  the save, saves each dog whose home changed since its own last save, and sends the folder files again for what
+  changed meanwhile. Four dogs send at once, and each of the two passes starts no new send after three minutes. It
+  restarts when every save and every send succeeded. When one fails, or the box does not say which dogs are on it, it
+  restarts nothing: the dogs' programs go on, the log and the journal say `keeps running and does not restart` with the
+  dogs concerned and how full the box's disk is, and the next use after 30 minutes tries again. A box going to sleep
+  does the same. A save that fails keeps the box for as long as it fails. Folder files that cannot be sent keep it
+  until each such dog's send has failed four times, each within six hours of the one before; the box then restarts or
+  sleeps without them and the journal names the dogs (`files-left`). The box packs one dog at a time, and the 10-minute round leaves its saves for the next round while a
+  restart is saving. A failed save's line names the disk's use as well.
 - **Machine size.** A box runs on `standard-4` (4 vCPU, 12 GiB). Engines are processor-bound while they start: on a
   test home with 20 stand-in dogs running their engines on one box (Nov 29, 2026), each dog's first reply took 88 to
   103 s on `standard-3` (2 vCPU) with the box program before or after per-dog networks, and later replies 8.6 to 12 s;
   on `standard-4` the first reply took 44 s and later replies 2.1 s.
 
-- Room on the box's disk. Every dog used since the box started has its home on the box, and a save needs room for the packed copy. Every five minutes the box object reads the disk; once it holds 60% or more, the homes of resting dogs leave the box, the oldest copy first, until it holds under 45%. A dog rests when it has not used the box for half an hour, has no desktop open and no program running, has a copy in storage, and has no file changed since that copy; the box checks the programs and the files again in the same step that moves the home away. A use that arrives while a home is leaving waits for it, and the home comes back from its copy at that use. The log says `made room: took the homes of N resting dogs off the box`, or, at most every half hour, that the disk is full and no home can leave, with the reasons.
+- Room on the box's disk. Every dog used since the box started has its home on the box, and a save needs room for the packed copy. Every five minutes the box object reads the disk; once it holds 60% or more, the homes of resting dogs leave the box, the oldest copy first, until it holds under 45%. A dog rests when it has not used the box for half an hour, has no desktop open and no program running, has a copy in storage, has no file changed since that copy, and has had its changed working folder files sent to its home (a dog whose send fails keeps its home on the box); the box checks the programs and the files again in the same step that moves the home away. A use that arrives while a home is leaving waits for it, and the home comes back from its copy at that use. The log says `made room: took the homes of N resting dogs off the box`, or, at most every half hour, that the disk is full and no home can leave, with the reasons.
 
 `node scripts/box-image.mjs --base <task image> --to registry.cloudflare.com/<account>/<repository>:<tag>` builds the
 box image: the task image (desktop plus the pinned engines) with one appended layer holding `box-agent.mjs`,

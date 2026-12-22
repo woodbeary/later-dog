@@ -11,7 +11,7 @@ import { changesBeside, changesIncomingKey, changesOver, changesSwitchKey, chang
 import { unpackFromStream, type UnpackRun } from "./box-restore";
 import { copyInParts, incomingKey, storeInParts } from "./box-store";
 import { SETTLE_MS, copyFacts, copyObject, goBack, leaveScript, wentBackLine, workingScript, type CopyRef, type WentBack } from "./box-go-back";
-import { DISK_REPORT_SCRIPT, HEAVY_DOG_NOTICE_EVERY_MS, HEAVY_DOG_PROMOTE_BYTES, diskReportLine, heavyDogNoticeLine, RESTART_RETRY_MS, ROUND_LIMIT_MS, changedDogs, changedScript, diskNote, foundStoppedLine, holdScript, keepDailyCopy, keptLine, notSavedLine, oldestSavedFirst, restartMayGo, restartPutOffLine, restoredLine, roundLine, saveDueForRound, savedLine, writeJournal, type BoxEventKind, type DogSaves, type DogSizes, type RestartKeep, MAKE_ROOM_AT, NO_ROOM_NOTE_EVERY_MS, ROOM_ENOUGH_AT, REST_AFTER_MS, ROOM_CHECK_EVERY_MS, restScript, rested, madeRoomLine, noRoomLine, type LeftHome, type Rested, type RestKept } from "./box-keeping";
+import { DISK_REPORT_SCRIPT, HEAVY_DOG_NOTICE_EVERY_MS, HEAVY_DOG_PROMOTE_BYTES, diskReportLine, heavyDogNoticeLine, RESTART_RETRY_MS, ROUND_LIMIT_MS, changedDogs, changedScript, diskNote, foundStoppedLine, holdScript, keepDailyCopy, keptLine, notSavedLine, oldestSavedFirst, restartMayGo, restartPutOffLine, filesLeftLine, countSendTries, type SendTries, SEND_TRIES, SEND_PASS_LIMIT_MS, SENDS_AT_ONCE, restoredLine, roundLine, saveDueForRound, savedLine, writeJournal, type BoxEventKind, type DogSaves, type DogSizes, type RestartKeep, MAKE_ROOM_AT, NO_ROOM_NOTE_EVERY_MS, ROOM_ENOUGH_AT, REST_AFTER_MS, ROOM_CHECK_EVERY_MS, restScript, rested, madeRoomLine, noRoomLine, type LeftHome, type Rested, type RestKept } from "./box-keeping";
 import { WORK_FOLDER_FLUSH_TIMEOUT_MS, flushDogWorkFoldersScript } from "./box-place-clean";
 import { POST_RESTORE_DEDUP_BUDGET_S, POST_RESTORE_DEDUP_MIN_BYTES, RECLAIM_CONTINUE_MS, RECLAIM_EVERY_MS, RECLAIM_TIMEOUT_MS, readReclaim, reclaimSpaceArgv, reclaimedSpaceLine, reclaimedTotal, type ReclaimOptions, type ReclaimReport } from "./box-space";
 import { placedObject, reportPlacement } from "../../../../shared/placement";
@@ -91,6 +91,7 @@ const RECLAIMED_AT = "reclaimed-at";
 const RECLAIM_BUDGET = "reclaim-budget";
 const NO_ROOM_NOTED_AT = "no-room-noted-at";
 const ASKED_AT = "asked-at";
+const UNSENT_TRIES = "unsent-tries";
 const SLEPT_AT = "slept-at";
 const SLEEP_TRIED_AT = "sleep-tried-at";
 const BILLED_AT = "billed-at";
@@ -216,11 +217,13 @@ export class PersonalBox extends DurableObject<Env> {
         return { started: false, generation: record.generation };
       }
       console.log(keptLine(kept));
+      if (kept.givenUp) await this.note("files-left", undefined, filesLeftLine(record.generation, kept), true);
       await container.destroy().catch(() => undefined);
       this.homes.clear();
       this.sharedReplay = undefined;
     }
     this.ctx.storage.kv.delete(PUT_OFF_AT);
+    this.ctx.storage.kv.delete(UNSENT_TRIES);
     if (foundStopped) {
       const copies = await this.saved().then((all) => all.map((copy) => ({ dog: copy.dog, savedAt: copy.savedAt, bytes: copy.bytes })), () => []);
       await this.note("found-stopped", undefined, foundStoppedLine(record.generation, this.ctx.storage.kv.get<number>(SEEN_RUNNING), copies), true);
@@ -446,16 +449,45 @@ export class PersonalBox extends DurableObject<Env> {
     if (!present.length) return { present, saved: [], failed: [] };
     this.keeping = true;
     try {
+      await this.sendWorkFolders(present);
       await this.holdDogs(present, true);
       const changed = await this.changedSinceSaved(present).catch(() => present);
       const saved: string[] = [];
       const failed: string[] = [];
       for (const dog of changed) ((await this.save(dog, why)) ? saved : failed).push(dog);
-      if (failed.length) await this.holdDogs(present, false);
-      return { present, saved, failed };
+      const kept: RestartKeep = { present, saved, failed, ...this.countUnsent(await this.sendWorkFolders(present)) };
+      if (!restartMayGo(kept)) await this.holdDogs(present, false);
+      return kept;
     } finally {
       this.keeping = false;
     }
+  }
+
+  private async sendWorkFolders(dogs: string[]): Promise<{ failed: string[]; notStarted: string[] }> {
+    const giveUpAt = Date.now() + SEND_PASS_LIMIT_MS;
+    const tries = this.ctx.storage.kv.get<SendTries>(UNSENT_TRIES) ?? {};
+    const waiting = [...dogs].sort((one, other) => (tries[one]?.tries ?? 0) - (tries[other]?.tries ?? 0));
+    const failed: string[] = [];
+    const notStarted: string[] = [];
+    const sendNext = async (): Promise<void> => {
+      for (let dog = waiting.shift(); dog !== undefined; dog = waiting.shift()) {
+        if (Date.now() >= giveUpAt) notStarted.push(dog);
+        else if (!(await this.flushDogWorkFolders(dog, true))) failed.push(dog);
+      }
+    };
+    await Promise.all(Array.from({ length: SENDS_AT_ONCE }, () => sendNext()));
+    return { failed, notStarted };
+  }
+
+  private countUnsent({ failed, notStarted }: { failed: string[]; notStarted: string[] }): Pick<RestartKeep, "unsent" | "givenUp"> {
+    const unsent = [...failed, ...notStarted].sort();
+    if (!unsent.length) {
+      this.ctx.storage.kv.delete(UNSENT_TRIES);
+      return {};
+    }
+    const tries = countSendTries(this.ctx.storage.kv.get<SendTries>(UNSENT_TRIES) ?? {}, failed, notStarted, Date.now());
+    this.ctx.storage.kv.put(UNSENT_TRIES, tries);
+    return { unsent, ...(unsent.every((dog) => (tries[dog]?.tries ?? 0) >= SEND_TRIES) ? { givenUp: true as const } : {}) };
   }
 
   private async changedSinceSaved(dogs: string[]): Promise<string[]> {
@@ -484,25 +516,27 @@ export class PersonalBox extends DurableObject<Env> {
     console.warn(heavyDogNoticeLine(dog, bytes));
   }
 
-  private async flushDogWorkFolders(dog: string): Promise<void> {
+  private async flushDogWorkFolders(dog: string, boxStopping = false): Promise<boolean> {
     try {
-      const child = await this.container().exec(["/bin/bash", "-c", flushDogWorkFoldersScript(dog, this.dog(dog).uid)], { env: ROOT_ENV });
+      const child = await this.container().exec(["/bin/bash", "-c", flushDogWorkFoldersScript(dog, this.dog(dog).uid, { boxStopping })], { env: ROOT_ENV });
       const out = collect(child.stdout as ReadableStream<Uint8Array> | null, 1024);
       const err = collect(child.stderr as ReadableStream<Uint8Array> | null, 2048);
       const code = await within(child.exitCode, WORK_FOLDER_FLUSH_TIMEOUT_MS);
       if (code === undefined) {
         try { child.kill?.(); } catch {}
         await Promise.all([out.settle(2_000), err.settle(2_000)]);
-        console.warn(`laterdog computers: [box] working folder flush for ${dog} timed out before resting; dirty folders will be kept`);
+        console.warn(`laterdog computers: [box] working folder flush for ${dog} timed out; dirty folders are still on the box`);
       } else {
         const [, stderr] = await Promise.all([out.settle(2_000), err.settle(2_000)]);
         if (code !== 0) {
           const detail = outputText(stderr).trim().slice(-300);
-          console.warn(`laterdog computers: [box] working folder flush for ${dog} exited ${code} before resting; dirty folders will be kept${detail ? ` (${detail})` : ""}`);
+          console.warn(`laterdog computers: [box] working folder flush for ${dog} exited ${code}; dirty folders are still on the box${detail ? ` (${detail})` : ""}`);
         }
       }
+      return code === 0;
     } catch (error) {
-      console.warn(`laterdog computers: [box] working folder flush for ${dog} failed before resting: ${error instanceof Error ? error.message : String(error)}`);
+      console.warn(`laterdog computers: [box] working folder flush for ${dog} failed: ${error instanceof Error ? error.message : String(error)}`);
+      return false;
     }
   }
 
@@ -511,7 +545,7 @@ export class PersonalBox extends DurableObject<Env> {
       if (!(await this.env.BOX_STATE.head(profileKey(this.person(), dog)))) return { kept: "unsaved" };
       if (!this.restedSince(dog)) return { kept: "in use" };
       this.homes.delete(dog);
-      await this.flushDogWorkFolders(dog);
+      if (!(await this.flushDogWorkFolders(dog))) return { kept: "unsent" };
       const child = await this.container().exec(["/bin/bash", "-c", restScript(dog, this.dog(dog).uid, savedAt)], { env: ROOT_ENV });
       const outcome = rested(new TextDecoder().decode(await new Response(child.stdout as ReadableStream<Uint8Array>).arrayBuffer()));
       if (!("kept" in outcome)) await this.root(dropListScript(dog));
@@ -864,7 +898,7 @@ export class PersonalBox extends DurableObject<Env> {
       if (!(savedAt > 0)) return { cleaned: false, outcome: { kept: "unsaved" } };
       await this.answer(`/desktops/${encodeURIComponent(dog)}`, { method: "DELETE" }).catch(() => undefined);
       this.homes.delete(dog);
-      await this.flushDogWorkFolders(dog);
+      if (!(await this.flushDogWorkFolders(dog))) return { cleaned: false, outcome: { kept: "unsent" } };
       const child = await this.container().exec(["/bin/bash", "-c", restScript(dog, this.dog(dog).uid, savedAt)], { env: ROOT_ENV });
       const outcome = rested(new TextDecoder().decode(await new Response(child.stdout as ReadableStream<Uint8Array>).arrayBuffer()));
       if (!("kept" in outcome)) {
@@ -1159,6 +1193,7 @@ export class PersonalBox extends DurableObject<Env> {
     if (this.goingToSleep === stopping) this.goingToSleep = undefined;
     this.homes.clear();
     this.sharedReplay = undefined;
+    if (kept.givenUp) await this.note("files-left", undefined, filesLeftLine(record.generation, kept), true);
     await this.note("slept", undefined, sleptLine(record.generation, kept, now - askedAt));
     return true;
   }

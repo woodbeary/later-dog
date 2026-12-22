@@ -1,4 +1,4 @@
-import type { RestartKeep } from "./box-keeping";
+import { keptBackReason, type RestartKeep } from "./box-keeping";
 
 export const OWNER_BOX = "registry";
 export const SLEEP_AFTER_MS = 2 * 60 * 60_000;
@@ -33,8 +33,7 @@ export function sleptLine(generation: number, keep: RestartKeep, idleMs: number)
 }
 
 export function sleepPutOffLine(generation: number, keep: RestartKeep): string {
-  const why = keep.unlisted ? "the box did not say which dogs are on it" : `${keep.failed.length} of its dogs with changes could not be saved (${keep.failed.join(", ")})`;
-  return `laterdog computers: [box] generation ${generation} stays awake: ${why}; it tries again after ${minutes(SLEEP_RETRY_MS)} min`;
+  return `laterdog computers: [box] generation ${generation} stays awake: ${keptBackReason(keep)}; it tries again after ${minutes(SLEEP_RETRY_MS)} min`;
 }
 
 export interface DogPrograms { dog: string; programs: string }

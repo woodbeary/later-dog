@@ -80,7 +80,7 @@ export function restScript(dog: string, uid: number, savedAt: number, paths?: { 
   ].join("\n");
 }
 
-export type RestKept = "in use" | "working" | "changed" | "missing" | "unsaved" | "unknown";
+export type RestKept = "in use" | "working" | "changed" | "missing" | "unsaved" | "unsent" | "unknown";
 export type Rested = { goneBytes: number } | { kept: RestKept };
 
 export function rested(out: string): Rested {
@@ -110,10 +110,30 @@ export function holdScript(uids: number[], hold: boolean): string {
   return [...uids.filter((uid) => Number.isSafeInteger(uid) && uid > 0).map((uid) => `pkill -${signal} -U ${uid}`), "true"].join("\n");
 }
 
-export interface RestartKeep { present: string[]; saved: string[]; failed: string[]; unlisted?: true }
+export interface RestartKeep { present: string[]; saved: string[]; failed: string[]; unsent?: string[]; givenUp?: true; unlisted?: true }
+
+export const SEND_TRIES = 4;
+export const SEND_PASS_LIMIT_MS = 3 * 60_000;
+export const SENDS_AT_ONCE = 4;
+export const SEND_MEMORY_MS = 6 * 60 * 60_000;
+
+export type SendTries = Record<string, { tries: number; at: number }>;
+
+export function countSendTries(before: SendTries, failed: string[], notStarted: string[], now: number): SendTries {
+  const recent = (dog: string) => (before[dog] && now - before[dog].at < SEND_MEMORY_MS ? before[dog].tries : 0);
+  return Object.fromEntries([
+    ...failed.map((dog) => [dog, { tries: recent(dog) + 1, at: now }]),
+    ...notStarted.map((dog) => [dog, { tries: recent(dog), at: now }]),
+  ]);
+}
 
 export function restartMayGo(keep: RestartKeep): boolean {
-  return !keep.unlisted && keep.failed.length === 0;
+  return !keep.unlisted && keep.failed.length === 0 && (!keep.unsent?.length || Boolean(keep.givenUp));
+}
+
+export function filesLeftLine(generation: number, keep: RestartKeep): string {
+  const dogs = keep.unsent ?? [];
+  return `laterdog computers: [box] generation ${generation} goes ahead though the working folder files of ${dogs.length} of its dogs could not be sent home in ${SEND_TRIES} tries (${dogs.join(", ")}); those files do not come back`;
 }
 
 export function keptLine(keep: RestartKeep): string {
@@ -128,8 +148,16 @@ export function diskNote(disk: DiskUse): string {
   return disk.diskTotalBytes && disk.diskUsedBytes !== undefined ? `; the box's disk holds ${gb(disk.diskUsedBytes)} of ${gb(disk.diskTotalBytes)} GB` : "";
 }
 
+export function keptBackReason(keep: RestartKeep): string {
+  if (keep.unlisted) return "the box did not say which dogs are on it, so none could be saved";
+  return [
+    ...(keep.failed.length ? [`${keep.failed.length} of its dogs with changes could not be saved (${keep.failed.join(", ")})`] : []),
+    ...(keep.unsent?.length ? [`working folder files of ${keep.unsent.length} of its dogs could not be sent home (${keep.unsent.join(", ")})`] : []),
+  ].join(", and ");
+}
+
 export function restartPutOffLine(generation: number, keep: RestartKeep, disk: DiskUse, retryMs = RESTART_RETRY_MS): string {
-  const why = keep.unlisted ? "the box did not say which dogs are on it, so none could be saved" : `${keep.failed.length} of its dogs with changes could not be saved (${keep.failed.join(", ")})`;
+  const why = keptBackReason(keep);
   return `laterdog computers: [box] generation ${generation} keeps running and does not restart: ${why}${diskNote(disk)}; it tries again after ${Math.round(retryMs / 60_000)} min`;
 }
 
@@ -192,7 +220,7 @@ export function roundLine(saved: string[], failed: string[], ms: number, waiting
   return `laterdog computers: [box] save round: ${part(saved.length, "saved", saved)}, ${part(failed.length, "failed", failed)}, ${part(waiting.length, "left for the next round", waiting)}, ${ms} ms`;
 }
 
-export type BoxEventKind = "started" | "stopped" | "saved" | "not-saved" | "kept-daily" | "restored" | "not-restored" | "found-stopped" | "not-running" | "round" | "restart-put-off" | "made-room" | "no-room" | "went-back" | "not-went-back" | "slept" | "sleep-put-off" | "promoted" | "not-promoted";
+export type BoxEventKind = "started" | "stopped" | "saved" | "not-saved" | "kept-daily" | "restored" | "not-restored" | "found-stopped" | "not-running" | "round" | "restart-put-off" | "made-room" | "no-room" | "went-back" | "not-went-back" | "slept" | "sleep-put-off" | "files-left" | "promoted" | "not-promoted";
 
 export interface BoxEvent { at: string; kind: BoxEventKind; dog?: string; line: string }
 
