@@ -128,6 +128,7 @@ type RunInput = {
   active?: () => boolean;
   left?: () => number;
   started?: (record: RunRecord) => void;
+  launching?: () => Promise<void>;
   vault?: { names: string[]; handOver: VaultHandOver };
 };
 
@@ -424,6 +425,7 @@ export class ComputerRuns {
     const launch = `exec 9> "$HOME/runs/.logs/${id}.lock" || exit 1; printf '%s\\n' ${quote(input.command)} > "$HOME/runs/.logs/${id}.command" || exit 1; ${handed}if command -v setsid > /dev/null; then ${detached("setsid ")} else set -m; ${detached("")} fi; echo started`;
     const record: RunRecord = { ...(input.managedFolder ? { managedFolder: input.managedFolder } : {}), id, botId: input.botId, key, folder: input.folder, subdir, command: input.command, startedAt: this.#now(), sent: now, marked: true, ...(box.computerId ? { computerId: box.computerId } : {}), ...(box.durableJobs ? { durable: true } : {}), ...(reusedSetup ? { reusedSetup: true } : {}), ...(input.outputs ? { outputs: input.outputs } : {}), ...(input.vault?.names.length ? { vault: input.vault.names } : {}) };
     this.#writeJson(this.#runPath(input.botId, id), { ...record, unconfirmed: true });
+    await input.launching?.();
     const unconfirmed = await this.#launch(box, record, launch);
     input.started?.(record);
     if (unconfirmed) throw Object.assign(new Error(`${unconfirmed}, so it may or may not be running (run_id ${id}). Call run_on_computer with that run_id to see before running it again.`), { code: START_UNCONFIRMED });

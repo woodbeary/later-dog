@@ -161,6 +161,7 @@ import { liveStepsFrom } from "./laterdog/live-step.ts";
 import { ReplyTyping } from "./laterdog/reply-typing.ts";
 import { createDiskBreakdown } from "./laterdog/disk-breakdown.ts";
 import { bringBackRoom, ComputerRuns, ROOM_FOR_EVERYTHING } from "./laterdog/computer-runs.ts";
+import { openUnansweredCommands } from "./laterdog/unanswered-commands.ts";
 import { ComputerJobs, JOB_CHECK_MS } from "./laterdog/computer-jobs.ts";
 import { handoffWait, handoffWorkDone, olderWorkFields } from "./laterdog/chat-work.ts";
 import { createJobStop } from "./laterdog/stop-computer-jobs.ts";
@@ -15156,6 +15157,7 @@ const carryAttachments = createAttachmentCarrier();
 function chatAttachments(threadId: string, computer: () => Promise<AttachmentComputer | null>) {
   return { owned: (name: string) => chatAttachmentPath(join(ATTACHMENTS_DIR, name), ATTACHMENTS_DIR, store.messagesFor(threadId)), computer };
 }
+const unansweredCommands = openUnansweredCommands(join(DATA_DIR, "unanswered-commands.json"));
 const computerRuns = new ComputerRuns(join(DATA_DIR, "computer-runs"), {
   syncFolder: assignedJobFolders?.sync,
   bringBackRoom: () => CLOUD_HOME ? bringBackRoom(homeSpace()) : ROOM_FOR_EVERYTHING,
@@ -15173,6 +15175,7 @@ INTERNAL_ROUTES.push(createComputerRunRoute({
   owns: (botId, threadId) => connectorThread(botId, threadId) !== null,
   folders: (botId, threadId) => messageFileRootsForThread(botId, threadId).filter((root) => root !== ATTACHMENTS_DIR),
   runs: computerRuns,
+  commands: (botId) => unansweredCommands.for(botId),
   jobs: computerJobs, stopJob: stopJobs,
   attachments: (box, _botId, threadId, command) => carryAttachments(command, chatAttachments(threadId, async () => box)),
   ...(Number(process.env.LATERDOG_COMPUTER_RUN_WAIT_MS) > 0 ? { windowMs: Number(process.env.LATERDOG_COMPUTER_RUN_WAIT_MS) } : {}),
@@ -16145,6 +16148,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise
           tabs: (boxId, tool, onScreen) => cloudTabs.watch({ botId: internalSender.id, threadId: internalCapability.threadId }, onScreen ? boxTabsKey(internalSender.id) : boxId, tool),
           vault: vaultItemsFor(internalCapability),
           screen,
+          commands: unansweredCommands.for(internalSender.id),
           screenCommands: workOnBox(internalSender.id),
           screenGate: async () => ({ held: botComputerControlSnapshot(internalCapability.botId, internalCapability.teamComputerId).held }),
           leftRunning: found => noteLeftRunning(found, { botId: internalSender.id, threadId: internalCapability.threadId }),

@@ -112,6 +112,16 @@ describe("a heavy command on the dog's own computer", () => {
     expect(readFileSync(join(computer, "runs", runKey(folder), "count.txt"), "utf8")).toBe("once\n");
   });
 
+  it("says a command is about to leave before it sends it", async () => {
+    const { folder, computer, state } = project();
+    mkdirSync(computer);
+    const { box } = localBox(computer);
+    const order: string[] = [];
+    const watched: RunBox = { ...box, exec: (command, timeoutMs) => { if (launches(command)) order.push("sent"); return box.exec(command, timeoutMs); } };
+    await new ComputerRuns(state, fast).start(watched, { botId: "dog", folder, outputs: "remote", command: "echo hi", launching: async () => { order.push("about to send"); } });
+    expect(order).toEqual(["about to send", "sent"]);
+  });
+
   it("follows a command it cannot confirm, and only later says it did not finish", async () => {
     const { folder, computer, state } = project();
     mkdirSync(computer);

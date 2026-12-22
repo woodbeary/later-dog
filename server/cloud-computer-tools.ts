@@ -12,6 +12,7 @@ import { asksForPassword, fillSecureField, parseSecureFormInput, SECURE_FORM_TOO
 import type { SecureFormResult } from "../shared/secure-form.ts";
 import { imageFromOutput, pointerTo, scaled, screenSizeCommand, SCREENSHOT_COMMAND, zoomCommand } from "./laterdog/screen-scale.ts";
 import { agentTab, OPEN_OPTIONS, type ExecResult, openUrlCommand, PAGE_TOOL_NAMES, PAGE_TOOLS, pageToolsEnabled, readAgentAnswer, runPageAgent, type RemoteExec } from "./laterdog/page-tools.ts";
+import type { CommandTicket, DogCommands } from "./laterdog/unanswered-commands.ts";
 import { abortableWait, RUN_ACTIONS_TOOL, runActions } from "./laterdog/action-run.ts";
 import { leftRunningNote, newExecMark, takeLeftRunning, watchLeftRunning, type LeftRunning } from "./laterdog/left-running.ts";
 import { refuseSleepPoll } from "./laterdog/sleep-poll.ts";
@@ -83,6 +84,7 @@ export async function runCloudComputerTool(
   commandCwd?: string,
   leftRunning?: (found: LeftRunning) => void,
   proxy?: EgressCommand,
+  ticket?: CommandTicket,
 ): Promise<CloudComputerResult> {
   const exec: RemoteExec = ownExec ?? ((command, abort) => runCommand(cfg, boxId, isolatedRemoteCommand(command), { signal: abort }));
   const fullSize = !ownExec && !servedByComputers(boxId);
@@ -142,9 +144,19 @@ export async function runCloudComputerTool(
     case "exec": {
       command = commandCwd ? "cd -- " + quote(commandCwd) + " || exit 1\n" + String(a.command) : String(a.command);
       const run = async (wrapped: string, abort: AbortSignal): Promise<ExecResult & { left_running?: string }> => {
-        if (ownExec) return ownExec(proxy ? withEgressExports(wrapped, proxy) : wrapped, abort);
+        await ticket?.send();
+        if (abort.aborted) {
+          ticket?.notSent();
+          abort.throwIfAborted();
+        }
+        if (ownExec) {
+          const answer = await ownExec(proxy ? withEgressExports(wrapped, proxy) : wrapped, abort);
+          ticket?.saw(answer);
+          return answer;
+        }
         const mark = newExecMark();
         const raw = await runCommand(cfg, boxId, isolatedRemoteCommand(watchLeftRunning(wrapped, mark), proxy), { signal: abort });
+        ticket?.saw(raw);
         const left = takeLeftRunning(raw.stderr, mark);
         if (!left.processes.length) return raw;
         leftRunning?.({ via: "exec", computer: boxId, command: String(a.command), processes: left.processes });
@@ -237,6 +249,7 @@ export async function cloudComputerRpc(
     screenGate?(): Promise<{ held: boolean; blockedReason?: string }>;
     leftRunning?(found: LeftRunning): void;
     egress?(boxId: string, onBoxScreen: boolean): Promise<EgressCommand | undefined>;
+    commands?: DogCommands;
   },
 ): Promise<{ tools: typeof CLOUD_COMPUTER_TOOLS } | CloudComputerResult> {
   if (request?.method === "tools/list") {
@@ -295,17 +308,27 @@ export async function cloudComputerRpc(
     deps.assertActive();
     return now.held ? now.blockedReason || CONTROL_REFUSAL_PLAIN : null;
   };
+  const opened = params.name === "exec" ? deps.commands?.open(String((args as { command: unknown }).command)) : undefined;
+  if (opened && "refusal" in opened) return { isError: true, content: [{ type: "text", text: opened.refusal }] };
+  const ticket = opened?.ticket;
   const command = params.name === "exec" && !onScreen && deps.attachments ? await deps.attachments(boxId, String((args as { command: unknown }).command)) : undefined;
   const ran = command === undefined ? args as Record<string, unknown> : { ...args as Record<string, unknown>, command };
   const folder = params.name === "exec" && !onScreen ? await deps.workingFolder?.(boxId) : undefined;
+  let delivered = false;
   try {
-    if (folder) deps.assertActive();
-    const proxy = exportsEgressProxy(params.name as string, Boolean(onScreen)) ? route : undefined;
-    const result = await runCloudComputerTool(deps.cfg, boxId, params.name as string, ran, deps.signal,
-      deps.tabs?.(boxId, params.name as string, Boolean(onScreen)), deps.vault, onScreen, checkpoint, folder?.cwd, deps.leftRunning, proxy);
-    deps.assertActive();
+    let result: CloudComputerResult;
+    try {
+      if (folder) deps.assertActive();
+      const proxy = exportsEgressProxy(params.name as string, Boolean(onScreen)) ? route : undefined;
+      result = await runCloudComputerTool(deps.cfg, boxId, params.name as string, ran, deps.signal,
+        deps.tabs?.(boxId, params.name as string, Boolean(onScreen)), deps.vault, onScreen, checkpoint, folder?.cwd, deps.leftRunning, proxy, ticket);
+      deps.assertActive();
+    } finally {
+      await folder?.save();
+    }
+    delivered = true;
     return result;
   } finally {
-    await folder?.save();
+    await ticket?.close(delivered);
   }
 }

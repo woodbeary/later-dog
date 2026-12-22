@@ -47,6 +47,7 @@ const EXCLUDED = new Set([
   "decider-log",
   "cloud-owner.json", "cloud-hold.json", "computers-trial-key", "computers-trial.json", "computers.json", "computers-key",
   "turns-running.json",
+  "unanswered-commands.json",
 ]);
 const KEPT_ON_EACH_COMPUTER = new Set(["computers-trial-key", "computers-trial.json", "computers.json", "computers-key"]);
 const keptOnEachComputer = (path: string): boolean => KEPT_ON_EACH_COMPUTER.has(path.toLowerCase());

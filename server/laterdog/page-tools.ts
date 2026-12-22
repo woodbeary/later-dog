@@ -2,7 +2,7 @@ import type { AppConfig } from "../config.ts";
 import { PAGE_AGENT_SOURCE, PAGE_CDP_PORT, PAGE_READ_MAX_CHARS, PAGE_TEXT_MAX_CHARS } from "./page-agent.ts";
 import type { TabChoice } from "./cloud-tabs.ts";
 
-export type ExecResult = { ok: boolean; exitCode: number | null; stdout: string; stderr: string };
+export type ExecResult = { ok: boolean; exitCode: number | null; stdout: string; stderr: string; refused?: boolean };
 export type RemoteExec = (command: string, signal: AbortSignal) => Promise<ExecResult>;
 export type PageToolResult = { content: Array<{ type: "text"; text: string }>; isError?: boolean };
 

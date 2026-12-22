@@ -1,6 +1,10 @@
+import { mkdtempSync } from "node:fs";
 import { createServer, type Server } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AppConfig } from "./config.ts";
+import { openUnansweredCommands, UNANSWERED_COMMAND_TEXT } from "./laterdog/unanswered-commands.ts";
 import type { SecureFormDesk } from "./laterdog/secure-form.ts";
 import type { Opened, Target } from "./laterdog/cloud-tabs.ts";
 import type { TabListing, TabWatch } from "./laterdog/tab-keeper.ts";
@@ -51,6 +55,25 @@ const rpc = (request: unknown, gate: { held: boolean; blockedReason?: string } =
   });
   return { done, gated: () => gated, checks: () => checks };
 };
+
+describe("an exec command whose answer never came", () => {
+  it("is not sent again until the dog has been told it may have run", async () => {
+    const commands = openUnansweredCommands(join(mkdtempSync(join(tmpdir(), "unanswered-exec-")), "unanswered-commands.json")).for("dog-1");
+    const call = (signal = new AbortController().signal) => tools.cloudComputerRpc({ method: "tools/call", params: { name: "exec", arguments: { command: "./deploy.sh" } } }, {
+      cfg, boxId: () => "bx_23456789", signal, gate: async () => ({ held: false }), assertActive: () => {}, commands,
+    });
+    holdCommand = true;
+    const stop = new AbortController();
+    commandStarted = () => stop.abort();
+    await Promise.resolve(call(stop.signal)).catch(() => null);
+    holdCommand = false;
+    commandStarted = undefined;
+    expect(await call()).toEqual({ isError: true, content: [{ type: "text", text: UNANSWERED_COMMAND_TEXT }] });
+    expect(calls).toHaveLength(1);
+    await call();
+    expect(calls).toHaveLength(2);
+  });
+});
 
 describe("an exec command that leaves something running", () => {
   const markOf = (command: string) => /LATERDOG_EXEC_MARK=([0-9a-f]+)/.exec(command)?.[1] ?? "";

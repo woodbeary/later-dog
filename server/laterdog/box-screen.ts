@@ -5,6 +5,7 @@ import type { RequestAuth } from "../request-auth.ts";
 import { PASS, type RouteHandler } from "../routes/table.ts";
 import { ROOM_TRIES, saysBoxFull, type BoxRoom } from "./box-room.ts";
 import { computersConnection, computersKey } from "./cloud-computers.ts";
+import { refusedBeforeRunning } from "./computer-runs.ts";
 import type { RemoteExec } from "./page-tools.ts";
 
 const DOG = /^[\w-]{1,64}$/;
@@ -85,7 +86,7 @@ export function boxScreenExec(dog: string, send: typeof fetch = fetch, room?: Bo
   if (!DOG.test(dog)) throw new Error("invalid dog id");
   return async (command, signal) => {
     const connection = computersConnection();
-    if (!connection) return { ok: false, exitCode: null, stdout: "", stderr: "later.dog's own cloud computers are not set up on this installation" };
+    if (!connection) return { ok: false, exitCode: null, stdout: "", stderr: "later.dog's own cloud computers are not set up on this installation", refused: true };
     let response: Response;
     let body: Record<string, unknown>;
     let roomTries = ROOM_TRIES;
@@ -106,8 +107,9 @@ export function boxScreenExec(dog: string, send: typeof fetch = fetch, room?: Bo
       try { body = JSON.parse(text) as Record<string, unknown>; } catch {}
     } while (saysBoxFull(response.status, body) && roomTries-- > 0 && !signal.aborted && await room?.make());
     if (!response.ok) {
-      const error = body.error && typeof body.error === "object" ? (body.error as { message?: unknown }).message : undefined;
-      return { ok: false, exitCode: null, stdout: "", stderr: typeof error === "string" ? error : `The personal box answered ${response.status}.` };
+      const { message, code } = (body.error && typeof body.error === "object" ? body.error : {}) as { message?: unknown; code?: unknown };
+      const refused = refusedBeforeRunning(response.status, typeof code === "string" ? code : undefined);
+      return { ok: false, exitCode: null, stdout: "", stderr: typeof message === "string" ? message : `The personal box answered ${response.status}.`, ...(refused ? { refused: true } : {}) };
     }
     return {
       ok: body.ok === true,

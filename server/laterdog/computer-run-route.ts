@@ -6,6 +6,7 @@ import { isAbsolute, join, normalize, relative, resolve } from "node:path";
 import { COMPUTER_COMMAND_MAX_CHARS, tooLongCommand } from "./computer-command.ts";
 import { runEnd, type ComputerJob, type ComputerJobLedger } from "./computer-jobs.ts";
 import { completedRemoteRun, START_UNCONFIRMED, type ComputerRuns, type RunBox, type RunOutcome, type RunRecord } from "./computer-runs.ts";
+import type { DogCommands } from "./unanswered-commands.ts";
 import { BAD_WAIT_TEXT, stillRunningTail, waitWindowMs } from "./run-wait.ts";
 import { noteDiagnostic } from "./diagnostics-journal.ts";
 import { noteLeftRunning, runLeftRunningNote } from "./left-running.ts";
@@ -37,6 +38,7 @@ export interface ComputerRunDeps {
   stopJob?(threadId: string, id: string): Promise<unknown>;
   windowMs?: number;
   attachments?(box: RunBox, botId: string, threadId: string, command: string): Promise<string>;
+  commands?(botId: string): DogCommands;
 }
 
 const GITHUB_REMOTE = /^(?:https:\/\/(?:[^@/]+@)?github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}?)(?:\.git)?\/?$/;
@@ -134,6 +136,9 @@ export async function handleComputerRun(request: ComputerRunRequest, deps: Compu
   const wrote = () => Boolean(request.interrupted?.());
   const threadId = request.threadId;
   const jobs = threadId ? deps.jobs : undefined;
+  const opened = record ? undefined : deps.commands?.(request.botId).open(command);
+  if (opened && "refusal" in opened) return { status: 409, error: opened.refusal };
+  const ticket = opened?.ticket;
   let assignedBox: RunBox | undefined;
   const job = (run: RunRecord): ComputerJob => ({
     durable: assignedBox?.durableJobs ?? run.durable ?? false,
@@ -164,7 +169,8 @@ export async function handleComputerRun(request: ComputerRunRequest, deps: Compu
       const left = () => stopped() || wrote() ? 0 : started + windowMs - now();
       outcome = record
         ? await deps.runs.finish(computer.box, record, undefined, left)
-        : await deps.runs.run(computer.box, { botId: request.botId, folder, subdir, command: deps.attachments && threadId ? await deps.attachments(computer.box, request.botId, threadId, command) : command, left, ...(handed.vault ? { vault: handed.vault } : {}), ...(managedFolder ? { managedFolder } : {}), started: recordJob, ...(outputs === "remote" ? { outputs } : {}), ...(request.active ? { active: request.active } : {}) });
+        : await deps.runs.run(computer.box, { botId: request.botId, folder, subdir, command: deps.attachments && threadId ? await deps.attachments(computer.box, request.botId, threadId, command) : command, left, ...(handed.vault ? { vault: handed.vault } : {}), ...(managedFolder ? { managedFolder } : {}), started: recordJob, ...(ticket ? { launching: () => ticket.send() } : {}), ...(outputs === "remote" ? { outputs } : {}), ...(request.active ? { active: request.active } : {}) });
+      ticket?.saw({ exitCode: 0 });
       if (outcome.state === "finished" && !stopped()) {
         const processes = await deps.runs.leftBehind(computer.box, { id: outcome.id, computerId: record?.computerId ?? computer.box.computerId }).catch(() => []);
         if (processes.length) {
@@ -182,6 +188,10 @@ export async function handleComputerRun(request: ComputerRunRequest, deps: Compu
     const text = outcome.state === "running" && wrote() ? `${outcome.unconfirmed ? PERSON_WROTE_UNCONFIRMED_TEXT : PERSON_WROTE_TEXT}\n${outcomeText(outcome)}` : outcomeText(outcome);
     return { status: 200, text: maskValues(text, handed.secrets), failed: outcome.state === "failed" };
   } catch (error) {
+    if ((error as { code?: unknown })?.code !== START_UNCONFIRMED) {
+      if (startedId) ticket?.saw({ exitCode: 0 });
+      else ticket?.notSent();
+    }
     if ((error as { code?: unknown })?.code === "still_starting") return { status: 200, text: record ? `Your cloud computer is still starting, so the command could not be checked yet. ${checkFirst(record.id)}` : STILL_STARTING_TEXT };
     if ((error as { code?: unknown })?.code === "window_ended") {
       noteDiagnostic("run.out-of-time-before-start", { botId: request.botId, ...(threadId ? { threadId } : {}), note: "the call's time ran out before the command started", fields: { waitMs: windowMs, folder: managedFolder ? "assigned" : "sent", wrote: wrote() } });
@@ -193,6 +203,7 @@ export async function handleComputerRun(request: ComputerRunRequest, deps: Compu
     if ((error as { code?: unknown })?.code === "cancelled" || (request.active && !request.active())) return { status: 409, error: endedText(known) };
     return { status: 502, error: known && !why.includes(known) ? `${why} (run_id ${known}). ${checkFirst(known)}` : why };
   } finally {
+    await ticket?.close(!stopped());
     for (const release of releases) release();
     if (missedStop) void deps.stopJob?.(threadId!, startedId!).catch(() => {});
   }

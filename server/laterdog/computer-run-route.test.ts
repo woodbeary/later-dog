@@ -10,6 +10,7 @@ import { ComputerJobs } from "./computer-jobs.ts";
 import { ATTACHMENTS_NOT_A_FOLDER, STILL_STARTING_TEXT, WINDOW_ENDED_TEXT, allowedFolder, handleComputerRun, outcomeText, stoppedWaitText, repositoryFromRemote, repositoryOf } from "./computer-run-route.ts";
 import { readJsonLines } from "../testing/json-lines.ts";
 import { COMPUTER_COMMAND_MAX_CHARS } from "./computer-command.ts";
+import { openUnansweredCommands, UNANSWERED_COMMAND_TEXT } from "./unanswered-commands.ts";
 
 function home() {
   const root = mkdtempSync(join(tmpdir(), "run-route-"));
@@ -113,6 +114,23 @@ describe("a run_on_computer call", () => {
     expect(outcomeText(unconfirmed).split("\n")[0]).toBe("Not confirmed as started on your cloud computer (run_id abcd1234).");
     expect(stoppedWaitText(unconfirmed)).toContain("The command is not confirmed as started (run_id abcd1234)");
     expect(stoppedWaitText(unconfirmed)).not.toContain("had not finished");
+  });
+
+  it("holds back the same command once when its start went unanswered, and not when the start was refused", async () => {
+    const root = home();
+    const commands = openUnansweredCommands(join(root, "unanswered-commands.json"));
+    const sent: string[] = [];
+    const call = (command: string, failure: Error) => handleComputerRun({ botId: "dog", body: { command, folder: join(root, "site") }, workingFolder: null, allowedRoots: [], home: root }, {
+      runs: { record: () => null, run: async (_box: RunBox, input: { command: string; launching?: () => Promise<void> }) => { await input.launching?.(); sent.push(input.command); throw failure; } } as unknown as ComputerRuns,
+      computer: async () => ({ box: {} as never }),
+      commands: (botId) => commands.for(botId),
+    });
+    const lost = Object.assign(new Error("No answer came back when starting the command (run_id abcd1234)."), { code: "start_unconfirmed" });
+    await call("pnpm deploy", lost);
+    expect(await call("pnpm deploy", lost)).toEqual({ status: 409, error: UNANSWERED_COMMAND_TEXT });
+    await call("pnpm build", new Error("starting the command: no room"));
+    expect((await call("pnpm build", new Error("starting the command: no room"))).status).toBe(502);
+    expect(sent).toEqual(["pnpm deploy", "pnpm build", "pnpm build"]);
   });
 
   it("keeps the run id when the turn was stopped while a start went unanswered", async () => {
