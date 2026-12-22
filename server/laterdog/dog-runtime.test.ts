@@ -109,6 +109,17 @@ describe("three-tier execution policy", () => {
     });
   });
 
+  it("keeps a heavy dog that has a box of its own on the box routes, not on a second computer", async () => {
+    const own: BoxDogPlacement = { dog: "dog-moved", tier: "dedicated", diskBytes: HEAVY_DOG_PROMOTE_BYTES * 2 };
+    const cache = new DogPlacementCache();
+    const client = { api: "https://computers.test", boxPlacements: async (): Promise<BoxPlacements> => ({ dogs: {}, placements: { "dog-moved": own }, promotionCandidates: [] }) };
+
+    const resolved = await resolveDogExecution({ dog: "dog-moved", client, cache, workOnSharedBox: true, needsShell: true, statelessTurn: false });
+
+    expect(resolved.target).toBe("shared");
+    expect(resolved.dedicatedComputerId).toBeUndefined();
+  });
+
   it("selects Tier-0 pool only when enabled and completely stateless, falling back to Tier-1 shared otherwise", () => {
     expect(chooseExecutionTier({
       dog: "dog-light",
