@@ -5,6 +5,13 @@ pub fn only_the_folder_itself(before: &Obj, kept: &Obj) -> bool {
     kind_is(Some(before), "dir") && kind_is(Some(kept), "dir") && json::strict_eq(&field(before, "mode"), &field(kept, "mode"))
 }
 
+pub fn replaced_the_folder(before: Option<&Obj>, folder: Option<&Obj>, other: Option<&Obj>) -> bool {
+    match (before, folder, other) {
+        (Some(before), Some(folder), Some(other)) => !kind_is(Some(other), "dir") && only_the_folder_itself(before, folder),
+        _ => false,
+    }
+}
+
 pub fn unlinked(entry: &Obj) -> Obj {
     let plain = json::spread(entry);
     plain.borrow_mut().remove("hardlink");

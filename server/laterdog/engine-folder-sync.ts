@@ -5,6 +5,7 @@ import {
   lstatSync,
   mkdirSync,
   readFileSync,
+  readdirSync,
   rmSync,
   rmdirSync,
   realpathSync,
@@ -220,6 +221,11 @@ function reconcileAliases(
   if (changed) utimesSync(path, Number(old.atimeNs / 1000n) / 1e6, Number(old.mtimeNs / 1000n) / 1e6);
 }
 
+function onlySocketsAndFifos(path: string): string[] {
+  const found = readdirSync(path, { withFileTypes: true });
+  return found.every((entry) => entry.isSocket() || entry.isFIFO()) ? found.map((entry) => entry.name) : [];
+}
+
 export async function retireEmptyGuestFolder(path: string, state = ENGINE_FOLDER_STATE, onlyIfDeleted = false): Promise<boolean> {
   const directory = guestFolderDir(path, state);
   const identity = join(directory, "grant.json");
@@ -230,7 +236,14 @@ export async function retireEmptyGuestFolder(path: string, state = ENGINE_FOLDER
   if (!head || onlyIfDeleted && head.state !== "tombstone") return false;
   const entry = lstatSync(path, { throwIfNoEntry: false });
   if (entry && !entry.isDirectory()) throw new Error("Working folder root changed");
-  if (entry) rmdirSync(path);
+  if (entry) {
+    const left = onlySocketsAndFifos(path);
+    if (left.length) {
+      await store.requireEmpty(head);
+      for (const name of left) unlinkSync(join(path, name));
+    }
+    rmdirSync(path);
+  }
   try {
     await store.removeEmpty(head);
   } catch (error) {

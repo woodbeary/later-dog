@@ -5,6 +5,10 @@ export function onlyTheFolderItself(before: WorkFolderEntry, kept: WorkFolderEnt
   return before.kind === "dir" && kept.kind === "dir" && before.mode === kept.mode;
 }
 
+export function replacedTheFolder(before?: WorkFolderEntry, folder?: WorkFolderEntry, other?: WorkFolderEntry): boolean {
+  return !!before && !!folder && !!other && other.kind !== "dir" && onlyTheFolderItself(before, folder);
+}
+
 export function unlinked(entry: WorkFolderEntry): WorkFolderEntry {
   if (entry.kind !== "file") return entry;
   const { hardlink: _hardlink, ...plain } = entry;

@@ -2,7 +2,7 @@ use crate::batch;
 use crate::json::{self, obj, spread, Json, Obj};
 use crate::shared::*;
 use crate::store::{chunk_page_texts, Net, Store};
-use crate::survivors::{bring_back_deleted, only_the_folder_itself, unlinked};
+use crate::survivors::{bring_back_deleted, only_the_folder_itself, replaced_the_folder, unlinked};
 use crate::util::*;
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
@@ -372,6 +372,10 @@ pub fn merge_folder(base: Option<&Tree>, local: &Tree, remote: &Tree, take_remot
         } else if same_entry(a, b) || same_entry(a, before) {
             chosen = b.cloned();
         } else if same_entry(b, before) {
+            chosen = a.cloned();
+        } else if replaced_the_folder(before, a, b) {
+            chosen = b.cloned();
+        } else if replaced_the_folder(before, b, a) {
             chosen = a.cloned();
         } else if take_remote.contains(key) && kind_is(a, "file") && kind_is(b, "file") {
             chosen = b.cloned();

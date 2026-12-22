@@ -313,6 +313,23 @@ fn reconcile_aliases(path: &str, previous: &OMap<String>, next: &OMap<String>, r
     Ok(())
 }
 
+fn clear_only_sockets_and_fifos(path: &str, store: &Store, head: &Head) -> R<()> {
+    let names = read_dir_names(path)?;
+    if names.is_empty() {
+        return Ok(());
+    }
+    for name in &names {
+        if !lstat_or_none(&join2(path, name))?.is_some_and(|found| found.is_socket_or_fifo()) {
+            return Ok(());
+        }
+    }
+    store.require_empty(head)?;
+    for name in &names {
+        unlink(&join2(path, name))?;
+    }
+    Ok(())
+}
+
 pub fn retire_empty(path: &str, state: &str, only_if_deleted: bool, progress: Arc<Progress>) -> R<bool> {
     let directory = guest_folder_dir(path, state)?;
     let identity = join2(&directory, "grant.json");
@@ -333,6 +350,7 @@ pub fn retire_empty(path: &str, state: &str, only_if_deleted: bool, progress: Ar
         if !e.is_dir() {
             return fail("Working folder root changed");
         }
+        clear_only_sockets_and_fifos(path, &store, &head)?;
         rmdir(path)?;
     }
     if let Err(error) = store.remove_empty(&head) {

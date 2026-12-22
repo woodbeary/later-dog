@@ -30,7 +30,7 @@ import {
 } from "../../shared/work-folder-store.ts";
 import { freeVolumeBytes, TRANSFER_SPACE_MARGIN } from "./volume-space.ts";
 import { FolderStore, type FolderTreeReader, type FolderTree } from "./engine-folder-store.ts";
-import { bringBackDeleted, onlyTheFolderItself, unlinked } from "./folder-merge-delete.ts";
+import { bringBackDeleted, onlyTheFolderItself, replacedTheFolder, unlinked } from "./folder-merge-delete.ts";
 
 export interface FolderVisit {
   tree: FolderTree;
@@ -291,6 +291,8 @@ export function mergeFolder(base: FolderTree | undefined, local: FolderTree, rem
       chosen = { ...a, mode: a.mode === modeBefore ? b.mode : a.mode, mtimeMs: Math.max(a.mtimeMs ?? -Infinity, b.mtimeMs ?? -Infinity) };
     else if (sameFolderEntry(a, b) || sameFolderEntry(a, before)) chosen = b;
     else if (sameFolderEntry(b, before)) chosen = a;
+    else if (replacedTheFolder(before, a, b)) chosen = b;
+    else if (replacedTheFolder(before, b, a)) chosen = a;
     else if (takeRemote.has(key) && a?.kind === "file" && b?.kind === "file") chosen = b;
     else if (!a || !b) {
       const kept = (a ?? b)!;

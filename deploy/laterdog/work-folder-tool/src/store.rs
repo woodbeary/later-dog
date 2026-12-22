@@ -685,7 +685,7 @@ impl Store {
         }))
     }
 
-    pub fn remove_empty(&self, head: &Head) -> R<()> {
+    pub fn require_empty(&self, head: &Head) -> R<()> {
         if head.state == "tombstone" {
             return Ok(());
         }
@@ -704,6 +704,14 @@ impl Store {
         if !of_root || !zero {
             return coded("Folder contains files", "ENOTEMPTY");
         }
+        Ok(())
+    }
+
+    pub fn remove_empty(&self, head: &Head) -> R<()> {
+        if head.state == "tombstone" {
+            return Ok(());
+        }
+        self.require_empty(head)?;
         let body = format!("{{\"parent\":{},\"manifest\":null}}", head.revision_text());
         let result = self.net.request("/commit", "POST", Some((body.as_bytes(), "application/json")))?;
         if !result.ok() || self.head()?.map(|h| h.state) != Some("tombstone".into()) {
