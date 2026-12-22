@@ -1,1 +1,1 @@
-export const COMPUTER_KEPT_WORDS = "Keep what you need later in your home folder, your working folder or a project folder; when this computer restarts, sleeps or rests you, /tmp and other places may be cleared.";
+export const COMPUTER_KEPT_WORDS = "Keep what you need later in your home folder on this computer (except Downloads, where old files are deleted) or in a working or project folder later.dog gave you; old files in /tmp are deleted too, and other places may be cleared when this computer restarts, sleeps or rests you.";
