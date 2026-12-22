@@ -36,10 +36,6 @@ export function sleepPutOffLine(generation: number, keep: RestartKeep): string {
   return `laterdog computers: [box] generation ${generation} stays awake: ${keptBackReason(keep)}; it tries again after ${minutes(SLEEP_RETRY_MS)} min`;
 }
 
-export function sleepsDespiteUnsentLine(generation: number, keep: RestartKeep, quietMs: number): string {
-  return `laterdog computers: [box] generation ${generation} sleeps after ${Math.round(quietMs / 3_600_000)} h with no request though ${keptBackReason(keep)}; those files do not come back`;
-}
-
 export interface DogPrograms { dog: string; programs: string }
 
 export function programsScript(uid: number): string {

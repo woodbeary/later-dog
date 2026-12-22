@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { BOX_INSTANCE, PersonalBox } from "../src/box";
+import { SEND_TRIES } from "../src/box-keeping";
 import { OWNER_BOX, SLEEP_AFTER_MS, SLEEP_RETRY_MS, maySleep, type SleepFacts } from "../src/box-sleep";
 import { FakeContainer, fakeState } from "./fakes";
 
@@ -176,14 +177,18 @@ describe("a customer's idle box goes to sleep", () => {
     ]);
   }));
 
-  it("sleeps after six hours with no request though a dog's working folder files cannot be sent home, and says they are gone", () => timed(async (said) => {
+  it("sleeps at the fourth try though a dog's working folder files cannot be sent home, and says they do not come back", () => timed(async (said) => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    const { container, instance, storage } = quietBox({ person: "trial:trl_a", unsent: ["dog-b"] });
-    storage.kv.put("asked-at", START - 6 * 60 * 60_000);
+    const { container, instance } = quietBox({ person: "trial:trl_a", unsent: ["dog-b"] });
+    for (let tried = 1; tried < SEND_TRIES; tried++) {
+      await instance.alarm();
+      expect(container.running).toBe(true);
+      vi.setSystemTime(Date.now() + SLEEP_RETRY_MS + 1000);
+    }
     await instance.alarm();
     expect(container.running).toBe(false);
     expect(said.filter((line) => line.includes("do not come back"))).toEqual([
-      "laterdog computers: [box] generation 3 sleeps after 6 h with no request though working folder files of 1 of its dogs could not be sent home (dog-b); those files do not come back",
+      "laterdog computers: [box] generation 3 goes ahead though the working folder files of 1 of its dogs could not be sent home in 4 tries (dog-b); those files do not come back",
     ]);
   }));
 
