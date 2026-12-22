@@ -6,6 +6,7 @@ import { noteDiagnostic } from "./diagnostics-journal.ts";
 export const UNANSWERED_COMMAND_TEXT = "Not run this time. A command with exactly this text was already sent to your cloud computer and no answer came back, so it may have run. Check whether it took effect, and send it again only if it is still needed.";
 
 const KEPT_MS = 24 * 60 * 60_000;
+export const SCREEN_HOLD_MS = 15 * 60_000;
 const KEPT = 200;
 const WRITE_WAIT_MS = 2_000;
 const NOT_RUNNING = /^The computer is not running/;
@@ -43,8 +44,14 @@ export interface CommandTicket {
   close(delivered: boolean): Promise<void>;
 }
 
+export interface OpenOptions {
+  refusal?: string;
+  untilSeen?: boolean;
+}
+
 export interface DogCommands {
-  open(command: string, wanted?: () => boolean, refusal?: string): { refusal: string } | { ticket: CommandTicket };
+  open(command: string, wanted?: () => boolean, options?: OpenOptions): { refusal: string } | { ticket: CommandTicket };
+  seen(): void;
 }
 
 export interface UnansweredCommands {
@@ -53,7 +60,7 @@ export interface UnansweredCommands {
 }
 
 type Copy = { answer: "none" | "ran" | "not_sent"; reported: boolean; wanted: () => boolean };
-type Held = { at: number; lost: boolean; copies: Set<Copy> };
+type Held = { at: number; lost: boolean; copies: Set<Copy>; screen?: string };
 
 const owesReport = (copy: Copy): boolean => !copy.reported && copy.answer !== "not_sent";
 const abandoned = (copy: Copy): boolean => owesReport(copy) && !copy.wanted();
@@ -64,15 +71,19 @@ export function openUnansweredCommands(file: string, options: { now?: () => numb
   let writes: Promise<unknown> = Promise.resolve();
 
   try {
-    const saved = JSON.parse(readFileSync(file, "utf8")) as { commands?: unknown };
+    const saved = JSON.parse(readFileSync(file, "utf8")) as { commands?: unknown; screens?: unknown };
     for (const [hash, at] of Object.entries(saved.commands ?? {})) {
       if (/^[0-9a-f]{64}$/.test(hash) && typeof at === "number") held.set(hash, { at, lost: true, copies: new Set() });
+    }
+    for (const [hash, entry] of Object.entries(saved.screens ?? {})) {
+      const [at, screen] = Array.isArray(entry) ? entry as unknown[] : [];
+      if (/^[0-9a-f]{64}$/.test(hash) && typeof at === "number" && typeof screen === "string") held.set(hash, { at, screen, lost: true, copies: new Set() });
     }
   } catch {}
 
   const prune = () => {
-    const oldest = now() - KEPT_MS;
-    for (const [hash, entry] of held) if (!entry.copies.size && entry.at < oldest) held.delete(hash);
+    const at = now();
+    for (const [hash, entry] of held) if (!entry.copies.size && entry.at < at - (entry.screen ? SCREEN_HOLD_MS : KEPT_MS)) held.delete(hash);
     const spare = [...held].filter(([, entry]) => !entry.copies.size).sort((left, right) => left[1].at - right[1].at);
     for (const [hash] of spare.slice(0, Math.max(0, held.size - KEPT))) held.delete(hash);
   };
@@ -80,7 +91,11 @@ export function openUnansweredCommands(file: string, options: { now?: () => numb
   const save = async () => {
     prune();
     const owed = [...held].filter(([, entry]) => entry.lost || [...entry.copies].some(owesReport));
-    const text = JSON.stringify({ commands: Object.fromEntries(owed.map(([hash, entry]) => [hash, entry.at])) });
+    const screens = owed.filter(([, entry]) => entry.screen).map(([hash, entry]) => [hash, [entry.at, entry.screen]]);
+    const text = JSON.stringify({
+      commands: Object.fromEntries(owed.filter(([, entry]) => !entry.screen).map(([hash, entry]) => [hash, entry.at])),
+      ...(screens.length ? { screens: Object.fromEntries(screens) } : {}),
+    });
     const write = writes.then(() => writeFileAtomicWhileCurrent(file, text, () => true, { durable: false, mode: 0o600 })).catch((error: unknown) => {
       noteDiagnostic("commands.unanswered-unsaved", { note: error instanceof Error ? error.message : String(error) });
     });
@@ -92,7 +107,7 @@ export function openUnansweredCommands(file: string, options: { now?: () => numb
 
   return {
     for: (botId) => ({
-      open(command, wanted = () => true, refusal = UNANSWERED_COMMAND_TEXT) {
+      open(command, wanted = () => true, { refusal = UNANSWERED_COMMAND_TEXT, untilSeen = false } = {}) {
         const hash = createHash("sha256").update(`${botId}\0${command.trim()}`).digest("hex");
         prune();
         const earlier = held.get(hash);
@@ -118,7 +133,7 @@ export function openUnansweredCommands(file: string, options: { now?: () => numb
               copy.answer = "none";
               if (!sent) {
                 sent = true;
-                const entry = held.get(hash) ?? { at: now(), lost: false, copies: new Set<Copy>() };
+                const entry: Held = held.get(hash) ?? { at: now(), lost: false, copies: new Set<Copy>(), ...(untilSeen ? { screen: botId } : {}) };
                 entry.at = now();
                 entry.copies.add(copy);
                 held.set(hash, entry);
@@ -144,6 +159,19 @@ export function openUnansweredCommands(file: string, options: { now?: () => numb
             },
           },
         };
+      },
+      seen() {
+        let released = false;
+        for (const [hash, entry] of held) {
+          if (entry.screen !== botId) continue;
+          const gone = [...entry.copies].filter(abandoned);
+          if (!entry.lost && !gone.length) continue;
+          entry.lost = false;
+          for (const copy of gone) copy.reported = true;
+          if (!entry.copies.size) held.delete(hash);
+          released = true;
+        }
+        if (released) void save();
       },
     }),
     settled: async () => { await writes; },

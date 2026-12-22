@@ -96,6 +96,10 @@ it("makes room for a dog's own step on a full box, and says the box is full when
     let asked = 0;
     expect(await boxScreenExec("dog-1", send, { make: async () => { asked += 1; return true; } })("scrot x", signal)).toMatchObject({ ok: false });
     expect(asked).toBe(4);
+    calls = 0;
+    const stop = new AbortController();
+    expect(await boxScreenExec("dog-1", send, { make: async () => { stop.abort(); return true; } })("scrot x", stop.signal)).toMatchObject({ ok: false, refused: true });
+    expect(calls).toBe(1);
   } finally {
     delete process.env.LATERDOG_COMPUTERS_API;
     delete process.env.LATERDOG_COMPUTERS_KEY_FILE;

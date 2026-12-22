@@ -106,7 +106,7 @@ export function boxScreenExec(dog: string, send: typeof fetch = fetch, room?: Bo
       const text = (await response.text()).slice(0, RESULT_LIMIT);
       body = {};
       try { body = JSON.parse(text) as Record<string, unknown>; } catch {}
-    } while (saysBoxFull(response.status, body) && roomTries-- > 0 && !signal.aborted && await room?.make());
+    } while (saysBoxFull(response.status, body) && roomTries-- > 0 && !signal.aborted && await room?.make() && !signal.aborted);
     if (!response.ok) {
       const { message, code } = (body.error && typeof body.error === "object" ? body.error : {}) as { message?: unknown; code?: unknown };
       const refused = refusedBeforeRunning(response.status, typeof code === "string" ? code : undefined);

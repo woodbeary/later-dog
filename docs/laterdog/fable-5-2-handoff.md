@@ -68,7 +68,7 @@ You have full authority over code structure, module decomposition, types, tests,
 
 ## 2. Authoritative Ground Truth Snapshot (Proven vs. Remaining)
 
-### 2.0 Where the work stands (22 December, about 1:15 AM Pacific)
+### 2.0 Where the work stands (22 December, about 2:10 AM Pacific)
 
 Update this section after anything lands, deploys or publishes.
 
@@ -115,15 +115,21 @@ Update this section after anything lands, deploys or publishes.
   every time. Not run against a real Mac.
 - A Claude dog's `run_on_computer` wait answers "still running" at 25 minutes. It allowed 60, and
   the engine drops a tool call that is silent for 30, which happened twice on 21 December.
+- #653: a backup stopped by a file that changed while it was copied names the file.
+- A click, drag, typed text or key press on a cloud computer whose answer was lost says it may have
+  happened, and the next identical one is held back once (`server/laterdog/screen-input.ts`). On a
+  shared computer a lost answer still reads "box starting", and counts as never run, until the
+  computers deploy carries #646. Fixtures only.
 - Phone: no word behind the clock and a refresh spinner below the header (later-dog-phone #365),
   published to beta (group 70ef0b48). Seen on a Revyl iPhone from a fixture build.
 
 **Next, in order**
 
-1. The pointer is at main 47ddcdea9 (#648); everything after it needs a release. Release
-   (`release.mjs now`, which builds on this Mac, so wait for any local test run), let the home
-   switch once no dog is working, then look at a Mac card and a background run, and read the next
-   `pool.lost` for the file it names.
+1. The pointer is at main cafd9af62 (#653), released 1:51 AM; anything after it needs another
+   release (`release.mjs now`, which builds on this Mac, so wait for any local test run). The home
+   still ran rel-89b3c7a23997 (#608) because a dog was working on its own for hours. It switches
+   when none is, or when the person presses restart to update. Then look at a Mac card and a
+   background run, and read the next `pool.lost` for the file it names.
 2. Full computers deploy (new box image 8810ccf2, pinned on main, and the move routes), only while
    no dog is working on a shared computer and after every present dog has a new full save. A 9 GiB
    packed home comes back on a fresh computer in about 11 minutes, inside the restore's 20. A dog
@@ -135,8 +141,9 @@ Update this section after anything lands, deploys or publishes.
 4. Lane B: design in `/Volumes/fable-work/HANDOFF-12-21/lane-b-design.json` (open product
    questions inside; choose the no-behaviour-change defaults). It shares trial-registry.ts with
    the security session and draft #635.
-5. Lane C: #640, #643, #648 and the kept card answers covered one exact call, lent redelivery, a
-   yes after a restart, lost command answers and waiting follow-ups. Still open, from
+5. Lane C: #640, #643, #648, the kept card answers and the screen input rule covered one exact
+   call, lent redelivery, a yes after a restart, lost command and input answers and waiting
+   follow-ups. Still open, from
    `/Volumes/fable-work/HANDOFF-12-21/lane-c-design.json`: a record of screen and file changes,
    actions bound to what the dog saw (measure false refusals before it refuses anything), and done
    backed by evidence.
