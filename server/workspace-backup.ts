@@ -221,7 +221,7 @@ function copyRegular(source: string, destination: string): { size: number; mode:
       const count = readSync(input, chunk, 0, chunk.length, null);
       if (!count) break;
       size += count;
-      if (size > before.size) throw new Error("A workspace file changed during backup. Stop its writer and retry.");
+      if (size > before.size) throw new Error(`A workspace file changed during backup (${source}). Stop its writer and retry.`);
       hash.update(chunk.subarray(0, count));
       let offset = 0;
       while (offset < count) offset += writeSync(output, chunk, offset, count - offset);
@@ -230,7 +230,7 @@ function copyRegular(source: string, destination: string): { size: number; mode:
     const current = lstatSync(source);
     if (size !== before.size || after.mtimeMs !== before.mtimeMs || after.ctimeMs !== before.ctimeMs ||
       current.ino !== before.ino || current.dev !== before.dev || current.isSymbolicLink()) {
-      throw new Error("A workspace file changed during backup. Stop its writer and retry.");
+      throw new Error(`A workspace file changed during backup (${source}). Stop its writer and retry.`);
     }
     fsyncSync(output);
     return { size, mode, sha256: hash.digest("hex") };
