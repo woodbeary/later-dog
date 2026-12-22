@@ -8,7 +8,7 @@ import { inventoryRow, moveRecords, retirementCheck, storedPackages } from "./bo
 import { placedObject } from "../../../../shared/placement";
 import { copyRef, savedCopies } from "./box-go-back";
 import { HEAVY_DOG_PROMOTE_BYTES } from "./box-keeping";
-import { buildPlacementsView, parseMoveBody, savedProfilesFromBucket } from "./box-promote";
+import { buildPlacementsView, parseMoveBody, savedProfilesFromBucket, type DogPlacementTier } from "./box-promote";
 
 export const BOX_DESKTOPS = 6;
 const DOG = /^[\w-]{1,64}$/;
@@ -23,6 +23,8 @@ const BAD_DOG: Refusal = { status: 400, code: "invalid_dog", message: "A dog id 
 const MOVE_PATH = /^\/v1\/box\/moves\/([^/]+)\/from\/([^/]+)$/;
 const COMPUTER_ID = /^[A-Za-z0-9_-]{1,64}$/;
 const NOT_YOURS: Refusal = { status: 404, code: "computer_not_found", message: "No such computer." };
+const OPERATOR_ONLY: Refusal = { status: 403, code: "operator_only", message: "Only the operator of this service can move a dog between computers." };
+const NO_SUCH_DOG: Refusal = { status: 404, code: "no_such_dog", message: "That person has no dog with this id." };
 const DESKTOP_PATH = /^\/v1\/box\/desktops\/([^/]+)(\/screenshot|\/viewer|\/input|\/save|\/run|\/exec|\/process|\/files|\/share-login|\/codex-guard|\/copies|\/go-back|\/promote|\/demote)?$/;
 export const BOX_DOGS_PER_BOX = 200;
 export const SHARD_WEIGHT_TARGET_BYTES = 10 * 1024 ** 3;
@@ -175,6 +177,7 @@ export function personalBox(namespace: DurableObjectNamespace<PersonalBox>, pers
 export interface BoxOwner {
   person: string;
   trial: boolean;
+  operator: boolean;
   computers(): Promise<ComputerView[]>;
 }
 
@@ -206,6 +209,27 @@ const machineAnswer = (answer: MachineAnswer): Response => answer.bytes
   ? new Response(answer.bytes, { status: answer.status, headers: { "content-type": "application/octet-stream", "cache-control": "no-store" } })
   : json(answer.body ?? {}, answer.status);
 
+async function moveDogRequest(dog: string, to: DogPlacementTier, request: Request, place: BoxPlace, owner: BoxOwner): Promise<Response> {
+  if (!owner.operator) return apiError(OPERATOR_ONLY);
+  const rawText = await request.text();
+  let rawBody: unknown;
+  if (rawText.trim() !== "") {
+    try { rawBody = JSON.parse(rawText); } catch { return json({ error: { code: "invalid_json", message: "The body is not valid JSON." } }, 400); }
+  }
+  const parsed = parseMoveBody(rawBody);
+  if (!parsed.ok) return apiError(parsed.refusal);
+  const { person, ...wanted } = parsed.value;
+  const directory = personalBox(place.boxes, person);
+  const [placement, records] = await Promise.all([directory.placements(), directory.dogPlacements()]);
+  if (placement.dogs[dog] === undefined && !records[dog] && !(await place.state.head(profileKey(person, dog)))) return apiError(NO_SUCH_DOG);
+  const ask = { ...wanted, perBox: place.perBox ?? BOX_DOGS_PER_BOX };
+  const early = await directory.relocate(person, dog, to, { ...ask, checkOnly: true });
+  if (!early.ok) return apiError(early);
+  return keptOpenJson(directory.relocate(person, dog, to, ask)
+    .then((moved) => (moved.ok ? moved : { ok: false, error: { code: moved.code, message: moved.message, status: moved.status } }))
+    .catch((error: unknown) => ({ ok: false, error: { code: "move_failed", message: error instanceof Error ? error.message : String(error), status: 500 } })));
+}
+
 export async function boxRequest(route: BoxRoute, request: Request, place: BoxPlace, owner: BoxOwner): Promise<Response> {
   const { person } = owner;
   const namespace = place.boxes;
@@ -213,7 +237,8 @@ export async function boxRequest(route: BoxRoute, request: Request, place: BoxPl
   if (route.op === "method_not_allowed") return json({ error: { code: "method_not_allowed", message: "Method not allowed." } }, 405, { allow: route.allow.join(", ") });
   if ("dog" in route && !validDog(route.dog)) return apiError(BAD_DOG);
   if (route.op === "copies") return json({ copies: await savedCopies(place.state, person, route.dog) });
-  const { box, own } = "dog" in route && route.op !== "move" && route.op !== "promote" && route.op !== "demote" ? await boxFor(place, person, route.dog) : { box: personalBox(namespace, person), own: false };
+  if (route.op === "promote" || route.op === "demote") return moveDogRequest(route.dog, route.op === "promote" ? "dedicated" : "shared", request, place, owner);
+  const { box, own } = "dog" in route && route.op !== "move" ? await boxFor(place, person, route.dog) : { box: personalBox(namespace, person), own: false };
   switch (route.op) {
     case "view": {
       const all = await boxes(place, person);
@@ -256,23 +281,6 @@ export async function boxRequest(route: BoxRoute, request: Request, place: BoxPl
         savedProfilesFromBucket(place.state, person),
       ]);
       return json(buildPlacementsView({ placement, records, saved, heavyThresholdBytes: HEAVY_DOG_PROMOTE_BYTES }));
-    }
-    case "promote":
-    case "demote": {
-      const rawText = await request.text();
-      let rawBody: unknown;
-      if (rawText.trim() !== "") {
-        try { rawBody = JSON.parse(rawText); } catch { return json({ error: { code: "invalid_json", message: "The body is not valid JSON." } }, 400); }
-      }
-      const parsed = parseMoveBody(rawBody);
-      if (!parsed.ok) return apiError(parsed.refusal);
-      const to = route.op === "promote" ? "dedicated" : "shared";
-      const ask = { ...parsed.value, perBox: place.perBox ?? BOX_DOGS_PER_BOX };
-      const early = await box.relocate(person, route.dog, to, { ...ask, checkOnly: true });
-      if (!early.ok) return apiError(early);
-      return keptOpenJson(box.relocate(person, route.dog, to, ask)
-        .then((moved) => (moved.ok ? moved : { ok: false, error: { code: moved.code, message: moved.message, status: moved.status } }))
-        .catch((error: unknown) => ({ ok: false, error: { code: "move_failed", message: error instanceof Error ? error.message : String(error), status: 500 } })));
     }
     case "sharedTools": {
       const all = await boxes(place, person);

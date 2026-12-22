@@ -131,14 +131,16 @@ export interface BoxPlacementsView {
   promotionCandidates: PromotionCandidate[];
 }
 
-export function parseMoveBody(raw: unknown): { ok: true; value: { stop: boolean; reason: PromotedReason } } | { ok: false; refusal: Refusal } {
+const NAMED_PERSON = /^(registry|trial:[A-Za-z0-9_-]{1,64})$/;
+
+export function parseMoveBody(raw: unknown): { ok: true; value: { person: string; stop: boolean; reason: PromotedReason } } | { ok: false; refusal: Refusal } {
   const invalid = (code: string, message: string) => ({ ok: false as const, refusal: { status: 400, code, message } });
-  if (raw === undefined || raw === null) return { ok: true, value: { stop: false, reason: "manual" } };
-  if (typeof raw !== "object" || Array.isArray(raw)) return invalid("invalid_body", "The body must be a JSON object.");
-  const { stop = false, reason = "manual" } = raw as { stop?: unknown; reason?: unknown };
+  if (raw !== undefined && raw !== null && (typeof raw !== "object" || Array.isArray(raw))) return invalid("invalid_body", "The body must be a JSON object.");
+  const { person, stop = false, reason = "manual" } = (raw ?? {}) as { person?: unknown; stop?: unknown; reason?: unknown };
+  if (typeof person !== "string" || !NAMED_PERSON.test(person)) return invalid("person_required", "Name whose dog it is: person is \"registry\" or \"trial:<id>\".");
   if (typeof stop !== "boolean") return invalid("invalid_stop", "stop must be true or false.");
   if (typeof reason !== "string" || !(MOVE_REASONS as readonly string[]).includes(reason)) return invalid("invalid_reason", `reason must be one of ${MOVE_REASONS.join(", ")}.`);
-  return { ok: true, value: { stop, reason: reason as PromotedReason } };
+  return { ok: true, value: { person, stop, reason: reason as PromotedReason } };
 }
 
 export async function savedProfilesFromBucket(bucket: R2Bucket, person: string): Promise<StoredProfileSummary[]> {

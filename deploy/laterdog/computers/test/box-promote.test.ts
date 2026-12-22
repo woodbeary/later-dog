@@ -123,7 +123,7 @@ function world({ person = PERSON } = {}) {
     return containers.get(name)!;
   };
   const kv = (name: string) => raw(name).ctx.storage.kv;
-  const owner: BoxOwner = { person, trial: false, computers: async () => [] };
+  const owner: BoxOwner = { person, trial: false, operator: true, computers: async () => [] };
   const send = (method: string, path: string, body?: unknown, headers?: Record<string, string>) => {
     const url = new URL(`https://x${path}`);
     const route = boxRoute(method, url.pathname)!;
@@ -137,8 +137,8 @@ function world({ person = PERSON } = {}) {
     return { status: response.status, body };
   };
   const call = async (method: string, path: string, body?: unknown) => answer(await send(method, path, body));
-  const promote = (body?: unknown, dog = DOG) => call("POST", `/v1/box/desktops/${dog}/promote`, body);
-  const demote = (body?: unknown, dog = DOG) => call("POST", `/v1/box/desktops/${dog}/demote`, body);
+  const promote = (body?: object, dog = DOG) => call("POST", `/v1/box/desktops/${dog}/promote`, { person, ...body });
+  const demote = (body?: object, dog = DOG) => call("POST", `/v1/box/desktops/${dog}/demote`, { person, ...body });
   const code = (result: { body: any }) => result.body?.error?.code as string | undefined;
   const record = (dog = DOG): DogPlacementRecord | undefined => raw(names.shared).dogPlacements()[dog];
   const quiet = (name: string, dog = DOG) => {
@@ -284,11 +284,19 @@ describe("placements and move routes", () => {
     expect(boxRoute("POST", "/v1/box/desktops/dog-1/promote")).toEqual({ op: "promote", dog: "dog-1" });
     expect(boxRoute("GET", "/v1/box/desktops/dog-1/promote")).toEqual({ op: "method_not_allowed", allow: ["POST"] });
     expect(boxRoute("POST", "/v1/box/desktops/dog-1/demote")).toEqual({ op: "demote", dog: "dog-1" });
-    expect(parseMoveBody(undefined)).toEqual({ ok: true, value: { stop: false, reason: "manual" } });
-    expect(parseMoveBody({ stop: true, reason: "disk_threshold", size: "large" })).toEqual({ ok: true, value: { stop: true, reason: "disk_threshold" } });
-    expect(parseMoveBody({ stop: "yes" })).toMatchObject({ ok: false, refusal: { status: 400, code: "invalid_stop" } });
-    expect(parseMoveBody({ reason: "bogus" })).toMatchObject({ ok: false, refusal: { status: 400, code: "invalid_reason" } });
+    expect(parseMoveBody({ person: "registry" })).toEqual({ ok: true, value: { person: "registry", stop: false, reason: "manual" } });
+    expect(parseMoveBody({ person: "trial:abc_1", stop: true, reason: "disk_threshold", size: "large" })).toEqual({ ok: true, value: { person: "trial:abc_1", stop: true, reason: "disk_threshold" } });
+    for (const unnamed of [undefined, {}, { person: "box:x" }, { person: "trial:a/b" }]) expect(parseMoveBody(unnamed)).toMatchObject({ ok: false, refusal: { status: 400, code: "person_required" } });
+    expect(parseMoveBody({ person: "registry", stop: "yes" })).toMatchObject({ ok: false, refusal: { status: 400, code: "invalid_stop" } });
+    expect(parseMoveBody({ person: "registry", reason: "bogus" })).toMatchObject({ ok: false, refusal: { status: 400, code: "invalid_reason" } });
     expect(parseMoveBody("not-object")).toMatchObject({ ok: false, refusal: { status: 400, code: "invalid_body" } });
+  });
+
+  it("refuses to move a dog the named person does not have, and starts no computer for it", async () => {
+    const w = world();
+    const answered = await w.call("POST", "/v1/box/desktops/ghost/promote", { person: w.person });
+    expect([answered.status, w.code(answered)]).toEqual([404, "no_such_dog"]);
+    expect([...w.containers.values()].filter((machine) => machine.running)).toEqual([]);
   });
 
   it("returns placements and sorted promotion candidates from storage without waking the box", async () => {
@@ -360,7 +368,7 @@ describe("moving a dog between its boxes, with the real shell scripts", { timeou
   });
 
   it("holds the dog while it moves: every route answers 409, and no save round, rest, restart or sleep publishes it or counts it as failed", async () => {
-    const w = world({ person: "person-1" });
+    const w = world({ person: "trial:person-1" });
     await w.seed();
     await w.seed("dog-b");
     let release!: () => void;
@@ -380,8 +388,8 @@ describe("moving a dog between its boxes, with the real shell scripts", { timeou
       expect({ route: `${method} ${path}`, status: refused.status }).toEqual({ route: `${method} ${path}`, status: 409 });
     }
     expect((await w.call("POST", "/v1/box/desktops/dog-b/share-login", { site: "example.test" })).status).toBe(409);
-    expect(w.code(await w.call("POST", `/v1/box/desktops/${DOG}/promote`))).toBe("move_in_progress");
-    expect(w.code(await w.call("POST", `/v1/box/desktops/${DOG}/demote`))).toBe("move_in_progress");
+    expect(w.code(await w.promote())).toBe("move_in_progress");
+    expect(w.code(await w.demote())).toBe("move_in_progress");
 
     const shared = w.machine(w.names.shared);
     shared.write(`${boxHome(DOG)}/late.txt`, "must not be published", 0);
@@ -402,7 +410,7 @@ describe("moving a dog between its boxes, with the real shell scripts", { timeou
     for (const name of [w.names.shared, w.names.own()]) {
       w.kv(name).put("box", { ...w.kv(name).get<object>("box"), image: "laterdog-box:older" });
       const generation = w.kv(name).get<{ generation: number }>("box")!.generation;
-      expect(await w.raw(name).ensure("person-1")).toEqual({ started: false, generation });
+      expect(await w.raw(name).ensure("trial:person-1")).toEqual({ started: false, generation });
       w.kv(name).put("box", { ...w.kv(name).get<object>("box"), image: "laterdog-box:test" });
       w.kv(name).delete("restart-put-off-at");
       w.kv(name).put("asked-at", Date.now() - 3 * 60 * 60_000);

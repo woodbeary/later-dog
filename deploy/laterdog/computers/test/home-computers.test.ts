@@ -3,7 +3,7 @@ import { sha256Hex } from "../src/auth";
 import { MINUTE } from "../src/idle";
 import { ComputersApi } from "../src/index";
 import { DAY } from "../src/trial";
-import { ORIGIN, T0, type World, apiRequest, body, siteverify, startTrial, trialKey, world } from "./fakes";
+import { ORIGIN, OWNER_KEY, T0, type World, apiRequest, body, siteverify, startTrial, trialKey, world } from "./fakes";
 
 vi.mock("cloudflare:workers", () => ({
   DurableObject: class {
@@ -240,5 +240,22 @@ describe("a later.dog Cloud plan's computers", () => {
     expect((await call(w, key, id, "wake")).status).toBe(200);
     await w.advance(6 * MINUTE);
     expect(await state(w, key, id)).toBe("sleeping");
+  });
+});
+
+describe("moving a dog between computers", () => {
+  it("is only for the operator, who names the person", async () => {
+    const w = await world({ TRIALS_ENABLED: "false" });
+    const home = trialKey("h");
+    expect((await grantHome(w, home)).status).toBe(201);
+    for (const step of ["promote", "demote"]) {
+      const path = `/v1/box/desktops/dog-1/${step}`;
+      const fromHome = await w.fetch(apiRequest("POST", path, home, { body: { person: "registry" } }));
+      expect([fromHome.status, (await body(fromHome)).error.code]).toEqual([403, "operator_only"]);
+      const fromBinding = await binding(w).fetch(new Request(`${ORIGIN}${path}`, { method: "POST", body: JSON.stringify({ person: "registry" }) }));
+      expect([fromBinding.status, (await body(fromBinding)).error.code]).toEqual([403, "operator_only"]);
+      const unnamed = await w.fetch(apiRequest("POST", path, OWNER_KEY, { body: {} }));
+      expect([unnamed.status, (await body(unnamed)).error.code]).toEqual([400, "person_required"]);
+    }
   });
 });

@@ -37,7 +37,7 @@ describe("personal box routes", () => {
   it("keeps the box out of the free trial and refuses odd dog ids before reaching the box", async () => {
     const never = { get() { throw new Error("box reached"); }, idFromName() { throw new Error("box reached"); } } as never;
     const place = { boxes: never, state: never };
-    const owner = (trial: boolean) => ({ person: "registry", trial, computers: async () => [], computer: () => never });
+    const owner = (trial: boolean) => ({ person: "registry", trial, operator: false, computers: async () => [], computer: () => never });
     const trial = await boxRequest({ op: "view" }, new Request("https://x/v1/box"), place, owner(true));
     expect(trial.status).toBe(403);
     const odd = await boxRequest({ op: "open", dog: "a/b" }, new Request("https://x/v1/box/desktops/a"), place, owner(false));
@@ -52,7 +52,7 @@ describe("personal box routes", () => {
       { key: "box/registry/profiles-daily/dog-1/notes.txt", size: 1, customMetadata: {}, uploaded: new Date("2026-12-18T10:00:00.000Z") },
     ];
     const state = { list: async ({ prefix }: { prefix: string }) => ({ objects: stored.filter((object) => object.key.startsWith(prefix)) }) } as unknown as R2Bucket;
-    const owner = { person: "registry", trial: false, computers: async () => [], computer: () => never };
+    const owner = { person: "registry", trial: false, operator: false, computers: async () => [], computer: () => never };
     const listed = await boxRequest({ op: "copies", dog: "dog-1" }, new Request("https://x/v1/box/desktops/dog-1/copies"), { boxes: never, state }, owner);
     expect(await listed.json()).toEqual({ copies: [
       { kind: "before", name: "2026-12-18T10:00:00.000Z", savedAt: "2026-12-18T10:00:00.000Z", bytes: 9 },
@@ -64,7 +64,7 @@ describe("personal box routes", () => {
     const asked: unknown[] = [];
     const box = { route: async () => ({ own: false, shard: 0 }), refusal: async () => undefined, ensure: async () => ({ started: false }), goBack: async (dog: string, copy: unknown, stop: boolean) => { asked.push({ dog, copy, stop }); return { went: false, why: "working" }; } };
     const boxes = { idFromName: (name: string) => name, get: () => box } as never;
-    const owner = { person: "registry", trial: false, computers: async () => [], computer: () => { throw new Error("no computer"); } };
+    const owner = { person: "registry", trial: false, operator: false, computers: async () => [], computer: () => { throw new Error("no computer"); } };
     const post = (body: string) => boxRequest({ op: "goBack", dog: "dog-1" }, new Request("https://x/v1/box/desktops/dog-1/go-back", { method: "POST", body }), { boxes, state: {} as R2Bucket }, owner);
     expect((await post("{")).status).toBe(400);
     const odd = await post(JSON.stringify({ copy: { kind: "day", name: "../../other-dog" } }));
