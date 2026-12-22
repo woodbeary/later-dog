@@ -4,6 +4,7 @@ import type { RunBox, SyncRunFolder } from "./computer-runs.ts";
 import { syncComputerWorkFolder } from "./engine-opener.ts";
 import { publishNewChatFolder } from "./chat-folder-on-computer.ts";
 import { noteFolderBusy } from "./folder-busy-diagnostics.ts";
+import { noteFolderStuck } from "./folder-stuck-diagnostics.ts";
 import { coalesceFolderSyncs } from "./folder-sync-coalesce.ts";
 
 export function managedJobFolders(layout: WorkFolderLayout | null, home: { publicOrigin: string; bootstrapSecret: string } | null, dataDir: string, changing = (_id: string) => false,
@@ -29,7 +30,7 @@ export function managedJobFolders(layout: WorkFolderLayout | null, home: { publi
       await syncComputerWorkFolder({ box, stream: box.stream }, {
         path: folder.path, grant, linkProjects: dependencies.get(folder.path)!.map(project => project.path),
         ...(folder.id === "loose" ? { aliases: visibleAliases(layout, botId) } : {}),
-      }, action).catch((error: unknown) => { noteFolderBusy(error, { botId }); throw error; });
+      }, action).catch((error: unknown) => { noteFolderBusy(error, { botId }); noteFolderStuck(error, { botId, folder: folder.path }); throw error; });
     }
   };
   const path = (botId:string, folder:string) => assignedCwd(layout,dataDir,botId,folder)!;

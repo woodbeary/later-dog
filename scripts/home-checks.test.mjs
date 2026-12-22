@@ -172,6 +172,21 @@ describe("folders", () => {
   });
 });
 
+describe("folders that are not being saved", () => {
+  const dog = { botId: "77440634-d651-4c72-baec-1b01f9136d32" };
+  const stuck = (msAgo, at) => entry("folder.stuck", msAgo, { folder: "/data/reflow", reason: "changed on both sides", at }, dog);
+
+  it("fails and names each place once, however often it was noted", () => {
+    const result = check([stuck(minutes(130), "app/docs"), stuck(minutes(60), "app/docs"), stuck(minutes(5), "web")], "folders");
+    expect(result).toMatchObject({ status: "fail", summary: "2 not being saved" });
+    expect(result.evidence).toEqual([
+      "rule: no dog's folder out of reach 10 min or more",
+      "2026-12-09T06:00:00Z  /data/reflow  not being saved: changed on both sides at app/docs  dog 77440634",
+      "2026-12-09T06:55:00Z  /data/reflow  not being saved: changed on both sides at web  dog 77440634",
+    ]);
+  });
+});
+
 describe("what is not measured yet", () => {
   it("says no nudge entries is not a count of zero", () => {
     expect(check([], "nudges")).toMatchObject({ status: "not measured" });

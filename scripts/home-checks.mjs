@@ -148,7 +148,8 @@ export function nudgesCheck(entries) {
 export function foldersCheck(entries, now) {
   const changes = oldestFirst(entries.filter((entry) => ["folder.trouble", "folder.answers", "folder.unwatched"].includes(entry.kind)));
   const rule = `no dog's folder out of reach ${FOLDER_DOWN_MS / 60_000} min or more`;
-  if (!changes.length) return pass("folders", "no folder stopped answering in this window");
+  const unsaved = oldestFirst(entries.filter((entry) => entry.kind === "folder.stuck"));
+  if (!changes.length && !unsaved.length) return pass("folders", "no folder stopped answering in this window");
   const open = new Map();
   const long = [];
   for (const entry of changes) {
@@ -161,9 +162,10 @@ export function foldersCheck(entries, now) {
   const stuck = [...open].filter(([, entry]) => now - time(entry) >= FOLDER_DOWN_MS)
     .map(([folder, entry]) => line(entry, [folder, `not answering since then (${entry.fields?.trouble ?? "?"}: ${entry.fields?.detail ?? "?"}), with no answer recorded`]));
   const troubles = changes.filter((entry) => entry.kind === "folder.trouble").length;
-  if (!long.length && !stuck.length) return pass("folders", `${troubles} ${troubles === 1 ? "time" : "times"} a folder stopped answering, each back within ${FOLDER_DOWN_MS / 60_000} min (${rule})`);
-  const evidence = [`rule: ${rule}`, ...stuck, ...long.reverse()].slice(0, SHOWN + 1);
-  return fail("folders", [stuck.length ? `${stuck.length} still not answering` : "", long.length ? `${long.length} out of reach ${FOLDER_DOWN_MS / 60_000} min or more` : ""].filter(Boolean).join(", "), evidence);
+  const notSaved = [...new Map(unsaved.map((entry) => [`${entry.botId ?? ""} ${entry.fields?.folder ?? ""} ${entry.fields?.at ?? ""}`, line(entry, [entry.fields?.folder ?? "a working folder", `not being saved: ${entry.fields?.reason ?? "?"} at ${entry.fields?.at || "the folder itself"}`])])).values()];
+  if (!long.length && !stuck.length && !notSaved.length) return pass("folders", `${troubles} ${troubles === 1 ? "time" : "times"} a folder stopped answering, each back within ${FOLDER_DOWN_MS / 60_000} min (${rule})`);
+  const evidence = [`rule: ${rule}`, ...notSaved, ...stuck, ...long.reverse()].slice(0, SHOWN + 1);
+  return fail("folders", [notSaved.length ? `${notSaved.length} not being saved` : "", stuck.length ? `${stuck.length} still not answering` : "", long.length ? `${long.length} out of reach ${FOLDER_DOWN_MS / 60_000} min or more` : ""].filter(Boolean).join(", "), evidence);
 }
 
 const median = (values) => {
