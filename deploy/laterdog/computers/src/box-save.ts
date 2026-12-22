@@ -4,7 +4,7 @@ import { dogPackExcludes } from "./box-disposable";
 export const SAVE_RUNS = "/var/tmp/laterdog-box-save";
 export const SAVE_LISTS = "/var/lib/laterdog-box-save";
 export const NO_LIST = "the box holds no list of this dog's last whole copy";
-export const PACK_LIMIT_MS = 12 * 60_000;
+export const PACK_LIMIT_MS = 30 * 60_000;
 export const PACK_EXIT_MS = 30_000;
 export const PACK_COMPRESSION = "gzip -1";
 export const SAVE_RULES = 2;

@@ -133,7 +133,7 @@ describe("the computers service packing a dog's home on the box", () => {
     expect(script).toContain("tar -cf - ");
     expect(script).toContain(`-C '/home/dog/box' 'dog-a'`);
     expect(packProgram("dog-a")).toBe(`${SAVE_RUNS}/dog-a/pack.sh`);
-    expect(PACK_LIMIT_MS).toBe(12 * 60_000);
+    expect(PACK_LIMIT_MS).toBe(30 * 60_000);
     expect(PART_BYTES).toBe(8 * 1024 * 1024);
     expect(PARTS_AT_ONCE).toBe(3);
   });

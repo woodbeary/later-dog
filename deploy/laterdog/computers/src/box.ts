@@ -81,6 +81,7 @@ const RUN_TIMEOUT_MS = 320_000;
 const AGENT_START_MS = 90_000;
 const ALWAYS_ON_MS = 5 * 60 * 60_000;
 const KEEP_AWAKE_MS = 30_000;
+export const ALARM_WAIT_MS = 5 * 60_000;
 const SAVE_EVERY_MS = 10 * 60_000;
 const SAVED_AT = "saved-at";
 const DOG_SAVES = "dog-saves-2";
@@ -1662,16 +1663,33 @@ export class PersonalBox extends DurableObject<Env> {
     console.log("laterdog computers: [box] removed");
   }
 
+  private tending: Promise<boolean> | undefined;
+
   override async alarm(): Promise<void> {
     const record = this.record();
     if (!record) return;
     if (!this.ctx.container?.running) {
+      if (this.tending) return this.ctx.storage.setAlarm(Date.now() + KEEP_AWAKE_MS);
+      if (this.ctx.storage.kv.get<number>(SLEPT_AT) !== undefined) return;
       await this.note("not-running", undefined, `laterdog computers: [box] generation ${record.generation} is not running (last seen running ${this.seenRunning()}); nothing saves its dogs until the box starts again`, true);
       return;
     }
     this.ctx.storage.kv.put(SEEN_RUNNING, Date.now());
     const status = await this.status();
     await this.bill(record, status);
+    if (!this.tending) {
+      this.tending = this.tend(record, status)
+        .catch((error: unknown) => {
+          console.error(`laterdog computers: [box] upkeep failed: ${error instanceof Error ? error.message : String(error)}`);
+          return false;
+        })
+        .finally(() => { this.tending = undefined; });
+      if (await within(this.tending, ALARM_WAIT_MS)) return;
+    }
+    await this.ctx.storage.setAlarm(Date.now() + KEEP_AWAKE_MS);
+  }
+
+  private async tend(record: BoxRecord, status: BoxStatus | undefined): Promise<boolean> {
     const now = Date.now();
     const roomDue = now - (this.ctx.storage.kv.get<number>(ROOM_CHECKED_AT) ?? 0) >= ROOM_CHECK_EVERY_MS;
     const critical = Boolean(status?.box.diskTotalBytes && status.box.diskUsedBytes !== undefined && status.box.diskUsedBytes / status.box.diskTotalBytes >= CRITICAL_RECLAIM_AT);
@@ -1705,8 +1723,7 @@ export class PersonalBox extends DurableObject<Env> {
       this.ctx.storage.kv.put(REAPED_AT, Date.now());
       await this.reapOrphans().catch(() => undefined);
     }
-    if (status && await this.sleepIfIdle(record, status)) return;
-    await this.ctx.storage.setAlarm(Date.now() + KEEP_AWAKE_MS);
+    return Boolean(status && await this.sleepIfIdle(record, status));
   }
 
   private async bill(record: BoxRecord, status: BoxStatus | undefined): Promise<void> {
