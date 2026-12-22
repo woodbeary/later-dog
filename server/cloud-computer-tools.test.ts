@@ -13,6 +13,7 @@ const jpeg = "/9j/4AAQSkZJRgABAQEAYABgAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBw
 let server: Server;
 let tools: typeof import("./cloud-computer-tools.ts");
 let holdCommand = false;
+let replyStatus = 200;
 let commandReply: Record<string, unknown> = {};
 let replyTo: ((command: string) => Record<string, unknown>) | undefined;
 let commandStarted: (() => void) | undefined;
@@ -27,6 +28,7 @@ beforeAll(async () => {
     calls.push({ path, body: body ? JSON.parse(body) : null, authorization: req.headers.authorization });
     if (path.endsWith("/commands")) {
       commandStarted?.();
+      res.statusCode = replyStatus;
       if (!holdCommand) res.end(JSON.stringify(replyTo ? replyTo(JSON.parse(body).command) : commandReply));
       return;
     }
@@ -40,7 +42,7 @@ beforeAll(async () => {
   vi.stubEnv("LATERDOG_CLOUD_BOAT_TOKEN", undefined);
   tools = await import("./cloud-computer-tools.ts");
 });
-beforeEach(() => { calls.length = 0; holdCommand = false; commandStarted = undefined; replyTo = undefined; commandReply = { exitCode: 0, stdout: "captured", stderr: "" }; });
+beforeEach(() => { calls.length = 0; holdCommand = false; replyStatus = 200; commandStarted = undefined; replyTo = undefined; commandReply = { exitCode: 0, stdout: "captured", stderr: "" }; });
 afterAll(async () => { vi.unstubAllEnvs(); server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); });
 
 const rpc = (request: unknown, gate: { held: boolean; blockedReason?: string } = { held: false }, signal = new AbortController().signal, secureForms?: SecureFormDesk, lookFirst?: (asked: { label: string; site: string }) => Promise<string | null>) => {
@@ -72,6 +74,32 @@ describe("an exec command whose answer never came", () => {
     expect(calls).toHaveLength(1);
     await call();
     expect(calls).toHaveLength(2);
+    await call();
+    expect(calls).toHaveLength(3);
+  });
+
+  it("is not left by a provider that refused the command before running it", async () => {
+    const commands = openUnansweredCommands(join(mkdtempSync(join(tmpdir(), "unanswered-limit-")), "unanswered-commands.json")).for("dog-1");
+    const call = () => tools.cloudComputerRpc({ method: "tools/call", params: { name: "exec", arguments: { command: "./deploy.sh" } } }, {
+      cfg, boxId: () => "bx_23456789", signal: new AbortController().signal, gate: async () => ({ held: false }), assertActive: () => {}, commands,
+    });
+    replyStatus = 429;
+    commandReply = { message: "Too many commands." };
+    await call();
+    await call();
+    expect(calls).toHaveLength(2);
+  });
+
+  it("counts an answer the dog never got because it left while the folder was saved", async () => {
+    const commands = openUnansweredCommands(join(mkdtempSync(join(tmpdir(), "unanswered-save-")), "unanswered-commands.json")).for("dog-1");
+    const call = (save: () => Promise<void>, signal: AbortSignal) => tools.cloudComputerRpc({ method: "tools/call", params: { name: "exec", arguments: { command: "git push" } } }, {
+      cfg, boxId: () => "bx_23456789", signal, gate: async () => ({ held: false }), assertActive: () => {}, commands,
+      workingFolder: async () => ({ cwd: "/work", save }),
+    });
+    const gone = new AbortController();
+    await call(async () => gone.abort(), gone.signal);
+    expect(await call(async () => {}, new AbortController().signal)).toEqual({ isError: true, content: [{ type: "text", text: UNANSWERED_COMMAND_TEXT }] });
+    expect(calls).toHaveLength(1);
   });
 });
 

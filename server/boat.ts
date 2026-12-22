@@ -385,6 +385,7 @@ export async function runCommand(cfg: AppConfig, boxId: string, command: string,
     exitCode: body?.exitCode ?? null,
     stdout: body?.stdout ?? "",
     stderr: body?.stderr ?? "",
+    ...(res.status >= 400 && res.status < 500 && res.status !== 408 ? { refused: true } : {}),
   };
 }
 

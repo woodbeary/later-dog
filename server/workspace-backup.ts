@@ -49,7 +49,7 @@ const EXCLUDED = new Set([
   "turns-running.json",
   "unanswered-commands.json",
 ]);
-const KEPT_ON_EACH_COMPUTER = new Set(["computers-trial-key", "computers-trial.json", "computers.json", "computers-key"]);
+const KEPT_ON_EACH_COMPUTER = new Set(["computers-trial-key", "computers-trial.json", "computers.json", "computers-key", "unanswered-commands.json"]);
 const keptOnEachComputer = (path: string): boolean => KEPT_ON_EACH_COMPUTER.has(path.toLowerCase());
 const EXCLUSION_NOTES = [
   "Device pairing, server identity, live leases and runtime files (existing destination identities are preserved).",

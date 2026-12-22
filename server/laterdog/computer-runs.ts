@@ -6,6 +6,7 @@ import { lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, wr
 import { isAbsolute, dirname, join, relative } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import type { HomeSpace } from "./disk-budget.ts";
+import { neverRan } from "./unanswered-commands.ts";
 import { BUILD_OUTPUT_DIRS, isGeneratedPath } from "./janitor.ts";
 import { leftRunningProbe, takeLeftRunning, type LeftProcess } from "./left-running.ts";
 import { WINDOW_LOOK_MS, leaveWhenWindowEnds, withinRunWindow } from "./run-window.ts";
@@ -415,6 +416,7 @@ export class ComputerRuns {
       ? `scope=$(cd -P -- ${quote(input.managedFolder.path)} && pwd -P) && cd -P -- ${quote(workDir)} && case "$PWD/" in "$scope"/*) true;; *) false;; esac`
       : `cd ${quote(workDir)}`;
     const script = `export ${RUN_MARKER}=${id}; ps -o pgid= -p $$ | tr -cd 0-9 > "$HOME/runs/.logs/${id}.pgid"; export PATH="$HOME/.local/bin:$PATH"; command -v pnpm > /dev/null || npm install -g --prefix "$HOME/.local" pnpm > /dev/null 2>&1; ${enter} && touch "$HOME/runs/.logs/${id}.start" && ( . "$HOME/runs/.logs/${id}.command" ) > "$HOME/runs/.logs/${id}.log" 2>&1; rc=$?; ${remember}echo $rc > "$HOME/runs/.logs/${id}.exit"`;
+    await input.launching?.();
     leaveWhenWindowEnds(input);
     const hand = input.vault?.handOver;
     const handed = hand ? [...hand.env.map((line) => `${line}; `), ...(hand.files.length ? [`( ${enter} && ${hand.files.join(" && ")} ) || exit 1; `] : [])].join("") : "";
@@ -425,7 +427,6 @@ export class ComputerRuns {
     const launch = `exec 9> "$HOME/runs/.logs/${id}.lock" || exit 1; printf '%s\\n' ${quote(input.command)} > "$HOME/runs/.logs/${id}.command" || exit 1; ${handed}if command -v setsid > /dev/null; then ${detached("setsid ")} else set -m; ${detached("")} fi; echo started`;
     const record: RunRecord = { ...(input.managedFolder ? { managedFolder: input.managedFolder } : {}), id, botId: input.botId, key, folder: input.folder, subdir, command: input.command, startedAt: this.#now(), sent: now, marked: true, ...(box.computerId ? { computerId: box.computerId } : {}), ...(box.durableJobs ? { durable: true } : {}), ...(reusedSetup ? { reusedSetup: true } : {}), ...(input.outputs ? { outputs: input.outputs } : {}), ...(input.vault?.names.length ? { vault: input.vault.names } : {}) };
     this.#writeJson(this.#runPath(input.botId, id), { ...record, unconfirmed: true });
-    await input.launching?.();
     const unconfirmed = await this.#launch(box, record, launch);
     input.started?.(record);
     if (unconfirmed) throw Object.assign(new Error(`${unconfirmed}, so it may or may not be running (run_id ${id}). Call run_on_computer with that run_id to see before running it again.`), { code: START_UNCONFIRMED });
@@ -439,7 +440,7 @@ export class ComputerRuns {
       try { this.#writeJson(path, record, true); } catch {}
       return null;
     }
-    if (answer && (answer.refused || (answer.exitCode !== null && answer.exitCode > 0 && answer.exitCode < 124))) {
+    if (answer && (neverRan(answer) || (answer.exitCode !== null && answer.exitCode > 0 && answer.exitCode < 124))) {
       rmSync(path, { force: true });
       must(answer, "starting the command");
     }

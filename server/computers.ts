@@ -435,7 +435,7 @@ export async function execOnBoat(cfg: AppConfig, botId: string, command: string)
 }
 
 export async function runCommand(cfg: AppConfig, boxId: string, command: string, options: { timeoutMs?: number; signal?: AbortSignal } = {}):
-  Promise<{ ok: boolean; exitCode: number | null; stdout: string; stderr: string }> {
+  Promise<{ ok: boolean; exitCode: number | null; stdout: string; stderr: string; refused?: boolean }> {
   return issuedHere(boxId) ? runOwn(ownClient(), boxId, command, options) : boat.runCommand(cfg, boxId, command, options);
 }
 

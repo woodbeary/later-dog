@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { openUnansweredCommands, UNANSWERED_COMMAND_TEXT, type CommandTicket, type DogCommands } from "./unanswered-commands.ts";
+import { neverConnected, openUnansweredCommands, refusedBeforeSending, UNANSWERED_COMMAND_TEXT, type CommandTicket, type DogCommands } from "./unanswered-commands.ts";
 
 const file = () => join(mkdtempSync(join(tmpdir(), "unanswered-")), "unanswered-commands.json");
 const held = { refusal: UNANSWERED_COMMAND_TEXT };
@@ -49,6 +49,25 @@ describe("a command whose answer never came", () => {
     const dog = openUnansweredCommands(file()).for("dog-1");
     await ran(dog, "./deploy.sh", { exitCode: 0 }, false);
     expect(dog.open("./deploy.sh")).toEqual(held);
+  });
+
+  it("is told only once when the dog tries again while the lost call is still finishing", async () => {
+    const dog = openUnansweredCommands(file()).for("dog-1");
+    const first = sending(dog, "./deploy.sh");
+    await first.send();
+    first.saw({ exitCode: 0 });
+    await first.abandon();
+    expect(dog.open("./deploy.sh")).toEqual(held);
+    await first.close(false);
+    expect(dog.open("./deploy.sh")).toHaveProperty("ticket");
+  });
+
+  it("is not left by a failure to connect or a refusal made before sending", () => {
+    expect(neverConnected(new TypeError("fetch failed", { cause: Object.assign(new Error("getaddrinfo"), { code: "ENOTFOUND" }) }))).toBe(true);
+    expect(neverConnected(new TypeError("fetch failed", { cause: Object.assign(new Error("reset"), { code: "ECONNRESET" }) }))).toBe(false);
+    expect(refusedBeforeSending(Object.assign(new Error("being deleted"), { status: 409 }))).toBe(true);
+    expect(refusedBeforeSending(Object.assign(new Error("timed out"), { status: 408 }))).toBe(false);
+    expect(refusedBeforeSending(new Error("no answer"))).toBe(false);
   });
 
   it("is kept when another copy of the same command answers", async () => {

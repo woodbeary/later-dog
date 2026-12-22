@@ -65,6 +65,9 @@ it("runs a screen command on the dog's own desktop in the box", async () => {
   expect(seen[0]?.body).toMatchObject({ command: "scrot x" });
   const refused = await boxScreenExec("dog-1", (async () => new Response(JSON.stringify({ error: { message: "The personal box is starting" } }), { status: 503 })) as typeof fetch)("x", new AbortController().signal);
   expect(refused).toMatchObject({ ok: false, stderr: "The personal box is starting" });
+  const unreachable = (code: string) => (async () => { throw new TypeError("fetch failed", { cause: Object.assign(new Error(code), { code }) }); }) as typeof fetch;
+  expect(await boxScreenExec("dog-1", unreachable("ENOTFOUND"))("x", new AbortController().signal)).toMatchObject({ exitCode: null, refused: true });
+  expect(await boxScreenExec("dog-1", unreachable("ECONNRESET"))("x", new AbortController().signal)).not.toHaveProperty("refused");
   delete process.env.LATERDOG_COMPUTERS_API;
   delete process.env.LATERDOG_COMPUTERS_KEY_FILE;
 });

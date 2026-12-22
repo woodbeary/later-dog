@@ -8,12 +8,32 @@ export const UNANSWERED_COMMAND_TEXT = "Not run this time. A command with exactl
 const KEPT_MS = 24 * 60 * 60_000;
 const KEPT = 200;
 const WRITE_WAIT_MS = 2_000;
-const NEVER_RAN = /^The computer is not running/;
+const NOT_RUNNING = /^The computer is not running/;
+const NEVER_CONNECTED = new Set(["ENOTFOUND", "EAI_AGAIN", "ECONNREFUSED", "UND_ERR_CONNECT_TIMEOUT"]);
+
+type CommandResult = { exitCode: number | null; stderr?: string; refused?: boolean };
+
+export const neverRan = (result: CommandResult): boolean => Boolean(result.refused) || result.exitCode === null && NOT_RUNNING.test(result.stderr ?? "");
+
+export function neverConnected(error: unknown): boolean {
+  let cause = error;
+  for (let depth = 0; depth < 4 && cause && typeof cause === "object"; depth += 1) {
+    if (NEVER_CONNECTED.has(String((cause as { code?: unknown }).code))) return true;
+    cause = (cause as { cause?: unknown }).cause;
+  }
+  return false;
+}
+
+export function refusedBeforeSending(error: unknown): boolean {
+  const status = error && typeof error === "object" ? (error as { status?: unknown }).status : undefined;
+  return neverConnected(error) || typeof status === "number" && status >= 400 && status < 500 && status !== 408;
+}
 
 export interface CommandTicket {
   send(): Promise<void>;
-  saw(result: { exitCode: number | null; stderr?: string; refused?: boolean }): void;
+  saw(result: CommandResult): void;
   notSent(): void;
+  abandon(): Promise<void>;
   close(delivered: boolean): Promise<void>;
 }
 
@@ -26,7 +46,7 @@ export interface UnansweredCommands {
   settled(): Promise<void>;
 }
 
-type Held = { at: number; lost: boolean; running: number };
+type Held = { at: number; lost: boolean; running: number; told: number };
 
 export function openUnansweredCommands(file: string, options: { now?: () => number } = {}): UnansweredCommands {
   const now = options.now ?? Date.now;
@@ -36,7 +56,7 @@ export function openUnansweredCommands(file: string, options: { now?: () => numb
   try {
     const saved = JSON.parse(readFileSync(file, "utf8")) as { commands?: unknown };
     for (const [hash, at] of Object.entries(saved.commands ?? {})) {
-      if (/^[0-9a-f]{64}$/.test(hash) && typeof at === "number") held.set(hash, { at, lost: true, running: 0 });
+      if (/^[0-9a-f]{64}$/.test(hash) && typeof at === "number") held.set(hash, { at, lost: true, running: 0, told: 0 });
     }
   } catch {}
 
@@ -67,6 +87,7 @@ export function openUnansweredCommands(file: string, options: { now?: () => numb
         const earlier = held.get(hash);
         if (earlier?.lost) {
           earlier.lost = false;
+          earlier.told += 1;
           if (!earlier.running) held.delete(hash);
           void save();
           noteDiagnostic("commands.unanswered-held-back", { botId });
@@ -75,24 +96,34 @@ export function openUnansweredCommands(file: string, options: { now?: () => numb
         let sent = false;
         let answer: "none" | "ran" | "not_sent" = "none";
         let closed = false;
+        let toldWhenSent = 0;
+        const unreported = (entry: Held) => entry.told === toldWhenSent;
         return {
           ticket: {
             async send() {
               answer = "none";
               if (sent) return;
               sent = true;
-              const entry = held.get(hash) ?? { at: now(), lost: false, running: 0 };
+              const entry = held.get(hash) ?? { at: now(), lost: false, running: 0, told: 0 };
               entry.at = now();
               entry.running += 1;
+              toldWhenSent = entry.told;
               held.set(hash, entry);
               await save();
             },
             saw(result) {
-              if (result.refused || NEVER_RAN.test(result.stderr ?? "")) answer = "not_sent";
+              if (neverRan(result)) answer = "not_sent";
               else answer = result.exitCode === null ? "none" : "ran";
             },
             notSent() {
               answer = "not_sent";
+            },
+            async abandon() {
+              const entry = held.get(hash);
+              if (!sent || closed || answer !== "ran" || !entry || !unreported(entry)) return;
+              entry.lost = true;
+              entry.at = now();
+              await save();
             },
             async close(delivered) {
               if (!sent || closed) return;
@@ -100,7 +131,7 @@ export function openUnansweredCommands(file: string, options: { now?: () => numb
               const entry = held.get(hash);
               if (!entry) return;
               entry.running -= 1;
-              if (answer === "none" || (answer === "ran" && !delivered)) {
+              if (unreported(entry) && (answer === "none" || (answer === "ran" && !delivered))) {
                 entry.lost = true;
                 entry.at = now();
               } else if (!entry.lost && !entry.running) held.delete(hash);

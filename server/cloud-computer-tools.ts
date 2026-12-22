@@ -12,7 +12,7 @@ import { asksForPassword, fillSecureField, parseSecureFormInput, SECURE_FORM_TOO
 import type { SecureFormResult } from "../shared/secure-form.ts";
 import { imageFromOutput, pointerTo, scaled, screenSizeCommand, SCREENSHOT_COMMAND, zoomCommand } from "./laterdog/screen-scale.ts";
 import { agentTab, OPEN_OPTIONS, type ExecResult, openUrlCommand, PAGE_TOOL_NAMES, PAGE_TOOLS, pageToolsEnabled, readAgentAnswer, runPageAgent, type RemoteExec } from "./laterdog/page-tools.ts";
-import type { CommandTicket, DogCommands } from "./laterdog/unanswered-commands.ts";
+import { refusedBeforeSending, type CommandTicket, type DogCommands } from "./laterdog/unanswered-commands.ts";
 import { abortableWait, RUN_ACTIONS_TOOL, runActions } from "./laterdog/action-run.ts";
 import { leftRunningNote, newExecMark, takeLeftRunning, watchLeftRunning, type LeftRunning } from "./laterdog/left-running.ts";
 import { refuseSleepPoll } from "./laterdog/sleep-poll.ts";
@@ -149,14 +149,17 @@ export async function runCloudComputerTool(
           ticket?.notSent();
           abort.throwIfAborted();
         }
-        if (ownExec) {
-          const answer = await ownExec(proxy ? withEgressExports(wrapped, proxy) : wrapped, abort);
-          ticket?.saw(answer);
-          return answer;
+        const mark = ownExec ? "" : newExecMark();
+        let raw: ExecResult;
+        try {
+          raw = ownExec ? await ownExec(proxy ? withEgressExports(wrapped, proxy) : wrapped, abort)
+            : await runCommand(cfg, boxId, isolatedRemoteCommand(watchLeftRunning(wrapped, mark), proxy), { signal: abort });
+        } catch (error) {
+          if (refusedBeforeSending(error)) ticket?.notSent();
+          throw error;
         }
-        const mark = newExecMark();
-        const raw = await runCommand(cfg, boxId, isolatedRemoteCommand(watchLeftRunning(wrapped, mark), proxy), { signal: abort });
         ticket?.saw(raw);
+        if (ownExec) return raw;
         const left = takeLeftRunning(raw.stderr, mark);
         if (!left.processes.length) return raw;
         leftRunning?.({ via: "exec", computer: boxId, command: String(a.command), processes: left.processes });
@@ -314,6 +317,12 @@ export async function cloudComputerRpc(
   const command = params.name === "exec" && !onScreen && deps.attachments ? await deps.attachments(boxId, String((args as { command: unknown }).command)) : undefined;
   const ran = command === undefined ? args as Record<string, unknown> : { ...args as Record<string, unknown>, command };
   const folder = params.name === "exec" && !onScreen ? await deps.workingFolder?.(boxId) : undefined;
+  const abandoned = () => { void ticket?.abandon(); };
+  deps.signal.addEventListener("abort", abandoned, { once: true });
+  const stillWanted = () => {
+    if (deps.signal.aborted) return false;
+    try { deps.assertActive(); return true; } catch { return false; }
+  };
   let delivered = false;
   try {
     let result: CloudComputerResult;
@@ -323,12 +332,16 @@ export async function cloudComputerRpc(
       result = await runCloudComputerTool(deps.cfg, boxId, params.name as string, ran, deps.signal,
         deps.tabs?.(boxId, params.name as string, Boolean(onScreen)), deps.vault, onScreen, checkpoint, folder?.cwd, deps.leftRunning, proxy, ticket);
       deps.assertActive();
+    } catch (error) {
+      await ticket?.close(false);
+      throw error;
     } finally {
       await folder?.save();
     }
-    delivered = true;
+    delivered = !ticket || stillWanted();
     return result;
   } finally {
+    deps.signal.removeEventListener("abort", abandoned);
     await ticket?.close(delivered);
   }
 }

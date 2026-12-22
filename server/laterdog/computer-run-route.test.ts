@@ -133,6 +133,26 @@ describe("a run_on_computer call", () => {
     expect(sent).toEqual(["pnpm deploy", "pnpm build", "pnpm build"]);
   });
 
+  it("holds back a finished command only when the caller was gone before it could be told", async () => {
+    const root = home();
+    const commands = openUnansweredCommands(join(root, "unanswered-commands.json"));
+    let sent = 0;
+    let here = true;
+    const call = (leaves: boolean) => {
+      here = true;
+      return handleComputerRun({ botId: "dog", body: { command: "git push", folder: join(root, "site") }, workingFolder: null, allowedRoots: [], home: root, active: () => here }, {
+        runs: { record: () => null, leftBehind: async () => [], run: async (_box: RunBox, input: { launching?: () => Promise<void> }) => { await input.launching?.(); sent += 1; here = !leaves; return outcome("finished"); } } as unknown as ComputerRuns,
+        computer: async () => ({ box: {} as never }),
+        commands: (botId) => commands.for(botId),
+      });
+    };
+    await call(false);
+    await call(false);
+    await call(true);
+    expect(sent).toBe(3);
+    expect(await call(false)).toEqual({ status: 409, error: UNANSWERED_COMMAND_TEXT });
+  });
+
   it("keeps the run id when the turn was stopped while a start went unanswered", async () => {
     const root = home();
     let stopped = false;

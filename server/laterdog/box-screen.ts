@@ -6,6 +6,7 @@ import { PASS, type RouteHandler } from "../routes/table.ts";
 import { ROOM_TRIES, saysBoxFull, type BoxRoom } from "./box-room.ts";
 import { computersConnection, computersKey } from "./cloud-computers.ts";
 import { refusedBeforeRunning } from "./computer-runs.ts";
+import { neverConnected } from "./unanswered-commands.ts";
 import type { RemoteExec } from "./page-tools.ts";
 
 const DOG = /^[\w-]{1,64}$/;
@@ -100,7 +101,7 @@ export function boxScreenExec(dog: string, send: typeof fetch = fetch, room?: Bo
         });
       } catch (error) {
         if (signal.aborted) throw error;
-        return { ok: false, exitCode: null, stdout: "", stderr: "The personal box did not answer." };
+        return { ok: false, exitCode: null, stdout: "", stderr: "The personal box did not answer.", ...(neverConnected(error) ? { refused: true } : {}) };
       }
       const text = (await response.text()).slice(0, RESULT_LIMIT);
       body = {};
