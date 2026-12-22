@@ -17,6 +17,7 @@ import { ChatToolSessionError, mountChatTools, type ChatToolDefinition, type Cha
 import { assertImageTransport, chatImageBudget, chatToolImages, chatUserContent, retireScreenshots, type ChatContentPart } from "./chat-images.ts";
 import { promptHalves, volatileContextNote, withContextNote } from "./prompt-split.ts";
 import { createChatToolApproval } from "./chat-tool-approval.ts";
+import { callDigest } from "../laterdog/approval-digest.ts";
 import { ChatProtocolError, ChatReasoningDetails, ChatToolCalls, object, type ChatToolCall } from "./openai-chat-protocol.ts";
 import { appendNative } from "./native.ts";
 import { classifyError, computeBackoff, interruptibleDelay, RETRY_MAX_ATTEMPTS } from "./retry.ts";
@@ -507,6 +508,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
       open: (ask) => emit({
         ...base(turn.threadId, turnId), type: "request.opened", requestType: "permission",
         requestId: ask.id, tool: ask.tool, summary: ask.summary, allowSession: false,
+        ...(ask.callDigest ? { callDigest: ask.callDigest } : {}),
         ...(ask.approvalScope ? { approvalScope: ask.approvalScope } : {}),
       }),
       resolved: (ask, allowed, source) => emit({
@@ -724,7 +726,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
                 const shownPreview = shown.input === args ? inputPreview : preview(shown.input);
                 const allowed = turn.approvalMode === "full" || !shown.ask
                   || (turn.approvalMode === "auto" && shown.ownComputer === true)
-                  || await approval.ask(shown.title, shownPreview ?? "This tool has no arguments.", shown.approvalScope);
+                  || await approval.ask(shown.title, shownPreview ?? "This tool has no arguments.", shown.approvalScope, callDigest(call.function.name, args));
                 abort.signal.throwIfAborted();
                 emit({ ...base(turn.threadId, turnId), type: "item.started", itemType: "tool", itemId: call.id,
                   title: tools.step(call.function.name, args), ...(shownPreview ? { input: shownPreview } : {}),

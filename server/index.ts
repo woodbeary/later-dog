@@ -1012,6 +1012,7 @@ import { retryUntilDone } from "./laterdog/retry-until.ts";
 import { guardTurnEnd } from "./laterdog/turn-end-guard.ts";
 import { expireStaleApprovals } from "./laterdog/stale-approvals.ts";
 import { answerLate, carryOpenApprovals, LateDecisions, type LateHost } from "./laterdog/late-approval.ts";
+import { callDigest, cardDetail } from "./laterdog/approval-digest.ts";
 import { createUndoRoutes } from "./routes/undo.ts";
 import { createVoiceTranscribeRoutes } from "./routes/voice-transcribe.ts";
 import { createVoiceStreamRoutes } from "./routes/voice-stream.ts";
@@ -8527,7 +8528,7 @@ bus.subscribe(guardTurnEnd((event: RuntimeEvent) => {
       const unattended = permission && asker && event.requestId ? isUnattended(asker.id, event.threadId) : false;
       const guestDriven = cloudGuestDriven(event.threadId);
       const effectiveApprovalMode = asker && !guestDriven ? approvalModeForTurn(asker, isInternalTurn(event.threadId), event.threadId) : "ask";
-      const lateYes = Boolean(permission && asker && event.requestId && lateDecisions.takeAllow(event.threadId, event.tool, event.summary));
+      const lateYes = Boolean(permission && asker && event.requestId && lateDecisions.takeAllow(event.threadId, event.tool, event.callDigest));
       const ownerAuto = !lateYes && Boolean(asker && event.requestId) && ownerAutoAnswers(effectiveApprovalMode, ownerAutoScope(event.threadId, guestDriven));
       if (permission && asker && event.requestId && !ownerAuto && !lateYes) {
         noteWaivedAsk(asker.id, event.threadId, { tool: event.tool, command: event.command?.command, summary: event.summary, input: event.input }, () => ownerGuardContext(asker, event.threadId, event.command?.cwd));
@@ -8587,6 +8588,7 @@ bus.subscribe(guardTurnEnd((event: RuntimeEvent) => {
             requestType: permission ? "permission" : "question",
             ...nativeRequestAttribution(event),
             tool: permission ? event.tool : undefined,
+            callDigest: permission ? event.callDigest : undefined,
             questionRequest: questions
               ? { version: 1, questions, ...(event.origin === "output" ? { origin: "output" as const } : {}) }
               : undefined,
@@ -11733,7 +11735,8 @@ const TOO_LATE = "Too late: the dog stopped waiting for this answer, so nothing 
 async function askPersonFirst(bot: BotRecord, threadId: string, request: AlwaysAskRequest, hit: AlwaysAsk, caller: AbortSignal): Promise<string | null> {
   const input = request.input ?? {};
   const detail = [input.command, input.url, input.path].find((value): value is string => typeof value === "string") ?? request.tool;
-  if (lateDecisions.takeAllow(threadId, request.tool, detail.slice(0, 600))) return null;
+  const digest = callDigest(request.tool, input);
+  if (lateDecisions.takeAllow(threadId, request.tool, digest)) return null;
   let cardId: string | undefined;
   const answer = await holdForPerson({
     caller,
@@ -11742,7 +11745,7 @@ async function askPersonFirst(bot: BotRecord, threadId: string, request: AlwaysA
       cardId = store.appendMessage(threadId, {
         role: "bot", kind: "options",
         ...(store.groupByThread(threadId) ? { from: { botId: bot.id, name: bot.name, color: bot.color } } : {}),
-        card: { title: "Approval needed", subtitle: `${hit.ask}\n\n${detail.slice(0, 600)}`, options: ["Allow", "Deny"], requestId, requestType: "permission", tool: request.tool },
+        card: { title: "Approval needed", subtitle: `${hit.ask}\n\n${cardDetail(detail)}`, options: ["Allow", "Deny"], requestId, requestType: "permission", tool: request.tool, callDigest: digest },
       }).id;
       appendDecision(DATA_DIR, { threadId, requestId, botId: bot.id, botName: bot.name, tool: request.tool, summary: detail, decision: "card-shown", source: "always-asks", rule: hit.id });
       if (store.taskByThread(bot.id, threadId)?.busy) store.setTaskActivity(bot.id, threadId, "waiting-on-you");

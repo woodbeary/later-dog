@@ -369,6 +369,7 @@ export interface OptionCardData {
   nativeActorLabel?: string;
   nativeRunId?: string;
   tool?: string;
+  callDigest?: string;
   held?: string;
   expired?: boolean;
   heldCode?: string;

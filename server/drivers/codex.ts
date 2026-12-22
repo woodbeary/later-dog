@@ -5,6 +5,7 @@ import { codexToolSurfaceArgs } from "./codex-tool-surface.ts";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { toolArgsDigest } from "../laterdog/repeated-tool-call.ts";
+import { callDigest, commandParamsDigest } from "../laterdog/approval-digest.ts";
 import { join } from "node:path";
 import { homedir } from "node:os";
 import { codexConfigMcpServerNames, mountedMcpServerName } from "./codex-mcp-names.ts";
@@ -1351,6 +1352,9 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
           tool,
           summary,
           ...mcpArgsIdentity,
+          callDigest: !isPermission ? undefined : isMcpPermission
+            ? callDigest(tool, params._meta?.tool_params === undefined ? undefined : { server: params.serverName, args: params._meta.tool_params })
+            : commandParamsDigest(tool, params),
           command: method === "execCommandApproval" || method === "item/commandExecution/requestApproval"
             ? permissionCommand(params.command, params.cwd ?? (
               !params.threadId || params.threadId === codexThreadId ? commandCwd() : undefined

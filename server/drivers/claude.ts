@@ -15,6 +15,7 @@ import { engineWaitEvent } from "../laterdog/engine-waiting.ts";
 import { EngineProcess, RELAY_SELF_STOP_MS } from "../laterdog/engine-remote.ts";
 import { promptChanges, toolServerChanges } from "../laterdog/engine-restart-reason.ts";
 import { createTurnPhases } from "../laterdog/turn-head-start.ts";
+import { callDigest } from "../laterdog/approval-digest.ts";
 import { replyTiming } from "../laterdog/turn-timing.ts";
 import { warmRecipes } from "../laterdog/warm-recipes.ts";
 import { keepWarm } from "../laterdog/keep-warm.ts";
@@ -1666,6 +1667,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
                 tool: ask.tool,
                 summary: askSummary(ask),
                 input: askedFields(ask.input),
+                callDigest: ask.kind === "permission" ? callDigest(ask.tool, ask.input) : undefined,
                 wholeInput: ask.kind === "permission" && ask.tool === "WebSearch" && ask.input && typeof ask.input === "object" && !Array.isArray(ask.input) ? ask.input : undefined,
                 command: ask.kind === "permission" && ask.tool === "Bash"
                   ? permissionCommand(ask.input.command, commandCwd()) : undefined,

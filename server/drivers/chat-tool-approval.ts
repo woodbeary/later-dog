@@ -1,7 +1,7 @@
 import { newId, type RequestOutcome } from "../contracts.ts";
 import type { AskQuestion } from "../../shared/ask-question.ts";
 
-interface Ask { id: string; tool: string; summary: string; approvalScope?: "local-computer" }
+interface Ask { id: string; tool: string; summary: string; approvalScope?: "local-computer"; callDigest?: string }
 type Source = "user" | "timeout" | "system";
 
 interface Card {
@@ -21,9 +21,9 @@ export function createChatToolApproval(options: {
   const pending = new Map<string, Card>();
   let closed = false;
   return {
-    ask(tool: string, summary: string, approvalScope?: "local-computer"): Promise<boolean> {
+    ask(tool: string, summary: string, approvalScope?: "local-computer", callDigest?: string): Promise<boolean> {
       if (closed || options.signal.aborted) return Promise.resolve(false);
-      const ask: Ask = { id: newId(), tool, summary, ...(approvalScope ? { approvalScope } : {}) };
+      const ask: Ask = { id: newId(), tool, summary, ...(approvalScope ? { approvalScope } : {}), ...(callDigest ? { callDigest } : {}) };
       return new Promise((resolve) => {
         let timer: ReturnType<typeof setTimeout>;
         const card: Card = {
