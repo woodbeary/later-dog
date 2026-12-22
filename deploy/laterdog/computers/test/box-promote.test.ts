@@ -647,7 +647,7 @@ describe("moving a dog between its boxes, with the real shell scripts", { timeou
     w.stepOn(w.names.shared, undefined);
     const writer = (w.raw(w.names.shared) as unknown as { ctx: { id: { toString(): string } } }).ctx.id.toString();
     const stranded = incomingKey(PERSON, DOG, writer);
-    w.bucket.objects.set(stranded, { bytes: new Uint8Array([1]), uploaded: new Date() });
+    w.bucket.objects.set(stranded, { bytes: new Uint8Array([1]), customMetadata: {}, uploaded: new Date() });
     expect((await w.promote()).body).toMatchObject({ ok: true, already: true, cleaned: true });
     expect([...w.bucket.objects.keys()]).not.toContain(stranded);
   });
