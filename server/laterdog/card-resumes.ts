@@ -181,7 +181,7 @@ export interface CardResumes {
   dispatchTakeoverResume(entry: TakeoverResumeEntry): void;
   drainTakeoverResumes(): void;
   drainAll(): void;
-  heldFollowUps(): HeldFollowUps;
+  handOverFollowUps(): HeldFollowUps;
   parkHeldFollowUps(held: HeldFollowUps): void;
 }
 
@@ -775,10 +775,13 @@ export function createCardResumes(deps: CardResumesDeps): CardResumes {
     }
   }
 
-  function heldFollowUps(): HeldFollowUps {
-    const idle = <Entry extends { botId: string; threadId: string }>(parked: Map<string, Entry>) =>
-      [...parked.values()].filter((entry) => !deps.threadBusy(entry.botId, entry.threadId));
-    return { connector: idle(pendingConnectorResumes), secret: idle(pendingSecretResumes), takeover: idle(pendingTakeoverResumes) };
+  function handOverFollowUps(): HeldFollowUps {
+    const handOver = <Entry>(parked: Map<string, Entry>): Entry[] => {
+      const entries = [...parked.values()];
+      parked.clear();
+      return entries;
+    };
+    return { connector: handOver(pendingConnectorResumes), secret: handOver(pendingSecretResumes), takeover: handOver(pendingTakeoverResumes) };
   }
 
   function parkHeldFollowUps(held: HeldFollowUps): void {
@@ -831,7 +834,7 @@ export function createCardResumes(deps: CardResumesDeps): CardResumes {
     dispatchTakeoverResume,
     drainTakeoverResumes,
     drainAll,
-    heldFollowUps,
+    handOverFollowUps,
     parkHeldFollowUps,
   };
 }

@@ -25,7 +25,6 @@ describe("createCardResumes", () => {
     });
     let admit = options.admit ?? true;
     let resourceFree = options.resourceFree ?? true;
-    let busy: boolean | null = null;
     const savedSecrets: Array<{ site: string }> = [];
     const directStarts: Array<{ botId: string; prompt: string; threadId: string }> = [];
     const groupStarts: Array<{ groupId: string; threadId: string; botId: string; prompt: string }> = [];
@@ -41,7 +40,7 @@ describe("createCardResumes", () => {
         if (group?.memberIds.includes(botId)) return { bot: b, group };
         return null;
       },
-      threadBusy: () => busy ?? !admit,
+      threadBusy: () => !admit,
       canAdmitDirectTurn: () => admit,
       runningTurnAdapter: () => undefined,
       groupQueues,
@@ -78,7 +77,6 @@ describe("createCardResumes", () => {
       groupStarts,
       savedSecrets,
       setAdmit: (next: boolean) => { admit = next; },
-      setBusy: (next: boolean) => { busy = next; },
       setResourceFree: (next: boolean) => { resourceFree = next; },
     };
   }
@@ -100,15 +98,16 @@ describe("createCardResumes", () => {
     expect(directStarts[0]?.prompt).toContain("GitHub");
   });
 
-  it("hands a waiting follow-up to the next run, except where a turn is still going", async () => {
+  it("hands every waiting follow-up to the next run and keeps none behind", () => {
     const before = setup({ admit: false });
     before.resumes.askForVaultSecret({ name: "STRIPE_SECRET_KEY", label: "Stripe key", reason: "to list charges", senderId: before.bot.id, threadId: before.bot.threadId });
     const card = before.store.messagesFor(before.bot.threadId).find((message) => message.kind === "secret")!;
     before.resumes.resumeSecretCard(before.bot.id, before.bot.threadId, card.id, "provided");
-    expect(before.resumes.heldFollowUps().secret).toEqual([]);
-    before.setBusy(false);
-    const held = before.resumes.heldFollowUps();
+    const held = before.resumes.handOverFollowUps();
     expect(held.secret.map((entry) => entry.messageId)).toEqual([card.id]);
+    before.setAdmit(true);
+    before.resumes.drainAll();
+    expect(before.directStarts).toEqual([]);
 
     const after = setup();
     after.resumes.parkHeldFollowUps({ ...held, secret: held.secret.map((entry) => ({ ...entry, botId: after.bot.id, threadId: after.bot.threadId })) });

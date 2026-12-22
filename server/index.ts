@@ -13800,7 +13800,8 @@ const {
 } = cardResumes;
 
 const heldFollowUpsFile = join(DATA_DIR, "held-follow-ups.json");
-cardResumes.parkHeldFollowUps(takeHeldFollowUps(heldFollowUpsFile));
+const followUpsFromLastRun = takeHeldFollowUps(heldFollowUpsFile);
+if (!restoredAtStart) cardResumes.parkHeldFollowUps(followUpsFromLastRun);
 
 const secureForms = new SecureForms({
   inThread: (botId, threadId) => {
@@ -23325,7 +23326,7 @@ const gracefulShutdown = createGracefulShutdown({
   cleanup: [
     () => {
       store.flushBots();
-      if (!restartRequested) saveHeldFollowUps(heldFollowUpsFile, cardResumes.heldFollowUps());
+      saveHeldFollowUps(heldFollowUpsFile, cardResumes.handOverFollowUps());
       followupsReady = false;
       companyShutdown = true;
       inflightTurns.markPlanned();
