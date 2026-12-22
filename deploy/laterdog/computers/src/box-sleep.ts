@@ -8,6 +8,7 @@ export const PROGRAMS_HOLD_MS = 6 * 60 * 60_000;
 
 export interface SleepFacts {
   person: string;
+  own?: boolean;
   desktops: number;
   streams: number;
   keeping: boolean;
@@ -18,7 +19,7 @@ export interface SleepFacts {
 }
 
 export function maySleep(facts: SleepFacts): boolean {
-  if (facts.person === OWNER_BOX) return false;
+  if (facts.person === OWNER_BOX && !facts.own) return false;
   if (facts.desktops > 0 || facts.streams > 0 || facts.keeping) return false;
   if (facts.now - facts.askedAt < SLEEP_AFTER_MS) return false;
   if (facts.now - facts.triedAt < SLEEP_RETRY_MS) return false;
@@ -34,6 +35,10 @@ export function sleptLine(generation: number, keep: RestartKeep, idleMs: number)
 
 export function sleepPutOffLine(generation: number, keep: RestartKeep): string {
   return `laterdog computers: [box] generation ${generation} stays awake: ${keptBackReason(keep)}; it tries again after ${minutes(SLEEP_RETRY_MS)} min`;
+}
+
+export function ownAwakeLine(generation: number, why: string): string {
+  return `laterdog computers: [box] generation ${generation} stays awake: ${why}; it looks again after ${minutes(SLEEP_RETRY_MS)} min`;
 }
 
 export interface DogPrograms { dog: string; programs: string }

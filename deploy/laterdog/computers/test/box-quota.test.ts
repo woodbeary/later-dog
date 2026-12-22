@@ -3,7 +3,7 @@ import { BOX_INSTANCE, PersonalBox, boxInstance, boxInstanceKey } from "../src/b
 import { homeScript } from "../src/box-machine";
 import { DEFAULT_DOG_QUOTA_BYTES, dogQuotaBytes, parseDogQuotaUsage, readDogQuotaUsageScript, subvolumeAndQuotaScript } from "../src/box-quota";
 import { SHARD_WEIGHT_TARGET_BYTES, placeIn, type Placement } from "../src/box-routes";
-import { FakeContainer, fakeState } from "./fakes";
+import { FakeContainer, fakeState, loneBoxes } from "./fakes";
 
 const childProcessModule = "node:child_process";
 const fsModule = "node:fs";
@@ -281,6 +281,7 @@ describe("weight-aware shard placement and configurable BOX_INSTANCE", () => {
       },
     };
     const env = {
+      BOX: loneBoxes,
       BOX_INSTANCE: "lean-20g",
       BOX_DOG_QUOTA_BYTES: "0",
       BOX_STATE: { get: async () => null, head: async () => null, put: async () => undefined },

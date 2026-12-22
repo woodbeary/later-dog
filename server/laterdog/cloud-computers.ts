@@ -25,7 +25,6 @@ function hasControlChars(text: string): boolean {
 }
 const JSON_TYPE = { "content-type": "application/json" };
 const UPDATE_TIMEOUT_MS = 11 * 60_000;
-const PROMOTE_TIMEOUT_MS = 12 * 60_000;
 
 export class ComputersConfigError extends Error { readonly status = 409; }
 
@@ -165,7 +164,6 @@ const checkoutBody = z.union([z.object({ url: z.string().url().max(4096) }), z.o
 const boxPlacementTierSchema = z.enum(["shared", "dedicated"]);
 export type BoxPlacementTier = z.infer<typeof boxPlacementTierSchema>;
 const boxPromoteReasonSchema = z.enum(["disk_threshold", "repository", "manual"]);
-export type BoxPromoteReason = z.infer<typeof boxPromoteReasonSchema>;
 const boxMigrationSchema = z.object({
   to: boxPlacementTierSchema,
   leaseId: z.string().min(1).max(128),
@@ -217,32 +215,6 @@ const boxPlacementsBody = z.object({
   heavyThresholdBytes: z.number().finite().min(0).optional(),
   promotionCandidates: z.array(boxPromotionCandidateSchema).max(10_000).optional(),
 });
-
-const boxPromotePayloadSchema = z.object({
-  dog: z.string().regex(DOG_ID).optional(),
-  tier: boxPlacementTierSchema.optional(),
-  computerId: z.string().regex(COMPUTER_ID).optional(),
-  placement: boxDogPlacementSchema.optional(),
-  reused: z.boolean().optional(),
-  bytes: z.number().finite().min(0).optional(),
-  sha256: z.string().regex(SHA256_HEX).optional(),
-});
-
-const boxPromoteBody = z.union([
-  z.object({ error: z.object({ code: z.string().optional(), message: z.string().optional(), status: z.number().int().optional() }) }),
-  z.object({ promoted: boxPromotePayloadSchema }),
-  boxPromotePayloadSchema,
-]);
-
-export interface BoxPromotionResult {
-  dog: string;
-  tier: "dedicated";
-  computerId: string;
-  placement?: BoxDogPlacement;
-  reused?: boolean;
-  bytes?: number;
-  sha256?: string;
-}
 
 const artifactEntrySchema = z.object({
   path: z.string().min(1).max(ARTIFACT_PATH_MAX_CHARS),
@@ -561,45 +533,6 @@ export class ComputersClient {
       placements,
       ...(body.heavyThresholdBytes !== undefined ? { heavyThresholdBytes: body.heavyThresholdBytes } : {}),
       promotionCandidates: body.promotionCandidates ?? [],
-    };
-  }
-
-  async promoteBoxDog(
-    dog: string,
-    options: { size?: string; reason?: BoxPromoteReason; signal?: AbortSignal; timeoutMs?: number } = {},
-  ): Promise<BoxPromotionResult> {
-    const id = dogPath(dog);
-    const payload = {
-      ...(options.size ? { size: options.size } : {}),
-      ...(options.reason ? { reason: options.reason } : {}),
-    };
-    const response = await this.#send(`/box/desktops/${id}/promote`, {
-      method: "POST",
-      body: JSON.stringify(payload),
-      headers: JSON_TYPE,
-      timeoutMs: options.timeoutMs ?? PROMOTE_TIMEOUT_MS,
-      signal: options.signal,
-    });
-    const parsed = await this.#read(response, boxPromoteBody);
-    if ("error" in parsed) {
-      const code = typeof parsed.error.code === "string" && /^[a-z0-9_]{1,64}$/.test(parsed.error.code) ? parsed.error.code : undefined;
-      const status = typeof parsed.error.status === "number" && parsed.error.status >= 400 && parsed.error.status < 600 ? parsed.error.status : 500;
-      const message = (parsed.error.message ?? "").trim().slice(0, 300) || `later.dog's computers service could not promote that dog (${status})`;
-      throw new ComputersApiError(message, status, code);
-    }
-    const detail = "promoted" in parsed ? parsed.promoted : parsed;
-    const computerId = detail.computerId ?? detail.placement?.computerId;
-    if (!computerId || !COMPUTER_ID.test(computerId)) throw unexpected("a promotion answer without a valid computer id");
-    if (detail.dog && detail.dog !== dog) throw unexpected("a promotion answer for a different dog");
-    if (detail.placement && detail.placement.dog !== dog) throw unexpected("a promotion placement for a different dog");
-    return {
-      dog,
-      tier: "dedicated",
-      computerId,
-      ...(detail.placement ? { placement: detail.placement } : {}),
-      ...(detail.reused !== undefined ? { reused: detail.reused } : {}),
-      ...(detail.bytes !== undefined ? { bytes: detail.bytes } : {}),
-      ...(detail.sha256 ? { sha256: detail.sha256 } : {}),
     };
   }
 
