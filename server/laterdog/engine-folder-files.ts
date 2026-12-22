@@ -30,6 +30,7 @@ import {
 } from "../../shared/work-folder-store.ts";
 import { freeVolumeBytes, TRANSFER_SPACE_MARGIN } from "./volume-space.ts";
 import { FolderStore, type FolderTreeReader, type FolderTree } from "./engine-folder-store.ts";
+import { bringBackDeleted, onlyTheFolderItself } from "./folder-merge-delete.ts";
 
 export interface FolderVisit {
   tree: FolderTree;
@@ -270,6 +271,7 @@ export function clashingFiles(base: FolderTree | undefined, local: FolderTree, r
 
 export function mergeFolder(base: FolderTree | undefined, local: FolderTree, remote: FolderTree, takeRemote: ReadonlySet<string> = new Set()): FolderTree {
   const entries = new Map<string, WorkFolderEntry>();
+  const changedAfterDelete: string[] = [];
   for (const key of new Set([...(base?.entries.keys() ?? []), ...local.entries.keys(), ...remote.entries.keys()])) {
     const before = base?.entries.get(key),
       a = local.entries.get(key),
@@ -280,12 +282,19 @@ export function mergeFolder(base: FolderTree | undefined, local: FolderTree, rem
     else if (sameFolderEntry(a, b) || sameFolderEntry(a, before)) chosen = b;
     else if (sameFolderEntry(b, before)) chosen = a;
     else if (takeRemote.has(key) && a?.kind === "file" && b?.kind === "file") chosen = b;
-    else throw new Error("Working folder changed on both the computer and durable storage: " + key);
+    else if (!a || !b) {
+      const kept = (a ?? b)!;
+      if (!onlyTheFolderItself(before!, kept)) {
+        chosen = kept;
+        changedAfterDelete.push(key);
+      }
+    } else throw new Error("Working folder changed on both the computer and durable storage: " + key);
     if (chosen) {
       if (chosen.mtimeMs === -Infinity) delete chosen.mtimeMs;
       entries.set(key, chosen);
     }
   }
+  bringBackDeleted(entries, local, remote, changedAfterDelete);
   for (const key of entries.keys()) {
     const slash = key.lastIndexOf("/");
     if (slash >= 0 && entries.get(key.slice(0, slash))?.kind !== "dir")

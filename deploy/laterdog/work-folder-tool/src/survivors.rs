@@ -1,0 +1,57 @@
+use crate::json::{self, Obj};
+use crate::shared::*;
+
+pub fn only_the_folder_itself(before: &Obj, kept: &Obj) -> bool {
+    kind_is(Some(before), "dir") && kind_is(Some(kept), "dir") && json::strict_eq(&field(before, "mode"), &field(kept, "mode"))
+}
+
+fn within(path: &str, root: &str) -> bool {
+    path.strip_prefix(root).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+}
+
+fn lacks_folder(entries: &OMap<Obj>, path: &str) -> bool {
+    path.rfind('/').is_some_and(|slash| !kind_is(entries.get(&path[..slash]), "dir"))
+}
+
+fn outermost_deleted(path: &str, deleter: &Tree) -> String {
+    for (slash, _) in path.match_indices('/') {
+        if !deleter.entries.has(&path[..slash]) {
+            return path[..slash].to_string();
+        }
+    }
+    path.to_string()
+}
+
+pub fn bring_back_deleted(entries: &mut OMap<Obj>, local: &Tree, remote: &Tree, changed_after_delete: Vec<String>) {
+    let mut wanted = changed_after_delete;
+    let orphans: Vec<String> = entries.keys().filter(|path| lacks_folder(entries, path)).cloned().collect();
+    wanted.extend(orphans);
+    let mut brought: Vec<String> = Vec::new();
+    let mut next = 0;
+    while next < wanted.len() {
+        let path = wanted[next].clone();
+        next += 1;
+        if brought.iter().any(|root| within(&path, root)) {
+            continue;
+        }
+        let (holder, deleter) = if local.entries.has(&path) { (local, remote) } else { (remote, local) };
+        if !holder.entries.has(&path) || deleter.entries.has(&path) {
+            continue;
+        }
+        let root = outermost_deleted(&path, deleter);
+        for (under, entry) in holder.entries.iter() {
+            if !within(under, &root) {
+                continue;
+            }
+            entries.set(under, entry.clone());
+            if kind_is(Some(entry), "file") {
+                if let Some(original) = text(entry, "hardlink") {
+                    if !entries.has(&original) {
+                        wanted.push(original);
+                    }
+                }
+            }
+        }
+        brought.push(root);
+    }
+}

@@ -22,12 +22,6 @@ async function entries() {
   return (await readDiagnostics(dir, { since: 0, limit: 100, kind: "folder.stuck" })).reverse();
 }
 
-const tree = (folders: Record<string, number>): Parameters<typeof mergeFolder>[1] => ({
-  mode: 0o755,
-  mtimeMs: 0,
-  entries: new Map(Object.entries(folders).map(([path, mtimeMs]) => [path, { path, kind: "dir" as const, mode: 0o755, mtimeMs }])),
-});
-
 function refusal(run: () => unknown): Error {
   try {
     run();
@@ -40,10 +34,14 @@ function refusal(run: () => unknown): Error {
 const now = Date.parse("2026-12-22T13:00:00.000Z");
 
 describe("a working folder that stops being saved", () => {
-  it("is recognised from the words the merge itself throws when one side deleted what the other changed", () => {
-    const base = tree({ app: 1_000, "app/docs": 1_000 });
-    const failure = refusal(() => mergeFolder(base, tree({}), tree({ app: 1_000, "app/docs": 9_000 })));
-    expect(folderStuckFields(`${failure.message}\nWorking folder checkout did not complete`)).toEqual({ reason: "changed on both sides", at: "app/docs" });
+  it("is recognised from the words the merge itself throws when both sides changed one file", () => {
+    const written = (sha256: string, mtimeMs: number): Parameters<typeof mergeFolder>[1] => ({
+      mode: 0o755,
+      mtimeMs: 0,
+      entries: new Map([["docs", { path: "docs", kind: "file" as const, mode: 0o644, mtimeMs, size: sha256.length, sha256, contents: sha256 }]]),
+    });
+    const failure = refusal(() => mergeFolder(written("one", 1_000), written("two", 2_000), written("three", 3_000)));
+    expect(folderStuckFields(`${failure.message}\nWorking folder checkout did not complete`)).toEqual({ reason: "changed on both sides", at: "docs" });
   });
 
   it("is journaled with the dog, the folder and where the two sides differ", async () => {

@@ -2,6 +2,7 @@ use crate::batch;
 use crate::json::{self, obj, spread, Json, Obj};
 use crate::shared::*;
 use crate::store::{chunk_page_texts, Net, Store};
+use crate::survivors::{bring_back_deleted, only_the_folder_itself};
 use crate::util::*;
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
@@ -322,6 +323,7 @@ pub fn clashing_files(base: Option<&Tree>, local: &Tree, remote: &Tree) -> Vec<S
 
 pub fn merge_folder(base: Option<&Tree>, local: &Tree, remote: &Tree, take_remote: &HashSet<String>) -> R<Tree> {
     let mut entries: OMap<Obj> = OMap::new();
+    let mut changed_after_delete: Vec<String> = Vec::new();
     let mut keys: OMap<()> = OMap::new();
     if let Some(b) = base {
         for k in b.entries.keys() {
@@ -352,6 +354,13 @@ pub fn merge_folder(base: Option<&Tree>, local: &Tree, remote: &Tree, take_remot
             chosen = a.cloned();
         } else if take_remote.contains(key) && kind_is(a, "file") && kind_is(b, "file") {
             chosen = b.cloned();
+        } else if let (Some(old), Some(kept), true) = (before, a.or(b), a.is_none() || b.is_none()) {
+            if only_the_folder_itself(old, kept) {
+                chosen = None;
+            } else {
+                chosen = Some(kept.clone());
+                changed_after_delete.push(key.clone());
+            }
         } else {
             return fail(format!("Working folder changed on both the computer and durable storage: {key}"));
         }
@@ -362,6 +371,7 @@ pub fn merge_folder(base: Option<&Tree>, local: &Tree, remote: &Tree, take_remot
             entries.set(key, c);
         }
     }
+    bring_back_deleted(&mut entries, local, remote, changed_after_delete);
     for key in entries.keys() {
         if let Some(slash) = key.rfind('/') {
             if !kind_is(entries.get(&key[..slash]), "dir") {

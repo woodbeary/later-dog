@@ -6,6 +6,7 @@ mod json;
 mod release;
 mod shared;
 mod store;
+mod survivors;
 mod sync;
 mod util;
 

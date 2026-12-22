@@ -306,6 +306,22 @@ describe.skipIf(!binary || process.platform !== "linux")("the Rust folder tool m
       at(join(folder, "src", "deep", "f0010.txt"), 1693000002);
       settleTimes(folder, 1693000003);
       await tool("conflict kept aside", ["checkpoint", folder, state], input(project), {}, folder, false);
+      await syncFolder({ path: other, grant: otherGrant }, otherState);
+      mkdirSync(join(other, "dropped", "inner"), { recursive: true });
+      for (const [name, seconds] of [["inner/status.md", 1694000000], ["kept.ts", 1694000001]] as const) {
+        writeFileSync(join(other, "dropped", name), name);
+        at(join(other, "dropped", name), seconds);
+      }
+      settleTimes(other, 1694000002);
+      await syncFolder({ path: other, grant: otherGrant }, otherState);
+      await tool("a new folder arrives", ["checkpoint", folder, state], input(project), {}, folder, false);
+      writeFileSync(join(other, "dropped", "inner", "status.md"), "rewritten on the other computer");
+      at(join(other, "dropped", "inner", "status.md"), 1695000000);
+      settleTimes(other, 1695000001);
+      await syncFolder({ path: other, grant: otherGrant }, otherState);
+      rmSync(join(folder, "dropped"), { recursive: true });
+      settleTimes(folder, 1695000002);
+      await tool("a deleted folder the other side changed comes back", ["checkpoint", folder, state], input(project), {}, folder, false);
       return steps;
     }
 
@@ -325,6 +341,9 @@ describe.skipIf(!binary || process.platform !== "linux")("the Rust folder tool m
     expect(node.find((s) => s.name === "retire an empty folder")!.run.stdout).toBe('{"ok":true}\n');
     expect(node.find((s) => s.name === "turn files take")!.run.stdout).toMatch(/^\{"result":"COMMIT"\}\n$/);
     expect(node.find((s) => s.name === "turn files diff")!.run.stdout).toBe('{"result":{"changed":[],"added":["during-turn.txt"],"deleted":[]}}\n');
+    const back = node.find((s) => s.name === "a deleted folder the other side changed comes back")!;
+    expect(back.run.code).toBe(0);
+    expect(back.folder.filter((row) => row.startsWith("file dropped/")).map((row) => row.split(" ")[1])).toEqual(["dropped/inner/status.md", "dropped/kept.ts"]);
     if (sudo) expect(node.find((s) => s.name === "release a member")!.run.stdout).toContain('{"released":true}');
   }, 600_000);
 });
