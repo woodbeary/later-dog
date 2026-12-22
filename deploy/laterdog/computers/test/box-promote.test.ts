@@ -620,6 +620,21 @@ describe("moving a dog between its boxes, with the real shell scripts", { timeou
     expect(await w.admits()).toEqual([w.names.own()]);
   });
 
+  it("removes a home that landed after the unpack was given up on", async () => {
+    const w = world();
+    await w.seed();
+    expect((await w.promote()).body.ok).toBe(true);
+    const shared = w.machine(w.names.shared);
+    shared.used = 0.9 * shared.total;
+    w.stepOn(w.names.shard(1), (label) => (label === "unpack" ? { after: () => "still unpacking\n" } : undefined));
+    const back = await w.demote();
+    expect(back.body).toMatchObject({ ok: false, error: { code: "restore_failed" } });
+    expect(w.machine(w.names.shard(1)).exists(boxHome(DOG))).toBe(false);
+    expect(w.machine(w.names.shard(1)).running).toBe(false);
+    expect(w.record()?.leftover).toBeUndefined();
+    expect(await w.admits()).toEqual([w.names.own()]);
+  });
+
   it("clears what a move left behind when asked for the same move again", async () => {
     const w = world();
     await w.seed();

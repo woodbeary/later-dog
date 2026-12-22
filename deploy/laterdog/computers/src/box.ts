@@ -823,6 +823,7 @@ export class PersonalBox extends DurableObject<Env> {
       const open = (await this.status())?.desktops.map((desktop) => desktop.dog) ?? [];
       await this.makeRoom(open, beforeDisk).catch(() => undefined);
     }
+    this.ctx.storage.kv.put(DOG_SAVES, { ...this.ctx.storage.kv.get<DogSaves>(DOG_SAVES), [dog]: Date.now() });
     const went = await unpackFromStream((argv, stdin) => this.container().exec(argv, { env: ROOT_ENV, stdin }) as Promise<UnpackRun>, dog, { uid: this.dog(dog).uid, gid: this.dog(dog).uid }, saved.body, sha256, undefined, undefined, changed && changes ? { copy: changed.body, sha256: changes.sha256 } : undefined);
     const restored = went === true;
     if (restored) {
