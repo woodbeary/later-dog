@@ -267,6 +267,18 @@ describe("Mac approval gate", () => {
     vi.useRealTimers();
   });
 
+  it("asks again for a different send command, even one that reads the same on a card", async () => {
+    const send = (who: string) =>
+      `osascript -e 'tell application "Messages" to send "${"a long message ".repeat(20)}" to buddy "${who}"' ${"# ".repeat(60)}`;
+    const first = ask({ action: "run_command", command: send("+15550104477") });
+    const second = ask({ action: "run_command", command: send("+15550109999") });
+    expect(openCards()).toHaveLength(2);
+    gate.resolve(openCards()[0]!.card!.requestId!, "allow");
+    gate.resolve(openCards()[0]!.card!.requestId!, "deny");
+    await expect(first).resolves.toEqual({ ok: true });
+    await expect(second).resolves.toMatchObject({ ok: false });
+  });
+
   it("shows no card at all for a dog on Full access when the home never asks, and reports what went ahead", async () => {
     const waived: { action: string; sends: boolean }[] = [];
     gate.close();
@@ -572,13 +584,15 @@ describe("Mac card wording", () => {
     expect(macPathLabel("/Applications/")).toBe("/Applications");
   });
 
-  it("shows the command or app, cut short when long", () => {
+  it("shows the command or app, and both ends of a long one", () => {
     expect(macDetail({ action: "run_command", command: "  ls -la  " })).toBe("ls -la");
     expect(macDetail({ action: "computer_call", tool_name: "launch_app", arguments: { bundle_id: "com.apple.mail" } })).toBe("com.apple.mail");
     expect(macDetail({ action: "computer_call", tool_name: "click" })).toBe("");
-    const long = macDetail({ action: "run_command", command: "x".repeat(300) });
+    const long = macDetail({ action: "run_command", command: `cd /tmp ${"&& true ".repeat(40)}&& rm -rf ./everything` });
     expect(long).toHaveLength(201);
-    expect(long.endsWith("…")).toBe(true);
+    expect(long.startsWith("cd /tmp && true")).toBe(true);
+    expect(long.endsWith("&& rm -rf ./everything")).toBe(true);
+    expect(long).toContain("…");
   });
 
   it("shows a text or email in full, and what texts a dog wants to read", () => {
