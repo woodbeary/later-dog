@@ -16,7 +16,7 @@ async function scratch(t) {
   return dir;
 }
 
-function scriptedServer(jobs) {
+function scriptedServer(jobs, { leaseFails = 0, offerTwice = false, reconnectFirst = false } = {}) {
   const env = { id: "cloud-fixture", name: "Fixture Cloud", origin: "https://cloud.fixture.test" };
   const json = value => ({ ok: true, status: 200, body: (async function* () { yield Buffer.from(JSON.stringify(value)); })() });
   const sent = [];
@@ -25,6 +25,9 @@ function scriptedServer(jobs) {
   let finished;
   const done = new Promise(resolve => { finished = resolve; });
   const queue = [...jobs];
+  const leases = { failed: 0, confirmed: 0 };
+  let repeat = null;
+  let dropNext = false;
   const settle = () => { if (queue.length === 0 && answered.size === jobs.length) finished(sent.map(id => answered.get(id))); };
   const fetchImpl = async (url, init) => {
     const route = new URL(url).pathname;
@@ -33,28 +36,36 @@ function scriptedServer(jobs) {
     const body = init?.body ? JSON.parse(init.body) : {};
     if (route === "/api/shared-computers/connect") { registration = body; return json({}); }
     if (route.endsWith("/poll")) {
+      if (dropNext) { dropNext = false; return { ok: false, status: 400, body: (async function* () { yield Buffer.from("{}"); })() }; }
+      if (repeat) { const job = repeat; repeat = null; return json({ job }); }
       const next = queue.shift();
       if (!next) { settle(); throw new Error("no more work"); }
       const operation = typeof next === "function" ? next(registration) : { computer_id: registration.id, folder_id: registration.folders[0]?.id, ...next };
       const id = randomUUID();
       sent.push(id);
+      if (offerTwice) repeat = { id, operation };
+      if (reconnectFirst) dropNext = true;
       return json({ job: { id, operation } });
     }
-    if (route.endsWith("/lease")) return json({ active: true });
+    if (route.endsWith("/lease")) {
+      if (leases.failed < leaseFails) { leases.failed += 1; throw Object.assign(new TypeError("fetch failed"), { cause: { code: "ECONNRESET" } }); }
+      leases.confirmed += 1;
+      return json({ active: true });
+    }
     if (route.endsWith("/result")) { answered.set(body.jobId, body.result); settle(); return json({}); }
     if (route.endsWith("/disconnect")) return json({});
     throw new Error(`no route ${route}`);
   };
   env.sessionId = randomUUID(); env.environmentId = randomUUID();
-  return { env, fetchImpl, done, registration: () => registration };
+  return { env, fetchImpl, done, registration: () => registration, leases };
 }
 
-async function lend(t, dir, { jobs, folders, terminal = false, computer = false, home, cuaConnection = async () => null }) {
-  const server = scriptedServer(jobs);
+async function lend(t, dir, { jobs, folders, terminal = false, computer = false, home, cuaConnection = async () => null, leaseFails, offerTwice, reconnectFirst, retryMs }) {
+  const server = scriptedServer(jobs, { leaseFails, offerTwice, reconnectFirst });
   const sharing = createComputerSharing({
     file: path.join(dir, "profile", "computer-sharing.json"), fetch: server.fetchImpl, environments: () => [server.env],
     enabled: async () => true, cuaConnection, home: home ?? path.join(dir, "no-home"),
-    hostControl: async () => ({ renew: async () => {}, release: async () => {} }),
+    hostControl: async () => ({ renew: async () => {}, release: async () => {} }), ...(retryMs ? { retryMs } : {}),
   });
   t.after(() => sharing.close());
   await sharing.save(server.env, { folders, terminal, computer }, await sharing.identity(server.env));
@@ -354,4 +365,33 @@ test("direct executor: .git components are refused for writes in any case", asyn
   await run({ action: "write_file", path: ".gitignore", content: "node_modules\n" });
   await run({ action: "write_file", path: "git.txt", content: "fine" });
   assert.equal(await readFile(path.join(dir, ".gitignore"), "utf8"), "node_modules\n");
+});
+
+test("a command waits for the server to confirm it, and the same job offered again runs once", async t => {
+  const dir = await scratch(t);
+  const shared = path.join(dir, "Docs");
+  await mkdir(shared);
+  const counted = path.join(shared, "count.txt");
+  const { results, server } = await lend(t, dir, {
+    folders: [{ id: randomUUID(), path: shared, write: true }], terminal: true, leaseFails: 1, offerTwice: true,
+    jobs: [{ action: "run_command", command: "echo ran >> count.txt", wait_seconds: 10 }],
+  });
+  assert.equal(results[0]?.isError, undefined, text(results[0]));
+  assert.ok(server.leases.failed === 1 && server.leases.confirmed >= 1);
+  await new Promise(resolve => setTimeout(resolve, 1500));
+  assert.equal(await readFile(counted, "utf8"), "ran\n");
+});
+
+test("a command offered again after the line drops and reconnects runs once", async t => {
+  const dir = await scratch(t);
+  const shared = path.join(dir, "Docs");
+  await mkdir(shared);
+  const counted = path.join(shared, "count.txt");
+  const { results } = await lend(t, dir, {
+    folders: [{ id: randomUUID(), path: shared, write: true }], terminal: true, leaseFails: 2, offerTwice: true, reconnectFirst: true, retryMs: 20,
+    jobs: [{ action: "run_command", command: "echo ran >> count.txt", wait_seconds: 10 }],
+  });
+  assert.equal(results[0]?.isError, undefined, text(results[0]));
+  await new Promise(resolve => setTimeout(resolve, 2500));
+  assert.equal(await readFile(counted, "utf8"), "ran\n");
 });

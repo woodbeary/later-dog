@@ -1,10 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
 import type { OptionCardData } from "../../shared/wire.ts";
 import type { Message } from "../store.ts";
+import { callDigest, cardDetail } from "./approval-digest.ts";
 import { answerLate, CARRIED_NOTE, carriesAcrossRestart, carryOpenApprovals, LATE_ALLOW_MS, LateDecisions, lateDecisionPrompt, type LateHost } from "./late-approval.ts";
 
+const bash = (command: string) => callDigest("Bash", { command })!;
+
 const card = (extra: Partial<OptionCardData> = {}): OptionCardData => ({
-  title: "Approval needed", subtitle: "rm -rf build", options: ["Allow", "Deny"], requestId: "r1", requestType: "permission", tool: "Bash", ...extra,
+  title: "Approval needed", subtitle: "rm -rf build", options: ["Allow", "Deny"], requestId: "r1", requestType: "permission", tool: "Bash", callDigest: bash("rm -rf build"), ...extra,
 });
 
 function host(found: OptionCardData | undefined, start: LateHost["start"] = async () => undefined) {
@@ -63,18 +66,32 @@ describe("a card left open by a restart", () => {
     expect(started[0]).toContain("rm -rf build");
     expect(patches[0]?.card).toMatchObject({ answered: "allow", held: undefined });
     expect(decided).toEqual([{ threadId: "t1", requestId: "r1", botId: "b1", botName: "Olive", tool: "Bash", summary: "rm -rf build", allowed: true }]);
-    expect(decisions.takeAllow("t1", "Bash", "rm -rf other")).toBe(false);
-    expect(decisions.takeAllow("t1", "Bash", "rm -rf build")).toBe(true);
-    expect(decisions.takeAllow("t1", "Bash", "rm -rf build")).toBe(false);
+    expect(decisions.takeAllow("t1", "Bash", bash("rm -rf other"))).toBe(false);
+    expect(decisions.takeAllow("t1", "Write", bash("rm -rf build"))).toBe(false);
+    expect(decisions.takeAllow("t1", "Bash", bash("rm -rf build"))).toBe(true);
+    expect(decisions.takeAllow("t1", "Bash", bash("rm -rf build"))).toBe(false);
     expect(answerLate(h, decisions, "t1", "r1", "allow")).toBeNull();
   });
 
-  it("matches a step whose card led with an always-ask line", () => {
+  it("never lets a yes reach a different command that reads the same at the start", () => {
+    const start = "x".repeat(900);
+    const shown = `${start}; keep the files`;
+    const other = `${start}; remove the files`;
     const decisions = new LateDecisions();
     decisions.carry("t1", "r1");
-    const { h } = host(card({ subtitle: "This pays or moves money. A dog always asks you before this.\n\npay.sh 5" }));
-    answerLate(h, decisions, "t1", "r1", "allow");
-    expect(decisions.takeAllow("t1", "Bash", "pay.sh 5")).toBe(true);
+    answerLate(host(card({ subtitle: cardDetail(shown), callDigest: bash(shown) })).h, decisions, "t1", "r1", "allow");
+    expect(decisions.takeAllow("t1", "Bash", bash(other))).toBe(false);
+    expect(decisions.takeAllow("t1", "Bash", bash(shown))).toBe(true);
+    expect(cardDetail(shown)).not.toBe(cardDetail(other));
+    expect(cardDetail(shown).endsWith("; keep the files")).toBe(true);
+  });
+
+  it("grants nothing for a card that never held the whole call", () => {
+    const decisions = new LateDecisions();
+    decisions.carry("t1", "r1");
+    answerLate(host(card({ callDigest: undefined })).h, decisions, "t1", "r1", "allow");
+    expect(decisions.takeAllow("t1", "Bash", undefined)).toBe(false);
+    expect(decisions.takeAllow("t1", "Bash", bash("rm -rf build"))).toBe(false);
   });
 
   it("wakes the dog with a Deny and grants nothing", async () => {
@@ -85,7 +102,7 @@ describe("a card left open by a restart", () => {
     await vi.waitFor(() => expect(started).toHaveLength(1));
     expect(started[0]).toContain("They did not allow it.");
     expect(patches[0]?.card?.answered).toBe("deny");
-    expect(decisions.takeAllow("t1", "Bash", "rm -rf build")).toBe(false);
+    expect(decisions.takeAllow("t1", "Bash", bash("rm -rf build"))).toBe(false);
   });
 
   it("leaves cards from this run, questions and unknown requests to the usual path", () => {
@@ -110,7 +127,7 @@ describe("a card left open by a restart", () => {
     decisions.carry("t1", "r1");
     answerLate(host(card()).h, decisions, "t1", "r1", "allow");
     now = LATE_ALLOW_MS + 1;
-    expect(decisions.takeAllow("t1", "Bash", "rm -rf build")).toBe(false);
+    expect(decisions.takeAllow("t1", "Bash", bash("rm -rf build"))).toBe(false);
   });
 
   it("tells the dog the note comes from later.dog and what the card said", () => {

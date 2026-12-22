@@ -31,6 +31,7 @@ import { CLOUD_QUIET_START_MS } from "../laterdog/wait-at-most.ts";
 import { autoVerdict } from "../auto-approve.ts";
 import { QUESTION_DISMISS_MESSAGE } from "../../shared/ask-question.ts";
 import { readJsonLines } from "../testing/json-lines.ts";
+import { fileChangeDigest } from "../laterdog/approval-digest.ts";
 
 vi.mock("./codex-release.ts", async (importOriginal) => ({
   ...await importOriginal<typeof import("./codex-release.ts")>(),
@@ -431,6 +432,7 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
     delete process.env.FAKE_CODEX_REVIEW_EVENTS;
     delete process.env.FAKE_CODEX_REVIEW_AFTER_COMPLETION;
     delete process.env.FAKE_CODEX_APPROVAL_REQUEST;
+    delete process.env.FAKE_CODEX_ITEM_BEFORE_APPROVAL;
     delete process.env.FAKE_CODEX_REQUEST_RESOLVED;
     delete process.env.FAKE_CODEX_DUMP;
     delete process.env.FAKE_CODEX_ASK_HOLD;
@@ -2290,6 +2292,20 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
       expect(opened).toHaveProperty("requiresExplicitApproval", true);
     }
     await instance.adapter.respondToRequest("t-native-command-descriptor", opened.requestId!, { behavior: "deny" });
+    await recorder.until((event) => event.type === "turn.completed");
+  });
+
+  it("names a file edit for a late yes by the changes the engine announced", async () => {
+    await create({ mode: "approval" });
+    const changes = [{ path: join(scratch, "notes.md"), kind: { type: "update" }, diff: "@@ -1 +1 @@\n-old\n+new\n" }];
+    const params = { itemId: "patch-1", grantRoot: scratch };
+    process.env.FAKE_CODEX_ITEM_BEFORE_APPROVAL = JSON.stringify({ id: "patch-1", type: "fileChange", changes, status: "inProgress" });
+    process.env.FAKE_CODEX_APPROVAL_REQUEST = JSON.stringify({ method: "item/fileChange/requestApproval", params });
+    await instance.adapter.sendTurn({ threadId: "t-file-digest", text: "go", cwd: scratch });
+    const opened = await recorder.until((event) => event.type === "request.opened");
+    expect(opened).toHaveProperty("callDigest", fileChangeDigest("edit", changes, params));
+    expect(fileChangeDigest("edit", changes, params)).toMatch(/^[0-9a-f]{64}$/);
+    await instance.adapter.respondToRequest("t-file-digest", opened.requestId!, { behavior: "deny" });
     await recorder.until((event) => event.type === "turn.completed");
   });
 

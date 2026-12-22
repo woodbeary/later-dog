@@ -24,15 +24,18 @@ function canonical(value: unknown, depth: number, budget: { nodes: number }): un
   throw new Unknown();
 }
 
-export function toolArgsDigest(args: unknown): string | undefined {
-  if (args === undefined) return undefined;
+export function stableText(value: unknown): string | undefined {
   try {
-    const text = JSON.stringify(canonical(args, 0, { nodes: 0 }));
-    return createHash("sha256").update(text).digest("hex").slice(0, 16);
+    return JSON.stringify(canonical(value, 0, { nodes: 0 }));
   } catch (error) {
     if (error instanceof Unknown) return undefined;
     throw error;
   }
+}
+
+export function toolArgsDigest(args: unknown): string | undefined {
+  const text = args === undefined ? undefined : stableText(args);
+  return text === undefined ? undefined : createHash("sha256").update(text).digest("hex").slice(0, 16);
 }
 
 export function permissionCallKey(event: { tool: string; summary: string; argsDigest?: string; argsUnknown?: true }): string | null {
