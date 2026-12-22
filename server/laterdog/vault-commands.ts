@@ -59,7 +59,7 @@ export function prepareMacVault(raw: Record<string, unknown>, items: VaultItems,
     ok: true,
     operation: { ...operation, command: wrapVaultCommand(operation.command, resolved.uses, path) },
     secrets: resolved.uses.map((use) => use.value),
-    shown: { command: operation.command, notes: vaultNotes(resolved.uses, capture as string | undefined) },
+    shown: { command: operation.command, notes: vaultNotes(resolved.uses, capture as string | undefined), ...(resolved.uses.some((use) => use.as === "stdin") ? { fed: true as const } : {}) },
     ...(capture !== undefined ? { capture: { name: capture as string, path: path! } } : {}),
   };
 }

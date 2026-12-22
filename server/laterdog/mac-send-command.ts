@@ -72,6 +72,20 @@ export function commandSends(command: string | undefined): CommandSend | null {
   return sendsIn((command ?? "").trim(), 0);
 }
 
+export function inputSends(command: string | undefined): CommandSend | null {
+  return takesInputAsCode((command ?? "").trim(), 0) ? { app: "a program", unread: "hands a vault item to a program that may run it" } : null;
+}
+
+export function typedSends(input: string | undefined): CommandSend | null {
+  const typed = (input ?? "").trim();
+  if (!typed) return null;
+  const mail = mailSend(typed);
+  return scriptSend(`osascript\n${typed}`)
+    ?? (mail && (mail.to || TYPED_MAIL_EVIDENCE.test(typed)) ? mail : null)
+    ?? shortcutSend(typed)
+    ?? (PYTHON_MAILS.test(typed) ? { app: "Mail" } : null);
+}
+
 const scriptText = (name: string) => String.raw`"(?<${name}>(?:[^"\\]|\\["\\])*)"`;
 const ONE_SEND = String.raw`send ${scriptText("text")} to (?:buddy|participant) ${scriptText("to")}`;
 const TELL_MESSAGES = String.raw`tell application "Messages"`;
@@ -131,12 +145,20 @@ const LEADERS = new Set(["sudo", "env", "exec", "command", "nohup", "time", "nic
 const SCRIPT_FILE = /\.(?:scpt|scptd|applescript|jxa|workflow|shortcut)$/i;
 const READ_ONLY_SHORTCUT = /^(?:get|show|list|read|find|check|count|search|look\s?up|what|which|how|view)\b/i;
 const DECODER = /\b(?:base64\s+(?:-d|-D|--decode)|base32\s+(?:-d|--decode)|basenc\b[^|;&]*(?:-d|--decode)|xxd\s+(?:-r|-p\s+-r)|uudecode|openssl\s+(?:enc\b[^|;&]*-d|base64\b[^|;&]*-d)|gunzip|zcat|unxz|bunzip2|b64decode|atob\s*\(|fromCharCode|decode\s*\(\s*["']?(?:base64|hex|rot13)|Buffer\.from\([^)]*,\s*["'](?:base64|hex)["']\))/i;
-const PIPED_INTO = /\|\s*(?:sudo\s+)?(?:\S*\/)?(?:sh|bash|zsh|dash|ksh|fish|osascript|python[23]?|node|ruby|perl|php)\b(?![^\S\n]+-[a-zA-Z]*[ceE]\b)(?![^\S\n]+[^\s|;&-])/;
+const PIPED_INTO = /\|&?\s*(?:sudo\s+)?(?:\S*\/)?(?:sh|bash|zsh|dash|ksh|fish|osascript|python[23]?|node|ruby|perl|php)\b(?![^\S\n]+-[a-zA-Z]*[ceE]\b)(?![^\S\n]+[^\s|;&-])/;
 const DYNAMIC_RUN = /<\(|\b(?:exec|eval)\s*\(|\bnew\s+Function\b|\bFunction\s*\(|\b__import__\s*\(|\bcompile\s*\(|\b(?:sh|bash|zsh|dash|ksh|fish|osascript)\s+(?:-[a-zA-Z]+\s+)*(?:-[a-zA-Z]*[ce][a-zA-Z]*)\s+["']?\$/;
 const EVAL_WORD = /(?:^|[;&|(\n]\s*)(?:sudo\s+)?eval\s+(.*)/;
 const KNOWN_EVAL = /^["']?\$\(\s*(?:\S*\/)?(?:brew\s+shellenv|ssh-agent\b|pyenv\s+(?:init|virtualenv-init)|rbenv\s+init|nodenv\s+init|direnv\s+hook|starship\s+init|fnm\s+env|zoxide\s+init|mise\s+activate|rtx\s+activate|goenv\s+init|jenv\s+init|conda\s+shell\.\w+\s+hook)\b[^`;]*\)["']?\s*$/;
 const KNOWN_SOURCE = /(?:^|\/)(?:\.nvm\/nvm\.sh|\.zshrc|\.zshenv|\.zprofile|\.bashrc|\.bash_profile|\.profile|\.cargo\/env|bin\/activate|\.venv\/bin\/activate)$/;
 
+const RUNS_INPUT = /^(?:sh|bash|zsh|dash|ksh|fish|osascript|python(?:\d+(?:\.\d+)?)?|node|nodejs|ruby|perl|php|expect|tclsh)$/;
+const SENDERS_BY_NAME = new Set(["sendmail", "mailx", "mail", "msmtp", "mutt", "shortcuts"]);
+const TAKES_A_VALUE = new Set(["-l", "-o", "-O", "+o", "+O", "--rcfile", "--init-file"]);
+const CODE_FROM_ELSEWHERE = /^(?:-m.*|-V|--version|--help|--test|--run(?:=.*)?)$/;
+const WHOLE_VARIABLE = /^\$(?:\{?\w+\}?$|\()/;
+const GROUP_PIPED = /(?<!\|)\|&?\s*(?:\(|\{\s)\s*$/;
+const TYPED_MAIL_EVIDENCE = /\s-[st](?:\s|$)|</;
+const PYTHON_MAILS = /\.sendmail\s*\(/;
 const MOST_NESTING = 6;
 const RUNNERS = new Set(["uv", "uvx", "poetry", "pipenv", "pdm", "rye", "hatch", "pixi", "conda", "pnpm", "npx", "yarn", "bunx", "mise", "pyenv", "rbenv", "nodenv", "timeout", "gtimeout"]);
 const RUNNER_STEPS = new Set(["run", "exec", "x", "dlx"]);
@@ -161,12 +183,16 @@ function commandWords(command: ShellCommand): ShellWord[] {
     const skip = /^[A-Za-z_]\w*=/.test(word) || LEADERS.has(word) || RUNNERS.has(word)
       || ((LEADERS.has(before) || RUNNERS.has(before) || RUNNER_STEPS.has(before)) && word.startsWith("-"))
       || (RUNNERS.has(before) && RUNNER_STEPS.has(word))
-      || (before === "timeout" && /^\d/.test(word));
+      || (before === "timeout" && /^\d/.test(word))
+      || (before === "-n" && all[i - 2]?.text === "nice")
+      || (/^-[A-Za-z]*[ug]$/.test(before) && all.slice(0, i).some((earlier) => earlier.text === "sudo"));
     if (!skip) break;
     i++;
   }
   return all.slice(i);
 }
+
+const baseName = (word: string) => word.split("/").at(-1)!;
 
 function namedFile(word: string): boolean {
   return word.includes("/") && !SYSTEM_PLACES.test(word) && !/(?:^|\/)node_modules\/\.bin\//.test(word);
@@ -259,9 +285,45 @@ function evalsUnknown(command: string): boolean {
   return found !== null && !KNOWN_EVAL.test(found[1]!.split(/\s*(?:&&|\|\||;)\s*/)[0]!.trim());
 }
 
+function readsCodeFromInput(command: ShellCommand, depth: number): boolean {
+  let words = commandWords(command);
+  while (words[0] && (words[0].text.startsWith("-") || LEADERS.has(baseName(words[0].text)))) words = words.slice(1);
+  const [name, ...rest] = words;
+  if (command.words.some((word) => word.text === "xargs")) {
+    return !name || name.text === "{}" || command.words.some((word) => RUNS_INPUT.test(baseName(word.text)) || SENDERS_BY_NAME.has(baseName(word.text)));
+  }
+  if (!name) return false;
+  const base = baseName(name.text);
+  const args = rest.map((word) => word.text);
+  if (name.dynamic && WHOLE_VARIABLE.test(name.text)) return true;
+  if (base === "eval") return rest.some((word) => word.dynamic);
+  if (base === "crontab") return args.length === 0 || args.includes("-");
+  if (base === "at" || base === "batch") return !args.includes("-l") && !args.includes("-f");
+  if (!RUNS_INPUT.test(base) || command.inputs.length || command.stdin.length) return false;
+  const language = languageOf(base);
+  const code = language ? args.findIndex((arg) => inlineFlag(language, arg)) : -1;
+  if (code >= 0) return language === "shell" && takesInputAsCode(args[code + 1] ?? "", depth + 1);
+  if (args.some((arg) => CODE_FROM_ELSEWHERE.test(arg) || (arg === "-v" && JAVASCRIPTS.has(base)))) return false;
+  if (args.includes("-") || (SHELLS.has(base) && args.includes("-s"))) return true;
+  return args.every((arg, i) => /^[-+<>]/.test(arg) || TAKES_A_VALUE.has(args[i - 1] ?? ""));
+}
+
+function takesInputAsCode(text: string, depth: number): boolean {
+  const script = depth > MOST_NESTING ? null : readShell(text);
+  if (!script) return true;
+  return script.commands.some((command) => readsCodeFromInput(command, depth)) || script.nested.some((nested) => takesInputAsCode(nested, depth + 1));
+}
+
+function pipesIntoCode(text: string): boolean {
+  return readShell(text)?.commands.some((command) => {
+    const first = command.words.find((word) => word.text !== "{");
+    return first !== undefined && GROUP_PIPED.test(text.slice(0, first.start)) && readsCodeFromInput(command, 0);
+  }) ?? false;
+}
+
 function textSend(view: string): CommandSend | null {
   if (LOADS_FIRST.test(view)) return { app: "a command", unread: "sets where programs load their code from" };
-  const runsText = PIPED_INTO.test(view) || DYNAMIC_RUN.test(view) || evalsUnknown(view);
+  const runsText = PIPED_INTO.test(view) || pipesIntoCode(view) || DYNAMIC_RUN.test(view) || evalsUnknown(view);
   if (DECODER.test(view) && (runsText || /\$\(|`/.test(view))) return { app: "a decoded command", unread: "runs a command it decodes first" };
   if (runsText) return { app: "a command built while it runs", unread: "runs text it builds or receives as a command" };
   return null;

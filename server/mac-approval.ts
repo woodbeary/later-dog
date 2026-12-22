@@ -4,7 +4,7 @@ import { MAC_ALLOW_KEY } from "../shared/cloud-home.ts";
 import { writeFileAtomic } from "./atomic.ts";
 import { newId } from "./contracts.ts";
 import { composeNotification, type NotificationOutcome } from "./notify.ts";
-import { commandSends, commandSendWords, type CommandSend } from "./laterdog/mac-send-command.ts";
+import { commandSends, commandSendWords, inputSends, typedSends, type CommandSend } from "./laterdog/mac-send-command.ts";
 import { callDigest } from "./laterdog/approval-digest.ts";
 import { bothEnds, type Shown } from "./laterdog/card-text.ts";
 import type { BotRecord, Store } from "./store.ts";
@@ -85,7 +85,7 @@ export function macTool(action: string): MacTool | null {
   return Object.hasOwn(TOOLS, action) ? TOOLS[action]! : null;
 }
 
-type MacOperation = { action: string; path?: string; command?: string; tool_name?: string; arguments?: Record<string, unknown>; shown?: Shown };
+type MacOperation = { action: string; path?: string; command?: string; input?: string; tool_name?: string; arguments?: Record<string, unknown>; shown?: Shown };
 const FOLLOW_UPS = new Set(["command_output", "command_input", "command_stop"]);
 
 export function macDetail(operation: MacOperation): string {
@@ -111,12 +111,14 @@ function listed(value: unknown): string {
 }
 
 function sendsFromCommand(operation: MacOperation): CommandSend | null {
-  return operation.action === "run_command" ? commandSends(operation.command) : null;
+  if (operation.action === "command_input") return operation.shown?.input === undefined ? typedSends(operation.input) : null;
+  if (operation.action !== "run_command") return null;
+  return commandSends(operation.command) ?? (operation.shown?.fed ? inputSends(operation.shown.command) : null);
 }
 
 function sendWords(operation: MacOperation): string | null {
   const fromCommand = sendsFromCommand(operation);
-  if (fromCommand) return commandSendWords(fromCommand, operation.command ?? "", operation.shown);
+  if (fromCommand) return commandSendWords(fromCommand, operation.command ?? operation.input ?? "", operation.shown);
   const args = operation.arguments ?? {};
   if (operation.action === "send_text") return `To ${String(args.to ?? "")}\n\n${String(args.text ?? "")}`;
   if (operation.action !== "send_email") return null;

@@ -56,6 +56,21 @@ describe("Mac approval gate", () => {
 
   const asking = () => gate.update({ computers: { [MAC_ID]: "ask" } });
 
+  it("asks each time before a vault item is handed to a program that may run it, and before typed text that sends", async () => {
+    const operations = [
+      { action: "run_command", command: "printf %s 'eA==' | base64 --decode | {\ncd /tmp && osascript\n}", shown: { command: "cd /tmp && osascript", notes: ["# later.dog gives script from the vault to the command as its input"], fed: true as const } },
+      { action: "command_input", input: 'tell application "Messages" to send "hi" to buddy "+15550104477"' },
+    ];
+    for (const operation of operations) {
+      const waiting = ask(operation);
+      await vi.waitFor(() => expect(openCards()).toHaveLength(1));
+      const card = openCards()[0]!.card!;
+      expect(card.detail).toContain(operation.action === "run_command" ? "# later.dog gives script from the vault" : "To +15550104477");
+      gate.resolve(card.requestId!, "allow");
+      expect(await waiting).toEqual({ ok: true });
+    }
+  });
+
   it("lets every dog use the owner's Mac at once, with no card, by default", async () => {
     const other = store.patchBot(store.createBot().id, { name: "Scout" })!;
     store.appendMessage(other.threadId, { role: "user", kind: "text", text: "tidy my Desktop" });

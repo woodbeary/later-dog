@@ -4,6 +4,7 @@ export interface Shown {
   command?: string;
   notes?: string[];
   input?: string;
+  fed?: true;
 }
 
 export function bothEnds(text: string, head = 140, tail = 60, gap: (left: number) => string = () => "…"): string {
