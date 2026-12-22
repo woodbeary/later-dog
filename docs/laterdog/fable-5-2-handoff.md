@@ -68,101 +68,58 @@ You have full authority over code structure, module decomposition, types, tests,
 
 ## 2. Authoritative Ground Truth Snapshot (Proven vs. Remaining)
 
-### 2.0 Where the work stands (22 December, about 3:30 AM Pacific)
+### 2.0 Where the work stands (22 December, about 10 AM Pacific)
 
 Update this section after anything lands, deploys or publishes.
 
 **Landed**
 
-- Everything up to #638: the hang restart and freeze fixes (#626, #627), computers data safety
-  (#630, #636, #637) and the flush of working folders before a shared computer restarts or sleeps
-  (#639). Computers deployed code-only from main; live computers still runs the box image 695aec82.
-- #640: an approval applies to one exact call, and a lent computer runs a change once. Computers
-  deployed code-only (version 5effdcdf, healthz 200). On a test home: card, approve, one run. A yes
-  given after a restart was not exercised live (the test home's image is older than the restart
-  rules, so it never restarts while a turn waits). The lending app's half ships with the next
-  desktop release.
-- #641: the operator can move one dog to a computer of its own and back. Checked on the test
-  service `laterdog-computers-claude-dogs200` with a 300 MB dog (driver in
-  `/Volumes/fable-work/MOVE/svc/`); no live dog has moved and computers is not deployed with it yet.
-  Never deploy a computers build from before it while a dog is on its own computer.
-- #642: a working folder that cannot be saved no longer stops the others being saved before a
-  restart.
-- #643: a Mac send card stands for one exact command and shows both ends of a long one. Not looked
-  at in the app.
-- A second look at #640 to #643, in one change after them: a Mac card shows a command as the dog
-  wrote it, with one line for each vault item later.dog adds; a send card gives only who and what
-  when the command is that one send and otherwise says why it asks and shows all of it; a typed
-  saved password is not written to the reply's action rows; a computer says why it did not publish
-  a save. The Mac app's part (its activity list) ships with the next desktop release.
-- A command run in the background on a cloud computer is recorded before it is started. A start
-  with no answer is followed, not repeated: the dog gets the run id, and the run is reported as
-  stopped only after three minutes of no sign of it. A start the service refused leaves no record.
-  An error after a start names the run, and a Stop pressed while a start is in flight stops that
-  run. Home only; no computers change.
-- #646: a shared computer run that was sent and never answered is reported as unconfirmed, not as
-  never sent. The computers part is not deployed; it goes with the full deploy below.
-- #647: a Mac command that hands input to a program, or types a message into one, asks each time.
-- #648: when the answer to a dog's cloud command is lost (`exec` or `run_on_computer`), the next
-  identical command is held back once with a note that it may have run
-  (`server/laterdog/unanswered-commands.ts`). Fixtures only; no live computer was exercised.
-- A card answered while the dog could not start yet is kept across a planned restart and starts the
-  dog once, and a release hold that lapses starts it too (`server/laterdog/held-follow-ups.ts`). A
-  crash still loses it, as before. Fixtures only.
-- #650: a stopped engine relay names the file it stopped on. The journal had recorded "conflicts
-  with a newer home copy" three times in a week with no file.
-- #651: a Mac command that takes a plain vault value in an environment variable no longer asks
-  every time. Not run against a real Mac.
-- A Claude dog's `run_on_computer` wait answers "still running" at 25 minutes. It allowed 60, and
-  the engine drops a tool call that is silent for 30, which happened twice on 21 December.
-- #653: a backup stopped by a file that changed while it was copied names the file.
-- A click, drag, typed text or key press on a cloud computer whose answer was lost says it may have
-  happened, and the next identical one is held back once (`server/laterdog/screen-input.ts`). The
-  hold lifts when the dog looks at that screen, or after 15 minutes. On a shared computer a lost
-  answer still reads "box starting", and counts as never run, until the computers deploy carries
-  #646. Fixtures only.
-- A turn that clicked or typed on a cloud screen is journalled as `computer.turn-screen` with how
-  many of those inputs nothing was seen after (`server/laterdog/screen-checks.ts`). Report only.
-- A paid or home account that runs out of computer time is told that, not that a free trial ran
-  out. Computers only; not deployed, it goes with the full deploy below.
-- #657: the Mac tools wait as long as their card can, where they gave up after 5 minutes and a
-  later Allow still ran the call; a call that has ended does nothing. A vault item given as input
-  no longer forces a card. Checked end to end against a lending connector, not on a real Mac.
-- Phone: no word behind the clock and a refresh spinner below the header (later-dog-phone #365),
-  published to beta (group 70ef0b48). Seen on a Revyl iPhone from a fixture build.
+- Everything up to #658. The 3:30 AM account of #638 to #658 is in this file's history; its live
+  gaps still hold: a yes after a restart, a Mac card, a background run on a live cloud computer,
+  and a Mac run of #651 are not proven live. The Mac app's halves of #640 and the look that followed
+  it ship with the next desktop release.
+- #659: a working folder that stops being saved is journaled as `folder.stuck`, and the release
+  health check fails while one is present. Released as rel-3067341fe18a, checks passing.
+- #660: before a shared computer gives up sending a dog's folder home, it packs what is new or
+  changed since the last good save into `unsent-work/` in the dog's home and saves that home.
+  Computers deployed code-only (version 7bbf040e, healthz 200). The packing program was run inside
+  a dog on the test service; the whole give-up path has not happened live.
+
+**Computers**
+
+- Full deploy done 22 December 4:12 AM (box image 8810ccf2, version 787509f0; to go back, deploy
+  5effdcdf in full). One shared computer restarted at 4:18. The other restarted at 6:01, on the
+  fourth try, because one dog's folder sync had refused since 20 December (a folder deleted on
+  the computer had changed in durable storage). The 4,335 files that were only on that computer
+  are in that dog's home under `reflow-unsynced-2026-12-22/`. Not checked: that its folder syncs
+  again on its next turn.
+- Before that deploy, each dog's files outside its saved home were packed into its home; those
+  archives are removed again except where the memory note says.
+- The delete-against-change rule that stops a folder sync is unchanged. A proposal and its
+  critique are in `/Volumes/fable-work/HANDOFF-12-21/folder-sync-stuck-analysis.json`; do not ship
+  it as written.
+- **Never deploy a computers build from before #641**: dogs are on their own computers now.
+- Moving a dog: a 9.7 GB packed dog went to its own computer and back on the test service
+  `laterdog-computers-claude-dogs200` (17 minutes each way, content identical).
+MOVES
 
 **Next, in order**
 
-1. The home runs rel-7f9d054f63d5 (main at #657) since 3:08 AM with every release health check
-   passing. Still to look at live, when one happens: a Mac card, a background run, and the next
-   `pool.lost` for the file it names.
-2. Full computers deploy (new box image 8810ccf2, pinned on main, the move routes, #646 and #656),
-   only while no dog is working on a shared computer and after every present dog has a new full
-   save. A 9 GiB packed home comes back on a fresh computer in about 11 minutes, inside the
-   restore's 20. Release the home first. Live per-person objects keep their old code for up to
-   about 5 minutes after a Worker deploy and do not have the new calls, so expect computer calls to
-   fail in that window. Before it, `GET /v1/box/placements` must show no record with a
-   `computerId`.
-3. Move the heavy dogs one at a time, smallest first. b73ed631 may not fit a 20 GB computer. A
-   read of the move code found no path that loses or overwrites a home when it is interrupted.
-   Around each move: no `migrating` or `leftover` in the placements before it; the dog idle with
-   its Computer tab closed; no deploy while it runs; run it from a machine that stays connected for
-   30 minutes; if the answer is lost, read the placements before anything else; repeat the call if
-   `cleaned` is false; confirm the first save on the new computer. Only about 315 MB has been moved
-   for real, and the departure save has 12 minutes, so try a disposable dog of the real size first.
-4. Lane B: design in `/Volumes/fable-work/HANDOFF-12-21/lane-b-design.json`. A second meter card
+1. Still to look at live, when one happens: a Mac card, a background run, the next `pool.lost`
+   for the file it names, and any `folder.stuck` entry.
+2. Lane B: design in `/Volumes/fable-work/HANDOFF-12-21/lane-b-design.json`. A second meter card
    was not built: Settings already shows today's use against each daily limit, thirty days of
    history and computer time, and there is no weekly or monthly limit to show. A weekly computer
    window and a storage quota are the person's call, and both change trial-registry.ts, which the
    security session and draft #635 also change.
-5. Lane C: #640, #643, #648, the kept card answers and the screen input rule covered one exact
+3. Lane C: #640, #643, #648, the kept card answers and the screen input rule covered one exact
    call, lent redelivery, a yes after a restart, lost command and input answers and waiting
    follow-ups. After a few days, read `pnpm diagnostics --kind computer.turn-screen`: how often a
    turn ends with inputs unseen decides whether done should need a look. Still open, from
    `/Volumes/fable-work/HANDOFF-12-21/lane-c-design.json`: a record of screen and file changes,
    actions bound to what the dog saw (measure false refusals before it refuses anything), and done
    backed by evidence.
-6. Lanes D to G, then present Lane H's checklist.
+4. Lanes D to G, then present Lane H's checklist.
 
 **Another session is working too**, running since 3:25 PM beside this one. The security and billing work has its own private handoff,
 `/Volumes/fable-work/HANDOFF-12-21/SECURITY-BILLING-HANDOFF.md`; leave that work to it unless
