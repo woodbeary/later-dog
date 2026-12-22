@@ -31,6 +31,7 @@ export function copyMoment(copy: CopyName, copies: readonly Copy[]): string {
 
 function refusal(why: string, name: string, stopped?: true): string {
   if (why === "unknown" || why === "outcome unknown") return t(stopped ? "botSettings.computer.copies.unsureStopped" : "botSettings.computer.copies.unsure", { name });
+  if (why === "could not set the copy") return t(stopped ? "botSettings.computer.copies.checkFilesStopped" : "botSettings.computer.copies.checkFiles", { name });
   if (stopped) return t("botSettings.computer.copies.notStopped", { name });
   if (why === "working") return t("botSettings.computer.copies.notWorking", { name });
   if (why === "changed") return t("botSettings.computer.copies.notChanged", { name });
@@ -48,6 +49,7 @@ export function ComputerCopies({ bot }: { bot: Pick<Bot, "id" | "name"> }) {
   const load = useCallback(async (signal?: AbortSignal) => {
     const loaded = viewIn(await api<unknown>(`${path}/copies`, { signal }).catch(() => null));
     if (loaded && !signal?.aborted) setView(loaded);
+    return loaded;
   }, [path]);
 
   useEffect(() => {
@@ -79,14 +81,15 @@ export function ComputerCopies({ bot }: { bot: Pick<Bot, "id" | "name"> }) {
     try {
       await api(`${path}/go-back`, { method: "POST", body: JSON.stringify({ copy: { kind: copy.kind, name: copy.name } }) });
       setAsking(null);
-      await load();
+      if (!(await load())) setView((shown) => shown && { ...shown, going: { copy }, last: null });
     } catch (error) {
       const turnedAway = error instanceof ApiError && error.status < 500;
       const code = turnedAway ? error.body?.code : undefined;
       if (code !== "going") setRefused(refusal(!turnedAway ? "outcome unknown" : code === "working" ? "working" : "other", bot.name));
       if (!turnedAway || code === "going") {
         setAsking(null);
-        await load();
+        const read = await load();
+        if (code === "going" && !read) setRefused(t("botSettings.computer.copies.alreadyGoing", { name: bot.name }));
       }
     } finally {
       setSending(false);

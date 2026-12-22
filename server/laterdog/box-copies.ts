@@ -16,6 +16,8 @@ export const LIST_MS = 15_000;
 export const GO_BACK_MS = 3 * 60 * 60_000;
 export const LAST_SHOWN_MS = 10 * 60_000;
 
+const GIVEN_AFTER_CLOSING: ReadonlySet<string> = new Set(["could not save", "could not keep the current state", "changed", "working", "unknown"]);
+
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const MOMENT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 
@@ -82,7 +84,7 @@ export function createBoxCopies(deps: BoxCopiesDeps) {
       });
       const body: unknown = JSON.parse(await response.text());
       const went = wentBackIn(body);
-      if (went) return went;
+      if (went) return went.went === false && GIVEN_AFTER_CLOSING.has(went.why) ? { ...went, stopped: true } : went;
       nothingDone = turnedAway(response, body);
     } catch (error) {
       nothingDone = neverConnected(error);

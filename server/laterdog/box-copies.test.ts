@@ -87,6 +87,21 @@ describe("a dog's saved copies, asked for from the app", () => {
   });
 });
 
+describe("whether a return that did not happen closed the dog's programs", () => {
+  const told = async (why: string) => {
+    const { send } = service({ went: () => ({ went: { went: false, why } }) });
+    return await returned(BOX, send);
+  };
+
+  it.each(["could not save", "could not keep the current state", "changed", "working", "unknown"])("says so when the service answers %s, which it gives only after closing them", async (why) => {
+    expect(await told(why)).toEqual({ went: false, why, stopped: true });
+  });
+
+  it.each(["no such copy", "copy not sound", "box not answering", "moved", "could not set the copy"])("adds nothing to %s", async (why) => {
+    expect(await told(why)).toEqual({ went: false, why });
+  });
+});
+
 async function returned(box: typeof BOX, send?: typeof fetch): Promise<WentBack | undefined> {
   let said: WentBack | undefined;
   const copies = createBoxCopies({ onBox: () => true, working: () => false, box: () => box, send, wentBack: (_dog, went) => { said = went; } });

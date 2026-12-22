@@ -122,7 +122,9 @@ describe("the saved days of a dog's computer", () => {
     ["no answer came back", { why: "outcome unknown" }, unsure],
     ["the service could not tell", { why: "unknown" }, unsure],
     ["the service could not tell after stopping programs", { why: "unknown", stopped: true }, "later.dog could not tell whether Biscuit's computer went back. Its open programs were stopped. Check the computer in a few minutes before you try again."],
-    ["it did not go back but had stopped programs", { why: "could not set the copy", stopped: true }, "Biscuit's computer could not go back. Its files are as they were, but its open programs were stopped. Try again in a minute."],
+    ["it did not go back but had closed programs", { why: "could not save", stopped: true }, "Biscuit's computer could not go back, and any programs it had open were closed. Try again in a minute."],
+    ["setting the copy failed, which may have touched recent files", { why: "could not set the copy" }, "Biscuit's computer could not go back. Check its recent files before you try again."],
+    ["setting the copy failed after programs were closed", { why: "could not set the copy", stopped: true }, "Biscuit's computer could not go back, and any programs it had open were closed. Check its recent files before you try again."],
     ["nothing was sent", { why: "box not answering" }, "Biscuit's computer could not go back, and nothing was changed. Try again in a minute."],
   ])("words a return where %s", async (_name, went, words) => {
     vi.mocked(api).mockResolvedValue(resting([DAY], { copy: DAY, at: 1, went: { went: false, ...went } }));
@@ -152,5 +154,26 @@ describe("the saved days of a dog's computer", () => {
     expect(host.querySelector("[data-computer-copies]")?.getAttribute("data-computer-copies")).toBe("going");
     expect(alert()).toBeUndefined();
     expect(host.querySelector('[role="status"]')?.textContent).toBe(`Going back to ${when(DAY)}. This takes a few minutes.`);
+  });
+
+  it("says a return is already running when the press was turned away for it and the list cannot be read", async () => {
+    vi.mocked(api).mockResolvedValueOnce(resting()).mockRejectedValueOnce(new ApiError("going", 409, { code: "going" })).mockRejectedValue(new ApiError("unread", 502));
+    await show();
+    await pressGoBack();
+    expect(alert()).toBe("Biscuit's computer is already going back. Check it again in a few minutes.");
+  });
+
+  it("shows the return it started when the list cannot be read afterwards, and reads it again until it can", async () => {
+    vi.mocked(api)
+      .mockResolvedValueOnce(resting())
+      .mockResolvedValueOnce({ going: { copy: DAY, startedAt: 1 } })
+      .mockRejectedValueOnce(new ApiError("unread", 502))
+      .mockResolvedValue(resting([DAY], { copy: DAY, at: 1, went: { went: true, copy: DAY, savedAt: DAY.savedAt } }));
+    await show();
+    await pressGoBack();
+    expect(host.querySelector('[role="status"]')?.textContent).toBe(`Going back to ${when(DAY)}. This takes a few minutes.`);
+    expect(button(host, "Go back")?.disabled).toBe(true);
+    await act(async () => { await vi.advanceTimersByTimeAsync(GOING_POLL_MS); });
+    expect(host.querySelector('[role="status"]')?.textContent).toBe(`Biscuit's computer is back to ${when(DAY)}.`);
   });
 });
