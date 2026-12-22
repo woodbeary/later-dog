@@ -737,6 +737,9 @@ process.stdin.on("data", (chunk) => {
           const approval = process.env.FAKE_CODEX_APPROVAL_REQUEST
             ? JSON.parse(process.env.FAKE_CODEX_APPROVAL_REQUEST)
             : { method: "execCommandApproval", params: { command: approvalCommand } };
+          if (process.env.FAKE_CODEX_ITEM_BEFORE_APPROVAL) {
+            notify("item/started", { item: JSON.parse(process.env.FAKE_CODEX_ITEM_BEFORE_APPROVAL) });
+          }
           out({ jsonrpc: "2.0", id: 100, ...approval });
         } else {
           finishTurn();

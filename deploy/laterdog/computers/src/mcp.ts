@@ -31,6 +31,8 @@ const SCREEN_IMAGE_MAX_CHARS = 190_000;
 const NO_SCREEN_CHECKS = "Screen checks come with a free trial or later.dog Cloud key. This key gets the screenshot only.";
 const DECIDE_BODY_LIMIT_NOTE = "That screenshot is too large for a screen check, so only the screenshot is returned.";
 const RAN_UNSEEN = "The action ran, but the screen could not be checked afterwards. Do not repeat it: take a screenshot first.";
+const MAY_HAVE_RUN = "The computer did not say how the action ended, so it may have run. Do not repeat it: take a screenshot first.";
+const PARTLY_RUN = "The action ran out of time and may be partly done. Do not repeat it: take a screenshot first.";
 
 const INSTRUCTIONS =
   "later.dog cloud computers and the Clef decision model. Create a computer, call computer_wake until it is running, then use computer_action "
@@ -165,6 +167,20 @@ async function decideTool({ backend }: McpDeps, args: Record<string, unknown>): 
   return structured(answer);
 }
 
+async function actionExec(backend: McpDeps["backend"], id: string, input: unknown): Promise<Record<string, unknown>> {
+  const sent = await backend.computer("exec", id, input).catch((error: unknown) => {
+    console.error(`laterdog computers: mcp action exec failed: ${error instanceof Error ? error.message : String(error)}`);
+    return undefined;
+  });
+  if (!sent) throw new ToolFailure(MAY_HAVE_RUN);
+  const refused = sent.ok ? undefined : await failure(sent);
+  if (refused) throw refused.message === SERVER_PROBLEM ? new ToolFailure(MAY_HAVE_RUN) : refused;
+  return data(sent).catch((error: unknown) => {
+    console.error(`laterdog computers: mcp action exec answer unreadable: ${error instanceof Error ? error.message : String(error)}`);
+    throw new ToolFailure(MAY_HAVE_RUN);
+  });
+}
+
 async function actionTool(deps: McpDeps, id: string, args: Record<string, unknown>): Promise<ToolResult> {
   const { backend, wait = sleep } = deps;
   const command = actionCommand(args);
@@ -172,8 +188,9 @@ async function actionTool(deps: McpDeps, id: string, args: Record<string, unknow
   const expect = typeof args.expect === "string" ? args.expect : undefined;
   const checking = backend.screenChecks;
   const before = checking ? await picture(await backend.computer("screenshot", id)) : new Uint8Array(0);
-  const ran = await data(await backend.computer("exec", id, { command: command.command, timeoutMs: actionTimeoutMs(args) }));
-  if (ran.exitCode !== 0 || ran.timedOut === true) {
+  const ran = await actionExec(backend, id, { command: command.command, timeoutMs: actionTimeoutMs(args) });
+  if (ran.timedOut === true) throw new ToolFailure(PARTLY_RUN);
+  if (ran.exitCode !== 0) {
     const reason = typeof ran.stderr === "string" && ran.stderr.trim() ? ran.stderr.trim().slice(0, 500) : `exit code ${String(ran.exitCode)}`;
     throw new ToolFailure(`The action did not work: ${reason}`);
   }

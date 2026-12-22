@@ -3,6 +3,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { allowsTool, canUseMcpServer, parseToolScope, type ToolIdentity } from "../../shared/tool-scope.ts";
 import { CALL_TOOL, directoryCallTarget, isDirectoryTool } from "../mcp-directory.ts";
+import { callDigest, markedDetail } from "../laterdog/approval-digest.ts";
 import { REMOTE_MCP_STARTUP_MS } from "../mcp-http.ts";
 
 interface McpServerDef {
@@ -617,7 +618,7 @@ export default async function (pi: PiExtensionApi): Promise<void> {
               const detail = summarizeParams(directoryTool && toolName === CALL_TOOL ? (params as { arguments?: unknown } | undefined)?.arguments : params);
               const allowed = await ctx.ui.confirm(
                 def.scope === "local-computer" ? `Allow ${shown} on your computer?` : `Allow ${serverName}:${shown}?`,
-                detail || `Run ${serverName}:${shown}`,
+                markedDetail(detail || `Run ${serverName}:${shown}`, callDigest(`${serverName}:${toolName}`, params)),
               );
               if (!allowed) {
                 return { content: [{ type: "text", text: "Blocked by the person." }], details: {} };

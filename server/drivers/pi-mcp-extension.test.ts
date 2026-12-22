@@ -8,6 +8,7 @@ import { startFakeHttpMcp } from "../testing/fake-http-mcp-server.ts";
 import { whopLikeCatalog } from "../testing/whop-like-catalog.ts";
 import { buildMcpServers } from "./pi.ts";
 import { mcpStdioServer } from "../mcp-gate-config.ts";
+import { callDigest, markedDigest } from "../laterdog/approval-digest.ts";
 
 import extension, {
   allocateToolName,
@@ -385,13 +386,15 @@ describe("Pi MCP extension registration", () => {
       try {
         expect(tools.map((tool) => tool.name)).toEqual(["whop_search_tools", "whop_describe_tool", "whop_call_tool"]);
         const asked: string[] = [];
-        const ui = { confirm: async (title: string) => { asked.push(title); return true; } };
+        const marks: Array<string | undefined> = [];
+        const ui = { confirm: async (title: string, message: string) => { asked.push(title); marks.push(markedDigest(message)); return true; } };
         const search = await tools[0].execute("search", { query: "list payments" }, undefined, undefined, { ui });
         expect(JSON.parse((search.content[0] as { text: string }).text).matches[0].name).toBe("payments_list");
         await tools[1].execute("describe", { name: "payments_list" }, undefined, undefined, { ui });
         expect(asked).toEqual([]);
         await tools[2].execute("run", { name: "payments_list", arguments: { company_id: "biz_1" } }, undefined, undefined, { ui });
         expect(asked).toEqual(["Allow whop:payments_list?"]);
+        expect(marks).toEqual([callDigest("whop:call_tool", { name: "payments_list", arguments: { company_id: "biz_1" } })]);
         expect(remote.calls).toEqual([{ name: "payments_list", arguments: { company_id: "biz_1" } }]);
       } finally { await handlers.get("session_shutdown")?.(); }
     } finally { await remote.close(); }

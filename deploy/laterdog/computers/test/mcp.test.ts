@@ -345,6 +345,25 @@ describe("computer_action over MCP", () => {
     expect(xdotool(w, id)).toEqual(["xdotool mousemove --sync 10 20 click 1"]);
   });
 
+  it("tells the dog not to repeat an action whose end it never heard", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const w = await world({ AI: { run: vi.fn(), gateway: vi.fn() } } as unknown as Record<string, string>);
+    const id = await makeRunning(w, OWNER_KEY);
+    w.containers.get(id)!.reply = (cmd) => {
+      if (cmd.join(" ").includes("xdotool")) throw new Error("Network connection lost.");
+      return undefined;
+    };
+    const lost = await call(w, OWNER_KEY, "computer_action", { computer_id: id, action: "click", x: 10, y: 20 });
+    expect(lost.isError).toBe(true);
+    expect(say(lost)).toBe("The computer did not say how the action ended, so it may have run. Do not repeat it: take a screenshot first.");
+    w.containers.get(id)!.reply = (cmd) => (cmd.join(" ").includes("xdotool") ? { exitCode: 124 } : undefined);
+    const started = Date.now();
+    let tick = 0;
+    vi.spyOn(Date, "now").mockImplementation(() => started + (tick += 60_000));
+    const slow = await call(w, OWNER_KEY, "computer_action", { computer_id: id, action: "type", text: "hello" });
+    expect(say(slow)).toBe("The action ran out of time and may be partly done. Do not repeat it: take a screenshot first.");
+  }, 30_000);
+
   it("still returns the screenshot when decisions are not available to the key", async () => {
     const run = vi.fn();
     const w = await world({ AI: { run, gateway: vi.fn() } } as unknown as Record<string, string>);

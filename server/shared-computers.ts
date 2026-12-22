@@ -68,8 +68,9 @@ export type SharedComputerStatus = {
 };
 type FrameOperation = Omit<Operation, "action"> & { action: typeof SCREEN_FRAME; computer_id: string };
 type Job = { id: string; operation: Operation | FrameOperation; by?: string; active: () => boolean; sent: boolean; leased: boolean; resolve: (result: unknown) => void; reject: (error: Error) => void; timer: NodeJS.Timeout };
-type Computer = { registration: Registration; owner: SharedComputerOwner; secret: string; seen: number; jobs: Map<string, Job>; wake?: () => void; nudged?: boolean; polls: number; actions?: ReadonlySet<string>; offline?: NodeJS.Timeout };
+type Computer = { registration: Registration; owner: SharedComputerOwner; secret: string; seen: number; jobs: Map<string, Job>; wake?: () => void; nudged?: boolean; polls: number; confirms?: boolean; actions?: ReadonlySet<string>; offline?: NodeJS.Timeout };
 const failure = (message: string, status = 409) => Object.assign(new Error(message), { status });
+export const NEVER_CONFIRMED = "The computer never confirmed this action, so it did not run. Try again.";
 const FIRST_ACTIONS: ReadonlySet<string> = new Set(FIRST_SHARED_ACTIONS);
 const TOTAL = 100;
 const RETAIN_MS = 14 * 24 * 60 * 60_000;
@@ -128,13 +129,13 @@ export class SharedComputers {
     this.remembered = this.load();
   }
   private static key(session: string, id: string) { return `${session}\n${id}`; }
-  register(registration: Registration, owner: SharedComputerOwner, secret: string, actions?: ReadonlySet<string>) {
+  register(registration: Registration, owner: SharedComputerOwner, secret: string, actions?: ReadonlySet<string>, confirms = false) {
     if (!/^[a-f0-9]{64}$/.test(secret)) throw failure("Invalid computer credential", 400);
     const key = SharedComputers.key(owner.session, registration.id);
     const old = this.computers.get(key);
     if (old) {
       this.authorize(registration.id, owner.session, secret);
-      old.registration = registration; old.actions = actions;
+      old.registration = registration; old.actions = actions; old.confirms = confirms;
       this.heard(old);
       this.remember(registration, owner);
       this.arrived(owner.person);
@@ -148,7 +149,7 @@ export class SharedComputers {
       for (const job of entry.jobs.values()) this.finish(entry, job, failure("This computer's access changed. An in-flight action may have completed; inspect before retrying."));
     }
     if (this.computers.size >= TOTAL) throw failure("Too many shared computers");
-    const entry: Computer = { registration, owner: { ...owner }, secret, seen: Date.now(), jobs: new Map(), polls: 0, ...(actions ? { actions } : {}) };
+    const entry: Computer = { registration, owner: { ...owner }, secret, seen: Date.now(), jobs: new Map(), polls: 0, confirms, ...(actions ? { actions } : {}) };
     this.computers.set(key, entry);
     this.watchOffline(entry);
     this.remember(registration, owner);
@@ -262,7 +263,7 @@ export class SharedComputers {
     const returned = this.heard(entry);
     this.arrived(entry.owner.person);
     if (returned) this.presenceChanged();
-    for (const job of entry.jobs.values()) if (job.sent && !job.leased && REPEATABLE_ACTIONS.has(job.operation.action)) job.sent = false;
+    for (const job of entry.jobs.values()) if (job.sent && !job.leased && (entry.confirms || REPEATABLE_ACTIONS.has(job.operation.action))) job.sent = false;
     const next = () => {
       for (const job of entry.jobs.values()) {
         if (!job.active()) { this.finish(entry, job, failure("The requesting turn ended")); continue; }
@@ -339,7 +340,10 @@ export class SharedComputers {
   private enqueue(entry: Computer, operation: Operation | FrameOperation, active: () => boolean, by?: string): Promise<unknown> {
     return new Promise((resolve, reject) => {
       const id = randomUUID();
-      const job: Job = { id, operation, ...(by ? { by: by.slice(0, 60) } : {}), active, sent: false, leased: false, resolve, reject, timer: setTimeout(() => this.finish(entry, job, failure("Computer action timed out. Its outcome is unknown; inspect before retrying.")), 45_000) };
+      const lapsed = () => this.finish(entry, job, failure(entry.confirms && !job.leased && !REPEATABLE_ACTIONS.has(operation.action)
+        ? NEVER_CONFIRMED
+        : "Computer action timed out. Its outcome is unknown; inspect before retrying."));
+      const job: Job = { id, operation, ...(by ? { by: by.slice(0, 60) } : {}), active, sent: false, leased: false, resolve, reject, timer: setTimeout(lapsed, 45_000) };
       entry.jobs.set(id, job); entry.wake?.();
     });
   }

@@ -284,6 +284,7 @@ export function createComputerSharing({
     stop(env.id);
     if (closed || !grant.enabled || (!grant.cloud && maintainerOff)) return;
     const live = { abort: new AbortController(), cua: null };
+    const started = new Set();
     running.set(env.id, live);
     const signal = live.abort.signal;
     const call = (action, body = {}) => request(env, `/api/shared-computers/${grant.id}/${action}`, body, signal, grant.secret);
@@ -334,7 +335,7 @@ export function createComputerSharing({
             id: grant.id, name: await macName(), environmentId: grant.environmentId,
             folders: grant.folders.map(({ id, name, write }) => ({ id, name, write })), terminal: grant.terminal, computer: effectiveGrant.computer,
             ...(grant.home ? { home: true } : {}),
-          }, signal, grant.secret, { "x-laterdog-computer-actions": advertised });
+          }, signal, grant.secret, { "x-laterdog-computer-actions": advertised, "x-laterdog-computer-confirms": "1" });
           if (signal.aborted) break;
           failures = 0;
           if (grant.terminal) void warmSharedCommands();
@@ -349,7 +350,6 @@ export function createComputerSharing({
             macScreen.start({ origin: env.origin, grantId: grant.id, secret: grant.secret, live: () => running.get(env.id) === live && status.get(env.id)?.connected === true });
           } else if (screenEnv === env.id) { screenEnv = null; macScreen?.stop(); }
           const inflight = new Set();
-          const started = new Set();
           const runJob = async (job, polledAgain) => {
             const by = plainName(job.by).slice(0, 60);
             const frameJob = job.operation.action === SCREEN_FRAME;

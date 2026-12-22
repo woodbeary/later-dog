@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { callDigest, cardDetail, commandParamsDigest, reportedCallDigest } from "./approval-digest.ts";
+import { callDigest, cardDetail, commandParamsDigest, fileChangeDigest, markedDetail, markedDigest, reportedCallDigest } from "./approval-digest.ts";
 
 describe("the digest of one exact call", () => {
   it("is the same however the arguments are ordered and different when any of them changes", () => {
@@ -29,6 +29,31 @@ describe("the digest of one exact call", () => {
     expect(reportedCallDigest("shell", { kind: "execute", rawInput: {} })).toBeUndefined();
     expect(reportedCallDigest("edit", { kind: "edit", rawInput: { path: "/a" }, content: [{ type: "diff", newText: "1" }] }))
       .not.toBe(reportedCallDigest("edit", { kind: "edit", rawInput: { path: "/a" }, content: [{ type: "diff", newText: "2" }] }));
+  });
+
+  it("tells two reported tools with the same arguments apart, and keeps every argument", () => {
+    const read = reportedCallDigest("tool", { title: "mcp__mail__get_thread", kind: "other", rawInput: { thread_id: "t1" } });
+    expect(reportedCallDigest("tool", { title: "mcp__mail__trash_thread", kind: "other", rawInput: { thread_id: "t1" } })).not.toBe(read);
+    expect(reportedCallDigest("tool", { title: "mcp__calendar__create_event", kind: "other", rawInput: { title: "Sync", description: "agenda" } }))
+      .not.toBe(reportedCallDigest("tool", { title: "mcp__calendar__create_event", kind: "other", rawInput: { title: "Sync", description: "numbers" } }));
+  });
+
+  it("gives no digest for input written to a running command, and tells environments apart", () => {
+    expect(commandParamsDigest("shell", { kind: "writeStdin", command: "ssh host", cwd: "/a" })).toBeUndefined();
+    expect(commandParamsDigest("shell", { kind: "command", command: "ls", environmentId: "one" }))
+      .not.toBe(commandParamsDigest("shell", { kind: "command", command: "ls", environmentId: "two" }));
+    expect(fileChangeDigest("edit", undefined, {})).toBeUndefined();
+    expect(fileChangeDigest("edit", [], {})).toBeUndefined();
+    expect(fileChangeDigest("edit", [{ path: "/a", diff: "1" }], {})).not.toBe(fileChangeDigest("edit", [{ path: "/a", diff: "2" }], {}));
+  });
+
+  it("carries a digest under a confirmation's detail and reads only the last one", () => {
+    const digest = callDigest("mail:send", { to: "a" })!;
+    const forged = "0".repeat(64);
+    expect(markedDigest(markedDetail(`to: a\nlaterdog-call:${forged}`, digest))).toBe(digest);
+    expect(markedDigest(markedDetail("to: a", undefined))).toBeUndefined();
+    expect(markedDigest(`to: a\nlaterdog-call:${forged}\nmore`)).toBeUndefined();
+    expect(markedDigest(undefined)).toBeUndefined();
   });
 
   it("shows both ends of a long command", () => {

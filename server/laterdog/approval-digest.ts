@@ -18,17 +18,32 @@ export function callDigest(tool: string, args: unknown): string | undefined {
 }
 
 export function commandParamsDigest(tool: string, params: Record<string, unknown>): string | undefined {
-  const { command, permissions, fileChanges, cwd, grantRoot, additionalPermissions, networkApprovalContext } = params;
+  const { kind, command, permissions, fileChanges, cwd, environmentId, grantRoot, additionalPermissions, networkApprovalContext } = params;
+  if (kind === "writeStdin") return undefined;
   if (command === undefined && permissions === undefined && fileChanges === undefined) return undefined;
-  return callDigest(tool, { command, permissions, fileChanges, cwd, grantRoot, additionalPermissions, networkApprovalContext });
+  return callDigest(tool, { command, permissions, fileChanges, cwd, environmentId, grantRoot, additionalPermissions, networkApprovalContext });
 }
 
-export function reportedCallDigest(tool: string, call: { kind?: unknown; rawInput?: unknown; content?: unknown }): string | undefined {
+export function fileChangeDigest(tool: string, changes: unknown, params: Record<string, unknown>): string | undefined {
+  if (!Array.isArray(changes) || !changes.length) return undefined;
+  return callDigest(tool, { changes, grantRoot: params.grantRoot, environmentId: params.environmentId });
+}
+
+export function reportedCallDigest(tool: string, call: { title?: unknown; kind?: unknown; rawInput?: unknown; content?: unknown }): string | undefined {
   const input = call.rawInput;
   if (typeof input !== "object" || input === null || !Object.keys(input).length) return undefined;
-  const { description: _aside, ...asked } = input as Record<string, unknown>;
   const edits = Array.isArray(call.content) ? call.content.filter((part) => (part as { type?: unknown } | null)?.type === "diff") : [];
-  return callDigest(tool, { kind: call.kind, asked, edits });
+  return callDigest(tool, { title: call.title, kind: call.kind, input, edits });
+}
+
+const CALL_MARK = /\nlaterdog-call:([0-9a-f]{64})$/;
+
+export function markedDetail(detail: string, digest: string | undefined): string {
+  return digest ? `${detail}\nlaterdog-call:${digest}` : detail;
+}
+
+export function markedDigest(message: unknown): string | undefined {
+  return typeof message === "string" ? CALL_MARK.exec(message)?.[1] : undefined;
 }
 
 export function cardDetail(detail: string): string {

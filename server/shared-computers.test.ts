@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { EGRESS_ACTION, MAX_SHARED_COMMAND, macTooOld, provenRequestPerson, SHARED_ACTIONS, SHARED_JOBS_PER_COMPUTER, SharedComputers, sharedActionsHeader, sharedComputerOperation, sharedComputerOperationProblem, sharedComputerScopeRefusal } from "./shared-computers.ts";
+import { EGRESS_ACTION, MAX_SHARED_COMMAND, NEVER_CONFIRMED, macTooOld, provenRequestPerson, SHARED_ACTIONS, SHARED_JOBS_PER_COMPUTER, SharedComputers, sharedActionsHeader, sharedComputerOperation, sharedComputerOperationProblem, sharedComputerScopeRefusal } from "./shared-computers.ts";
 import { SharedComputerControl } from "./shared-computer-control.ts";
 import { TurnResources } from "./turn-resources.ts";
 
@@ -54,6 +54,26 @@ describe("shared computer authority and lifecycle", () => {
     expect(again!.id).toBe(first!.id);
     broker.complete(mac.id, "owner", secret, again!.id, { ok: true });
     await expect(listed).resolves.toEqual({ ok: true });
+    broker.close();
+  });
+  it("offers an unconfirmed change again to an app that confirms first, and says when it never ran", async () => {
+    vi.useFakeTimers();
+    const broker = new SharedComputers(() => true);
+    const folder = { id: randomUUID(), name: "Home", write: true };
+    const mac = registration({ folders: [folder], terminal: true }); broker.register(mac, alice, secret, undefined, true);
+    const run = () => broker.request({ computer_id: mac.id, folder_id: folder.id, action: "run_command", command: "date >> log" }, alice.person, () => true);
+    const never = expect(run()).rejects.toThrow(NEVER_CONFIRMED);
+    const first = await broker.poll(mac.id, "owner", secret);
+    const again = await broker.poll(mac.id, "owner", secret);
+    expect(again!.id).toBe(first!.id);
+    await vi.advanceTimersByTimeAsync(45_000);
+    await never;
+    broker.register(mac, alice, secret, undefined, true);
+    const started = expect(run()).rejects.toThrow("Its outcome is unknown");
+    const taken = await broker.poll(mac.id, "owner", secret);
+    expect(broker.liveJob(mac.id, "owner", secret, taken!.id)).toBe(true);
+    await vi.advanceTimersByTimeAsync(45_000);
+    await started;
     broker.close();
   });
   it("tells the Mac which dog asked for each action, and nothing when no dog is named", async () => {
