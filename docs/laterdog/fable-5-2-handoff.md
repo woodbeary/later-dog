@@ -68,7 +68,7 @@ You have full authority over code structure, module decomposition, types, tests,
 
 ## 2. Authoritative Ground Truth Snapshot (Proven vs. Remaining)
 
-### 2.0 Where the work stands (22 December, about 10 AM Pacific)
+### 2.0 Where the work stands (22 December, about 11 AM Pacific)
 
 Update this section after anything lands, deploys or publishes.
 
@@ -84,6 +84,13 @@ Update this section after anything lands, deploys or publishes.
   changed since the last good save into `unsent-work/` in the dog's home and saves that home.
   Computers deployed code-only (version 7bbf040e, healthz 200). The packing program was run inside
   a dog on the test service; the whole give-up path has not happened live.
+- #661: a folder one side deleted while the other changed something in it now comes back whole
+  instead of stopping every later save. Released as rel-b80e4d97ba24, checks passing. Still
+  refused, as before: a folder replaced by a file or link while the other side changed inside it.
+- #662: a saved home is read back in ranges that resume after a dropped download, and the changes
+  over a whole copy are opened only once the whole copy is unpacked. Without this the largest home
+  could not be restored at all, on its own computer or a shared one. Computers deployed code-only
+  (version a0f3ab32, healthz 200; before it 7bbf040e).
 
 **Computers**
 
@@ -95,13 +102,16 @@ Update this section after anything lands, deploys or publishes.
   again on its next turn.
 - Before that deploy, each dog's files outside its saved home were packed into its home; those
   archives are removed again except where the memory note says.
-- The delete-against-change rule that stops a folder sync is unchanged. A proposal and its
-  critique are in `/Volumes/fable-work/HANDOFF-12-21/folder-sync-stuck-analysis.json`; do not ship
-  it as written.
 - **Never deploy a computers build from before #641**: dogs are on their own computers now.
 - Moving a dog: a 9.7 GB packed dog went to its own computer and back on the test service
   `laterdog-computers-claude-dogs200` (17 minutes each way, content identical).
-MOVES
+- Moved to their own computers 22 December, each listing compared (only reinstallable caches
+  missing) and first save made: 7aecd3c8, 89e6b9ea, cb7bb205, 13e1e9d2, 9fc67378 and 74259685
+  (its files outside the saved home were packed, moved and put back; the archive is kept in its
+  home as `computer-files-kept-2026-12-22.tgz`).
+B73
+- A whole save has a 12 minute packing limit, and a restore makes the next save whole. The 12 GB
+  test home passed the limit once on a shared computer. Watch `could not save` for large homes.
 
 **Next, in order**
 
