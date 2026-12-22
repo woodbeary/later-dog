@@ -210,34 +210,24 @@ fn main_inner(args: &[String]) -> R<()> {
         return turn_files(&path);
     }
     if action == "flush-all" {
-        if !exists(ENGINE_FOLDER_STATE) {
+        if !exists(&state) {
             return Ok(());
         }
-        for name in read_dir_names(ENGINE_FOLDER_STATE)? {
+        let mut unsaved = None;
+        for name in read_dir_names(&state)? {
             if !valid_hash(&name) {
                 continue;
             }
-            let file = join(&[ENGINE_FOLDER_STATE, &name, "grant.json"]);
+            let file = join(&[&state, &name, "grant.json"]);
             if !exists(&file) {
                 continue;
             }
-            let binding = read_obj(&file)?;
-            let bpath = binding_path(&binding);
-            if guest_folder_dir(&bpath, ENGINE_FOLDER_STATE)? != join2(ENGINE_FOLDER_STATE, &name) {
-                return fail("Invalid guest working folder registration");
-            }
-            match run_locked(&bpath, ENGINE_FOLDER_STATE, "", "save-locked") {
-                Ok(()) => {}
-                Err(Ok(Skip::Busy(_))) => {
-                    let _ = std::io::stderr().write_all(format!("skipped a working folder another checkout holds; its saved copy stays in durable storage: {bpath}\n").as_bytes());
-                }
-                Err(Ok(Skip::Gone(_))) => {
-                    let _ = std::io::stderr().write_all(format!("skipped a working folder that is deleted or was never published in durable storage, so there is nothing to save it into: {bpath}\n").as_bytes());
-                }
-                Err(Err(e)) => return Err(e),
+            if let Err(e) = flush_registered(&file, &name, &state) {
+                let _ = std::io::stderr().write_all(format!("could not save the working folder registered at {file}\n").as_bytes());
+                unsaved.get_or_insert(e);
             }
         }
-        return Ok(());
+        return unsaved.map_or(Ok(()), Err);
     }
     if !["locked", "save-locked", "hydrate", "checkpoint"].contains(&action) || path.is_empty() {
         return fail("Unknown working folder operation");
@@ -252,6 +242,25 @@ fn main_inner(args: &[String]) -> R<()> {
     } else {
         locked(&path, &state, &input, "locked")
     }
+}
+
+fn flush_registered(file: &str, name: &str, state: &str) -> R<()> {
+    let binding = read_obj(file)?;
+    let bpath = binding_path(&binding);
+    if guest_folder_dir(&bpath, state)? != join2(state, name) {
+        return fail("Invalid guest working folder registration");
+    }
+    match run_locked(&bpath, state, "", "save-locked") {
+        Ok(()) => {}
+        Err(Ok(Skip::Busy(_))) => {
+            let _ = std::io::stderr().write_all(format!("skipped a working folder another checkout holds; its saved copy stays in durable storage: {bpath}\n").as_bytes());
+        }
+        Err(Ok(Skip::Gone(_))) => {
+            let _ = std::io::stderr().write_all(format!("skipped a working folder that is deleted or was never published in durable storage, so there is nothing to save it into: {bpath}\n").as_bytes());
+        }
+        Err(Err(e)) => return Err(e),
+    }
+    Ok(())
 }
 
 fn locked_sync(action: &str, path: &str, state: &str, input: &str) -> R<()> {

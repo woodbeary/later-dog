@@ -22,7 +22,8 @@ import { workFolderAuthority, type WorkFolderGrant } from "../../shared/work-fol
 import { folderHash, FolderStore } from "./engine-folder-store.ts";
 import { publishInitialWorkFolder } from "./engine-folder-files.ts";
 import { FolderGone, retireEmptyGuestFolder as retireOnNode, syncFolder as syncOnNode } from "./engine-folder-sync.ts";
-import { nativeFolderTool } from "../testing/folder-tool-native.ts";
+import { FOLDER_TOOL_TEST_BIN, nativeFolderTool, runFolderTool } from "../testing/folder-tool-native.ts";
+import { fileURLToPath } from "node:url";
 
 const native = nativeFolderTool();
 const syncFolder = native?.syncFolder ?? syncOnNode;
@@ -119,6 +120,23 @@ async function fixture() {
 }
 
 describe("assigned working folders on guest computers", () => {
+  it("goes on to the other folders when one cannot be saved, and still reports the failure", async () => {
+    const state = realpathSync(mkdtempSync(join(tmpdir(), "dog-folder-state-")));
+    garbage.push(state);
+    for (const letter of ["a", "b"]) {
+      mkdirSync(join(state, letter.repeat(64)));
+      writeFileSync(join(state, letter.repeat(64), "grant.json"), JSON.stringify({ path: `/nowhere/${letter}` }));
+    }
+    const binary = process.env[FOLDER_TOOL_TEST_BIN];
+    const script = fileURLToPath(new URL("engine-folder-cli.ts", import.meta.url));
+
+    const run = await runFolderTool(binary ?? process.execPath, [...(binary ? [] : [script]), "flush-all", "", state], "");
+
+    expect(run.code).toBe(1);
+    expect(run.stderr).toContain(join(state, "a".repeat(64), "grant.json"));
+    expect(run.stderr).toContain(join(state, "b".repeat(64), "grant.json"));
+  });
+
   it("removes only an empty directory and preserves an unpublished file written directly on the computer", async () => {
     const f = await fixture();
     await publishInitialWorkFolder(f.src, f.store);
