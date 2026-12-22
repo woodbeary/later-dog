@@ -302,6 +302,8 @@ export async function boxRequest(route: BoxRoute, request: Request, place: BoxPl
     case "codexGuard": {
       let body: { files?: unknown };
       try { body = JSON.parse(await request.text()) as { files?: unknown }; } catch { return json({ error: { code: "invalid_json", message: "The body is not valid JSON." } }, 400); }
+      const elsewhere = own ? await box.refusal(route.dog, person) : undefined;
+      if (elsewhere) return apiError(elsewhere);
       await box.ensure(person);
       return machineAnswer(await box.codexGuard(route.dog, body.files));
     }
@@ -328,6 +330,8 @@ export async function boxRequest(route: BoxRoute, request: Request, place: BoxPl
       return keptOpenJson(box.goBack(route.dog, copy, body.stop === true).then((went) => ({ went }), (error: unknown) => ({ error: { code: "go_back_failed", message: error instanceof Error ? error.message : String(error) } })));
     }
     case "open": {
+      const elsewhere = own ? await box.refusal(route.dog, person) : undefined;
+      if (elsewhere) return apiError(elsewhere);
       await box.ensure(person);
       const opened = await box.open(route.dog);
       return opened ? json(opened.body, opened.status) : apiError(NOT_STARTED);
@@ -345,6 +349,8 @@ export async function boxRequest(route: BoxRoute, request: Request, place: BoxPl
     case "run": {
       let body: unknown;
       try { body = JSON.parse(await request.text()); } catch { return json({ error: { code: "invalid_json", message: "The body is not valid JSON." } }, 400); }
+      const elsewhere = own ? await box.refusal(route.dog, person) : undefined;
+      if (elsewhere) return apiError(elsewhere);
       await box.ensure(person);
       const ran = await box.run(route.dog, body);
       return ran ? new Response(ran.text, { status: ran.status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } }) : apiError(NOT_STARTED);

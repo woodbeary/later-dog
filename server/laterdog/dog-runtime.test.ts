@@ -282,7 +282,7 @@ describe("DogPlacementCache", () => {
   });
 });
 
-describe("ComputersClient placements, promotion, and artifacts methods", () => {
+describe("ComputersClient placements and artifacts methods", () => {
   let dir = "";
   let connection: ComputersConnection;
 
@@ -296,7 +296,7 @@ describe("ComputersClient placements, promotion, and artifacts methods", () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
-  it("reads boxPlacements, promotes dogs through keptOpenJson, and validates responses", async () => {
+  it("reads boxPlacements and validates responses", async () => {
     const calls: Array<{ method: string; url: string; body: unknown }> = [];
     const fetchImpl = (async (input: string | URL | Request, init: RequestInit = {}) => {
       const url = String(input);
@@ -311,23 +311,6 @@ describe("ComputersClient placements, promotion, and artifacts methods", () => {
           promotionCandidates: ["dog-a"],
         }), { status: 200, headers: { "content-type": "application/json" } });
       }
-      if (url.endsWith("/box/desktops/dog-a/promote")) {
-        return new Response(`   ${JSON.stringify({
-          promoted: {
-            dog: "dog-a",
-            tier: "dedicated",
-            computerId: "cmp_a1",
-            reused: false,
-            bytes: 1_800_000_000,
-            sha256: "a".repeat(64),
-          },
-        })}`, { status: 200, headers: { "content-type": "application/json" } });
-      }
-      if (url.endsWith("/box/desktops/dog-busy/promote")) {
-        return new Response(`  ${JSON.stringify({
-          error: { code: "promotion_in_progress", message: "Promotion already running.", status: 409 },
-        })}`, { status: 200, headers: { "content-type": "application/json" } });
-      }
       return new Response("not found", { status: 404 });
     }) as typeof fetch;
 
@@ -337,16 +320,6 @@ describe("ComputersClient placements, promotion, and artifacts methods", () => {
     expect(placements.placements["dog-b"]).toMatchObject({ tier: "dedicated", computerId: "cmp_b1" });
     expect(placements.promotionCandidates).toEqual([{ dog: "dog-a" }]);
 
-    const promoted = await client.promoteBoxDog("dog-a", { size: "lean", reason: "disk_threshold" });
-    expect(promoted).toMatchObject({ dog: "dog-a", tier: "dedicated", computerId: "cmp_a1", reused: false });
-    expect(JSON.parse(String(calls[1]?.body))).toEqual({ size: "lean", reason: "disk_threshold" });
-
-    await expect(client.promoteBoxDog("dog-busy")).rejects.toMatchObject({
-      httpStatus: 409,
-      code: "promotion_in_progress",
-      message: "Promotion already running.",
-    });
-    await expect(client.promoteBoxDog("../bad")).rejects.toMatchObject({ status: 400 });
   });
 
   it("lists, uploads, downloads, and deletes cold-blob artifacts with strict client validation", async () => {

@@ -1212,6 +1212,7 @@ export class PersonalBox extends DurableObject<Env> {
         const used = await this.useRefusal(dog);
         if (!used.ok) return used;
       }
+      if (!(await this.moveStillLive(person, dog, leaseId))) return MOVE_LOST;
       await this.closeDesktop(dog);
       if (stop) await this.root(stopProgramsScript(this.dog(dog).uid));
       if (await this.runsPrograms(dog)) return stillWorking("a program is still running");
@@ -1588,9 +1589,11 @@ export class PersonalBox extends DurableObject<Env> {
   }
 
   async stop(): Promise<void> {
+    const own = this.ownDog();
     if (this.ctx.container?.running) await this.ctx.container.destroy().catch(() => undefined);
     await this.ctx.storage.deleteAlarm();
     await this.ctx.storage.deleteAll();
+    if (own) this.ctx.storage.kv.put(OWN_DOG, own);
     console.log("laterdog computers: [box] removed");
   }
 

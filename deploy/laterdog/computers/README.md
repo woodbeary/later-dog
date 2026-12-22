@@ -315,7 +315,7 @@ engines, folder helpers and desktops, so it keeps them apart:
   counts when a dog's programs write files while its home is packed: the copy holds each file as it was read. A pack
   that could not read a file answers `pack_failed` with what the pack tool said. A save needs no room on the box's
   disk: the box packs the home straight onto its output, the box object stores that stream in 8 MiB parts as it
-  arrives at `box/<person>/profiles-incoming/<dog>.tgz`, and the copy counts only when what arrived has the checksum
+  arrives at `box/<person>/profiles-incoming/<dog>.<computer>.tgz`, and the copy counts only when what arrived has the checksum
   the box worked out while packing. It is then copied in parts onto the dog's own key with that checksum and the time,
   which replaces the previous save in one step, and the incoming object is removed. Daily copies and the copies kept
   before a return are made in parts too, so a packed home larger than one upload allows (5 GiB) is saved, kept and
@@ -332,6 +332,14 @@ engines, folder helpers and desktops, so it keeps them apart:
   (with the date of the copy it came back from) is written to the Worker log and to `box/<person>/journal/<day>/` in
   the same bucket, and a box found stopped names each dog's last saved copy, since work after it is gone.
   `pnpm forensics <dog>` reads that journal.
+- **A computer of one dog's own.** `POST /v1/box/desktops/<dog>/promote` moves a dog's home from the shared computer
+  to a computer of its own, and `.../demote` moves it back. Only the operator key may call them, and the body names
+  whose dog it is (`{"person":"trial:<id>"}`, or `"registry"`; `"stop":true` ends the dog's programs first). The dog
+  is saved, restored on the new computer and only then taken off the old one; while it moves every other route for it
+  answers `409`. A shared computer refuses to save or serve a dog it does not hold, which is the only thing that keeps
+  an older copy from replacing a newer one, so **never deploy a build from before this check while a dog is on its
+  own computer**: move those dogs back first (`GET /v1/box/placements` lists them).
+
 - **A save of only what changed.** For a person with the object `box/<person>/changes-on` in the bucket, a save
   after a dog's whole copy sends only the files that changed since it. A whole copy is packed with a list of what it
   holds (`/var/lib/laterdog-box-save/<dog>/`, kept on the box beside the checksum of that copy); a later save packs
