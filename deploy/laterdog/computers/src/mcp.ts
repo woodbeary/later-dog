@@ -30,6 +30,7 @@ const LOADING_RETRY_MS = 1000;
 const SCREEN_IMAGE_MAX_CHARS = 190_000;
 const NO_SCREEN_CHECKS = "Screen checks come with a free trial or later.dog Cloud key. This key gets the screenshot only.";
 const DECIDE_BODY_LIMIT_NOTE = "That screenshot is too large for a screen check, so only the screenshot is returned.";
+const RAN_UNSEEN = "The action ran, but the screen could not be checked afterwards. Do not repeat it: take a screenshot first.";
 
 const INSTRUCTIONS =
   "later.dog cloud computers and the Clef decision model. Create a computer, call computer_wake until it is running, then use computer_action "
@@ -178,37 +179,42 @@ async function actionTool(deps: McpDeps, id: string, args: Record<string, unknow
   }
   const summary = actionSummary(args);
   const beforeUrl = checking ? asDataUrl(before) : "";
-  let after = before;
+  let after: Uint8Array | null = null;
   let check: ScreenCheck | { unavailable: string } = { unavailable: NO_SCREEN_CHECKS };
   let looks = 0;
-  for (;;) {
-    await wait(looks === 0 ? SETTLE_MS : LOADING_RETRY_MS);
-    after = await picture(await backend.computer("screenshot", id));
-    looks += 1;
-    if (!checking) break;
-    const afterUrl = asDataUrl(after);
-    if (beforeUrl.length > SCREEN_IMAGE_MAX_CHARS || afterUrl.length > SCREEN_IMAGE_MAX_CHARS) {
-      check = { unavailable: DECIDE_BODY_LIMIT_NOTE };
-      break;
+  try {
+    for (;;) {
+      await wait(looks === 0 ? SETTLE_MS : LOADING_RETRY_MS);
+      after = await picture(await backend.computer("screenshot", id));
+      looks += 1;
+      if (!checking) break;
+      const afterUrl = asDataUrl(after);
+      if (beforeUrl.length > SCREEN_IMAGE_MAX_CHARS || afterUrl.length > SCREEN_IMAGE_MAX_CHARS) {
+        check = { unavailable: DECIDE_BODY_LIMIT_NOTE };
+        break;
+      }
+      const response = await backend.screenCheck(checkRequest(summary, expect, beforeUrl, afterUrl));
+      if (!response.ok) {
+        check = { unavailable: (await failure(response)).message };
+        break;
+      }
+      const read = readScreenCheck(await response.json(), looks);
+      if (!read) {
+        check = { unavailable: "The decision model gave an answer that could not be read." };
+        break;
+      }
+      check = read;
+      if (read.screen !== "loading" || looks > LOADING_RETRIES) break;
     }
-    const response = await backend.screenCheck(checkRequest(summary, expect, beforeUrl, afterUrl));
-    if (!response.ok) {
-      check = { unavailable: (await failure(response)).message };
-      break;
-    }
-    const read = readScreenCheck(await response.json(), looks);
-    if (!read) {
-      check = { unavailable: "The decision model gave an answer that could not be read." };
-      break;
-    }
-    check = read;
-    if (read.screen !== "loading" || looks > LOADING_RETRIES) break;
+  } catch (error) {
+    console.error(`laterdog computers: mcp screen after an action failed: ${error instanceof Error ? error.message : String(error)}`);
+    check = { unavailable: RAN_UNSEEN };
   }
   const summaryOut: Record<string, unknown> = { computer_id: id, did: summary, screen_check: check };
   if ("screen" in check && ["login", "two_factor", "captcha"].includes(check.screen)) {
     summaryOut.needs_a_person = "This needs a person: use computer_viewer_link so they can sign in or solve it themselves.";
   }
-  return { content: [text(pretty(summaryOut)), { type: "image", data: toBase64(after), mimeType: "image/jpeg" }], structuredContent: summaryOut };
+  return { content: [text(pretty(summaryOut)), ...(after ? [{ type: "image" as const, data: toBase64(after), mimeType: "image/jpeg" }] : [])], structuredContent: summaryOut };
 }
 
 async function callTool(deps: McpDeps, name: string, args: Record<string, unknown>): Promise<ToolResult> {

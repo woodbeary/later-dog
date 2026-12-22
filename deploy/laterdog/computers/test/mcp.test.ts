@@ -333,6 +333,18 @@ describe("computer_action over MCP", () => {
     expect(JSON.stringify(run.mock.calls)).toContain("typed 22 characters");
   }, 30_000);
 
+  it("reports a click that ran as done when the screen cannot be read afterwards", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const w = await world({ AI: { run: vi.fn(), gateway: vi.fn() } } as unknown as Record<string, string>);
+    const id = await makeRunning(w, OWNER_KEY);
+    w.containers.get(id)!.reply = (cmd) => (cmd.join(" ").includes("scrot") ? { exitCode: 1, stderr: "no display" } : undefined);
+    const result = await call(w, OWNER_KEY, "computer_action", { computer_id: id, action: "click", x: 10, y: 20 });
+    expect(result.isError).toBeUndefined();
+    expect(result.content).toHaveLength(1);
+    expect(result.structuredContent.screen_check).toEqual({ unavailable: "The action ran, but the screen could not be checked afterwards. Do not repeat it: take a screenshot first." });
+    expect(xdotool(w, id)).toEqual(["xdotool mousemove --sync 10 20 click 1"]);
+  });
+
   it("still returns the screenshot when decisions are not available to the key", async () => {
     const run = vi.fn();
     const w = await world({ AI: { run, gateway: vi.fn() } } as unknown as Record<string, string>);
