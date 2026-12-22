@@ -1,3 +1,4 @@
+import { redactSecretsInText } from "../../shared/redact.ts";
 import type { SharedComputerOperation } from "../shared-computers.ts";
 
 export const MAC_IN_FLIGHT = 6;
@@ -106,7 +107,7 @@ export function portableNote(): string {
 }
 
 function shortCommand(command: string): string {
-  const flat = command.replace(/\s+/g, " ").trim();
+  const flat = redactSecretsInText(command).replace(/\s+/g, " ").trim();
   return flat.length > 120 ? `${flat.slice(0, 117)}...` : flat;
 }
 
@@ -337,8 +338,9 @@ export function createMacQueue(options: MacQueueOptions = {}) {
       let heavyKey: string | null = null;
       if (operation.action === "run_command" && operation.command) {
         const kind = macCommandKind(operation.command);
+        const written = operation.shown?.command ?? operation.command;
         if (kind === "portable" && redirectPortable) {
-          const key = `${asker.chat}\n${operation.cwd ?? ""}\n${operation.command.trim()}`;
+          const key = `${asker.chat}\n${operation.cwd ?? ""}\n${written.trim()}`;
           const at = now();
           for (const [old, when] of portableAsked) if (at - when > MAC_PORTABLE_REPEAT_MS) portableAsked.delete(old);
           if (!portableAsked.has(key)) {
@@ -348,7 +350,7 @@ export function createMacQueue(options: MacQueueOptions = {}) {
           }
         }
         if (kind !== "light") {
-          const claimed = await heavySlot(computer, asker, operation.command, peek);
+          const claimed = await heavySlot(computer, asker, written, peek);
           if (typeof claimed !== "string") return macQueueResult(claimed);
           heavyKey = claimed;
         }

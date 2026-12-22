@@ -7,6 +7,7 @@ const SHOWN_PROCESSES = 6;
 const SHOWN_COMMAND_CHARS = 160;
 const COMMAND_CHARS = 200;
 const NAMES_CHARS = 160;
+const ENCODED_VALUE = /printf %s '[A-Za-z0-9+/=]+'?/g;
 
 export interface LeftProcess {
   pid: number;
@@ -60,7 +61,7 @@ export function takeLeftRunning(stderr: string, mark: string): { stderr: string;
   for (const line of stderr.slice(at + opening.length, stderr.length - closing.length).split("\n")) {
     const tab = line.indexOf("\t");
     const pid = Number(line.slice(0, tab));
-    const command = line.slice(tab + 1).trim();
+    const command = line.slice(tab + 1).trim().replace(ENCODED_VALUE, "printf %s ‹encoded›");
     if (tab > 0 && Number.isSafeInteger(pid) && pid > 1 && command) processes.push({ pid, command });
   }
   return { stderr: stderr.slice(0, at), processes };

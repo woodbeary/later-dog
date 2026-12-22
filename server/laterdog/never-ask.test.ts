@@ -25,6 +25,9 @@ describe("never asking on Full access", () => {
   });
 
   it("keeps one quiet row per reply, adding to it until the person writes again", () => {
+    expect(macEntry({ action: "command_input", input: "hunter2-hunter2\n", shown: { input: "the saved password" } }, false, 1).detail).toBe("the saved password");
+    const vault = macEntry({ action: "run_command", command: "export A=1\n{\ngh pr list\n}", shown: { command: "gh pr list", notes: ["# later.dog puts gh from the vault in A"] } }, false, 1);
+    expect([vault.action, vault.detail]).toEqual(["ran gh pr list", "gh pr list\n# later.dog puts gh from the vault in A"]);
     const first = macEntry({ action: "run_command", command: "ls" }, false, 1);
     const fresh = wentAheadRow([{ id: "u1", role: "user", kind: "text" }], first);
     expect(fresh).toEqual({ tool: { name: "notice: Without asking · ran ls", ok: true, wentAhead: [first] } });

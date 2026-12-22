@@ -59,7 +59,7 @@ class Agent {
   };
 }
 
-function quietBox(options: { person: string; load?: number; working?: string[]; unsent?: string[]; desktops?: string[]; charged?: Array<{ person: string; spend: unknown }> }) {
+function quietBox(options: { person: string; load?: number; working?: string[]; unsent?: string[]; unsentSays?: string; desktops?: string[]; charged?: Array<{ person: string; spend: unknown }> }) {
   const container = new FakeContainer();
   container.running = true;
   container.agent = new Agent(options.desktops);
@@ -70,7 +70,7 @@ function quietBox(options: { person: string; load?: number; working?: string[]; 
     const uid = /ps -o comm= -U (\d+)/.exec(script)?.[1];
     if (uid) return { stdout: Object.entries(uids).some(([dog, id]) => String(id) === uid && options.working?.includes(dog)) ? "node x2, sleep x1\n" : "" };
     if (/-newermt/.test(script)) return { stdout: "" };
-    if (script.includes("flush-all") && options.unsent?.some((dog) => script.includes(`'${dog}'`))) return { exitCode: 1, stderr: "the home did not answer" };
+    if (script.includes("flush-all") && options.unsent?.some((dog) => script.includes(`'${dog}'`))) return { exitCode: 1, stderr: options.unsentSays ?? "the home did not answer" };
     return undefined;
   };
   const registry = { recordPersonSpend: async (input: { person: string; spend: unknown }) => { options.charged?.push(input); return true; } };
@@ -111,6 +111,17 @@ describe("a customer's idle box goes to sleep", () => {
     expect(await instance.ensure("trial:trl_a")).toEqual({ started: true, generation: 4 });
     expect(container.running).toBe(true);
     expect(said.some((line) => line.includes("found") && line.includes("stopped"))).toBe(false);
+  }));
+
+  it("keeps the cause of a failed folder save in its log when later folders report progress", () => timed(async () => {
+    const warned: string[] = [];
+    vi.spyOn(console, "warn").mockImplementation((line: string) => { warned.push(line); });
+    const unsentSays = `access renewal returned 401\n${"folder-progress\n".repeat(60)}Working folder checkout did not complete\n`;
+    const { instance } = quietBox({ person: "trial:trl_a", unsent: ["dog-a"], unsentSays });
+    await instance.alarm();
+    const line = warned.find((said) => said.includes("working folder flush for dog-a"));
+    expect(line).toContain("access renewal returned 401");
+    expect(line).not.toContain("folder-progress");
   }));
 
   it("a request that comes while the box is stopping waits for the stop and starts it again", () => timed(async () => {

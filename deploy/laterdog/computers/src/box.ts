@@ -4,6 +4,7 @@ import { BOX_DESKTOPS, ownBoxName, personalBox, placeIn, profileKey, shardName, 
 import { BOX_PROFILES, FIRST_DOG_UID, codexGuardScript, homeScript, machineExec, machineProcess, machineRead, machineWrite, readUsage, reapScript, REAP_EVERY_MS, USAGE_SCRIPT, userFor, type BoxDog, type BoxUsage, type DogUsers, type MachineAnswer } from "./box-machine";
 import type { ExecInput } from "./inputs";
 import { dogQuotaBytes, parseDogQuotaUsage, readDogQuotaUsageScript, type DogQuotaUsage } from "./box-quota";
+import { withoutFolderProgress } from "./folder-progress";
 import { DOGS_UNLISTED, DOG_ELSEWHERE, DOG_MOVING, HOLDER_UNKNOWN, MOVE_LOST, MOVE_RUNNING, NO_ROOM_THERE, OWN_COMPUTER, dropDogMove, finishDogMove, holderOf, leftBehind, moveDog, moveRefusal, readVerifiedProfileMetadata, samePin, startDogMove, stillWorking, type BoxSpot, type CopyPin, type Departed, type DogPlacementMap, type DogPlacementRecord, type DogPlacementTier, type Holder, type MovePorts, type MoveRefusal, type MoveStep, type PromotedReason } from "./box-promote";
 import { moveProfile, type MoveOutcome } from "./box-migrate";
 import { NO_LIST, adoptListScript, dropListScript, packInParts, type PackBox, type PackRun } from "./box-save";
@@ -98,6 +99,7 @@ const BILLED_AT = "billed-at";
 const LONGEST_BILL_MS = 10 * 60_000;
 const SHA256 = /^[0-9a-f]{64}$/;
 const HELD_ELSEWHERE = "another computer holds this dog now";
+const HOLDER_UNCONFIRMED = "it could not be confirmed which computer holds this dog, so the save was not published";
 const PLACEMENT = "placement";
 const DOG_PLACEMENTS = "dog-placements";
 const USERS = "dog-users";
@@ -391,7 +393,7 @@ export class PersonalBox extends DurableObject<Env> {
   private async saveNow(dog: string, why: string, keep?: string): Promise<SavedProfile | undefined> {
     const started = Date.now();
     try {
-      const saved = (await this.refusal(dog)) ? HELD_ELSEWHERE : await this.saveOnce(dog, keep);
+      const saved = (await this.withheld(dog)) ?? (await this.saveOnce(dog, keep));
       if (saved === HELD_ELSEWHERE) {
         this.fenced.add(dog);
         console.log(notSavedLine(dog, why, saved));
@@ -461,7 +463,8 @@ export class PersonalBox extends DurableObject<Env> {
       const packed = await storeInParts(bucket, incoming, (sink) => packInParts(this.packBox(), dog, sink, {}, undefined, whole.sha256));
       if (typeof packed === "string") return packed;
       await this.keepDaily(dog, keep);
-      if (await this.refusal(dog)) return HELD_ELSEWHERE;
+      const withheld = await this.withheld(dog);
+      if (withheld) return withheld;
       await copyInParts(bucket, incoming, changesBeside(key, whole.sha256), { sha256: packed.sha256, savedAt, over: whole.sha256 });
       return { dog, bytes: whole.bytes, sha256: whole.sha256, savedAt, changesBytes: packed.bytes };
     } finally {
@@ -478,7 +481,8 @@ export class PersonalBox extends DurableObject<Env> {
       if (typeof packed === "string") return packed;
       if (options.settled && packed.changed) return "files changed while it was being packed";
       await this.keepDaily(dog, keep);
-      if (!(await (options.publish?.() ?? this.refusal(dog).then((refusal) => !refusal)))) return HELD_ELSEWHERE;
+      const withheld = options.publish ? ((await options.publish()) ? undefined : HELD_ELSEWHERE) : await this.withheld(dog);
+      if (withheld) return withheld;
       const moved = (await bucket.head(key))?.customMetadata;
       const kept: Record<string, string> = moved?.from && moved.movedAt ? { from: moved.from, movedAt: moved.movedAt } : {};
       await copyInParts(bucket, incoming, key, { sha256: packed.sha256, savedAt, ...kept });
@@ -597,7 +601,7 @@ export class PersonalBox extends DurableObject<Env> {
     try {
       const child = await this.container().exec(["/bin/bash", "-c", flushDogWorkFoldersScript(dog, this.dog(dog).uid, { boxStopping })], { env: ROOT_ENV });
       const out = collect(child.stdout as ReadableStream<Uint8Array> | null, 1024);
-      const err = collect(child.stderr as ReadableStream<Uint8Array> | null, 2048);
+      const err = collect((child.stderr as ReadableStream<Uint8Array> | null)?.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({ transform(chunk, controller) { const said = withoutFolderProgress(chunk); if (said) controller.enqueue(said); } })) ?? null, 2048);
       const code = await within(child.exitCode, WORK_FOLDER_FLUSH_TIMEOUT_MS);
       if (code === undefined) {
         try { child.kill?.(); } catch {}
@@ -1042,6 +1046,12 @@ export class PersonalBox extends DurableObject<Env> {
     if (!holder) return HOLDER_UNKNOWN;
     if (holder.at === "moving") return DOG_MOVING;
     return this.isHere(person, dog, holder) ? undefined : DOG_ELSEWHERE;
+  }
+
+  private async withheld(dog: string): Promise<string | undefined> {
+    const refusal = await this.refusal(dog);
+    if (!refusal) return undefined;
+    return refusal === HOLDER_UNKNOWN ? HOLDER_UNCONFIRMED : HELD_ELSEWHERE;
   }
 
   saveAsked(dog: string): Promise<{ saved?: SavedProfile; refusal?: MoveRefusal }> {

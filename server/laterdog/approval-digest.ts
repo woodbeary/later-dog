@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { bothEnds } from "./card-text.ts";
 import { stableText } from "./repeated-tool-call.ts";
 
 const ASIDE: Record<string, readonly string[]> = {
@@ -47,5 +48,5 @@ export function markedDigest(message: unknown): string | undefined {
 }
 
 export function cardDetail(detail: string): string {
-  return detail.length <= 600 ? detail : `${detail.slice(0, 400)}\n…\n${detail.slice(-200)}`;
+  return bothEnds(detail, 400, 200, () => "\n…\n");
 }

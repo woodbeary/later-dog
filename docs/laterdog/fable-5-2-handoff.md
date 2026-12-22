@@ -68,7 +68,7 @@ You have full authority over code structure, module decomposition, types, tests,
 
 ## 2. Authoritative Ground Truth Snapshot (Proven vs. Remaining)
 
-### 2.0 Where the work stands (21 December, about 8 PM Pacific)
+### 2.0 Where the work stands (21 December, about 9:30 PM Pacific)
 
 Update this section after anything lands, deploys or publishes.
 
@@ -90,6 +90,11 @@ Update this section after anything lands, deploys or publishes.
   restart.
 - #643: a Mac send card stands for one exact command and shows both ends of a long one. Not looked
   at in the app.
+- A second look at #640 to #643, in one change after them: a Mac card shows a command as the dog
+  wrote it, with one line for each vault item later.dog adds; a send card gives only who and what
+  when the command is that one send and otherwise says why it asks and shows all of it; a typed
+  saved password is not written to the reply's action rows; a computer says why it did not publish
+  a save. The Mac app's part (its activity list) ships with the next desktop release.
 - Phone: no word behind the clock and a refresh spinner below the header (later-dog-phone #365),
   published to beta (group 70ef0b48). Not seen on a device after publishing.
 
@@ -97,9 +102,13 @@ Update this section after anything lands, deploys or publishes.
 
 1. Release main to the owner's home with `release.mjs now --wait 1` if `release.mjs status` still
    shows an older release than the pointer's. It switches by itself once no dog is working.
-2. Full computers deploy (new box image 8810ccf2, pinned on main, and the move routes), only while no dog is working on a shared
-   computer and after every present dog has a new full save. A 9 GiB packed home comes back on a
-   fresh computer in about 11 minutes, inside the restore's 20. A dog was still working at 7:50 PM.
+2. Full computers deploy (new box image 8810ccf2, pinned on main, and the move routes), only while
+   no dog is working on a shared computer and after every present dog has a new full save. A 9 GiB
+   packed home comes back on a fresh computer in about 11 minutes, inside the restore's 20. A dog
+   was still working at 7:50 PM. Release the home first. Live per-person objects keep their old
+   code for up to about 5 minutes after a Worker deploy and do not have the new calls, so expect
+   computer calls to fail in that window. Before it, `GET /v1/box/placements` must show no record
+   with a `computerId`.
 3. Move the heavy dogs one at a time, smallest first. b73ed631 may not fit a 20 GB computer.
 4. Lane B: design in `/Volumes/fable-work/HANDOFF-12-21/lane-b-design.json` (open product
    questions inside; choose the no-behaviour-change defaults). It shares trial-registry.ts with
@@ -109,6 +118,8 @@ Update this section after anything lands, deploys or publishes.
    (and a record written before a background run starts), actions bound to what the dog saw, and
    done backed by evidence.
 6. Lanes D to G, then present Lane H's checklist.
+7. A Mac command that takes a vault item in an environment value or a file still asks every time,
+   because the send check reads the command with later.dog's own decode lines in it.
 
 **Another session is working too**, running since 3:25 PM beside this one. The security and billing work has its own private handoff,
 `/Volumes/fable-work/HANDOFF-12-21/SECURITY-BILLING-HANDOFF.md`; leave that work to it unless

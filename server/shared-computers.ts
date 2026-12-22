@@ -2,6 +2,7 @@ import { randomUUID, timingSafeEqual } from "node:crypto";
 import { existsSync, lstatSync, readFileSync } from "node:fs";
 import { z } from "zod";
 import { writeFileAtomic } from "./atomic.ts";
+import type { Shown } from "./laterdog/card-text.ts";
 
 const folder = z.object({ id: z.string().uuid(), name: z.string().min(1).max(120), write: z.boolean() }).strict();
 export const sharedComputerRegistration = z.object({
@@ -60,7 +61,7 @@ export function sharedComputerOperationProblem(body: unknown, error: z.ZodError)
 type Registration = z.infer<typeof sharedComputerRegistration>;
 type Operation = z.infer<typeof sharedComputerOperation>;
 export type SharedComputerRegistration = Registration;
-export type SharedComputerOperation = Operation;
+export type SharedComputerOperation = Operation & { shown?: Shown };
 export type SharedComputerOwner = { session: string; person: string };
 export type KnownComputer = { id: string; name: string; person: string; session: string; home: boolean; lastSeenAt: number };
 export type SharedComputerStatus = {
@@ -321,12 +322,13 @@ export class SharedComputers {
     for (const job of entry.jobs.values()) this.finish(entry, job, failure("Computer disconnected. An in-flight action may have completed; inspect before retrying."));
     this.presenceChanged();
   }
-  request(requested: Operation, principal: string | null, active: () => boolean, by?: string): Promise<unknown> {
+  request(requested: SharedComputerOperation, principal: string | null, active: () => boolean, by?: string): Promise<unknown> {
     let registration: Registration | null;
     try { registration = this.pick(principal, requested.computer_id); } catch (error) { return Promise.reject(error); }
     const entry = registration && [...this.computers.values()].find(candidate => candidate.registration === registration);
     if (!entry) return Promise.reject(failure(OFFLINE));
-    const operation = completeSharedOperation(entry.registration, requested);
+    const operation: SharedComputerOperation = completeSharedOperation(entry.registration, requested);
+    delete operation.shown;
     const refusal = sharedComputerScopeRefusal(entry.registration, operation);
     if (refusal) return Promise.reject(failure(refusal, 403));
     if (!(entry.actions ?? FIRST_ACTIONS).has(operation.action)) return Promise.reject(failure(macTooOld(operation.action)));
