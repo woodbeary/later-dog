@@ -17,6 +17,9 @@ const identify = async candidate => { const info = await fsp.stat(candidate, { b
 const RETRY_MS = 5000;
 export const PARALLEL_JOBS = 6;
 const SCREEN_ACTIONS = new Set(["computer_tools", "computer_call"]);
+const REPEATABLE_ACTIONS = new Set(["list_files", "read_file", "search_files", "computer_tools", SCREEN_FRAME]);
+const REMEMBERED_JOBS = 1000;
+export const NOTHING_RAN = "Nothing ran: this computer could not confirm the request with the server, or the requesting turn ended.";
 const RETRY_MAX_MS = 60_000;
 const PAIR_FIRST_MS = 30_000;
 const PAIR_MAX_MS = 15 * 60_000;
@@ -281,6 +284,7 @@ export function createComputerSharing({
     stop(env.id);
     if (closed || !grant.enabled || (!grant.cloud && maintainerOff)) return;
     const live = { abort: new AbortController(), cua: null };
+    const started = new Set();
     running.set(env.id, live);
     const signal = live.abort.signal;
     const call = (action, body = {}) => request(env, `/api/shared-computers/${grant.id}/${action}`, body, signal, grant.secret);
@@ -331,7 +335,7 @@ export function createComputerSharing({
             id: grant.id, name: await macName(), environmentId: grant.environmentId,
             folders: grant.folders.map(({ id, name, write }) => ({ id, name, write })), terminal: grant.terminal, computer: effectiveGrant.computer,
             ...(grant.home ? { home: true } : {}),
-          }, signal, grant.secret, { "x-laterdog-computer-actions": advertised });
+          }, signal, grant.secret, { "x-laterdog-computer-actions": advertised, "x-laterdog-computer-confirms": "1" });
           if (signal.aborted) break;
           failures = 0;
           if (grant.terminal) void warmSharedCommands();
@@ -375,6 +379,8 @@ export function createComputerSharing({
             let leasing = false;
             let leaseLostAt = 0;
             let control;
+            let confirm;
+            const confirmed = new Promise(resolve => { confirm = resolve; });
             const lease = async () => {
               if (leasing) return;
               leasing = true;
@@ -382,7 +388,7 @@ export function createComputerSharing({
                 await gate();
                 const { active: still } = await call("lease", { jobId: job.id });
                 leaseLostAt = 0;
-                if (!still) jobAbort.abort();
+                if (still) confirm(); else jobAbort.abort();
               } catch (error) {
                 if (error instanceof Paused || !linkBlip(error)) jobAbort.abort();
                 else if (!leaseLostAt) leaseLostAt = Date.now();
@@ -396,6 +402,14 @@ export function createComputerSharing({
             const heartbeat = setInterval(() => void lease(), 1000);
             const screen = frameJob || SCREEN_ACTIONS.has(job.operation.action);
             const work = async () => {
+              if (!REPEATABLE_ACTIONS.has(job.operation.action)) {
+                await new Promise((resolve, reject) => {
+                  const refuse = () => reject(new Error(NOTHING_RAN));
+                  if (jobSignal.aborted) return refuse();
+                  jobSignal.addEventListener("abort", refuse, { once: true });
+                  void confirmed.then(() => { jobSignal.removeEventListener("abort", refuse); if (jobSignal.aborted) refuse(); else resolve(); });
+                });
+              }
               if (screen) {
                 await firstLease; jobSignal.throwIfAborted();
                 if (!effectiveGrant.computer) throw new Error(SCREEN_UNAVAILABLE);
@@ -445,6 +459,9 @@ export function createComputerSharing({
             await gate();
             if (!job) continue;
             if (!uuid(job.id)) throw new Error("Invalid computer request");
+            if (started.has(job.id)) { await delay(1000, undefined, { signal }).catch(() => {}); continue; }
+            started.add(job.id);
+            if (started.size > REMEMBERED_JOBS) started.delete(started.values().next().value);
             if (!validSharedOperation(job.operation, grant.id)) {
               activity.record({ env, action: "invalid", detail: "", ok: false, error: "Refused a malformed request" });
               await call("result", { jobId: job.id, result: sharedComputerError(new Error("Invalid computer request")) });

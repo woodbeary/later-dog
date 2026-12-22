@@ -56,6 +56,7 @@ import { gateServer } from "../../mcp-gate-config.ts";
 import { readEngineModels } from "../../laterdog/wait-at-most.ts";
 import { ENGINE_BYTES, engineIdleLimit, warmEngines } from "../../laterdog/warm-engines.ts";
 import type { UsageLimit } from "../../laterdog/usage-limit.ts";
+import { reportedCallDigest } from "../../laterdog/approval-digest.ts";
 import { readCliVersion, unreadCli } from "../../laterdog/cli-version.ts";
 import { homeWriteRefusal } from "../../laterdog/space-checks.ts";
 import { noteHomeWorkRefused } from "../../laterdog/volume-space.ts";
@@ -978,6 +979,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
             requestType: isQuestion ? "question" : "permission",
             tool,
             summary,
+            callDigest: isQuestion ? undefined : reportedCallDigest(tool, toolCall),
             command: isShellCommand ? acpPermissionCommand(toolCall.rawInput, commandCwd()) : undefined,
             requiresExplicitApproval: isShellCommand && (
               toolCall.rawInput?.dangerouslyDisableSandbox === true || toolCall.rawInput?.sandbox_permissions === "require_escalated"

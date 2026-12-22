@@ -103,3 +103,5 @@ export function outputText(collected: Collected): string {
   if (collected.total <= collected.bytes.byteLength) return text;
   return `${text}\n[later.dog: output truncated; kept the first ${collected.bytes.byteLength} of ${collected.total} bytes]`;
 }
+
+export const STOPPED_MIDWAY = "The computer stopped while the request was running.";

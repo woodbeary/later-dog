@@ -122,6 +122,7 @@ export type RuntimeEvent = RuntimeEventBase &
         summary: string;
         argsDigest?: string;
         argsUnknown?: true;
+        callDigest?: string;
         command?: { command: string; cwd: string };
         input?: Record<string, unknown>;
         wholeInput?: Record<string, unknown>;
