@@ -397,12 +397,14 @@ engines, folder helpers and desktops, so it keeps them apart:
   `[retire-daily]` line per person and one per computer it held back, with the reason.
 - **Moving to a new box program.** A box started by an earlier version (no key), on an older image or on a smaller machine restarts on its
   next use. It first holds every dog's programs (`SIGSTOP` to each dog's user), so no file changes under the save, then
-  saves each dog whose home changed since its own last save, and restarts only when every one of those saves succeeded.
-  When one fails, or the box does not say which dogs are on it, it restarts nothing: the dogs' programs go on, the log
-  and the journal say `keeps running and does not restart` with the dogs that could not be saved and how full the
-  box's disk is, and the next use after 30 minutes tries again. A save packs a dog's home into a file on the box's own
-  disk before sending it, so it needs that much free room; the box packs one dog at a time, and the 10-minute round
-  leaves its saves for the next round while a restart is saving. A failed save's line names the disk's use as well.
+  saves each dog whose home changed since its own last save, then sends each dog's changed working folder files to its
+  home, because a restart does not bring the working folders back. It restarts only when every one of those saves and
+  sends succeeded. When one fails, or the box does not say which dogs are on it, it restarts nothing: the dogs'
+  programs go on, the log and the journal say `keeps running and does not restart` with the dogs concerned and how full
+  the box's disk is, and the next use after 30 minutes tries again. A box going to sleep does the same, except that
+  after six hours with no request it sleeps even when working folder files cannot be sent, and says they are gone. The
+  box packs one dog at a time, and the 10-minute round leaves its saves for the next round while a restart is saving.
+  A failed save's line names the disk's use as well.
 - **Machine size.** A box runs on `standard-4` (4 vCPU, 12 GiB). Engines are processor-bound while they start: on a
   test home with 20 stand-in dogs running their engines on one box (Nov 29, 2026), each dog's first reply took 88 to
   103 s on `standard-3` (2 vCPU) with the box program before or after per-dog networks, and later replies 8.6 to 12 s;

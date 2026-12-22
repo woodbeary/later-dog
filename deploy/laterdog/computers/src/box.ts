@@ -15,7 +15,7 @@ import { DISK_REPORT_SCRIPT, HEAVY_DOG_NOTICE_EVERY_MS, HEAVY_DOG_PROMOTE_BYTES,
 import { WORK_FOLDER_FLUSH_TIMEOUT_MS, flushDogWorkFoldersScript } from "./box-place-clean";
 import { POST_RESTORE_DEDUP_BUDGET_S, POST_RESTORE_DEDUP_MIN_BYTES, RECLAIM_CONTINUE_MS, RECLAIM_EVERY_MS, RECLAIM_TIMEOUT_MS, readReclaim, reclaimSpaceArgv, reclaimedSpaceLine, reclaimedTotal, type ReclaimOptions, type ReclaimReport } from "./box-space";
 import { placedObject, reportPlacement } from "../../../../shared/placement";
-import { awakeForWorkLine, maySleep, programsHold, programsScript, sleepPutOffLine, sleepsDespiteProgramsLine, sleptLine, type DogPrograms } from "./box-sleep";
+import { awakeForWorkLine, maySleep, programsHold, programsScript, sleepPutOffLine, sleepsDespiteUnsentLine, sleepsDespiteProgramsLine, sleptLine, type DogPrograms } from "./box-sleep";
 import { trials } from "./trial-registry";
 import { boxSpend } from "./usage-cost";
 
@@ -451,8 +451,11 @@ export class PersonalBox extends DurableObject<Env> {
       const saved: string[] = [];
       const failed: string[] = [];
       for (const dog of changed) ((await this.save(dog, why)) ? saved : failed).push(dog);
-      if (failed.length) await this.holdDogs(present, false);
-      return { present, saved, failed };
+      const unsent: string[] = [];
+      for (const dog of present) if (!(await this.flushDogWorkFolders(dog, true))) unsent.push(dog);
+      const kept = { present, saved, failed, ...(unsent.length ? { unsent } : {}) };
+      if (!restartMayGo(kept)) await this.holdDogs(present, false);
+      return kept;
     } finally {
       this.keeping = false;
     }
@@ -484,25 +487,27 @@ export class PersonalBox extends DurableObject<Env> {
     console.warn(heavyDogNoticeLine(dog, bytes));
   }
 
-  private async flushDogWorkFolders(dog: string): Promise<void> {
+  private async flushDogWorkFolders(dog: string, programsHeld = false): Promise<boolean> {
     try {
-      const child = await this.container().exec(["/bin/bash", "-c", flushDogWorkFoldersScript(dog, this.dog(dog).uid)], { env: ROOT_ENV });
+      const child = await this.container().exec(["/bin/bash", "-c", flushDogWorkFoldersScript(dog, this.dog(dog).uid, { programsHeld })], { env: ROOT_ENV });
       const out = collect(child.stdout as ReadableStream<Uint8Array> | null, 1024);
       const err = collect(child.stderr as ReadableStream<Uint8Array> | null, 2048);
       const code = await within(child.exitCode, WORK_FOLDER_FLUSH_TIMEOUT_MS);
       if (code === undefined) {
         try { child.kill?.(); } catch {}
         await Promise.all([out.settle(2_000), err.settle(2_000)]);
-        console.warn(`laterdog computers: [box] working folder flush for ${dog} timed out before resting; dirty folders will be kept`);
+        console.warn(`laterdog computers: [box] working folder flush for ${dog} timed out; dirty folders are still on the box`);
       } else {
         const [, stderr] = await Promise.all([out.settle(2_000), err.settle(2_000)]);
         if (code !== 0) {
           const detail = outputText(stderr).trim().slice(-300);
-          console.warn(`laterdog computers: [box] working folder flush for ${dog} exited ${code} before resting; dirty folders will be kept${detail ? ` (${detail})` : ""}`);
+          console.warn(`laterdog computers: [box] working folder flush for ${dog} exited ${code}; dirty folders are still on the box${detail ? ` (${detail})` : ""}`);
         }
       }
+      return code === 0;
     } catch (error) {
-      console.warn(`laterdog computers: [box] working folder flush for ${dog} failed before resting: ${error instanceof Error ? error.message : String(error)}`);
+      console.warn(`laterdog computers: [box] working folder flush for ${dog} failed: ${error instanceof Error ? error.message : String(error)}`);
+      return false;
     }
   }
 
@@ -1145,8 +1150,11 @@ export class PersonalBox extends DurableObject<Env> {
     if (working.length) await this.note("sleep-put-off", undefined, sleepsDespiteProgramsLine(record.generation, working, now - askedAt));
     const kept = await this.keepBeforeRestart("before sleeping");
     if (!restartMayGo(kept)) {
-      await this.note("sleep-put-off", undefined, sleepPutOffLine(record.generation, kept), true);
-      return false;
+      if (kept.unlisted || kept.failed.length || programsHold(askedAt, now)) {
+        await this.note("sleep-put-off", undefined, sleepPutOffLine(record.generation, kept), true);
+        return false;
+      }
+      await this.note("sleep-put-off", undefined, sleepsDespiteUnsentLine(record.generation, kept, now - askedAt), true);
     }
     if (this.streams > 0 || (this.ctx.storage.kv.get<number>(ASKED_AT) ?? askedAt) !== askedAt) {
       await this.holdDogs(kept.present, false);

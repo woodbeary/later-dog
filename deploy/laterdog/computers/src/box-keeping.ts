@@ -110,10 +110,10 @@ export function holdScript(uids: number[], hold: boolean): string {
   return [...uids.filter((uid) => Number.isSafeInteger(uid) && uid > 0).map((uid) => `pkill -${signal} -U ${uid}`), "true"].join("\n");
 }
 
-export interface RestartKeep { present: string[]; saved: string[]; failed: string[]; unlisted?: true }
+export interface RestartKeep { present: string[]; saved: string[]; failed: string[]; unsent?: string[]; unlisted?: true }
 
 export function restartMayGo(keep: RestartKeep): boolean {
-  return !keep.unlisted && keep.failed.length === 0;
+  return !keep.unlisted && keep.failed.length === 0 && !keep.unsent?.length;
 }
 
 export function keptLine(keep: RestartKeep): string {
@@ -128,8 +128,16 @@ export function diskNote(disk: DiskUse): string {
   return disk.diskTotalBytes && disk.diskUsedBytes !== undefined ? `; the box's disk holds ${gb(disk.diskUsedBytes)} of ${gb(disk.diskTotalBytes)} GB` : "";
 }
 
+export function keptBackReason(keep: RestartKeep): string {
+  if (keep.unlisted) return "the box did not say which dogs are on it, so none could be saved";
+  return [
+    ...(keep.failed.length ? [`${keep.failed.length} of its dogs with changes could not be saved (${keep.failed.join(", ")})`] : []),
+    ...(keep.unsent?.length ? [`working folder files of ${keep.unsent.length} of its dogs could not be sent home (${keep.unsent.join(", ")})`] : []),
+  ].join(", and ");
+}
+
 export function restartPutOffLine(generation: number, keep: RestartKeep, disk: DiskUse, retryMs = RESTART_RETRY_MS): string {
-  const why = keep.unlisted ? "the box did not say which dogs are on it, so none could be saved" : `${keep.failed.length} of its dogs with changes could not be saved (${keep.failed.join(", ")})`;
+  const why = keptBackReason(keep);
   return `laterdog computers: [box] generation ${generation} keeps running and does not restart: ${why}${diskNote(disk)}; it tries again after ${Math.round(retryMs / 60_000)} min`;
 }
 

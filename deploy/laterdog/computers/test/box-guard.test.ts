@@ -185,6 +185,39 @@ describe("the personal box restarts without losing a dog's files", () => {
     }
   });
 
+  it("sends every held dog's working folder files home before it restarts, the programs of a busy dog included", async () => {
+    const { container, instance } = box();
+    container.running = true;
+    older(instance);
+    (instance as unknown as { save: (dog: string) => Promise<unknown> }).save = async (dog: string) => ({ dog });
+    expect(await instance.ensure("person-1")).toEqual({ started: true, generation: 3 });
+    const scripts = container.execs.map((one) => one.cmd[2] ?? "");
+    const flushes = scripts.filter((script) => script.includes("flush-all"));
+    expect(flushes).toHaveLength(2);
+    expect(flushes.map((script) => script.includes("pgrep"))).toEqual([false, false]);
+    expect(scripts.findIndex((script) => script.includes("pkill -STOP"))).toBeLessThan(scripts.indexOf(flushes[0]!));
+  });
+
+  it("keeps running, and lets the dogs go on, when a dog's working folder files cannot be sent home", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const said: string[] = [];
+    vi.spyOn(console, "error").mockImplementation((line: string) => { said.push(line); });
+    try {
+      const { container, instance } = box();
+      container.running = true;
+      older(instance);
+      container.reply = (cmd) => ((cmd[2] ?? "").includes("flush-all") && (cmd[2] ?? "").includes("'dog-b'") ? { exitCode: 1 } : everyDogChanged(cmd));
+      (instance as unknown as { save: (dog: string) => Promise<unknown> }).save = async (dog: string) => ({ dog });
+      expect(await instance.ensure("person-1")).toEqual({ started: false, generation: 2 });
+      expect(container.running).toBe(true);
+      expect(container.starts).toHaveLength(0);
+      expect(signals(container).at(-1)).toBe("pkill -CONT -U 30001\npkill -CONT -U 30002\ntrue");
+      expect(said.join("\n")).toContain("working folder files of 1 of its dogs could not be sent home (dog-b)");
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
   it("keeps running when the box does not say which dogs are on it", async () => {
     const { container, instance, agent } = box();
     container.running = true;
