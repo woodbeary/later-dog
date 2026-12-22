@@ -414,6 +414,13 @@ function report(result: unknown) {
   return parsed;
 }
 
+const NOTHING_WRITTEN = /^(?:This computer is busy with another server|Nothing ran:|No such command on this Mac|That command already finished|Computer sharing is off|Terminal access is not enabled|Invalid computer request)/;
+
+function refusedUnwritten(reply: unknown): boolean {
+  const { isError, content } = (reply ?? {}) as { isError?: unknown; content?: { text?: unknown }[] };
+  return isError === true && NOTHING_WRITTEN.test(String(content?.[0]?.text));
+}
+
 export async function runOnMac(
   mac: Pick<MessagesMac, "run" | "active">,
   command: string,
@@ -426,14 +433,11 @@ export async function runOnMac(
   let output = typeof current.output === "string" ? current.output : "";
   if (options.input !== undefined && current.running && commandId) {
     await options.hold?.handOver();
-    try {
-      await mac.run({ action: "command_input", command_id: commandId, input: options.input, close_input: true });
-    } catch (error) {
-      if (options.hold && didNotRun(error)) {
-        options.hold.nothingSent();
-        await mac.run({ action: "command_stop", command_id: commandId }).catch(() => undefined);
-        throw Object.assign(new Error(MAC_MESSAGES_WORDS.neverArrived), { status: 409 });
-      }
+    const unwritten = await mac.run({ action: "command_input", command_id: commandId, input: options.input, close_input: true }).then(refusedUnwritten, didNotRun);
+    if (options.hold && unwritten) {
+      options.hold.nothingSent();
+      await mac.run({ action: "command_stop", command_id: commandId }).catch(() => undefined);
+      throw Object.assign(new Error(MAC_MESSAGES_WORDS.neverArrived), { status: 409 });
     }
   }
   while (current.running && commandId) {
@@ -513,7 +517,7 @@ export async function sendText(input: SendTextInput, mac: MessagesMac): Promise<
   if ("error" in chosen) return notSent(chosen.error, chosen.status);
   return await sendOnce(mac, {
     app: "Messages",
-    key: macTextKey(chosen.to, input.text),
+    key: macTextKey(handleKey(chosen.to) ?? chosen.to, input.text),
     ask: { action: "send_text", arguments: { to: chosen.shown, text: input.text } },
     command: SEND_TEXT_COMMAND,
     input: sendTextFields({ to: chosen.to, text: input.text }),

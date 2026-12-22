@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
+import { NOTHING_RAN } from "../../electron/computer-sharing.mjs";
 import { NEVER_CONFIRMED, SHARED_ACTIONS, sharedActionsHeader, SharedComputers, type SharedComputerOperation } from "../shared-computers.ts";
 import {
   attributedText, contactsForHandlesCommand, contactsFrom, contactsNamedCommand, handleKey, MAC_MESSAGES_WORDS, macMessagesError,
@@ -526,6 +527,60 @@ describe("a send whose answer was lost", () => {
     expect(lent.operations).toEqual(["run_command", "command_input", "command_stop"]);
     lent.turn.ended = "";
     await sends(lent);
+    lent.broker.close();
+  });
+
+  it.each([
+    "This computer is busy with another server",
+    NOTHING_RAN,
+    "No such command on this Mac. It may have finished over an hour ago or later.dog restarted; run it again if needed.",
+    "That command already finished; its input is closed.",
+    "Computer sharing is off",
+    "Terminal access is not enabled for this server",
+    "Invalid computer request",
+  ])("never arrived and is not held when the Mac answers the message itself with: %s", async (refusal) => {
+    const lent = lentMac();
+    const first = sendText(text, lent.mac).then((answer) => answer, (error: Error) => error.message);
+    await lent.starts();
+    expect(await lent.refuses(refusal)).toBe("command_input");
+    expect(await lent.answers({ command_id: "c1", running: false, output: "" })).toBe("command_stop");
+    expect(await first).toBe(MAC_MESSAGES_WORDS.neverArrived);
+    await sends(lent);
+    lent.broker.close();
+  });
+
+  it("may have gone when the Mac was cut off while taking the message", async () => {
+    const lent = lentMac();
+    const first = sendText(text, lent.mac);
+    await lent.starts();
+    await lent.refuses("Computer access was revoked or the requesting turn ended. Inspect the result before retrying.");
+    expect(await lent.refuses("No such command on this Mac.")).toBe("command_output");
+    expect(await first).toEqual(lost);
+    expect(await sendText(text, lent.mac)).toEqual(heldText);
+    lent.broker.close();
+  });
+
+  it("is held back when the same number is written another way", async () => {
+    const lent = lentMac();
+    const first = sendText({ ...text, to: "+1 555 123 4567" }, lent.mac);
+    await lent.starts();
+    await lent.takesInput();
+    await lent.refuses("No such command on this Mac.");
+    expect(await first).toEqual(lost);
+    expect(await sendText({ ...text, to: "(555) 123-4567" }, lent.mac)).toEqual(heldText);
+    lent.broker.close();
+  });
+
+  it("is held back when the same email names its people in another case and order", async () => {
+    const lent = lentMac();
+    const email = { subject: "Friday", body: "See you." };
+    const first = sendEmail({ ...email, to: ["Sam@Example.com", "jo@example.com"], cc: ["Al@example.com", "bo@example.com"] }, lent.mac);
+    await lent.starts();
+    await lent.takesInput();
+    await lent.refuses("No such command on this Mac.");
+    expect((await first).status).toBe(504);
+    expect(await sendEmail({ ...email, to: ["JO@example.com", "sam@example.com"], cc: ["BO@example.com", "al@example.com"] }, lent.mac))
+      .toEqual({ status: 409, body: { error: MAC_MESSAGES_WORDS.held("Mail") } });
     lent.broker.close();
   });
 

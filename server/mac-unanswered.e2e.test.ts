@@ -1,6 +1,6 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { spawn, type ChildProcess } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
@@ -23,6 +23,7 @@ let base = "";
 let log = "";
 let owner = "";
 let environmentId = "";
+let dump = "";
 let child: ChildProcess | undefined;
 let proxy: ChildProcess | undefined;
 let dog: { id: string };
@@ -87,11 +88,30 @@ async function allowTheCard() {
   expect((await api("POST", `/api/bots/${dog.id}/respond`, { requestId: asked.card.requestId, behavior: "allow" })).status).toBe(200);
 }
 
+async function startDog(name: string, approvalMode?: "ask") {
+  const created = await api("POST", "/api/bots", { name, modelSelection: { instanceId: "claude", model: "claude-sonnet-5" }, requireAvailableModel: true });
+  expect(created.status, JSON.stringify(created.body)).toBe(201);
+  dog = created.body.bot;
+  if (approvalMode) {
+    const listed = (await api("GET", "/api/bots")).body.bots.find((candidate: any) => candidate.id === dog.id);
+    const mode = await api("PATCH", `/api/bots/${dog.id}/tasks/${listed.threadId}`, { approvalMode });
+    expect(mode.status, JSON.stringify(mode.body)).toBe(200);
+  }
+  rmSync(dump, { force: true });
+  expect((await api("POST", `/api/bots/${dog.id}/messages`, { text: "Tell Sam I am running late." })).status).toBe(202);
+  await vi.waitFor(() => expect(existsSync(dump), log).toBe(true), { timeout: 20_000 });
+  const agents = JSON.parse(readFileSync(dump, "utf8")).mcpConfig.mcpServers.agents;
+  proxy?.kill();
+  proxy = spawn(agents.command, agents.args, { env: { PATH: process.env.PATH, HOME: home, ...agents.env }, stdio: ["pipe", "pipe", "pipe"] });
+  createInterface({ input: proxy.stdout! }).on("line", (line) => { const message = JSON.parse(line); waiting.get(message.id)?.(message); waiting.delete(message.id); });
+  await rpc("initialize", { protocolVersion: "2024-11-05" });
+}
+
 beforeAll(async () => {
   home = mkdtempSync(join(tmpdir(), "laterdog-mac-unanswered-home-"));
   const dataDir = join(home, ".laterdog");
   mkdirSync(dataDir, { recursive: true });
-  const dump = join(home, "fake-claude-dump.json");
+  dump = join(home, "fake-claude-dump.json");
   const cli = join(home, "fixture-claude.mjs");
   writeFileSync(cli, `#!/usr/bin/env node
 if (process.argv[2] === "auth") {
@@ -138,15 +158,7 @@ await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-cl
   owner = (await api("POST", "/api/auth/pair", { code: granted.body.code })).body.token;
   environmentId = (await api("GET", "/.well-known/laterdog/environment")).body.environmentId;
   await connect();
-  const created = await api("POST", "/api/bots", { name: "Mac sender", modelSelection: { instanceId: "claude", model: "claude-sonnet-5" }, requireAvailableModel: true });
-  expect(created.status, JSON.stringify(created.body)).toBe(201);
-  dog = created.body.bot;
-  expect((await api("POST", `/api/bots/${dog.id}/messages`, { text: "Tell Sam I am running late." })).status).toBe(202);
-  await vi.waitFor(() => expect(existsSync(dump), log).toBe(true), { timeout: 20_000 });
-  const agents = JSON.parse(readFileSync(dump, "utf8")).mcpConfig.mcpServers.agents;
-  proxy = spawn(agents.command, agents.args, { env: { PATH: process.env.PATH, HOME: home, ...agents.env }, stdio: ["pipe", "pipe", "pipe"] });
-  createInterface({ input: proxy.stdout! }).on("line", (line) => { const message = JSON.parse(line); waiting.get(message.id)?.(message); waiting.delete(message.id); });
-  await rpc("initialize", { protocolVersion: "2024-11-05" });
+  await startDog("Mac sender");
 }, 60_000);
 
 afterAll(async () => {
@@ -186,4 +198,19 @@ it("a Cloud home holds an identical text back once after the Mac took it and the
   await reachesTheScript();
   await answer("command_output", { command_id, running: false, exitCode: 0, output: "iMessage" });
   expect((await through).isError).toBeFalsy();
+}, 60_000);
+
+it("a Cloud home holds a command that always asks back once without asking the person again", async () => {
+  await startDog("Careful pusher", "ask");
+  const run = () => tool("shared_computer", { action: "run_command", command: "git push --no-verify" });
+  const goesThrough = async (during: () => Promise<void>) => {
+    const through = run();
+    await allowTheCard();
+    await during();
+    return await through;
+  };
+  expect((await goesThrough(() => dropTheLine("run_command"))).isError).toBe(true);
+  expect(await run()).toMatchObject({ isError: true, content: [{ type: "text", text: UNANSWERED_MAC_COMMAND_TEXT }] });
+  expect(await openCards()).toHaveLength(0);
+  expect((await goesThrough(() => answer("run_command", { command_id: randomUUID(), running: true, output: "" }))).isError).toBeFalsy();
 }, 60_000);

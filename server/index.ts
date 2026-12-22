@@ -946,7 +946,7 @@ import { signInNeeded } from "./laterdog/sign-in-needed.ts";
 import { onlyTapbackText, replyTapback, replyTapbackStreamChunk, tapbackTarget, tapbackStreamChunk, tapbackTurnKey, withTapback } from "./laterdog/tapback.ts";
 import { createMacWaits } from "./laterdog/mac-waits.ts";
 import { createMacQueue, macReconnectWaitMs } from "./laterdog/mac-queue.ts";
-import { onceOnMac, type MacHandOver } from "./laterdog/mac-unanswered.ts";
+import { heldMacResend, onceOnMac, type MacHandOver } from "./laterdog/mac-unanswered.ts";
 import { whyNotPushed } from "./laterdog/push-gate.ts";
 import { createNotifier } from "./laterdog/push-decisions.ts";
 import { postedOnlyFiles, turnOutput } from "./laterdog/done-ping.ts";
@@ -15982,6 +15982,10 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise
         if (asked) noteWaivedAsk(internalSender.id, internalCapability.threadId, asked, guard);
         const hit = asked && alwaysAsks(asked, guard);
         if (callerGone(res)) caller.abort();
+        const held = hit && asked.onLentComputer && lendingEnabled() && !caller.signal.aborted
+          ? heldMacResend(unansweredCommands.for(internalCapability.botId), sharedComputers, sharedComputerPrincipal(internalCapability, true), asked.input ?? {})
+          : null;
+        if (held) return json(res, 200, { result: { content: [{ type: "text", text: held }], isError: true } });
         const exact = asked?.onLentComputer ? sharedComputers.pinned(sharedComputerPrincipal(internalCapability, true), asked.input ?? {}) : asked?.input ?? {};
         const refused = asked && hit ? await askPersonFirst(internalSender, internalCapability.threadId, asked, hit, caller.signal, exact) : null;
         if (caller.signal.aborted || callerGone(res)) return;

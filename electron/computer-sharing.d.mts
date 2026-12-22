@@ -1,6 +1,7 @@
 import type { MacEgressClient } from "./mac-egress.mjs";
 
 export declare const EGRESS_ACTION: "egress";
+export declare const NOTHING_RAN: string;
 export interface SharedFolder { id: string; name: string; path: string; write: boolean }
 export interface SharingState {
   enabled: boolean;
