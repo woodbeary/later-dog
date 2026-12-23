@@ -83,10 +83,16 @@ async function navigating(cdp, run) {
 const BLANK = /^(about:blank|chrome:\/\/new-?tab(-page)?\/?)$/;
 const DIALOG_UP = "A dialog is open on the page, or the page is stuck, so nothing was done. Take a screenshot and answer the dialog first.";
 const answers = (cdp) => Promise.race([cdp.send("Runtime.evaluate", { expression: "1" }).then(() => true, () => true), sleep(3000).then(() => false)]);
-const waitingDialog = (dialog) => "The page opened " + (dialog.type === "alert" ? "an " : "a ") + dialog.type + " dialog saying \"" + hide(String(dialog.message).replace(/\s+/g, " ")).slice(0, 200) + "\". It waits for an answer on the screen";
-const dialogOpening = (cdp) => new Promise((open) => cdp.on((event) => {
-  if (event.method === "Page.javascriptDialogOpening" && event.params.type !== "beforeunload") open(event.params);
-}));
+const waitingDialog = (dialog, from) => (from || "The page") + " opened " + (dialog.type === "alert" ? "an " : "a ") + dialog.type + " dialog saying \"" + hide(String(dialog.message).replace(/\s+/g, " ")).slice(0, 200) + "\". It waits for an answer on the screen";
+const dialogOpening = (cdp) => new Promise((open) => {
+  const address = URL.canParse(input.url) ? new URL(input.url).href : input.url;
+  let arrived = false;
+  cdp.on((event) => {
+    if (event.method === "Page.frameNavigated" && !event.params.frame.parentId) arrived = true;
+    if (event.method === "Page.navigatedWithinDocument" && event.params.url === address) arrived = true;
+    if (event.method === "Page.javascriptDialogOpening" && event.params.type !== "beforeunload") open({ dialog: event.params, arrived });
+  });
+});
 
 async function tabFor(list) {
   if (!input.fresh) {
@@ -113,7 +119,9 @@ async function arrive(list) {
   try {
     if (!await answers(tab)) return finish({ ok: false, error: DIALOG_UP, ...where });
     await tab.send("Page.bringToFront").catch(() => null);
-    const asked = dialogOpening(tab).then((dialog) => ({ ok: true, text: waitingDialog(dialog) + (input.action === "go" ? "" : ".") }));
+    const asked = dialogOpening(tab).then(({ dialog, arrived }) => arrived
+      ? { ok: true, text: waitingDialog(dialog) + (input.action === "go" ? "" : ".") }
+      : { ok: false, error: "The address has not opened: a dialog is in the way. " + waitingDialog(dialog, "The page already on screen") + "." });
     return finish({ ...(await Promise.race([visit(tab), asked])), ...where });
   } finally {
     tab.close();

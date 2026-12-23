@@ -549,6 +549,16 @@ function pageLook(SECRET_WORDS, maskUrl) {
     const held = plain(el.value) === plain(value) || (el.type === "range" && String(value).trim() !== "" && Number(el.value) === Number(value));
     return el.isConnected ? { held, now: el.value } : { lost: true };
   };
+  let picked = null;
+  const showing = (el) => {
+    const now = el.options[el.selectedIndex];
+    const same = Boolean(now) && now.value === picked.value && (now === picked.option || clean(now.text) === picked.text);
+    return { chose: picked.private_ ? (same ? "an option" : "something else") : now ? clean(now.text) : "nothing", other: !same };
+  };
+  const chosen = (mark) => {
+    const el = marked(mark)[0];
+    return el && picked ? showing(el) : null;
+  };
   const choose = (mark, wanted) => {
     const el = marked(mark)[0];
     const want = clean(String(wanted)).toLowerCase();
@@ -558,9 +568,9 @@ function pageLook(SECRET_WORDS, maskUrl) {
     if (!option) return { error: "No option " + (private_ ? "like that" : wanted) + " in " + mark + "; its options are " + options.map((each) => each.text.trim()).join(", ") + "." };
     el.focus();
     el.selectedIndex = option.index;
+    picked = { option, value: option.value, text: clean(option.text), private_ };
     changed(el);
-    const now = el.options[el.selectedIndex];
-    return { chose: private_ ? (now === option ? "an option" : "something else") : now ? clean(now.text) : "nothing", other: now !== option };
+    return showing(el);
   };
   const quiet = (still, most) => new Promise((done) => {
     let timer = 0;
@@ -572,7 +582,7 @@ function pageLook(SECRET_WORDS, maskUrl) {
   });
 
   return {
-    outline, text, secrets, check, record, reveal, spot, through, arm, reached, focused, selectAll, kept, put, choose, quiet,
+    outline, text, secrets, check, record, reveal, spot, through, arm, reached, focused, selectAll, kept, put, choose, chosen, quiet,
     count: (mark) => marked(mark).length,
     inner: () => every("iframe,frame").map(frameIndex),
     frame: (index) => frames[index] || null,

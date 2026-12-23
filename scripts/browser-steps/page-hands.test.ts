@@ -1,4 +1,4 @@
-import { createServer, type Server } from "node:http";
+import { createServer, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -86,6 +86,17 @@ window.codes = []; marks.addEventListener("keydown", (event) => { codes.push(eve
   "/welcome": () => html("Welcome", `<p>Signed in</p>`),
   "/danger": () => html("Danger", `<p>Danger</p>`),
   "/onload": () => html("Onload", `<p>Before</p><script>alert("Session ends soon")</script><p>After</p>`),
+  "/armed": () => html("Armed", `<p>Still here</p><script>fetch("/ring").then(() => alert("Are you still there?"));</script>`),
+  "/jumps": () => html("Jumps", `<p>Start</p><script>addEventListener("hashchange", () => alert("Jumped"));</script>`),
+  "/asks": () => html("Asks", `<label>Plan <select id="plan"><option>Basic</option><option>Pro</option></select></label><label>Seat <select id="seat"><option>Aisle</option><option>Window</option></select></label>
+<script>plan.addEventListener("change", () => confirm("Switch plans?"));
+seat.addEventListener("change", () => setTimeout(() => { seat.selectedIndex = 0; alert("That seat is taken"); }, 700));</script>`),
+  "/later": () => html("Later", `<label>Shade <select id="shade"><option>Red</option><option>Blue</option></select></label>
+<label>Finish <select id="finish"><option>Red</option><option>Blue</option></select></label>
+<label>Trim <select id="trim"><option>Red</option><option>Blue</option></select></label>
+<script>shade.addEventListener("change", () => setTimeout(() => { shade.selectedIndex = 0; }, 100));
+finish.addEventListener("change", () => setTimeout(() => { finish.selectedIndex = 0; }, 800));
+trim.addEventListener("change", () => setTimeout(() => { trim.replaceWith("Saved"); }, 100));</script>`),
   "/compose": () => html("Compose", `<form onsubmit="event.preventDefault(); sent.textContent = 'sent';"><input aria-label="Note" value="draft" autofocus><button>Send</button></form><p id="sent">unsent</p>`),
   "/busy": () => html("Busy", `<p>Busy page</p><script>setTimeout(() => { for (;;) {} }, 100);</script>`),
   "/nested": () => html("Nested", `<style>.box{width:60px;height:30px;margin:0;padding:0}.flush{display:inline-block;padding:0;margin:4px;line-height:0;vertical-align:top}.stack{position:relative;width:60px;height:30px}.stack button{position:absolute;inset:0;margin:0}</style>
@@ -498,6 +509,19 @@ esac
     expect(stubborn.text).not.toContain("No change seen");
   }, 90_000);
 
+  it("reads a list again after the wait before saying an option was chosen", async () => {
+    const read = await open("/later");
+    for (const label of ["Shade", "Finish"]) {
+      const undone = await call("page_select", { ref: refIn(read, "select", label), option: "Blue" });
+      expect([label, undone.failed, undone.text]).toEqual([label, false, expect.stringMatching(/^The page did not keep that choice: e\d+ shows Red\./)]);
+    }
+    const quiet = await runPageAgent(chrome.exec, "page_select", { ref: refIn(read, "select", "Shade"), option: "Blue" }, signal, undefined, true);
+    expect(quiet.result.content).toEqual([{ type: "text", text: expect.stringContaining("shows Red") }]);
+    const gone = await call("page_select", { ref: refIn(read, "select", "Trim"), option: "Blue" });
+    expect(gone.text).not.toContain("Chose Blue");
+    expect(gone.text).toMatch(/^Choosing in e\d+ began, but the list could not be read again; page_read before going on\./);
+  }, 90_000);
+
   const moreBelow = /\[\d+ lines? below; page_read with from: (\d+)/;
   const readFrom = (reply: string) => Number(moreBelow.exec(reply)?.[1] ?? 0);
 
@@ -859,8 +883,15 @@ describe.skipIf(!headlessBrowser.available())("page tools with a dialog up", () 
   let origin = "";
 
   beforeAll(async () => {
+    const ringing: ServerResponse[] = [];
     server = createServer((request, response) => {
-      const page = PAGES[new URL(request.url ?? "/", "http://fixture.test").pathname];
+      const { pathname } = new URL(request.url ?? "/", "http://fixture.test");
+      if (pathname === "/ring") return void ringing.push(response);
+      if (pathname === "/slow") {
+        for (const waiting of ringing.splice(0)) waiting.end("now");
+        return void setTimeout(() => response.end(PAGES["/welcome"]!("")), 6_000);
+      }
+      const page = PAGES[pathname];
       response.writeHead(page ? 200 : 404, { "content-type": "text/html; charset=utf-8" });
       response.end(page ? page("") : "missing");
     });
@@ -918,6 +949,42 @@ describe.skipIf(!headlessBrowser.available())("page tools with a dialog up", () 
       expect((await listed()).find((page) => page.id === target)!.url).toBe(`${origin}/danger`);
     } finally {
       release(true);
+    }
+  }, 90_000);
+
+  const tabAt = async (path: string) => {
+    const opened = await bounded("page_open", { url: origin + path, new_tab: true });
+    return { read: opened.text, id: (await listed()).find((page) => page.url === origin + path)!.id };
+  };
+  const close = async (id: string) => {
+    await fetch(`http://127.0.0.1:${chrome.port}/json/close/${id}`);
+    await new Promise((settle) => setTimeout(settle, 500));
+  };
+
+  it("does not call an address opened when the page already there raises a dialog first", async () => {
+    for (const name of ["open_url", "page_open"]) {
+      const { id } = await tabAt("/armed");
+      const reply = await bounded(name, { url: `${origin}/slow` }, id);
+      await close(id);
+      expect([name, reply.failed, reply.quick, reply.text]).toEqual([name, true, true, expect.stringMatching(/^The address has not opened.*an alert dialog saying "Are you still there\?"/)]);
+      expect(reply.text).not.toContain("Opened in");
+    }
+  }, 90_000);
+
+  it("takes a dialog after a jump within the page as the new address's", async () => {
+    const { id } = await tabAt("/jumps");
+    const reply = await bounded("open_url", { url: `${origin}/jumps#two` }, id);
+    await close(id);
+    expect([reply.failed, reply.text]).toEqual([false, expect.stringMatching(/^The page opened an alert dialog saying "Jumped".*Opened in your tab/)]);
+  }, 90_000);
+
+  it("does not say an option was chosen while a dialog keeps the list from being read", async () => {
+    for (const [label, option, dialog] of [["Plan", "Pro", 'a confirm dialog saying "Switch plans?"'], ["Seat", "Window", 'an alert dialog saying "That seat is taken"']] as const) {
+      const { read, id } = await tabAt("/asks");
+      const reply = await bounded("page_select", { ref: refIn(read, "select", label), option });
+      await close(id);
+      expect([label, reply.failed, reply.quick, reply.text]).toEqual([label, false, true, expect.stringMatching(/^Choosing in e\d+ began\. The page opened /)]);
+      expect(reply.text).toContain(dialog);
     }
   }, 90_000);
 

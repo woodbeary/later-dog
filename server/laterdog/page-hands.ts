@@ -361,6 +361,12 @@ async function fill(cdp, at, mark, about) {
   return { note: held === false ? " The field does not hold exactly that text; read the page before going on." : unchecked };
 }
 
+function choiceSaid(mark, shown) {
+  if (!shown) return "Choosing in " + mark + " began, but the list could not be read again; page_read before going on.";
+  if (shown.other) return "The page did not keep that choice: " + mark + " shows " + shown.chose + ". Read the page before going on.";
+  return "Chose " + (shown.chose || "an option") + " in " + mark + ".";
+}
+
 async function select(cdp, at, mark) {
   const point = await steady(cdp, at, mark);
   if (point.x === undefined) return refused(mark, point);
@@ -445,22 +451,25 @@ async function newPage(cdp, note) {
   return next;
 }
 
-async function answered(cdp, done, outcome, before, list, typed) {
-  if (outcome.dialog) return dialogSaid(done, outcome.dialog);
+async function answered(cdp, done, outcome, before, list, typed, reread) {
+  const unsure = reread ? planned : done;
+  if (outcome.dialog) return dialogSaid(unsure, outcome.dialog);
   const known = new Set(list.map((target) => target.id));
   const opened = ((await pages()) || []).find((target) => !known.has(target.id));
   const beside = opened ? " A new tab opened: " + (opened.title ? maskUrl(opened.title) + " " : "") + "(" + maskUrl(opened.url) + "). page_read reads the tab on screen." : "";
-  const note = done + beside + (outcome.moved ? " The page changed." : "");
-  if (!before || (beside && !outcome.moved)) return { ok: true, text: note };
-  if (outcome.moved) return newPage(cdp, note);
+  const aside = beside + (outcome.moved ? " The page changed." : "");
+  const told = async () => (reread && !outcome.moved ? await reread() : done) + aside;
+  if (!before || (beside && !outcome.moved)) return { ok: true, text: await told() };
+  if (outcome.moved) return newPage(cdp, done + aside);
   let seen;
   try {
     seen = await Promise.race([changesSince(cdp, before, typed), outcome.asked.then(() => null)]);
   } catch (error) {
     if (!await outcome.arrive()) throw error;
-    return newPage(cdp, note + " The page changed.");
+    return newPage(cdp, done + aside + " The page changed.");
   }
-  if (!seen) return dialogSaid(done, outcome.waiting());
+  if (!seen) return dialogSaid(unsure, outcome.waiting());
+  const note = await told();
   const { after, added, gone } = seen;
   const where = after.url === before.url ? "" : " Now at " + maskUrl(after.url) + ".";
   const checked = where || input.action === "fill" || input.action === "select";
@@ -500,11 +509,12 @@ async function onRef(cdp, list) {
     const outcome = await watch(cdp, () => input.action === "click" ? press(cdp, at, mark) : input.action === "fill" ? fill(cdp, at, mark, about) : select(cdp, at, mark));
     const result = outcome.result || {};
     if (result.error) return { ok: false, error: result.error };
-    const chosen = result.other ? "The page did not keep that choice: " + mark + " shows " + result.chose + ". Read the page before going on." : "Chose " + (result.chose || "an option") + " in " + mark + ".";
-    const done = input.action === "click" ? "Clicked " + mark + "." : input.action === "fill" ? "Filled " + mark + "." + (result.note || "") : chosen;
-    if (sent) sent = done;
-    const typed = input.action === "select" || (input.action === "fill" && !about.editable) ? mark : "";
-    return answered(cdp, done, outcome, before, list, typed);
+    const choosing = input.action === "select";
+    const done = input.action === "click" ? "Clicked " + mark + "." : input.action === "fill" ? "Filled " + mark + "." + (result.note || "") : choiceSaid(mark, result);
+    if (sent && !choosing) sent = done;
+    const reread = choosing ? async () => sent = choiceSaid(mark, await look(cdp, at, "chosen", mark).catch(() => null)) : null;
+    const typed = choosing || (input.action === "fill" && !about.editable) ? mark : "";
+    return answered(cdp, done, outcome, before, list, typed, reread);
   });
 }
 
