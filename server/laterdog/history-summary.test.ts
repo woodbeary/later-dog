@@ -160,3 +160,52 @@ it("tells the person in one plain line why earlier messages were summarized", ()
     expect(line.length).toBeLessThan(100);
   }
 });
+
+const named = (model: string, ...answers: Array<string | Error>) => Object.assign(writer(...answers), { model });
+const gone = new Error("that model is not on this account");
+
+it("asks the lighter writer first and leaves the chat's own alone when its answer is usable", async () => {
+  const lighter = named("lighter", GOOD);
+  const write = writer();
+  const result = await writeHistorySummary(history, { write, lighter, signal: new AbortController().signal });
+  expect(result).toMatchObject({ by: "model", rejected: [] });
+  expect(lighter.calls).toHaveLength(1);
+  expect(write.calls).toHaveLength(0);
+});
+
+it.each([
+  ["fails", gone, "no answer", false],
+  ["is at its limit", "You've hit your limit · resets 3pm", "the account is at its limit", false],
+  ["answers with something unusable", REFUSAL, "refuses or talks about itself", true],
+])("goes to the chat's own writer when the lighter one %s", async (_, first, reason, told) => {
+  const lighter = named("lighter", first);
+  const write = writer(GOOD);
+  const result = await writeHistorySummary(history, { write, lighter, signal: new AbortController().signal });
+  expect(result).toMatchObject({ by: "model", rejected: [reason] });
+  expect(lighter.calls).toHaveLength(1);
+  expect(write.calls).toHaveLength(1);
+  expect(String(write.calls[0]![0]).includes("An earlier answer to this task")).toBe(told);
+});
+
+it("falls back to excerpts after the lighter writer and the chat's own both fail", async () => {
+  const lighter = named("lighter", gone);
+  const write = writer(gone, GOOD);
+  const result = await writeHistorySummary(history, { write, lighter, signal: new AbortController().signal });
+  expect(result).toMatchObject({ by: "excerpts", context: deterministicSummary(history), rejected: ["no answer", "no answer"] });
+  expect(write.calls).toHaveLength(1);
+});
+
+it("gives the chat's own writer its own time when the lighter one runs out of it", async () => {
+  const lighter: DogWriter = Object.assign(() => new Promise<string>(() => {}), { model: "lighter" });
+  const write = writer(GOOD);
+  const result = await writeHistorySummary(history, { write, lighter, timeoutMs: 30, signal: new AbortController().signal });
+  expect(result).toMatchObject({ by: "model", rejected: ["no answer"] });
+});
+
+it("asks nobody else after a person stops the turn", async () => {
+  const stop = new AbortController();
+  const lighter: DogWriter = Object.assign(async () => { stop.abort(new Error("stopped")); return "x"; }, { model: "lighter" });
+  const write = writer(GOOD);
+  await expect(writeHistorySummary(history, { write, lighter, signal: stop.signal })).rejects.toThrow("stopped");
+  expect(write.calls).toHaveLength(0);
+});
