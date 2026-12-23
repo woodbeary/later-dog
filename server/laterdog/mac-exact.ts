@@ -12,6 +12,7 @@ export const UNANSWERED_MAC_TYPED_TEXT = "Not sent this time. This same input wa
 export interface MacCall {
   action: string;
   command?: string;
+  cwd?: string;
   input?: string;
   close_input?: boolean;
   command_id?: string;

@@ -15,7 +15,7 @@ export const macCallerGone = () => Object.assign(new Error("The requesting turn 
 function macHold(computerId: string, call: MacCall, exact: boolean): MacHold | null {
   if (call.action !== "run_command") return exact ? macInputHold(computerId, call) : null;
   const written = call.shown?.command ?? call.command;
-  return written ? { key: macCommandKey(computerId, (call as { cwd?: string }).cwd ?? "", written), refusal: UNANSWERED_MAC_COMMAND_TEXT } : null;
+  return written ? { key: macCommandKey(computerId, call.cwd ?? "", written), refusal: UNANSWERED_MAC_COMMAND_TEXT } : null;
 }
 
 export function heldMacResend(commands: DogCommands, macs: Pick<SharedComputers, "list" | "known">, principal: string | null, input: Record<string, unknown>, exact = false): string | null {

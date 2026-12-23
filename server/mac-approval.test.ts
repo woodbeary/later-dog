@@ -193,9 +193,9 @@ describe("Mac approval gate", () => {
       expect(openCards()).toHaveLength(0);
     };
 
-    const status = { action: "run_command", command: "git status", cwd: "~/code/site" };
-    const click = { action: "computer_call", tool_name: "click", arguments: { pid: 4, window_id: 9, x: 10, y: 20 } };
-    const look = { action: "computer_call", tool_name: "get_window_state", arguments: { pid: 4, window_id: 9 } };
+    const status = { action: "run_command" as const, command: "git status", cwd: "~/code/site" };
+    const click = { action: "computer_call" as const, tool_name: "click", arguments: { pid: 4, window_id: 9, x: 10, y: 20 } };
+    const look = { action: "computer_call" as const, tool_name: "get_window_state", arguments: { pid: 4, window_id: 9 } };
 
     it("lets the identical call through again and asks for a changed one", async () => {
       expect((await allowed(status)).verdict).toEqual({ ok: true });
