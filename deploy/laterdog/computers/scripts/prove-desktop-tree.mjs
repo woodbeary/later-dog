@@ -97,17 +97,9 @@ console.log(`switch on, accessibility processes:\n${busWords}`);
 assert.match(busWords, /at-spi-bus-launcher/);
 
 start("ld-on", "thunar /home/dog");
-try {
-  await until("the file manager", async () => find(await read("ld-on"), "menu", "File"));
-} catch (error) {
-  console.log((await read("ld-on")).raw);
-  console.log(running("ld-on", "thunar"));
-  console.log(asRoot("ld-on", "docker_env=1; for p in $(pgrep -f 'thunar|xfce4-panel'); do echo $p; tr '\\0' '\\n' < /proc/$p/environ | grep -E 'A11Y|BRIDGE|DBUS|DISPLAY' ; done; xdotool getactivewindow getwindowname getwindowpid 2>&1 || true"));
-  console.log(asDog("ld-on", "dbus-send --session --print-reply --dest=org.a11y.Bus /org/a11y/bus org.a11y.Bus.GetAddress 2>&1; xprop -root AT_SPI_BUS 2>&1; python3 -c 'import gi; gi.require_version(\"Atspi\",\"2.0\"); from gi.repository import Atspi; d=Atspi.get_desktop(0); print([(d.get_child_at_index(i).get_name(), d.get_child_at_index(i).get_process_id(), [(d.get_child_at_index(i).get_child_at_index(j).get_name(), d.get_child_at_index(i).get_child_at_index(j).get_state_set().contains(Atspi.StateType.SHOWING), d.get_child_at_index(i).get_child_at_index(j).get_state_set().contains(Atspi.StateType.ACTIVE)) for j in range(d.get_child_at_index(i).get_child_count())]) for i in range(d.get_child_count())])' 2>&1"));
-  throw error;
-}
+await until("the file manager", async () => find(await read("ld-on"), "menu", "File"));
 await pause(1500);
-let files = await report("ld-on", "file manager");
+const files = await report("ld-on", "file manager");
 for (const label of ["File", "Edit", "View", "Go", "Help"]) assert.ok(find(files, "menu", label), `file manager menu ${label}`);
 const system = files.observation.nodes.find((entry) => entry.name === "File System" && entry.role !== "frame");
 assert.ok(system, "the sidebar names File System");
@@ -159,7 +151,7 @@ const off = await read("ld-off");
 console.log(`\nswitch off: ${off.unavailable}; accessibility processes: ${running("ld-off", "at-spi") || "none"}`);
 assert.match(off.unavailable, /is off/);
 assert.equal(running("ld-off", "at-spi"), "");
-assert.match(asRoot("ld-off", "tr '\\0' '\\n' < /proc/$(pgrep -x xfce4-panel | head -1)/environ"), /^NO_AT_BRIDGE=1$/m);
+assert.match(asDog("ld-off", "tr '\\0' '\\n' < /proc/$(pgrep -x xfce4-panel | head -1)/environ"), /^NO_AT_BRIDGE=1$/m);
 assert.equal(asDog("ld-off", "printf %s \"$NO_AT_BRIDGE\""), "1");
 assert.equal(asDog("ld-on", "printf %s \"${NO_AT_BRIDGE:-unset}\""), "unset");
 console.log("PROOF: PASS");

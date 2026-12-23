@@ -165,6 +165,7 @@ form = Node("application", "Login", [window("Sign in",
     Node("document web", "A page", [Node("link", "inside the page")]),
 )])
 other = Node("application", "xfce4-terminal", [window("Terminal", Node("terminal", "Terminal"), states=ON)], pid=9)
+manager = Node("application", "xfwm4", [window("")], pid=3)
 
 flood = Node("application", "Big", [window("Many", *[Node("table cell", "file %d " % i + "x" * 300) for i in range(5000)])])
 deep = Node("push button", "bottom")
@@ -178,12 +179,13 @@ def stable(path_of):
     return [ids(read(app()))["OK"], ids(read(app(Node("label", "new"))))["OK"]]
 
 print(json.dumps({
-    "form": read(form, other),
+    "form": read(manager, form, other),
     "asked": read(form, other, wanted="term"),
     "front": read(form, other, pid=9)["app"],
     "unregistered": read(form, other, pid=1234),
     "flood": read(flood),
     "deep": read(Node("application", "Deep", [window("w", deep)])),
+    "managerAlone": read(manager)["app"],
     "same": read(form, other)["hash"] == read(form, other)["hash"],
     "differs": read(form, other)["hash"] != read(other)["hash"],
     "byPath": stable("/org/a11y/atspi/accessible/42"),
@@ -214,6 +216,7 @@ describe.runIf(python)("the reader in the image", () => {
     expect(named(form)).toEqual(["frame:Sign in", "password text:Password", "password text:", "push button:Submit the form", "menu:File", "document web:A page"]);
     expect(form.nodes.find((entry: DesktopNode) => entry.role === "push button").states).toEqual(["disabled"]);
     expect(form.app).toBe("Login");
+    expect(answers().managerAlone).toBe("xfwm4");
     expect(form.others).toEqual([{ app: "xfce4-terminal", windows: ["Terminal"] }]);
     expect(named(asked)).toEqual(["frame:Terminal", "terminal:Terminal"]);
     expect(front).toBe("xfce4-terminal");

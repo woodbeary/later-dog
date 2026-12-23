@@ -175,7 +175,8 @@ def chosen(apps, wanted, pid):
         return next((app for app in apps if any(low in window["title"].lower() for window in app["windows"])), None)
     if pid is not None:
         return next((app for app in apps if app["pid"] == pid), None)
-    return next((app for app in apps if any(window["active"] for window in app["windows"])), None)
+    active = [app for app in apps if any(window["active"] for window in app["windows"])]
+    return next((app for app in active if any(window["active"] and window["title"] for window in app["windows"])), active[0] if active else None)
 
 
 def observe(atspi, wanted, pid, screen, deadline):
@@ -188,7 +189,8 @@ def observe(atspi, wanted, pid, screen, deadline):
         for window in sorted(app["windows"], key=lambda window: (not window["active"], window["index"])):
             walk.visit(window["node"], 0, str(window["index"]))
         nodes, truncated = walk.nodes, walk.truncated
-    others = [{"app": other["name"], "windows": [window["title"] for window in other["windows"][:MAX_WINDOWS]]} for other in apps if other is not app]
+    titled = [(other["name"], [window["title"] for window in other["windows"] if window["title"]]) for other in apps if other is not app]
+    others = [{"app": name, "windows": titles[:MAX_WINDOWS]} for name, titles in titled if titles]
     seen = {"screen": screen, "app": app["name"] if app else None, "others": others[:MAX_APPS], "nodes": nodes, "truncated": truncated or len(others) > MAX_APPS}
     digest = hashlib.sha256(json.dumps(seen, sort_keys=True).encode("utf-8", "replace")).hexdigest()[:16]
     return dict(seen, version=1, hash=digest)

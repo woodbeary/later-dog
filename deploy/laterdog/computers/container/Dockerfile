@@ -40,12 +40,13 @@ COPY chromium-flags /etc/chromium.d/laterdog
 COPY chromium-policy.json /etc/chromium/policies/managed/laterdog.json
 COPY start-desktop.sh /usr/local/bin/laterdog-desktop
 COPY laterdog-websockify /usr/local/bin/laterdog-websockify
-COPY --chmod=0644 desktop-tree.py /usr/local/lib/laterdog/desktop-tree.py
+COPY desktop-tree.py /usr/local/lib/laterdog/desktop-tree.py
 COPY --chown=dog:dog xfce/ /home/dog/.config/xfce4/xfconf/xfce-perchannel-xml/
 COPY --chown=dog:dog xfce-helpers/helpers.rc /home/dog/.config/xfce4/helpers.rc
 COPY --chown=dog:dog xfce-helpers/custom-WebBrowser.desktop /home/dog/.local/share/xfce4/helpers/custom-WebBrowser.desktop
 COPY --chown=dog:dog panel-launchers/browser.desktop /home/dog/.config/xfce4/panel/launcher-11/browser.desktop
 RUN chmod 0755 /usr/local/bin/laterdog-desktop /usr/local/bin/laterdog-websockify \
+  && chmod 0644 /usr/local/lib/laterdog/desktop-tree.py \
   && chown -R dog:dog /home/dog/.config /home/dog/.local
 
 EXPOSE 6080
