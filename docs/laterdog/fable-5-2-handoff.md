@@ -68,35 +68,44 @@ You have full authority over code structure, module decomposition, types, tests,
 
 ## 2. Authoritative Ground Truth Snapshot (Proven vs. Remaining)
 
-### 2.0 Where the work stands (22 December, about noon Pacific)
+### 2.0 Where the work stands (23 December, about 2 AM Pacific; `origin/main` at `efa5e0d99`)
 
 Update this section after anything lands, deploys or publishes.
 
 **Landed**
 
-- Everything up to #658. The 3:30 AM account of #638 to #658 is in this file's history; its live
-  gaps still hold: a yes after a restart, a Mac card, a background run on a live cloud computer,
-  and a Mac run of #651 are not proven live. The Mac app's halves of #640 and the look that followed
-  it ship with the next desktop release.
-- #659: a working folder that stops being saved is journaled as `folder.stuck`, and the release
-  health check fails while one is present. Released as rel-3067341fe18a, checks passing.
-- #660: before a shared computer gives up sending a dog's folder home, it packs what is new or
-  changed since the last good save into `unsent-work/` in the dog's home and saves that home.
-  Computers deployed code-only (version 7bbf040e, healthz 200). The packing program was run inside
-  a dog on the test service; the whole give-up path has not happened live.
-- #661: a folder one side deleted while the other changed something in it now comes back whole
-  instead of stopping every later save. Released as rel-b80e4d97ba24, checks passing. Still
-  refused, as before: a folder replaced by a file or link while the other side changed inside it.
-- #662: a saved home is read back in ranges that resume after a dropped download, and the changes
-  over a whole copy are opened only once the whole copy is unpacked. Without this the largest home
-  could not be restored at all, on its own computer or a shared one. Computers deployed code-only
-  (version a0f3ab32, healthz 200; before it 7bbf040e).
-- #663: a very large home can be saved. Packing may take 30 minutes and unpacking 45, the alarm
-  leaves a long upkeep pass running instead of hitting the 15 minute alarm limit, a pass that has
-  not ended after 3 hours restarts the object, and the move and go-back waits follow the new
-  limits. Computers deployed code-only (version b219dad7, healthz 200; before it a0f3ab32) and the
-  home released as rel-ac6d0ed3f3c0, checks passing. Not seen live: an upkeep pass longer than five
-  minutes started by the alarm itself (both long saves were asked for).
+- Everything up to #658. The 3:30 AM account of 22 December, #638 to #658, is in this file's
+  history. Still not proven live: a yes after a restart, a Mac card, a background run on a live
+  cloud computer, and a Mac run of #651.
+- #659 to #663: a folder that stops being saved is journaled as `folder.stuck` and fails the release
+  health check; a shared computer packs unsaved folder files into the dog's home before giving up on
+  them; a folder deleted on one side and changed on the other comes back whole; a large home restores
+  after a dropped download and can be saved (packing up to 30 minutes). Computers deployed code-only
+  through #663 (version b219dad7); home released as rel-ac6d0ed3f3c0. Not seen live: the whole
+  give-up path, and an upkeep pass over five minutes started by the alarm.
+- #666: a socket or FIFO in a work folder no longer stops syncing or the commands after it; dogs are
+  told what a cloud computer keeps; going back to a saved copy says when it cannot tell what
+  changed and when programs were closed; a lent Mac holds an identical command, text or email back
+  once after a lost answer.
+- #668: Secure Forms choose from drop-down lists and report only what landed; a lent Mac has a menu
+  bar item that says who is watching and can stop screen sharing.
+- #669: a click, key or opened page can answer with the settled screen, behind
+  `features.settledInputs`, which is off.
+- Phone app (`later-dog-phone` #366 to #368, merged): Esc, Tab, arrows, modifiers and chords on a
+  computer's screen, as one slim key bar.
+
+**Not proven or not checked**
+
+- #666 and #668 were tested with fixtures only: no live cloud computer, lent Mac, real menu bar or
+  phone viewer over a relay.
+- #669: the screen watcher has not run on a real computer, no model has used it, and no turns saved
+  have been measured. Turn it on only after that check.
+- Page reading tools (`features.pageTools`) are off; turn them on only after a check on a real
+  computer.
+- Whether the home and computers services run #666 to #669, and whether the phone key bar is
+  published to phones, was not checked for this update.
+- The Mac app's halves of #640, the look that followed it and #668's menu bar item need a desktop
+  release after 0.3.50.
 
 **Computers**
 
@@ -126,32 +135,23 @@ Update this section after anything lands, deploys or publishes.
 
 **Next, in order**
 
-1. Still to look at live, when one happens: a Mac card, a background run, the next `pool.lost`
-   for the file it names, and any `folder.stuck` entry.
-2. Lane B: design in `/Volumes/fable-work/HANDOFF-12-21/lane-b-design.json`. A second meter card
+1. Look at live, when one happens: a Mac card, a background run, the next `pool.lost` for the file
+   it names, and any `folder.stuck` entry.
+2. Check #669's settled screen on a test computer before turning its switch on.
+3. Lane B: design in `/Volumes/fable-work/HANDOFF-12-21/lane-b-design.json`. A second meter card
    was not built: Settings already shows today's use against each daily limit, thirty days of
    history and computer time, and there is no weekly or monthly limit to show. A weekly computer
-   window and a storage quota are the person's call, and both change trial-registry.ts, which the
-   security session and draft #635 also change.
-3. Lane C: #640, #643, #648, the kept card answers and the screen input rule covered one exact
-   call, lent redelivery, a yes after a restart, lost command and input answers and waiting
-   follow-ups. After a few days, read `pnpm diagnostics --kind computer.turn-screen`: how often a
-   turn ends with inputs unseen decides whether done should need a look. Still open, from
+   window and a storage quota are the person's call.
+4. Lane C: after a few days of `pnpm diagnostics --kind computer.turn-screen`, decide whether done
+   should need a look. Still open, from
    `/Volumes/fable-work/HANDOFF-12-21/lane-c-design.json`: a record of screen and file changes,
    actions bound to what the dog saw (measure false refusals before it refuses anything), and done
    backed by evidence.
-4. Lanes D to G, then present Lane H's checklist.
+5. Lanes D to G, then present Lane H's checklist.
 
-**Another session is working too**, running since 3:25 PM beside this one. The security and billing work has its own private handoff,
-`/Volumes/fable-work/HANDOFF-12-21/SECURITY-BILLING-HANDOFF.md`; leave that work to it unless
-the user asks you to take it over. It is on a local branch
-`private/security-fixes` (computers usage-reserve.ts, ai.ts, trial-registry.ts; home account
-deletion; release runner; scripts/train.mjs; control-plane device tokens; later box-machine.ts,
-box-agent.mjs, box-shared.mjs, engines.rs). One train at a time. Its report is private, in
-`/Volumes/fable-work/SECURITY/`: read it before touching box root scripts, and keep vulnerability
-details out of this public repository until fixed and deployed. This work owns findings
-X-8aab42678f (in #637) and X-5d579c315f.
-
+The security and billing work has its own private handoff,
+`/Volumes/fable-work/HANDOFF-12-21/SECURITY-BILLING-HANDOFF.md`; leave that work to its session
+unless the user asks you to take it over. One train at a time.
 
 ### 2.1 Workspace and Runtime Layout
 
