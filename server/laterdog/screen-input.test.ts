@@ -15,7 +15,7 @@ const RAN: ExecResult = { ok: true, exitCode: 0, stdout: "", stderr: "" };
 
 const PICTURE: ExecResult = { ...RAN, stdout: Buffer.concat([Buffer.from([0xff, 0xd8]), Buffer.alloc(118)]).toString("base64") };
 
-function desk(file = join(mkdtempSync(join(tmpdir(), "screen-input-")), "unanswered-commands.json")) {
+function desk(file = join(mkdtempSync(join(tmpdir(), "screen-input-")), "unanswered-commands.json"), settings: AppConfig = cfg) {
   const clock = { at: 1_000_000, computer: "bx_23456789" };
   const store = openUnansweredCommands(file, { now: () => clock.at });
   const commands = store.for("dog-1");
@@ -24,7 +24,7 @@ function desk(file = join(mkdtempSync(join(tmpdir(), "screen-input-")), "unanswe
   const during: Array<() => void> = [];
   const call = async (name: string, args: Record<string, unknown> = {}, signal = new AbortController().signal) => {
     const result = await cloudComputerRpc({ method: "tools/call", params: { name, arguments: args } }, {
-      cfg, boxId: () => clock.computer, signal, gate: async () => ({ held: false }), assertActive: () => {}, commands,
+      cfg: settings, boxId: () => clock.computer, signal, gate: async () => ({ held: false }), assertActive: () => {}, commands,
       screen: async (command) => {
         sent.push(command);
         during.shift()?.();
@@ -173,7 +173,7 @@ describe("screen input whose answer never came", () => {
   });
 
   it("lifts the hold when a run ends by showing the dog the screen", async () => {
-    const { call, answers, sent } = desk();
+    const { call, answers, sent } = desk(undefined, { ...cfg, features: { settledInputs: false } });
     answers.push(LOST, PICTURE);
     const run = { steps: [{ action: "click", x: 10, y: 20 }], reading: "screenshot" };
     expect((await call("run_actions", run)).text).toContain(INPUT_MAY_HAVE_HAPPENED);

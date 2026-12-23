@@ -89,8 +89,14 @@ Update this section after anything lands, deploys or publishes.
   once after a lost answer.
 - #668: Secure Forms choose from drop-down lists and report only what landed; a lent Mac has a menu
   bar item that says who is watching and can stop screen sharing.
-- #669: a click, key or opened page can answer with the settled screen, behind
-  `features.settledInputs`, which is off.
+- #669: a click, key or opened page can answer with the settled screen (`features.settledInputs`).
+- Three switches are on by default, at the person's request to push everything built live:
+  `features.pageTools`, `features.settledInputs` and `features.clickWatch`. Only an explicit `false`
+  turns one off, and `GET /api/config` shows all three. A home gets this with the next release that
+  carries it. On cloud computers it adds the eight page tools and the page-first sentence, and
+  `run_actions` ends with the page's structure unless a screenshot is asked for. The settled screen
+  and the click watch apply to later.dog's own cloud computers and to dogs' own screens. A dog that
+  works on this Mac, or has no computer, gets the same prompt and tools as before.
 - Phone app (`later-dog-phone` #366 to #368, merged): Esc, Tab, arrows, modifiers and chords on a
   computer's screen, as one slim key bar.
 
@@ -100,9 +106,9 @@ Update this section after anything lands, deploys or publishes.
   phone viewer over a relay.
 - #669: the screen watcher ran on a real test computer on 23 December. It adds about 2 seconds to a
   click and misses a change that arrives seconds later with no page load. No saved turns are proven:
-  the one comparison changed model partway. Keep it off until a same-model comparison.
-- Page reading tools (`features.pageTools`) are off; turn them on only after a check on a real
-  computer.
+  the one comparison changed model partway. It is on before a same-model comparison.
+- Page reading tools (`features.pageTools`) are on without a check on a real computer.
+- The click watch (`features.clickWatch`) is on; no live check of it is recorded.
 - The Mac app's halves of #640, the look that followed it and #668's menu bar item need a desktop
   release after 0.3.50.
 
@@ -143,8 +149,8 @@ Update this section after anything lands, deploys or publishes.
 
 1. Look at live, when one happens: a Mac card, a background run, the next `pool.lost` for the file
    it names, and any `folder.stuck` entry.
-2. Check page tools on a test computer and turn them on; then compare turns on one model with the
-   settled screen off and on.
+2. Check page tools and the click watch on a test computer; then compare turns on one model with the
+   settled screen off and on. Set a switch to `false` for a home where one of them goes wrong.
 3. Lane B: design in `/Volumes/fable-work/HANDOFF-12-21/lane-b-design.json`. A second meter card
    was not built: Settings already shows today's use against each daily limit, thirty days of
    history and computer time, and there is no weekly or monthly limit to show. A weekly computer
