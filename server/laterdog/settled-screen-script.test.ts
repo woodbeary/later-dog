@@ -78,6 +78,9 @@ cases = {
     "loading for ever": settled(still(BASE), "slow", busy_until=99.0),
     "opened nothing": settled(still(BASE), "slow", expects=True),
     "opened late": settled(after(2.0, ANSWER), "slow", expects=True),
+    "answered at three seconds": settled(after(3.0, ANSWER), "slow", busy_until=3.0),
+    "answered at three seconds, redrawn half a second on": settled(
+        lambda now, look: ANSWER if now >= 3.5 else HOVER if now >= 3.0 else BASE, "slow", busy_until=3.0),
 }
 
 ENTRY = painted(painted(BASE, 100, 100, 8, 14), 110, 100, 2, 20)
@@ -148,8 +151,8 @@ describe.skipIf(!python)("how the watcher decides the screen has settled", () =>
 
   it("stops at the cap while the screen keeps moving, and names a small area that moves on its own", () => {
     expect(cases["small endless quick"]).toMatchObject({ state: "changed", still: [320, 200, 420, 300] });
-    expect(cases["large endless quick"]).toMatchObject({ state: "moving", ms: 4000 });
-    expect(cases["small endless slow"]).toMatchObject({ state: "moving", ms: 4000 });
+    expect(cases["large endless quick"]).toMatchObject({ state: "moving", ms: 6000 });
+    expect(cases["small endless slow"]).toMatchObject({ state: "moving", ms: 6000 });
   });
 
   it("judges outside what was already moving before the input", () => {
@@ -179,11 +182,18 @@ describe.skipIf(!python)("how the watcher decides the screen has settled", () =>
     expect(cases.loading!.ms).toBeGreaterThanOrEqual(2400);
     expect(cases["loading then late change"]!.state).toBe("changed");
     expect(cases["loading then late change"]!.ms).toBeGreaterThanOrEqual(3600);
-    expect(cases["loading for ever"]).toMatchObject({ state: "moving", ms: 4000, loading: true });
+    expect(cases["loading for ever"]).toMatchObject({ state: "moving", ms: 6000, loading: true });
+  });
+
+  it("calls a page that answers after about three seconds settled", () => {
+    expect(cases["answered at three seconds"]).toMatchObject({ state: "changed", loading: false });
+    expect(cases["answered at three seconds"]!.ms).toBeGreaterThanOrEqual(4500);
+    expect(cases["answered at three seconds, redrawn half a second on"]).toMatchObject({ state: "changed", loading: false });
+    expect(cases["answered at three seconds, redrawn half a second on"]!.ms).toBeGreaterThanOrEqual(5000);
   });
 
   it("waits for an opened page to show before the cap", () => {
-    expect(cases["opened nothing"]).toMatchObject({ state: "same", ms: 4000 });
+    expect(cases["opened nothing"]).toMatchObject({ state: "same", ms: 6000 });
     expect(cases["opened late"]!.state).toBe("changed");
   });
 

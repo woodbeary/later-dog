@@ -244,7 +244,7 @@ function openedResult(ok: boolean, answer: ReturnType<typeof readAgentAnswer>, s
     return { content: [{ type: "text", text: `${answer.text ? `${answer.text}. ` : ""}Opened in ${where}${shown ? "." : "; take a screenshot to see it before acting."}` }] };
   }
   if (answer) return { isError: true, content: [{ type: "text", text: answer.error ?? "The page did not open." }] };
-  if (ok) return { content: [{ type: "text", text: "Browser launch requested. Page loading is not confirmed; inspect the screen before continuing." }] };
+  if (ok) return { content: [{ type: "text", text: `Browser launch requested. Page loading is not confirmed${shown ? "." : "; inspect the screen before continuing."}` }] };
   return { isError: true, content: [{ type: "text", text: "The browser could not be asked to open the page." }] };
 }
 
@@ -353,7 +353,7 @@ export async function cloudComputerRpc(
       if (!look || (args as { submit?: unknown }).submit !== true) return send(command, deps.signal);
       const { raw, answer } = await sendWatched(send, command, SUBMIT_PLAN, look, deps.signal);
       if (/^FIELD=(?:held|held-masked|chosen)$/m.test(raw.stdout) && !/^ENTER=withheld$/m.test(raw.stdout)) submitted = answer;
-      return raw;
+      return { ...raw, screenAttached: submitted !== null };
     }, !onScreen && !servedByComputers(boxId));
     deps.signal.throwIfAborted();
     deps.assertActive();

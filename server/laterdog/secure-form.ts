@@ -322,7 +322,7 @@ export interface SecureFormDesk {
   result(formId: string, result: SecureFormResult, said?: string): { ok: boolean; text: string };
 }
 
-export type SecureFillRun = (command: string) => Promise<{ ok: boolean; exitCode: number | null; stdout: string; refused?: boolean }>;
+export type SecureFillRun = (command: string) => Promise<{ ok: boolean; exitCode: number | null; stdout: string; refused?: boolean; screenAttached?: boolean }>;
 
 interface FieldSeen {
   landed: boolean;
@@ -390,7 +390,8 @@ export async function fillSecureField(args: Record<string, unknown>, desk: Secur
   const seen = FIELD_SEEN.get(word) ?? UNCHECKED;
   const { last } = desk.typed(formId, id, seen.landed);
   const withheld = /^ENTER=withheld$/m.test(result.stdout);
-  const next = !seen.landed ? "" : last ? "Every field in this form is now typed. Take a screenshot to check the page, then tell later.dog what the site did with secure_form_result." : "Take a screenshot to check the page.";
+  const report = result.screenAttached ? "When you know what the site did, tell later.dog with secure_form_result." : "Take a screenshot to check the page, then tell later.dog what the site did with secure_form_result.";
+  const next = !seen.landed ? "" : last ? `Every field in this form is now typed. ${report}` : result.screenAttached ? "" : "Take a screenshot to check the page.";
   const said = seen.text({ label: slot.label, host: slot.host, submit: submit && !withheld });
   return { ok: seen.landed, text: [said, withheld ? FOCUS_LOST_BEFORE_ENTER : "", next].filter(Boolean).join(" ") };
 }

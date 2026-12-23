@@ -193,6 +193,20 @@ describe("the watcher's lines never reach the parsers", () => {
     expect(await call("open_url", { url: "http://shop.example.test/" })).toEqual({ isError: true, content: [{ type: "text", text: "The page did not load." }] });
   });
 
+  it.each<[string, Reply, Sight, number]>([
+    ["a picture", {}, "sees", 1],
+    ["a verdict with nothing changed", { verdict: same }, "sees", 0],
+    ["a verdict for a model that cannot see", {}, "blind", 0],
+  ])("does not also say to inspect the screen when a browser still starting answers with %s", async (_case, reply, sight, pictures) => {
+    const { call, replies, state } = computer();
+    state.sight = sight;
+    replies.push(reply);
+    const result = await call("open_url", { url: "http://shop.example.test/" });
+    expect(texts(result)).toHaveLength(2);
+    expect(texts(result)[0]).toBe("Browser launch requested. Page loading is not confirmed.");
+    expect(images(result)).toHaveLength(pictures);
+  });
+
   it("is only there for inputs", async () => {
     const { call, sent } = computer();
     await call("exec", { command: "ls" });
@@ -218,6 +232,12 @@ describe("a person taking control while the screen is watched", () => {
     const { call, during } = computer(which === "the gate" ? { gate } : { screenGate: gate });
     during.push(() => { held.now = true; });
     expect(texts(await call("click", click))).toEqual([JSON.stringify(ran()), INPUT_HELD]);
+  });
+
+  it("does not say to inspect a browser still starting that a person has since taken", async () => {
+    const { call, during, state } = computer();
+    during.push(() => { state.held = true; });
+    expect(texts(await call("open_url", { url: "http://shop.example.test/" }))).toEqual(["Browser launch requested. Page loading is not confirmed.", INPUT_HELD]);
   });
 
   it("says an opened page ran before the person took control", async () => {
@@ -353,10 +373,19 @@ describe("filling a secure field", () => {
     replies.push({ output: "FIELD=held\n" });
     const result = await call("fill_secure_field", { ...fill, submit: true });
     expect(sent[0]).toContain(expected(true));
-    expect(texts(result)[0]).toContain("pressed Enter");
+    expect(texts(result)[0]).toBe("Typed Password into the page on shop.example.test and pressed Enter. The value was not given to you: do not read it off the page or repeat it. Every field in this form is now typed. When you know what the site did, tell later.dog with secure_form_result.");
     expect(texts(result)[1]).toContain("The screen 1.6 s after this.");
     expect(images(result)).toEqual([PICTURE]);
     expect(used).toEqual([["fill_secure_field", true, "picture"]]);
+  });
+
+  it("adds no request to take a look when more fields are left to type", async () => {
+    const { call, replies } = computer({ secureForms: { ...desk, typed: () => ({ last: false }) } });
+    replies.push({ output: "FIELD=held\n", verdict: same });
+    expect(texts(await call("fill_secure_field", { ...fill, submit: true }))).toEqual([
+      "Typed Password into the page on shop.example.test and pressed Enter. The value was not given to you: do not read it off the page or repeat it.",
+      "Nothing changed on screen in 1.6 s. The page may still be working, so look again before you repeat this.",
+    ]);
   });
 
   it.each([["FIELD=mismatch\n"], ["FIELD=held\nENTER=withheld\n"], ["FIELD=chosen-type\n"], [""]])("shows nothing after %o", async (output) => {

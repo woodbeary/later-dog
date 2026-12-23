@@ -281,15 +281,15 @@ function cases(start: () => Promise<Rig>): void {
   }
 
   it.each([
-    ["a form that posts to a slow server", "slow-post"],
-    ["a fetch that updates the page when it answers", "fetch"],
-    ["a button spinner while the answer is on its way", "spinner"],
-    ["a hover style followed by a late change", "hover"],
-    ["a change one second later with no request", "timer"],
-  ])("returns the final screen for %s", async (_case, which) => {
+    ["a form that posts to a slow server", "slow-post", ["changed"]],
+    ["a fetch that updates the page when it answers", "fetch", ["changed", "moving"]],
+    ["a button spinner while the answer is on its way", "spinner", ["changed", "moving"]],
+    ["a hover style followed by a late change", "hover", ["changed", "moving"]],
+    ["a change one second later with no request", "timer", ["changed"]],
+  ])("returns the final screen for %s", async (_case, which, states) => {
     const watched = await after(which, (screen) => screen.click(140, 70), click);
     await wait(1500);
-    expect(["changed", "moving"]).toContain(watched.verdict?.state);
+    expect(states).toContain(watched.verdict?.state);
     expect(watched.picture === await rig.reference()).toBe(true);
   }, 180_000);
 
@@ -314,8 +314,8 @@ function cases(start: () => Promise<Rig>): void {
   it("stops at the cap under an endless animation", async () => {
     const watched = await after("banner", (screen) => screen.click(400, 60), click);
     expect(watched.verdict?.state).toBe("moving");
-    expect(watched.verdict!.ms).toBeGreaterThanOrEqual(3990);
-    expect(watched.verdict!.ms).toBeLessThan(6000);
+    expect(watched.verdict!.ms).toBeGreaterThanOrEqual(5990);
+    expect(watched.verdict!.ms).toBeLessThan(8000);
   }, 180_000);
 }
 

@@ -8,7 +8,7 @@ export const SETTLE = {
   maskedShare: 0.5,
   firstLook: 0.15,
   nextLook: 0.25,
-  cap: 4,
+  cap: 6,
   slowFloor: 1.5,
   quickFloor: 0.6,
   stirWindow: 1.5,

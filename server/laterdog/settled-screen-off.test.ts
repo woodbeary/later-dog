@@ -64,6 +64,11 @@ describe.each<[string, AppConfig["features"]]>([
     expect(made.result).toEqual({ content: [{ type: "text", text: "Shop. Opened in your tab; take a screenshot to see it before acting." }] });
   });
 
+  it("keeps the wording a browser still starting had", async () => {
+    const made = await call(features, "open_url", { url: "http://shop.example.test/" });
+    expect(made.result).toEqual({ content: [{ type: "text", text: "Browser launch requested. Page loading is not confirmed; inspect the screen before continuing." }] });
+  });
+
   it("ends a run with one screenshot and no wait", async () => {
     const made = await call(features, "run_actions", { steps: [{ action: "key", key: "Return" }], reading: "screenshot" }, (command) => ran(command === SCREENSHOT_COMMAND ? PICTURE : ""));
     expect(made.sent).toEqual([`xdotool key --clearmodifiers ${quoted("Return")}`, SCREENSHOT_COMMAND]);
@@ -75,7 +80,7 @@ describe.each<[string, AppConfig["features"]]>([
   it("fills a secure field and submits it with today's command and words", async () => {
     const made = await call(features, "fill_secure_field", { form_id: "form-1", field_id: "password", x: 10, y: 200, submit: true }, () => ran("FIELD=held\n"));
     expect(made.sent).toEqual([secureFillCommand({ host: "shop.example.test", x: 10, y: 200, value: "fixture-only-4417", submit: true, fullSize: false, label: "Password", secret: true })]);
-    expect(made.result).toEqual({ content: [{ type: "text", text: expect.stringContaining("Typed Password into the page on shop.example.test and pressed Enter.") }] });
+    expect(made.result).toEqual({ content: [{ type: "text", text: "Typed Password into the page on shop.example.test and pressed Enter. The value was not given to you: do not read it off the page or repeat it. Every field in this form is now typed. Take a screenshot to check the page, then tell later.dog what the site did with secure_form_result." }] });
     expect(made.used).toEqual([]);
     expect(made.gates).toBe(1);
   });
