@@ -23,7 +23,10 @@ RUN apt-get update \
     dbus-x11 xvfb x11-utils x11-xserver-utils x11vnc novnc python3-websockify \
     xfwm4 xfce4-panel xfdesktop4 xfce4-terminal xfce4-settings thunar librsvg2-common \
     xdotool scrot xclip xdg-utils \
+    at-spi2-core python3-gi gir1.2-atspi-2.0 \
   && rm -f /usr/share/applications/xfce-display-settings.desktop /usr/share/applications/x11vnc.desktop \
+  && rm -f /usr/share/dbus-1/services/org.a11y.Bus.service \
+  && printf '[ ! -e /run/laterdog/desktop-tree ] || unset NO_AT_BRIDGE\n' > /etc/profile.d/laterdog-desktop-tree.sh \
   && rm -rf /var/lib/apt/lists/*
 
 RUN userdel --remove node \
@@ -37,6 +40,7 @@ COPY chromium-flags /etc/chromium.d/laterdog
 COPY chromium-policy.json /etc/chromium/policies/managed/laterdog.json
 COPY start-desktop.sh /usr/local/bin/laterdog-desktop
 COPY laterdog-websockify /usr/local/bin/laterdog-websockify
+COPY --chmod=0644 desktop-tree.py /usr/local/lib/laterdog/desktop-tree.py
 COPY --chown=dog:dog xfce/ /home/dog/.config/xfce4/xfconf/xfce-perchannel-xml/
 COPY --chown=dog:dog xfce-helpers/helpers.rc /home/dog/.config/xfce4/helpers.rc
 COPY --chown=dog:dog xfce-helpers/custom-WebBrowser.desktop /home/dog/.local/share/xfce4/helpers/custom-WebBrowser.desktop

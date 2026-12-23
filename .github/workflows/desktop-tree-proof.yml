@@ -1,0 +1,22 @@
+name: desktop-tree-proof
+on:
+  push:
+    branches: [claude/today-desktop-reader]
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: What today's desktop packages already bring
+        run: >-
+          docker run --rm node:24-trixie-slim bash -c "apt-get update -qq >/dev/null && apt-get install -s --no-install-recommends
+          dbus-x11 xvfb x11-utils x11-xserver-utils x11vnc novnc python3-websockify xfwm4 xfce4-panel xfdesktop4 xfce4-terminal xfce4-settings thunar librsvg2-common xdotool scrot xclip xdg-utils chromium
+          | grep -E '^Inst (at-spi|libatk|libatspi|python3-gi|gir1.2-(atspi|gtk))' || true"
+      - name: Read the desktop in a container built from the image
+        run: node deploy/laterdog/computers/scripts/prove-desktop-tree.mjs
