@@ -34,7 +34,7 @@ export const PAGE_FIRST_PROMPT =
 export const PAGE_TOOL_NAMES: ReadonlySet<string> = new Set(PAGE_TOOLS.map((entry) => entry.name));
 
 export function pageToolsEnabled(cfg: AppConfig): boolean {
-  return cfg.features?.pageTools === true;
+  return cfg.features?.pageTools !== false;
 }
 
 const packed = (source: string) => gzipSync(source, { level: 9 }).toString("base64");
