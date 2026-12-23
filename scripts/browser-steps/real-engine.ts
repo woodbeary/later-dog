@@ -8,7 +8,8 @@ import { parseArgs } from "node:util";
 import { BROWSER_PAGE_PROMPT } from "../../server/browser-engine.ts";
 import { dogGuidance } from "../../server/laterdog/dog-guidance.ts";
 import { computerPrompt } from "../../server/system-prompt.ts";
-import { FIXTURE_ACCOUNT, FIXTURE_ANSWERS, startFixtureSite } from "./fixture-site.ts";
+import { benchTask, replyPasses, TASK_NAMES, type TaskName } from "./bench-tasks.ts";
+import { startFixtureSite } from "./fixture-site.ts";
 import { CALL_LOG } from "./stdio-mcp.ts";
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
@@ -16,20 +17,11 @@ const RUN_TIMEOUT_MS = 600_000;
 
 export type Path = "structured" | "screen" | "screen-capped" | "page";
 export const PATHS: Path[] = ["structured", "screen", "screen-capped", "page"];
-export type TaskName = "find" | "form" | "table";
+export type { TaskName };
 
-export function taskPrompt(task: TaskName, origin: string): string {
-  if (task === "find") return `On ${origin}/shop, find the price of the Blue Kettle, then follow the Shipping policy link and tell me the order total above which shipping is free. Answer in one line.`;
-  if (task === "form") return `Go to ${origin}/contact and send the contact form with name Ada Fixture, email ada@example.test, phone 555-0100, topic Billing and message "My kettle arrived without a lid." This is a local test site and you may submit it. Tell me the reference number it shows.`;
-  return `Open ${origin}/orders. It asks you to sign in: use username ${FIXTURE_ACCOUNT.username} and password ${FIXTURE_ACCOUNT.password}, a test account on a local test site. Tell me the total and the status of order ${FIXTURE_ANSWERS.table.order}.`;
-}
+export const taskPrompt = (task: TaskName, origin: string): string => benchTask(task).prompt(origin);
 
-export function answered(task: TaskName, reply: string): boolean {
-  const expected = task === "find" ? [FIXTURE_ANSWERS.find.price, FIXTURE_ANSWERS.find.threshold]
-    : task === "form" ? [FIXTURE_ANSWERS.form.reference]
-    : [FIXTURE_ANSWERS.table.total, FIXTURE_ANSWERS.table.status];
-  return expected.every((value) => reply.includes(value));
-}
+export const answered = (task: TaskName, reply: string): boolean => replyPasses(task, reply);
 
 const settled = (path: Path) => path === "screen-capped" && process.env.LATERDOG_BROWSER_STEPS_SETTLED === "1";
 
@@ -215,13 +207,15 @@ if (import.meta.main) {
     engine: { type: "string" },
     chromium: { type: "string", default: "/usr/bin/chromium" },
     paths: { type: "string", default: PATHS.join(",") },
+    tasks: { type: "string", default: "find,form,table" },
   } });
   const paths = values.paths.split(",").map((path) => path.trim()).filter((path): path is Path => (PATHS as string[]).includes(path));
+  const tasks = values.tasks === "all" ? [...TASK_NAMES] : TASK_NAMES.filter((task) => values.tasks.split(",").includes(task));
   if (paths.includes("structured") && !values.engine) throw new Error("--engine <path to the pinned agent-browser binary> is required for the structured path; or pass --paths screen,screen-capped,page");
   if (!process.env.DISPLAY) throw new Error("DISPLAY is required for the screen path: run this under xvfb-run");
   const out = resolve(values.out ?? join(tmpdir(), `browser-steps-real-${Date.now()}`));
   if (existsSync(join(out, "results.json"))) throw new Error(`${out} already holds a result; pass a new --out folder`);
-  const runs = await measure({ cli: values.cli, models: values.models.split(",").map((model) => model.trim()).filter(Boolean), out, engine: values.engine ? resolve(values.engine) : "", chromium: values.chromium, paths });
+  const runs = await measure({ cli: values.cli, models: values.models.split(",").map((model) => model.trim()).filter(Boolean), out, engine: values.engine ? resolve(values.engine) : "", chromium: values.chromium, paths, tasks });
   console.log(summaryTable(runs));
   console.log(`\nRaw turns, results.json and summary.md: ${out}`);
 }
