@@ -77,10 +77,12 @@ const mapSchema: z.ZodType<CodeMap> = z.object({
   truncated: z.array(z.string().max(40)).max(10),
 });
 
-export function decodeMap(bytes: Uint8Array): CodeMap {
+function unpack(bytes: Uint8Array): unknown {
   if (bytes.byteLength > STORE_LIMITS.compressedBytes) throw new Error("the code map is too large");
-  return mapSchema.parse(JSON.parse(gunzipSync(bytes, { maxOutputLength: STORE_LIMITS.mapBytes }).toString("utf8")));
+  return JSON.parse(gunzipSync(bytes, { maxOutputLength: STORE_LIMITS.mapBytes }).toString("utf8"));
 }
+
+export const decodeMap = (bytes: Uint8Array): CodeMap => mapSchema.parse(unpack(bytes));
 
 function homeFolder(home: string): string {
   if (!isAbsolute(home)) throw new Error("the home data folder must be an absolute path");
@@ -137,7 +139,8 @@ function open(snapshot: Snapshot): CodeMap | null {
   const held = decoded.get(snapshot.file);
   if (held && held.bytes === snapshot.bytes && held.savedAt === snapshot.savedAt) return held.map;
   try {
-    const map = decodeMap(readFileSync(snapshot.file));
+    const map = unpack(readFileSync(snapshot.file)) as CodeMap;
+    if (map.version !== VERSION) return null;
     decoded.delete(snapshot.file);
     decoded.set(snapshot.file, { bytes: snapshot.bytes, savedAt: snapshot.savedAt, map });
     for (const file of decoded.keys()) {
@@ -164,18 +167,24 @@ export function loadMap(ref: RepositoryRef, state?: TreeState): CodeMap | null {
   return null;
 }
 
-export function saveMap(ref: RepositoryRef, bytes: Uint8Array, limits: StoreLimits = STORE_LIMITS): StoredMap {
-  const map = decodeMap(bytes);
+export function keepMap(ref: RepositoryRef, state: TreeState, bytes: Uint8Array, limits: StoreLimits = STORE_LIMITS): string {
+  if (bytes.byteLength > STORE_LIMITS.compressedBytes) throw new Error("the code map is too large");
   const folder = prepareRepositoryFolder(ref);
-  const file = join(folder, snapshotName(map));
+  const file = join(folder, snapshotName(treeStateSchema.parse(state)));
   writeFileAtomic(file, bytes, { mode: 0o600 });
+  decoded.delete(file);
   const newest = snapshotsIn(folder)[0];
   if (newest && newest.file !== file) {
     const after = new Date(newest.savedAt + 1);
     utimesSync(file, after, after);
   }
   prune(ref, file, limits);
-  return { file, map, bytes: bytes.byteLength };
+  return file;
+}
+
+export function saveMap(ref: RepositoryRef, bytes: Uint8Array, limits: StoreLimits = STORE_LIMITS): StoredMap {
+  const map = decodeMap(bytes);
+  return { file: keepMap(ref, map, bytes, limits), map, bytes: bytes.byteLength };
 }
 
 const ABANDONED_MS = 60 * 60_000;

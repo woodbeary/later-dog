@@ -4,7 +4,7 @@ import { dirname, isAbsolute, join, posix, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import type { CodeFile, CodeImport, CodeMap, CodeSymbol, SymbolKind, TreeState } from "./code-map-indexer.ts";
-import { incomingFile, loadMap, saveMap, snapshotFiles, treeStateSchema, type RepositoryRef } from "./code-map-store.ts";
+import { incomingFile, keepMap, loadMap, saveMap, snapshotFiles, treeStateSchema, type RepositoryRef } from "./code-map-store.ts";
 
 export type { RepositoryRef, TreeState };
 
@@ -13,6 +13,8 @@ export const STALE_WARNING = "the tree differs from the indexed one, so lines an
 export const UNCHECKED_WARNING = "the tree was not checked against this index";
 export const MAX_ANSWER_CHARS = 32_000;
 
+const INDEX_TIMEOUT_MS = 300_000;
+const STATE_TIMEOUT_MS = 60_000;
 const PAGE_SIZE = 25;
 const MAX_DEPTH = 4;
 const IMPACT_DEPTH = 6;
@@ -150,7 +152,29 @@ function runScript(args: string[], options: { timeoutMs: number; signal?: AbortS
 
 let indexing: Promise<unknown> = Promise.resolve();
 
-function report(map: CodeMap, bytes: number): IndexReport {
+export function indexRepository(input: IndexInput): Promise<IndexReport> {
+  const run = async (): Promise<IndexReport> => {
+    const incoming = incomingFile(input);
+    const previous = snapshotFiles(input)[0];
+    try {
+      const answer = await runScript(["index", input.root, "--out", incoming, ...(previous ? ["--previous", previous] : [])], {
+        timeoutMs: input.timeoutMs ?? INDEX_TIMEOUT_MS, signal: input.signal,
+      });
+      const { commit, dirty, tree, files, symbols, calls, truncated, parsed, reused, skipped } = answer as unknown as Required<IndexReport>;
+      const bytes = readFileSync(incoming);
+      keepMap(input, { commit, dirty, tree }, bytes);
+      return { commit, dirty, tree, files, symbols, calls, truncated, bytes: bytes.byteLength, parsed, reused, skipped };
+    } finally {
+      rmSync(incoming, { force: true });
+    }
+  };
+  const next = indexing.then(run, run);
+  indexing = next.catch(() => {});
+  return next;
+}
+
+export function importRepositoryMap(input: RepositoryRef & { bytes: Uint8Array }): IndexReport {
+  const { map, bytes } = saveMap(input, input.bytes);
   const files = Object.values(map.files);
   return {
     commit: map.commit,
@@ -164,35 +188,10 @@ function report(map: CodeMap, bytes: number): IndexReport {
   };
 }
 
-export function indexRepository(input: IndexInput): Promise<IndexReport> {
-  const run = async (): Promise<IndexReport> => {
-    const incoming = incomingFile(input);
-    const previous = snapshotFiles(input)[0];
-    try {
-      const answer = await runScript(["index", input.root, "--out", incoming, ...(previous ? ["--previous", previous] : [])], {
-        timeoutMs: input.timeoutMs ?? 120_000, signal: input.signal,
-      });
-      const saved = saveMap(input, readFileSync(incoming));
-      const { parsed, reused, skipped } = answer as unknown as Required<Pick<IndexReport, "parsed" | "reused" | "skipped">>;
-      return { ...report(saved.map, saved.bytes), parsed, reused, skipped };
-    } finally {
-      rmSync(incoming, { force: true });
-    }
-  };
-  const next = indexing.then(run, run);
-  indexing = next.catch(() => {});
-  return next;
-}
-
-export function importRepositoryMap(input: RepositoryRef & { bytes: Uint8Array }): IndexReport {
-  const saved = saveMap(input, input.bytes);
-  return report(saved.map, saved.bytes);
-}
-
 async function currentState(at: CurrentTree | undefined): Promise<TreeState | null> {
   if (!at) return null;
   try {
-    return treeStateSchema.parse("state" in at ? at.state : await runScript(["state", at.root], { timeoutMs: 30_000 }));
+    return treeStateSchema.parse("state" in at ? at.state : await runScript(["state", at.root], { timeoutMs: STATE_TIMEOUT_MS }));
   } catch {
     return null;
   }
