@@ -14,7 +14,7 @@ export function partlyStoppedLine(name: string): string {
 }
 
 export function couldNotStopLine(name: string): string {
-  return `${name}'s command on its computer could not be stopped, so it is still running. Press Stop again to try once more.`;
+  return `${name}'s command on its computer could not be stopped and may still be running. Press Stop again to try once more.`;
 }
 
 export type StopLineTool = FailedTurnTool & { pickup: "computer" };

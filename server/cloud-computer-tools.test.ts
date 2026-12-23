@@ -126,20 +126,28 @@ describe("an exec command whose answer never came", () => {
 });
 
 describe("an exec command after a restart set files aside", () => {
-  it("tells the dog once, on stderr, and keeps the command's exit status", async () => {
+  it("tells a dog whose commands are on the box once, after the command's own output, and keeps the exit status", async () => {
     const home = mkdtempSync(join(tmpdir(), "unsent-exec-"));
     mkdirSync(join(home, "unsent-work"));
     writeFileSync(join(home, "unsent-work", "gen3-site-aaaaaaaa.txt"), "not saved\n");
-    replyTo = (command) => {
+    const screen = async (command: string) => {
       const out = spawnSync("bash", ["-c", command], { env: { ...process.env, HOME: home }, encoding: "utf8" });
-      return { exitCode: out.status, stdout: out.stdout, stderr: out.stderr };
+      return { ok: out.status === 0, exitCode: out.status, stdout: out.stdout, stderr: out.stderr.slice(-4000) };
     };
     const answer = async () => {
-      const result = await rpc({ method: "tools/call", params: { name: "exec", arguments: { command: "echo hi; exit 7" } } }).done as { content: Array<{ text: string }> };
-      return JSON.parse(result.content[0]!.text) as unknown;
+      const result = await tools.cloudComputerRpc({ method: "tools/call", params: { name: "exec", arguments: { command: "head -c 9000 /dev/zero | tr '\\0' e >&2; echo hi; exit 7" } } }, {
+        cfg, boxId: () => undefined, signal: new AbortController().signal, gate: async () => ({ held: false }), assertActive: () => {},
+        screen, screenCommands: true,
+      }) as { content: Array<{ text: string }> };
+      return JSON.parse(result.content[0]!.text) as { exitCode: number; stdout: string; stderr: string };
     };
-    expect(await answer()).toMatchObject({ exitCode: 7, stdout: "hi\n", stderr: `${UNSENT_NOTICE}\n` });
-    expect(await answer()).toMatchObject({ exitCode: 7, stdout: "hi\n", stderr: "" });
+    const first = await answer();
+    expect(first).toMatchObject({ exitCode: 7, stdout: "hi\n" });
+    expect(first.stderr.endsWith(`e${UNSENT_NOTICE}\n`)).toBe(true);
+    const second = await answer();
+    expect(second).toMatchObject({ exitCode: 7, stdout: "hi\n" });
+    expect(second.stderr).not.toContain(UNSENT_NOTICE);
+    expect(calls).toHaveLength(0);
   });
 });
 
@@ -292,7 +300,7 @@ describe("a dog's commands while its web traffic may leave through the Mac", () 
     expect(ran.every(command => !command.includes("laterdog_egress"))).toBe(true);
     await onBox("exec", { command: "curl https://shop.example.test/" });
     expect(asked).toEqual([["personal-box", true], ["personal-box", true]]);
-    expect(ran.at(-1)?.startsWith(`${proxy.ready}\n${proxy.exports}\n`)).toBe(true);
+    expect(ran.at(-1)).toContain(`${proxy.ready}\n${proxy.exports}\ncurl https://shop.example.test/\n`);
     expect(calls).toHaveLength(0);
   });
 

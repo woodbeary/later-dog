@@ -17,7 +17,7 @@ import { keyPressCommand } from "./laterdog/key-names.ts";
 import { agentTab, OPEN_OPTIONS, type ExecResult, openUrlCommand, PAGE_TOOL_NAMES, PAGE_TOOLS, pageToolsEnabled, readAgentAnswer, runPageAgent, type RemoteExec } from "./laterdog/page-tools.ts";
 import { refusedBeforeSending, type CommandTicket, type DogCommands } from "./laterdog/unanswered-commands.ts";
 import { abortableWait, RUN_ACTIONS_TOOL, runActions } from "./laterdog/action-run.ts";
-import { UNSENT_NOTICE_SCRIPT } from "./laterdog/unsent-notice.ts";
+import { thenSayUnsent, UNSENT_NOTICE_SCRIPT } from "./laterdog/unsent-notice.ts";
 import { leftRunningNote, newExecMark, takeLeftRunning, watchLeftRunning, type LeftRunning } from "./laterdog/left-running.ts";
 import { refuseSleepPoll } from "./laterdog/sleep-poll.ts";
 import { BOX_SCREEN, screenInputKey, screenInputs, sentInput, type ScreenStep } from "./laterdog/screen-input.ts";
@@ -385,6 +385,7 @@ export async function cloudComputerRpc(
   if (opened && "refusal" in opened) return { isError: true, content: [{ type: "text", text: opened.refusal }] };
   const ticket = opened?.ticket;
   const inputs = screenInputs(deps.commands, onScreen ? BOX_SCREEN : boxId, stillWanted, deps.used);
+  const toolScreen: RemoteExec | undefined = onScreen && params.name === "exec" ? (line, abort) => onScreen(thenSayUnsent(line), abort) : onScreen;
   const command = params.name === "exec" && !onScreen && deps.attachments ? await deps.attachments(boxId, String((args as { command: unknown }).command)) : undefined;
   const ran = command === undefined ? args as Record<string, unknown> : { ...args as Record<string, unknown>, command };
   const folder = params.name === "exec" && !onScreen ? await deps.workingFolder?.(boxId) : undefined;
@@ -396,7 +397,7 @@ export async function cloudComputerRpc(
       if (folder) deps.assertActive();
       const proxy = exportsEgressProxy(params.name as string, Boolean(onScreen)) ? route : undefined;
       result = await inputs.step(params.name as string, ran, (inputTicket, report) => runCloudComputerTool(deps.cfg, boxId, params.name as string, ran, deps.signal,
-        deps.tabs?.(boxId, params.name as string, Boolean(onScreen)), deps.vault, onScreen, checkpoint, folder?.cwd, deps.leftRunning, proxy, inputTicket ?? ticket, inputs.step, look && { ...look, report }, undefined, clicks));
+        deps.tabs?.(boxId, params.name as string, Boolean(onScreen)), deps.vault, toolScreen, checkpoint, folder?.cwd, deps.leftRunning, proxy, inputTicket ?? ticket, inputs.step, look && { ...look, report }, undefined, clicks));
       deps.assertActive();
       answered = true;
     } catch (error) {

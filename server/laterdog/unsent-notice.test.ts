@@ -61,6 +61,20 @@ describe("telling a dog that files were set aside at a restart", () => {
     expect(bash(`${UNSENT_NOTICE_SCRIPT}\ntrue`).stderr).toBe(`${UNSENT_NOTICE}\n`);
   });
 
+  it("claims no archive when nothing fitted and the rescue wrote only a note", () => {
+    const { root, home, bash } = computer();
+    const folder = join(root, "work");
+    const state = join(root, "state");
+    const record = join(state, createHash("sha256").update(folder).digest("hex"));
+    mkdirSync(folder);
+    mkdirSync(record, { recursive: true });
+    writeFileSync(join(folder, "draft.md"), "unsent");
+    writeFileSync(join(record, "grant.json"), JSON.stringify({ path: folder }));
+    expect(bash(unsentWork.keepUnsentCommand(5, { state, limit: 0 })).status).toBe(unsentWork.PARTLY_PACKED_EXIT);
+    expect(readdirSync(join(home, "unsent-work"))).toEqual([expect.stringMatching(/\.txt$/)]);
+    expect(bash(`${UNSENT_NOTICE_SCRIPT}\ntrue`).stderr).toBe("A restart left notes about unsaved files in ~/unsent-work/; read the .txt files there.\n");
+  });
+
   it("is carried in the answer of the first run_on_computer command only", async () => {
     const { root, home, box } = computer();
     const folder = join(root, "site");
