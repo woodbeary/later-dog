@@ -8,6 +8,7 @@ export const COMPUTER_ATTACHMENTS_SHOWN = `~/${COMPUTER_ATTACHMENTS}`;
 const PARTS = `${COMPUTER_ATTACHMENTS}/.parts`;
 
 const NAMED = new RegExp(`(?<![A-Za-z0-9_-])(${ATTACHMENT_NAME})`, "g");
+const PATHED = new RegExp(`attachments/(${ATTACHMENT_NAME})`, "g");
 const ABSOLUTE = new RegExp(`/[^\\s'"\`;|&<>()$]*?/attachments/(${ATTACHMENT_NAME})`, "g");
 const TAG = /<attached-(?:file|image) path="([^"]*)" name="([^"]*)" \/>/g;
 
@@ -34,6 +35,8 @@ export function pointAtComputer(command: string, home: string, names: readonly s
 
 export async function placeAttachment(computer: AttachmentComputer, home: string, name: string, source: string, options: { timeoutMs: number; partBytes?: number }): Promise<void> {
   const partBytes = options.partBytes ?? PART_BYTES;
+  const target = quote(`${home}/${COMPUTER_ATTACHMENTS}/${name}`);
+  if ((await computer.exec(`test -e ${target}`, options.timeoutMs)).exitCode === 0) return;
   const file = await open(source, "r");
   const written: string[] = [];
   try {
@@ -50,8 +53,7 @@ export async function placeAttachment(computer: AttachmentComputer, home: string
     }
     const parts = written.map(quote).join(" ");
     const whole = quote(`${home}/${PARTS}/${name}`);
-    const target = quote(`${home}/${COMPUTER_ATTACHMENTS}/${name}`);
-    const joined = await computer.exec(`cat ${parts} > ${whole} && test "$(wc -c < ${whole})" -eq ${size} && mv -f ${whole} ${target}; joined=$?; rm -f ${parts} ${whole}; exit $joined`, options.timeoutMs);
+    const joined = await computer.exec(`cat ${parts} > ${whole} && test "$(wc -c < ${whole})" -eq ${size} && { test -e ${target} || mv ${whole} ${target}; }; joined=$?; rm -f ${parts} ${whole}; exit $joined`, options.timeoutMs);
     written.length = 0;
     if (joined.exitCode !== 0) throw new Error("The attached file did not arrive whole on the cloud computer, so nothing was run; try again.");
   } finally {
@@ -80,9 +82,12 @@ export function createAttachmentCarrier(options: { timeoutMs?: number; partBytes
     const wanted = namedAttachments(command).filter((name) => isAttachmentName(name));
     const owned = wanted.map((name) => ({ name, path: chat.owned(name) })).filter((entry): entry is { name: string; path: string } => entry.path !== null);
     if (!owned.length) return command;
-    const computer = await chat.computer();
+    const pathed = new Set([...command.matchAll(PATHED)].map((match) => match[1]!));
+    const needed = owned.some((entry) => pathed.has(entry.name));
+    const reach = <T>(work: Promise<T>, required: boolean): Promise<T | null> => required ? work : work.catch(() => null);
+    const computer = await reach(chat.computer(), needed);
     if (!computer) return command;
-    const home = await homeOf(computer);
+    const home = await reach(homeOf(computer), needed);
     if (!home) return command;
     for (const { name, path } of owned) {
       const key = `${computer.computerId ?? ""}/${name}`;
@@ -94,7 +99,7 @@ export function createAttachmentCarrier(options: { timeoutMs?: number; partBytes
           .finally(() => placing.delete(key));
         placing.set(key, pending);
       }
-      await pending;
+      await reach(pending, pathed.has(name));
     }
     return pointAtComputer(command, home, owned.map((entry) => entry.name));
   };

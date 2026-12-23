@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -133,6 +133,52 @@ describe("an attachment read from the computer side", () => {
 
     expect(await createAttachmentCarrier()(command, chat)).toBe(command);
     expect(await bash(command)).toMatchObject({ exitCode: 0, stdout: `bytes of ${name}` });
+  });
+
+  const owning = (source: string, on: AttachmentComputer) => {
+    const messages = [{ role: "user", text: `<attached-file path="${source}" name="sent.txt" />`, attachments: [{ path: source }] }];
+    return { owned: (asked: string) => chatAttachmentPath(join(attachments, asked), attachments, messages), computer: async () => on };
+  };
+
+  it("keeps what was changed in the computer's copy when a restarted home sees the file named again", async () => {
+    const name = `${randomUUID()}.txt`;
+    const source = join(attachments, name);
+    writeFileSync(source, "original\n");
+    const copy = join(remote, "attachments", name);
+    const chat = owning(source, computer);
+    await createAttachmentCarrier()(`cd ~/attachments && cat ${name}`, chat);
+    appendFileSync(copy, "changed on the computer\n");
+
+    for (const command of [`cd ~/attachments && cat ${name}`, `cat ~/attachments/${name}`, `cat ${source}`]) {
+      await createAttachmentCarrier()(command, chat);
+      expect(readFileSync(copy, "utf8")).toBe("original\nchanged on the computer\n");
+    }
+    expect(computer.writes.filter((path) => path.includes(name))).toHaveLength(1);
+
+    const unanswering = { ...computer, exec: async (command: string) => command.startsWith("test -e ") ? { exitCode: null, stdout: "" } : bash(command) };
+    await createAttachmentCarrier()(`cat ${source}`, owning(source, unanswering));
+    expect(readFileSync(copy, "utf8")).toBe("original\nchanged on the computer\n");
+  });
+
+  it("still runs a command that only mentions an attached file's name when the file cannot be copied", async () => {
+    const name = `${randomUUID()}.txt`;
+    const source = join(attachments, name);
+    writeFileSync(source, "bytes");
+    const full: AttachmentComputer = { computerId: "cmp_full", exec: (command) => bash(command), write: async () => { throw new Error("No space left on device"); } };
+    const mention = `echo done with ${name}`;
+    const carry = createAttachmentCarrier();
+
+    expect(await carry(mention, owning(source, full))).toBe(mention);
+    await expect(carry(`cat ~/attachments/${name}`, owning(source, full))).rejects.toThrow("No space left on device");
+    const unreachable = { ...owning(source, full), computer: async () => { throw new Error("The computer did not answer"); } };
+    expect(await carry(mention, unreachable)).toBe(mention);
+    await expect(carry(`cat ${source}`, unreachable)).rejects.toThrow("The computer did not answer");
+    rmSync(source);
+    expect(await carry(mention, owning(source, computer))).toBe(mention);
+
+    writeFileSync(source, "bytes");
+    expect(await carry(mention, owning(source, computer))).toBe(mention);
+    expect(readFileSync(join(remote, "attachments", name), "utf8")).toBe("bytes");
   });
 
   it("leaves a command alone, without reaching for the computer, when it names no attachment this chat owns", async () => {
