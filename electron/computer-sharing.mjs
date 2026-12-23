@@ -25,6 +25,7 @@ const PAIR_FIRST_MS = 30_000;
 const PAIR_MAX_MS = 15 * 60_000;
 const HOME_WORDS = { asleep: "My Cloud is resting.", waking: "My Cloud is waking up.", busy: "later.dog is busy right now." };
 const SCREEN_UNAVAILABLE = "Screen control is not available through this connection. Use files and the terminal, or the installed later.dog app.";
+const SCREEN_SHARING_OFF = "Screen sharing is turned off on this computer.";
 const UNNAMED = "This computer";
 const CUA_OFF = process.platform === "darwin"
   ? "later.dog can't use apps on this Mac yet. On the Mac, turn on later.dog in System Settings → Privacy & Security → Accessibility and Screen Recording. If it still can't, quit and reopen later.dog on the Mac."
@@ -146,9 +147,10 @@ export function createComputerSharing({
   let records = {};
   let homeOff = false;
   let presenceOff = false;
+  let screenOff = false;
   try {
     const parsed = JSON.parse(fs.readFileSync(file, "utf8"));
-    if (parsed?.version === 1 && parsed.records && typeof parsed.records === "object") { records = parsed.records; homeOff = parsed.homeOff === true; presenceOff = parsed.presenceOff === true; }
+    if (parsed?.version === 1 && parsed.records && typeof parsed.records === "object") { records = parsed.records; homeOff = parsed.homeOff === true; presenceOff = parsed.presenceOff === true; screenOff = parsed.screenOff === true; }
   } catch {}
   const running = new Map();
   const status = new Map();
@@ -168,10 +170,17 @@ export function createComputerSharing({
     .then(name => (shownName = plainName(name) || UNNAMED));
   const homeFolder = async id => ({ id: uuid(id) ? id : randomUUID(), path: await fsp.realpath(home), name: "Home", write: true });
   const changed = () => { if (!closed) try { onChange(summary()); } catch {} };
-  const summary = () => ({
-    lending: environments().filter(env => records[env.id]?.cloud && records[env.id]?.enabled === true).map(env => env.id),
-    busy: busyNow(),
-  });
+  const summary = () => {
+    const lending = environments().filter(env => records[env.id]?.cloud && records[env.id]?.enabled === true).map(env => env.id);
+    return {
+      lending,
+      busy: busyNow(),
+      connected: lending.some(id => status.get(id)?.connected === true),
+      screen: macScreen ? { shared: !screenOff, viewers: macScreen.viewers?.() ?? [] } : null,
+    };
+  };
+  macScreen?.watch?.(changed);
+  if (screenOff) macScreen?.share?.(false);
   const requireEnabled = async () => {
     const allowed = !closed && !maintainerOff && await enabled().catch(() => false);
     if (allowed && !closed && !maintainerOff) return;
@@ -199,7 +208,7 @@ export function createComputerSharing({
   const store = (next, off = homeOff) => {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     const temporary = `${file}.tmp`;
-    fs.writeFileSync(temporary, JSON.stringify({ version: 1, records: next, ...(off ? { homeOff: true } : {}), ...(presenceOff ? { presenceOff: true } : {}) }), { mode: 0o600 });
+    fs.writeFileSync(temporary, JSON.stringify({ version: 1, records: next, ...(off ? { homeOff: true } : {}), ...(presenceOff ? { presenceOff: true } : {}), ...(screenOff ? { screenOff: true } : {}) }), { mode: 0o600 });
     fs.chmodSync(temporary, 0o600);
     fs.renameSync(temporary, file); records = next; homeOff = off;
   };
@@ -401,7 +410,9 @@ export function createComputerSharing({
             const firstLease = lease().finally(polledAgain);
             const heartbeat = setInterval(() => void lease(), 1000);
             const screen = frameJob || SCREEN_ACTIONS.has(job.operation.action);
+            const withheld = () => frameJob && screenOff;
             const work = async () => {
+              if (withheld()) throw new Error(SCREEN_SHARING_OFF);
               if (!REPEATABLE_ACTIONS.has(job.operation.action)) {
                 await new Promise((resolve, reject) => {
                   const refuse = () => reject(new Error(NOTHING_RAN));
@@ -440,6 +451,7 @@ export function createComputerSharing({
                 result = await turn;
               } else result = await work();
             } catch (error) { result = sharedComputerError(error); if (screen && !frameJob) { live.cua?.close(); live.cua = null; } }
+            if (withheld()) result = sharedComputerError(new Error(SCREEN_SHARING_OFF));
             try { if (!frameJob) result = await withConsentCheck(result, job.operation, { elapsedMs: Date.now() - jobStarted }); } catch {}
             finally { clearInterval(heartbeat); await control?.release().catch(() => {}); if (!frameJob) { active.delete(job.id); if (presence) void tell(() => presence.end(job.id)); changed(); } }
             if (!frameJob) activity.record({
@@ -581,6 +593,14 @@ export function createComputerSharing({
       store({ ...records, [env.id]: grant }); run(env, grant); changed(); return state(env.id);
     },
     cloudState,
+    screenShared: () => !screenOff,
+    setScreenSharing(on) {
+      if (closed || screenOff === !on) return;
+      screenOff = !on;
+      store(records);
+      macScreen?.share?.(on);
+      changed();
+    },
     presenceShown: () => !presenceOff,
     setPresence(on) {
       if (closed || presenceOff === !on) return;

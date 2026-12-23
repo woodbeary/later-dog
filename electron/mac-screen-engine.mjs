@@ -11,6 +11,8 @@ import { createRfbServer } from "./mac-screen-rfb.mjs";
 const here = path.dirname(fileURLToPath(import.meta.url));
 export const ENGINE_VERSION = 1;
 export const WATCH_MS = 1000;
+export const ASK_AFTER_MS = 10_000;
+export const GONE_AFTER_MS = 30_000;
 const AWAKE_SECONDS = 24 * 60 * 60;
 export const SCREEN_NEED = Object.freeze({ screen: "screen", control: "control", both: "screen-and-control", locked: "locked" });
 
@@ -56,6 +58,7 @@ function accessRequest(makeInput) {
 
 export function createMacScreenEngine({
   capture, input: makeInput = () => createMacInput(), awake = keepDisplayAwake, name = APP_NAME, app = APP_NAME, clock = globalThis, watchMs = WATCH_MS,
+  now = () => Date.now(), askAfterMs = ASK_AFTER_MS, goneAfterMs = GONE_AFTER_MS,
 }) {
   return {
     ready: screenAccess(makeInput, app),
@@ -72,8 +75,20 @@ export function createMacScreenEngine({
       let stopAwake = () => {};
       let clipboardCount = null;
       let watching = false;
+      let heardAt = now();
       const opening = capture.open(size);
       const act = action => input.act(action);
+      const did = actions => {
+        for (const action of actions) act(action);
+        if (actions.length) endpoint.emit("input");
+      };
+      const stillThere = () => {
+        const quiet = now() - heardAt;
+        if (quiet < askAfterMs || rfb?.cannotBeAsked()) return true;
+        if (quiet >= goneAfterMs) return false;
+        rfb?.ask();
+        return true;
+      };
       const finish = reason => {
         if (ended) return;
         ended = true;
@@ -105,13 +120,20 @@ export function createMacScreenEngine({
           watching = false;
         }
       };
-      const watcher = clock.setInterval(() => { void watch(); }, watchMs);
+      const watcher = clock.setInterval(() => {
+        if (stillThere()) void watch();
+        else finish("The viewer stopped answering");
+      }, watchMs);
       opening.then(opened => {
         if (ended) { opened.close(); return; }
         picture = opened;
         opened.onFailure(error => finish(error.message));
       }, error => finish(error?.message ?? "This Mac's screen did not start"));
-      endpoint.write = chunk => { if (!ended) rfb?.receive(chunk); };
+      endpoint.write = chunk => {
+        if (ended) return;
+        heardAt = now();
+        rfb?.receive(chunk);
+      };
       endpoint.destroy = () => finish("done");
       process.nextTick(() => {
         if (ended) return;
@@ -127,10 +149,13 @@ export function createMacScreenEngine({
             collect: options => opening.then(opened => opened.collect(options)),
             refresh: () => picture?.refresh(),
           },
-          pointer: (x, y, mask) => { for (const action of pointer.move(x, y, mask, keys.flags())) act(action); },
-          key: (keysym, down) => { for (const key of keys.press(keysym, down)) act({ kind: "key", ...key }); },
+          pointer: (x, y, mask) => did(pointer.move(x, y, mask, keys.flags())),
+          key: (keysym, down) => did(keys.press(keysym, down).map(key => ({ kind: "key", ...key }))),
           clipboard: {
-            set: text => input.writeClipboard(text).then(count => { clipboardCount = count; }, () => {}),
+            set: text => {
+              endpoint.emit("input");
+              return input.writeClipboard(text).then(count => { clipboardCount = count; }, () => {});
+            },
             get: () => input.readClipboard(),
           },
         });

@@ -13,8 +13,8 @@ const JOIN = new RegExp(`^${SCREENS_PATH}/${MAC_ID}/join$`, "i");
 const LINK = new RegExp(`^${SCREENS_PATH}/desktop/${MAC_ID}/(\\d{1,12})\\.([A-Za-z0-9_-]{43})/(websockify|status)$`, "i");
 
 export const SCREEN_LINK_SECONDS = 30 * 60;
-export type ScreenNeed = "update" | "screen" | "control" | "screen-and-control" | "locked";
-const NEEDS: ReadonlySet<string> = new Set<ScreenNeed>(["update", "screen", "control", "screen-and-control", "locked"]);
+export type ScreenNeed = "update" | "screen" | "control" | "screen-and-control" | "locked" | "off";
+const NEEDS: ReadonlySet<string> = new Set<ScreenNeed>(["update", "screen", "control", "screen-and-control", "locked", "off"]);
 const ASKABLE: ReadonlySet<ScreenNeed | null> = new Set<ScreenNeed | null>(["screen", "control", "screen-and-control"]);
 export const MAC_ENGINE = 1;
 const DEFAULT_APP = "later.dog";
@@ -22,6 +22,7 @@ const DEFAULT_APP = "later.dog";
 export function screenNeedWords(need: ScreenNeed | null, app = DEFAULT_APP): string {
   if (need === "update") return "Update later.dog on this Mac to see its screen here.";
   if (need === "locked") return "This Mac is locked. Unlock it, then try again.";
+  if (need === "off") return "Screen sharing is turned off on this Mac. On the Mac, allow it again from later.dog in the menu bar or in Settings.";
   if (need === "control") return `later.dog needs permission to control this Mac. On the Mac, open System Settings → Privacy & Security → Accessibility and turn on ${app}.`;
   if (need === "screen-and-control") return `later.dog needs permission to see and control this Mac. On the Mac, open System Settings → Privacy & Security and turn on ${app} under Screen & System Audio Recording and under Accessibility.`;
   return `later.dog needs permission to see this Mac's screen. On the Mac, open System Settings → Privacy & Security → Screen & System Audio Recording and turn on ${app}.`;
@@ -46,6 +47,7 @@ export interface ComputerScreensDeps {
   live(sessionId: string): boolean;
   lender(computerId: string, sessionId: string, secret: string): ScreenMac | null;
   known(): ReadonlyArray<{ id: string; name: string; online: boolean }>;
+  label?: (sessionId: string) => string | undefined;
   now?: () => number;
   openMs?: number;
   lineWaitMs?: number;
@@ -120,7 +122,7 @@ export function createComputerScreens(deps: ComputerScreensDeps) {
   const awaiting = new Map<string, Set<() => void>>();
   let stopped = false;
 
-  const send = (ws: WebSocket, said: { t: string }) => { if (ws.readyState === OPEN) ws.send(JSON.stringify(said)); };
+  const send = (ws: WebSocket, said: { t: string; by?: string }) => { if (ws.readyState === OPEN) ws.send(JSON.stringify(said)); };
   const note = (macId: string, change: { screen: boolean | null; need?: ScreenNeed | null; app?: string }) => {
     const before = facts.get(macId) ?? { screen: null, need: null, app: DEFAULT_APP };
     facts.set(macId, { screen: change.screen, need: change.need === undefined ? before.need : change.need, app: change.app ?? before.app });
@@ -305,7 +307,7 @@ export function createComputerScreens(deps: ComputerScreensDeps) {
     viewer.on("close", () => end(1000, "done"));
     viewer.on("error", () => end(1011, "viewer error"));
     mac.on("close", () => end(joined ? 1000 : SCREEN_CLOSE.macAway, "This Mac closed its screen"));
-    send(mac, { t: "open" });
+    send(mac, { t: "open", by: deps.label?.(link.sessionId) });
   };
 
   const askMacForAccess = (macId: string) => {

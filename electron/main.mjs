@@ -1393,7 +1393,7 @@ function sharingController() {
     presence: macPresence(),
     onChange: summary => {
       const busy = Boolean(summary.busy && summary.lending.includes(summary.busy.env));
-      lendingIndicator().update({ lending: summary.lending.length > 0, busy });
+      lendingIndicator().update({ lending: summary.lending.length > 0, busy, connected: summary.connected, screen: process.platform === "darwin" ? summary.screen : null });
       setUpdaterMacInUse(busy);
     },
     cuaConnection: lendingCua,
@@ -1491,10 +1491,20 @@ function lendingIndicator() {
   lendingTray ??= createLendingIndicator({
     Tray, Menu, nativeImage, iconPath: APP_ICON,
     device: process.platform === "darwin" ? "Mac" : "computer",
+    pinned: process.platform === "darwin",
     onStop: stopLending,
     onOpen: () => void openLendingSettings("lending").catch(error => slog(`lending settings: ${error?.message ?? error}`)),
+    onShare: on => computerSharing?.setScreenSharing(on),
+    onShow: showApp,
+    onQuit: () => app.quit(),
   });
   return lendingTray;
+}
+
+function showApp() {
+  if (desktopTray?.show()) return;
+  if (mainWindow && !mainWindow.isDestroyed()) activateExistingWindow([mainWindow]);
+  else createWindow({ deferNavigation: false });
 }
 
 async function offerComputerSharing(win) {
@@ -2687,6 +2697,10 @@ ipcMain.handle("cloud-lending:presence", cloudPageSender("cloud-lending:presence
   sharingController().setPresence(on === true);
   return lendingSnapshot();
 }));
+ipcMain.handle("cloud-lending:screen", cloudPageSender("cloud-lending:screen", (_cloud, on) => {
+  sharingController().setScreenSharing(on === true);
+  return lendingSnapshot();
+}));
 ipcMain.handle("cloud-permissions:status", cloudPageSender("cloud-permissions:status", () => startCuaWhenGranted(permissionChecklist(macPermissionHost()))));
 ipcMain.handle("cloud-permissions:request", cloudPageSender("cloud-permissions:request", async (_cloud, permission) => startCuaWhenGranted(await requestPermission(permission, macPermissionHost()))));
 ipcMain.handle("cloud-permissions:open-settings", cloudPageSender("cloud-permissions:open-settings", (_cloud, permission) => openPrivacyPane(permission)));
@@ -2743,6 +2757,7 @@ async function lendingSnapshot() {
     available: Boolean(env),
     screenAvailable: Boolean(connection?.mcpCommand),
     state: sharing.cloudState(env),
+    ...(process.platform === "darwin" ? { screenSharing: sharing.screenShared() } : {}),
     ...(env ? { activity: sharing.activity(env.id, 30) } : {}),
   };
 }
@@ -2753,6 +2768,11 @@ ipcMain.handle("lending:home", localWorkspaceOnly("lending:home", async (_event,
 }));
 ipcMain.handle("lending:presence", localWorkspaceOnly("lending:presence", (_event, on) => {
   sharingController().setPresence(on === true);
+  return lendingSnapshot();
+}));
+
+ipcMain.handle("lending:screen", localWorkspaceOnly("lending:screen", (_event, on) => {
+  sharingController().setScreenSharing(on === true);
   return lendingSnapshot();
 }));
 

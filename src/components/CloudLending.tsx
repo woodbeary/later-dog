@@ -59,6 +59,7 @@ export function CloudLending({ bridge }: { bridge: CloudLendingBridge }) {
   const [working, setWorking] = useState(false);
   const [failed, setFailed] = useState(false);
   const [showing, setShowing] = useState(false);
+  const [switching, setSwitching] = useState(false);
   const pending = useRef(false), mounted = useRef(false);
   const accept = (next: CloudLendingSnapshot) => { if (mounted.current && !pending.current) setSnapshot(next); };
   useEffect(() => {
@@ -88,6 +89,16 @@ export function CloudLending({ bridge }: { bridge: CloudLendingBridge }) {
       .catch(() => { if (mounted.current) setFailed(true); })
       .finally(() => { pending.current = false; if (mounted.current) setShowing(false); });
   };
+  const sharing = snapshot?.screenSharing;
+  const setScreenSharing = bridge.setScreenSharing?.bind(bridge);
+  const toggleSharing = () => {
+    if (pending.current || !setScreenSharing) return;
+    pending.current = true; setSwitching(true); setFailed(false);
+    void setScreenSharing(!sharing)
+      .then((next) => { pending.current = false; accept(next); })
+      .catch(() => { if (mounted.current) setFailed(true); })
+      .finally(() => { pending.current = false; if (mounted.current) setSwitching(false); });
+  };
   if (!snapshot?.available) return null;
   const status = lendingStatusKey(snapshot);
   const activity = snapshot.activity ?? [];
@@ -112,6 +123,13 @@ export function CloudLending({ bridge }: { bridge: CloudLendingBridge }) {
         <p className="mt-1 text-[12px] leading-relaxed text-ink-secondary">{t("lending.presence.explain")}</p>
       </div>
       <Switch checked={shown} disabled={showing} size="small" aria-label={t("lending.presence.title")} onClick={togglePresence} />
+    </div>}
+    {on && setScreenSharing && sharing !== undefined && <div data-lending-screen={sharing ? "on" : "off"} className="flex items-start justify-between gap-6">
+      <div className="min-w-0">
+        <p className="text-[13px] font-medium text-ink">{t("lending.screen.title")}</p>
+        <p className="mt-1 text-[12px] leading-relaxed text-ink-secondary">{t("lending.screen.explain")}</p>
+      </div>
+      <Switch checked={sharing} disabled={switching} size="small" aria-label={t("lending.screen.title")} onClick={toggleSharing} />
     </div>}
     {on && !snapshot.screenAvailable && <p data-lending-apps-off className="text-[12px] leading-relaxed text-ink-secondary">
       {t("lending.mac.appsOff")}

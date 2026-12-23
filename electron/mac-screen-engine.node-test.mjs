@@ -57,12 +57,12 @@ function fakeClock() {
   return clock;
 }
 
-function engineWith(access) {
+function engineWith(access, options = {}) {
   const input = fakeInput(access);
   const capture = fakeCapture();
   const clock = fakeClock();
   const awake = { started: 0, stopped: 0 };
-  const engine = createMacScreenEngine({ capture, input: input.make, clock, awake: () => { awake.started += 1; return () => { awake.stopped += 1; }; } });
+  const engine = createMacScreenEngine({ capture, input: input.make, clock, awake: () => { awake.started += 1; return () => { awake.stopped += 1; }; }, ...options });
   return { engine, input, capture, clock, awake };
 }
 
@@ -171,6 +171,90 @@ test("the screen closes when the Mac locks, letting go of every held key, and wh
   const second = await viewer(other);
   failing.capture.failures[0](new Error("The screen picture ended"));
   assert.equal(await second.closed, "The screen picture ended");
+});
+
+const encodings = list => {
+  const message = Buffer.alloc(4 + list.length * 4);
+  message[0] = 2;
+  message.writeUInt16BE(list.length, 2);
+  list.forEach((encoding, index) => message.writeInt32BE(encoding, 4 + index * 4));
+  return message;
+};
+const FENCE = -312;
+const stillHere = Buffer.from([248, 0, 0, 0, 0, 0, 0, 0, 1, 0]);
+const asked = view => view.all().length >= 8 && view.all().subarray(0, 8).equals(Buffer.from([248, 0, 0, 0, 0x80, 0, 0, 0]));
+
+test("a viewer that stops answering is let go though its link stays up, and one that answers is kept", async () => {
+  let at = 1_000_000;
+  const { engine, clock } = engineWith(undefined, { now: () => at });
+  const endpoint = engine.connect();
+  const view = await viewer(endpoint);
+  let closed = null;
+  void view.closed.then(reason => { closed = reason; });
+  endpoint.write(encodings([7, FENCE]));
+  for (let round = 0; round < 6; round += 1) {
+    view.heard.length = 0;
+    at += 9_000;
+    await clock.tick();
+    assert.equal(view.all().length, 0, "nothing is asked of a viewer just heard from");
+    at += 1_000;
+    await clock.tick();
+    assert.ok(asked(view), "a quiet viewer is asked whether it is there");
+    endpoint.write(stillHere);
+  }
+  at += 29_000;
+  await clock.tick();
+  assert.equal(closed, null);
+  at += 1_000;
+  await clock.tick();
+  assert.equal(closed, "The viewer stopped answering");
+});
+
+test("a viewer that cannot be asked is kept however quiet, and one that never finishes signing in is let go", async () => {
+  let at = 1_000_000;
+  const quiet = engineWith(undefined, { now: () => at });
+  const older = quiet.engine.connect();
+  const view = await viewer(older);
+  let closed = null;
+  void view.closed.then(reason => { closed = reason; });
+  older.write(encodings([7]));
+  view.heard.length = 0;
+  at += 600_000;
+  await quiet.clock.tick();
+  assert.deepEqual([closed, view.all().length], [null, 0]);
+  older.destroy();
+  const stuck = engineWith(undefined, { now: () => at });
+  const endpoint = stuck.engine.connect();
+  const ended = new Promise(resolve => endpoint.once("close", resolve));
+  await new Promise(resolve => endpoint.once("connect", resolve));
+  endpoint.write(Buffer.from(RFB_VERSION));
+  at += 30_000;
+  await stuck.clock.tick();
+  assert.equal(await ended, "The viewer stopped answering");
+});
+
+test("only what a viewer does to the Mac counts as its input", async () => {
+  const { engine } = engineWith();
+  const endpoint = engine.connect();
+  let inputs = 0;
+  endpoint.on("input", () => { inputs += 1; });
+  await viewer(endpoint);
+  const request = Buffer.alloc(10);
+  request[0] = 3;
+  endpoint.write(encodings([7, FENCE]));
+  endpoint.write(request);
+  endpoint.write(stillHere);
+  await settle();
+  assert.equal(inputs, 0, "watching is not input");
+  endpoint.write(Buffer.from([5, 0, 0, 100, 0, 50]));
+  assert.equal(inputs, 1);
+  endpoint.write(Buffer.from([5, 0, 0, 100, 0, 50]));
+  assert.equal(inputs, 1, "a pointer that did not move did nothing");
+  endpoint.write(Buffer.from([4, 1, 0, 0, 0, 0, 0, 0x61]));
+  assert.equal(inputs, 2);
+  endpoint.write(Buffer.concat([Buffer.from([6, 0, 0, 0, 0, 0, 0, 5]), Buffer.from("typed")]));
+  assert.equal(inputs, 3);
+  endpoint.destroy();
 });
 
 function fakeElectron() {

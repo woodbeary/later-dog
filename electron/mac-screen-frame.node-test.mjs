@@ -10,7 +10,7 @@ import { SCREEN_FRAME, screenFrameFrom } from "./shared-computer-access.mjs";
 
 const PIXEL = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64").toString("base64");
 
-async function lendOnce(t, { work, hostControl, encodeFrame }) {
+async function lendOnce(t, { work, hostControl, encodeFrame, screenShared = true, onSharing = () => {} }) {
   const dir = await realpath(await mkdtemp(path.join(tmpdir(), "laterdog-mac-frame-")));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const calls = path.join(dir, "driver-calls");
@@ -54,6 +54,8 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n'); });`
     hostControl, encodeFrame,
   });
   t.after(() => sharing.close());
+  onSharing(sharing);
+  if (!screenShared) sharing.setScreenSharing(false);
   const info = await sharing.identity(env);
   await sharing.save(env, { folders: [], terminal: false, computer: true }, info);
   const result = await delivered;
@@ -100,6 +102,14 @@ test("while the person holds the Mac, a screen frame is skipped before the drive
   const { result, calls } = await lendOnce(t, { work: { action: SCREEN_FRAME }, hostControl });
   assert.equal(result.isError, true);
   assert.deepEqual(await calls(), []);
+});
+
+test("a picture taken as screen sharing is stopped never leaves the Mac", async t => {
+  let sharing;
+  const encodeFrame = async () => { sharing.setScreenSharing(false); return { data: "c21hbGw=", mime: "image/jpeg" }; };
+  const { result } = await lendOnce(t, { work: { action: SCREEN_FRAME }, hostControl: gateFor([]), encodeFrame, onSharing: made => { sharing = made; } });
+  assert.equal(result.isError, true);
+  assert.doesNotMatch(JSON.stringify(result), /c21hbGw=/);
 });
 
 test("a frame comes from the first picture in the driver's answer", () => {

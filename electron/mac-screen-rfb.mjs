@@ -1,7 +1,9 @@
 import { constants as zlibConstants, deflateSync, inflateSync } from "node:zlib";
 
 export const RFB_VERSION = "RFB 003.008\n";
-export const ENCODING = Object.freeze({ tight: 7, desktopSize: -223, extendedClipboard: -1063131698 });
+export const ENCODING = Object.freeze({ tight: 7, desktopSize: -223, fence: -312, extendedClipboard: -1063131698 });
+const FENCE = 248;
+const FENCE_HEADER = 9;
 const QUALITY_WORST = -32;
 const QUALITY_BEST = -23;
 const JPEG_QUALITY = Object.freeze([0.15, 0.29, 0.41, 0.42, 0.62, 0.77, 0.79, 0.86, 0.92, 0.97]);
@@ -11,6 +13,7 @@ export const CLIPBOARD_MAX = 1 << 20;
 const CUT_TEXT_MAX = 4 << 20;
 const SECURITY_NONE = 1;
 const TIGHT_JPEG = 0x90;
+const FENCE_ASK = Buffer.from([FENCE, 0, 0, 0, 0x80, 0, 0, 0, 1, 0]);
 const MAX_RECT_WIDTH = 2048;
 
 export const jpegQuality = level => JPEG_QUALITY[Math.max(0, Math.min(9, level))];
@@ -129,6 +132,7 @@ export function createRfbServer({ width, height, name, send, close, screen, poin
   let state = "version";
   let pending = Buffer.alloc(0);
   let encodings = new Set();
+  let toldEncodings = false;
   let qualityLevel = DEFAULT_QUALITY_LEVEL;
   let request = null;
   let collecting = false;
@@ -214,6 +218,7 @@ export function createRfbServer({ width, height, name, send, close, screen, poin
       const size = 4 + count * 4;
       if (pending.length < size) return 0;
       encodings = new Set(Array.from({ length: count }, (_, index) => pending.readInt32BE(4 + index * 4)));
+      toldEncodings = true;
       for (const encoding of encodings) {
         if (encoding >= QUALITY_WORST && encoding <= QUALITY_BEST) qualityLevel = encoding - QUALITY_WORST;
       }
@@ -248,6 +253,11 @@ export function createRfbServer({ width, height, name, send, close, screen, poin
       if (length >= 0) takeClipboardFromViewer(body.toString("latin1"));
       else extendedCutText(Buffer.from(body));
       return 8 + size;
+    }
+    if (type === FENCE) {
+      if (pending.length < FENCE_HEADER) return 0;
+      const size = FENCE_HEADER + pending[FENCE_HEADER - 1];
+      return pending.length >= size ? size : 0;
     }
     end(`The viewer sent a message this Mac does not take (${type})`);
     return 0;
@@ -295,6 +305,10 @@ export function createRfbServer({ width, height, name, send, close, screen, poin
       if (encodings.has(ENCODING.extendedClipboard)) send(clipboardProvide(text.slice(0, CLIPBOARD_MAX)));
       else send(latinCutText(text));
     },
+    ask() {
+      if (!ended && state === "normal" && encodings.has(ENCODING.fence)) send(FENCE_ASK);
+    },
+    cannotBeAsked: () => toldEncodings && !encodings.has(ENCODING.fence),
     end,
     ended: () => ended,
   };
