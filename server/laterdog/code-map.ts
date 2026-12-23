@@ -275,9 +275,10 @@ function allDefinitions(map: CodeMap): Definition[] {
 }
 
 function definitionsNamed(map: CodeMap, asked: string, file: string | undefined, loose: boolean): Definition[] {
-  const hash = asked.lastIndexOf("#", asked.length - 2);
-  const name = hash > 0 ? asked.slice(hash + 1) : asked;
-  const within = hash > 0 ? asked.slice(0, hash) : file;
+  const hash = asked.indexOf("#");
+  const isId = hash > 0 && has(map, asked.slice(0, hash)) !== undefined;
+  const name = isId ? asked.slice(hash + 1) : asked;
+  const within = isId ? asked.slice(0, hash) : file;
   const pool = allDefinitions(map).filter((definition) => !within || definition.file === within);
   const lower = name.toLowerCase();
   const tiers = [
