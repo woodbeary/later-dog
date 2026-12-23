@@ -121,6 +121,7 @@ const python = (spawnSync("python3", ["-c", "import sys; print(sys.executable)"]
 
 const FAKES = String.raw`
 import importlib.util, json, sys, time, types
+sys.dont_write_bytecode = True
 
 spec = importlib.util.spec_from_file_location("tree", sys.argv[1])
 tree = importlib.util.module_from_spec(spec)
