@@ -79,11 +79,6 @@ export function beginStart(dataDir: string, options: SafeModeOptions = {}): Safe
   const earlier = unclearedStarts(file, now);
   const active = earlier.length >= FAILED_STARTS_FOR_SAFE_MODE;
 
-  try {
-    writeFileAtomic(file, JSON.stringify({ starts: [...earlier, now].slice(-FAILED_STARTS_FOR_SAFE_MODE) }), { mode: 0o600 });
-  } catch (error) {
-    log(`[safe mode] this start could not be noted: ${said(error)}`);
-  }
   const clear = () => {
     try {
       rmSync(file, { force: true });
@@ -99,6 +94,12 @@ export function beginStart(dataDir: string, options: SafeModeOptions = {}): Safe
     host.kill(host.pid, signal);
   };
   for (const signal of STOP_SIGNALS) host.on(signal, onSignal);
+
+  try {
+    writeFileAtomic(file, JSON.stringify({ starts: [...earlier, now].slice(-FAILED_STARTS_FOR_SAFE_MODE) }), { mode: 0o600 });
+  } catch (error) {
+    log(`[safe mode] this start could not be noted: ${said(error)}`);
+  }
 
   if (active) log(`[safe mode] the last ${earlier.length} starts stopped unexpectedly; this run starts nothing on its own`);
 
