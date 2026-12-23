@@ -144,6 +144,13 @@ part signs in with wrangler's own sign-in; `--no-cloud` skips it, and a part it 
   sleeps after its idle minutes (10, or 5 on a trial); `via` is `run` when a run finished and left them behind. With
   `computer`, `count`, the process `names`, the start of the `command` and, for a run, its `runId`. When a link a dog
   shared from such a command stops answering, check first whether that computer has slept since.
+- `computer.click-target` (only with `features.clickWatch`, off by default): one line for each pixel click that ran on
+  a cloud computer or a dog's screen. It compares a 64 by 32 patch at the target with the raw screen kept when the dog
+  was last sent a full picture. `verdict` is `same`; `caret` (only a thin bar differs); `restless` (only what was
+  already moving at that picture differs); `changed`; or `no-look` (no picture to compare with, a person has used the
+  computer since, or the check did not answer). `share` is the part of the patch that differs, `shiftY` how far up
+  (negative) or down the old patch was found, up to 200 screen pixels, `ageS` the age of the picture, `inputs` what
+  was sent since it and `ms` what the check added. Nothing is refused or reworded, and no pixels leave the computer.
 - `nudge`: the person sent a short ask for news ("well?", "any update?") or to carry on ("continue", "keep going").
   `ask` is `status` or `continue`, `words` what they typed, `quietMs` how long the dog had said nothing,
   `sinceAskMs` how long since their previous message, `dogAsked` whether the dog had just asked them a question,

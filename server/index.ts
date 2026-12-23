@@ -16182,6 +16182,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise
           vault: vaultItemsFor(internalCapability),
           screen,
           commands: unansweredCommands.for(internalSender.id),
+          chat: { threadId: internalCapability.threadId, botId: internalSender.id },
           used: (tool, ok, seen) => screenChecks.used(internalCapability.threadId, internalSender.id, tool, ok, seen),
           sight: () => {
             const sent = executionEvidence.dispatched(internalCapability.threadId);

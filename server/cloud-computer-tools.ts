@@ -1,6 +1,6 @@
 import type { ValidateFunction } from "ajv";
 import { isolatedRemoteCommand, runCommand, screenshotBoat, servedByComputers } from "./computers.ts";
-import { settledInputsEnabled, type AppConfig } from "./config.ts";
+import { clickWatchEnabled, settledInputsEnabled, type AppConfig } from "./config.ts";
 import { CONTROL_REFUSAL_PLAIN } from "./control-client.ts";
 import { compileToolSchema, schemaProblems } from "./mcp-schema-validator.ts";
 import { COMPUTER_COMMAND_MAX_CHARS } from "./laterdog/computer-command.ts";
@@ -23,6 +23,7 @@ import { BOX_SCREEN, screenInputKey, screenInputs, sentInput, type ScreenStep } 
 import { withEgressExports, type EgressCommand } from "./laterdog/egress-command.ts";
 import { readingPlan, sendWatched, SUBMIT_PLAN, watchPlan, type ScreenAnswer, type ScreenLook, type Sight } from "./laterdog/settled-screen.ts";
 import type { ScreenSeen } from "./laterdog/screen-input.ts";
+import { clickWatch, type ClickChat, type ClickWatch } from "./laterdog/click-target.ts";
 
 export type { RemoteExec };
 
@@ -94,12 +95,17 @@ export async function runCloudComputerTool(
   inputs?: ScreenStep,
   look?: ScreenLook,
   inRun?: boolean,
+  clicks?: ClickWatch,
 ): Promise<CloudComputerResult> {
   const exec: RemoteExec = ownExec ?? ((command, abort) => runCommand(cfg, boxId, isolatedRemoteCommand(command), { signal: abort }));
   const fullSize = !ownExec && !servedByComputers(boxId);
   const problem = cloudComputerCallProblem(name, args);
   if (problem) return { isError: true, content: [{ type: "text", text: problem }] };
   signal.throwIfAborted();
+  if (clicks && name !== "exec" && name !== "run_actions") {
+    const call = clicks(name, args);
+    return call.done(await runCloudComputerTool(cfg, boxId, name, args, signal, tabs, vault, call.through(exec), checkpoint, commandCwd, leftRunning, proxy, ticket, inputs, look, inRun));
+  }
   const watch = fullSize ? undefined : look;
   if (name === "run_actions") {
     const reading = watch && { ...watch, reading: readingPlan(args.steps as Array<Record<string, unknown>>) };
@@ -110,7 +116,7 @@ export async function runCloudComputerTool(
       problem: cloudComputerCallProblem,
       run: (step, stepArgs) => {
         const act = (stepTicket?: CommandTicket, report?: (seen: ScreenSeen) => void) => runCloudComputerTool(cfg, boxId, step, stepArgs, signal, tabs, vault, ownExec, undefined, undefined, undefined, undefined, stepTicket,
-          undefined, step === "screenshot" && reading ? { ...reading, report } : undefined, true);
+          undefined, step === "screenshot" && reading ? { ...reading, report } : undefined, true, clicks);
         return inputs ? inputs(step, stepArgs, act) : act();
       },
       checkpoint,
@@ -293,6 +299,7 @@ export async function cloudComputerRpc(
     used?(tool: string, ok: boolean, seen?: ScreenSeen): void;
     sight?(): Sight;
     controlEpoch?(onScreen: boolean): string;
+    chat?: ClickChat;
   },
 ): Promise<{ tools: typeof CLOUD_COMPUTER_TOOLS } | CloudComputerResult> {
   if (request?.method === "tools/list") {
@@ -346,10 +353,15 @@ export async function cloudComputerRpc(
   const look: ScreenLook | undefined = settledInputsEnabled(deps.cfg) && (Boolean(onScreen) || servedByComputers(boxId))
     ? { sight: deps.sight?.() ?? "unsure", epoch: () => deps.controlEpoch?.(Boolean(onScreen)) ?? "", held: async () => await checkpoint() !== null }
     : undefined;
+  const clicks = clickWatchEnabled(deps.cfg) && deps.chat && (Boolean(onScreen) || servedByComputers(boxId))
+    ? clickWatch(deps.chat, onScreen ? BOX_SCREEN : boxId, () => deps.controlEpoch?.(Boolean(onScreen)) ?? "")
+    : undefined;
   if (params.name === "fill_secure_field") {
     if (!deps.secureForms) return { isError: true, content: [{ type: "text", text: SECURE_FORMS_UNAVAILABLE }] };
-    const send: RemoteExec = (command) =>
+    const direct: RemoteExec = (command) =>
       onScreen ? onScreen(command, deps.signal) : runCommand(deps.cfg, boxId, isolatedRemoteCommand(command), { signal: deps.signal });
+    const call = clicks?.("fill_secure_field", args as Record<string, unknown>);
+    const send = call?.through(direct) ?? direct;
     let submitted: ScreenAnswer | null = null;
     const filled = await fillSecureField(args as Record<string, unknown>, deps.secureForms, async (command) => {
       if (!look || (args as { submit?: unknown }).submit !== true) return send(command, deps.signal);
@@ -361,7 +373,8 @@ export async function cloudComputerRpc(
     deps.assertActive();
     const screen = submitted as ScreenAnswer | null;
     if (screen) deps.used?.("fill_secure_field", filled.ok, screen.seen);
-    return { ...(filled.ok ? {} : { isError: true }), content: [{ type: "text", text: filled.text }, ...(screen?.content ?? [])] };
+    const reply: CloudComputerResult = { ...(filled.ok ? {} : { isError: true }), content: [{ type: "text", text: filled.text }, ...(screen?.content ?? [])] };
+    return call?.done(reply) ?? reply;
   }
   const stillWanted = () => {
     if (deps.signal.aborted) return false;
@@ -382,7 +395,7 @@ export async function cloudComputerRpc(
       if (folder) deps.assertActive();
       const proxy = exportsEgressProxy(params.name as string, Boolean(onScreen)) ? route : undefined;
       result = await inputs.step(params.name as string, ran, (inputTicket, report) => runCloudComputerTool(deps.cfg, boxId, params.name as string, ran, deps.signal,
-        deps.tabs?.(boxId, params.name as string, Boolean(onScreen)), deps.vault, onScreen, checkpoint, folder?.cwd, deps.leftRunning, proxy, inputTicket ?? ticket, inputs.step, look && { ...look, report }));
+        deps.tabs?.(boxId, params.name as string, Boolean(onScreen)), deps.vault, onScreen, checkpoint, folder?.cwd, deps.leftRunning, proxy, inputTicket ?? ticket, inputs.step, look && { ...look, report }, undefined, clicks));
       deps.assertActive();
       answered = true;
     } catch (error) {

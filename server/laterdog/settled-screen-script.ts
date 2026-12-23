@@ -17,41 +17,7 @@ export const SETTLE = {
   beforeGap: 0.25,
 } as const;
 
-export const SETTLED_SCREEN_SCRIPT = String.raw`import base64
-import json
-import os
-import select
-import socket
-import struct
-import sys
-import threading
-import time
-import urllib.request
-from functools import reduce
-
-TILE = ${SETTLE.tile}
-CARET_WIDE = ${SETTLE.caretWide}
-CARET_HIGH = ${SETTLE.caretHigh}
-SMALL_SHARE = ${SETTLE.smallShare}
-MASKED_SHARE = ${SETTLE.maskedShare}
-FIRST_LOOK = ${SETTLE.firstLook}
-NEXT_LOOK = ${SETTLE.nextLook}
-CAP = ${SETTLE.cap}
-FLOORS = {"slow": ${SETTLE.slowFloor}, "quick": ${SETTLE.quickFloor}}
-STIR_WINDOW = ${SETTLE.stirWindow}
-AFTER_LOADING = ${SETTLE.afterLoading}
-REQUEST_WINDOW = ${SETTLE.requestWindow}
-BEFORE_GAP = ${SETTLE.beforeGap}
-SETUP_LIMIT = 8.0
-COMMAND_LIMIT = 150.0
-SETTLE_LIMIT = 10.0
-PAGE_PORT = "${PAGE_CDP_PORT}"
-PAGE_TABS = 4
-WATCHED_REQUESTS = ("Document", "Stylesheet", "Script", "XHR", "Fetch")
-SHOT_WIDTH = 1024
-
-
-def area(box):
+export const SCREEN_COMPARE = String.raw`def area(box):
     return (box[2] - box[0]) * (box[3] - box[1])
 
 
@@ -136,7 +102,92 @@ def moving_tiles(one, two, size):
             group += joined
         if not only_a_caret(group, one, two, size):
             moving.update(group)
-    return around(moving, columns, rows)
+    return around(moving, columns, rows)`;
+
+export const X_SCREEN = String.raw`def x_screen():
+    import ctypes
+
+    class Image(ctypes.Structure):
+        _fields_ = [
+            ("width", ctypes.c_int), ("height", ctypes.c_int), ("xoffset", ctypes.c_int), ("format", ctypes.c_int),
+            ("data", ctypes.c_void_p), ("byte_order", ctypes.c_int), ("bitmap_unit", ctypes.c_int),
+            ("bitmap_bit_order", ctypes.c_int), ("bitmap_pad", ctypes.c_int), ("depth", ctypes.c_int),
+            ("bytes_per_line", ctypes.c_int), ("bits_per_pixel", ctypes.c_int),
+        ]
+
+    pointer, window, number, size = ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int, ctypes.c_uint
+    x11 = ctypes.CDLL("libX11.so.6")
+    x11.XOpenDisplay.restype = pointer
+    x11.XOpenDisplay.argtypes = [ctypes.c_char_p]
+    x11.XDefaultScreen.argtypes = [pointer]
+    x11.XRootWindow.restype = window
+    x11.XRootWindow.argtypes = [pointer, number]
+    x11.XGetGeometry.argtypes = [pointer, window] + [ctypes.POINTER(kind) for kind in (window, number, number, size, size, size, size)]
+    x11.XGetImage.restype = ctypes.POINTER(Image)
+    x11.XGetImage.argtypes = [pointer, window, number, number, size, size, ctypes.c_ulong, number]
+    x11.XDestroyImage.argtypes = [ctypes.POINTER(Image)]
+    display = x11.XOpenDisplay(None)
+    if not display:
+        raise OSError("no display")
+    root = x11.XRootWindow(display, x11.XDefaultScreen(display))
+    found, left, top, width, height, border, depth = window(), number(), number(), size(), size(), size(), size()
+    x11.XGetGeometry(display, root, *[ctypes.byref(part) for part in (found, left, top, width, height, border, depth)])
+    wide, high = width.value, height.value
+
+    def grab():
+        image = x11.XGetImage(display, root, 0, 0, wide, high, 0xFFFFFF, 2)
+        if not image:
+            raise OSError("no image")
+        shot = image.contents
+        if shot.bits_per_pixel != 32 or shot.bytes_per_line != wide * 4:
+            raise OSError("unreadable image")
+        data = ctypes.string_at(shot.data, wide * 4 * high)
+        x11.XDestroyImage(image)
+        return data
+
+    return (wide, high, wide * 4), grab`;
+
+export const WATCHDOG = String.raw`def watchdog(seconds):
+    timer = threading.Timer(seconds, os._exit, [0])
+    timer.daemon = True
+    timer.start()
+    return timer`;
+
+export const SETTLED_SCREEN_SCRIPT = String.raw`import base64
+import json
+import os
+import select
+import socket
+import struct
+import sys
+import threading
+import time
+import urllib.request
+from functools import reduce
+
+TILE = ${SETTLE.tile}
+CARET_WIDE = ${SETTLE.caretWide}
+CARET_HIGH = ${SETTLE.caretHigh}
+SMALL_SHARE = ${SETTLE.smallShare}
+MASKED_SHARE = ${SETTLE.maskedShare}
+FIRST_LOOK = ${SETTLE.firstLook}
+NEXT_LOOK = ${SETTLE.nextLook}
+CAP = ${SETTLE.cap}
+FLOORS = {"slow": ${SETTLE.slowFloor}, "quick": ${SETTLE.quickFloor}}
+STIR_WINDOW = ${SETTLE.stirWindow}
+AFTER_LOADING = ${SETTLE.afterLoading}
+REQUEST_WINDOW = ${SETTLE.requestWindow}
+BEFORE_GAP = ${SETTLE.beforeGap}
+SETUP_LIMIT = 8.0
+COMMAND_LIMIT = 150.0
+SETTLE_LIMIT = 10.0
+PAGE_PORT = "${PAGE_CDP_PORT}"
+PAGE_TABS = 4
+WATCHED_REQUESTS = ("Document", "Stylesheet", "Script", "XHR", "Fetch")
+SHOT_WIDTH = 1024
+
+
+${SCREEN_COMPARE}
 
 
 def blanked(frame, tiles, size):
@@ -401,55 +452,10 @@ class Network:
                 return
 
 
-def x_screen():
-    import ctypes
-
-    class Image(ctypes.Structure):
-        _fields_ = [
-            ("width", ctypes.c_int), ("height", ctypes.c_int), ("xoffset", ctypes.c_int), ("format", ctypes.c_int),
-            ("data", ctypes.c_void_p), ("byte_order", ctypes.c_int), ("bitmap_unit", ctypes.c_int),
-            ("bitmap_bit_order", ctypes.c_int), ("bitmap_pad", ctypes.c_int), ("depth", ctypes.c_int),
-            ("bytes_per_line", ctypes.c_int), ("bits_per_pixel", ctypes.c_int),
-        ]
-
-    pointer, window, number, size = ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int, ctypes.c_uint
-    x11 = ctypes.CDLL("libX11.so.6")
-    x11.XOpenDisplay.restype = pointer
-    x11.XOpenDisplay.argtypes = [ctypes.c_char_p]
-    x11.XDefaultScreen.argtypes = [pointer]
-    x11.XRootWindow.restype = window
-    x11.XRootWindow.argtypes = [pointer, number]
-    x11.XGetGeometry.argtypes = [pointer, window] + [ctypes.POINTER(kind) for kind in (window, number, number, size, size, size, size)]
-    x11.XGetImage.restype = ctypes.POINTER(Image)
-    x11.XGetImage.argtypes = [pointer, window, number, number, size, size, ctypes.c_ulong, number]
-    x11.XDestroyImage.argtypes = [ctypes.POINTER(Image)]
-    display = x11.XOpenDisplay(None)
-    if not display:
-        raise OSError("no display")
-    root = x11.XRootWindow(display, x11.XDefaultScreen(display))
-    found, left, top, width, height, border, depth = window(), number(), number(), size(), size(), size(), size()
-    x11.XGetGeometry(display, root, *[ctypes.byref(part) for part in (found, left, top, width, height, border, depth)])
-    wide, high = width.value, height.value
-
-    def grab():
-        image = x11.XGetImage(display, root, 0, 0, wide, high, 0xFFFFFF, 2)
-        if not image:
-            raise OSError("no image")
-        shot = image.contents
-        if shot.bits_per_pixel != 32 or shot.bytes_per_line != wide * 4:
-            raise OSError("unreadable image")
-        data = ctypes.string_at(shot.data, wide * 4 * high)
-        x11.XDestroyImage(image)
-        return data
-
-    return (wide, high, wide * 4), grab
+${X_SCREEN}
 
 
-def watchdog(seconds):
-    timer = threading.Timer(seconds, os._exit, [0])
-    timer.daemon = True
-    timer.start()
-    return timer
+${WATCHDOG}
 
 
 def watch(folder, floor, rule, pictures, expects):
