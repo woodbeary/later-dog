@@ -98,14 +98,20 @@ Update this section after anything lands, deploys or publishes.
 
 - #666 and #668 were tested with fixtures only: no live cloud computer, lent Mac, real menu bar or
   phone viewer over a relay.
-- #669: the screen watcher has not run on a real computer, no model has used it, and no turns saved
-  have been measured. Turn it on only after that check.
+- #669: the screen watcher ran on a real test computer on 23 December. It adds about 2 seconds to a
+  click and misses a change that arrives seconds later with no page load. No saved turns are proven:
+  the one comparison changed model partway. Keep it off until a same-model comparison.
 - Page reading tools (`features.pageTools`) are off; turn them on only after a check on a real
   computer.
-- Whether the home and computers services run #666 to #669, and whether the phone key bar is
-  published to phones, was not checked for this update.
 - The Mac app's halves of #640, the look that followed it and #668's menu bar item need a desktop
   release after 0.3.50.
+
+**Live on 23 December**
+
+- The person's home runs rel-efa5e0d99959 (#669). The phone key bar is published to the beta channel.
+- The live computers service (version b35577af) carries commits that are not on `main` yet. Do not
+  deploy computers from plain `main` until they are. More computers fixes wait on a local branch for
+  the same reason.
 
 **Computers**
 
@@ -137,7 +143,8 @@ Update this section after anything lands, deploys or publishes.
 
 1. Look at live, when one happens: a Mac card, a background run, the next `pool.lost` for the file
    it names, and any `folder.stuck` entry.
-2. Check #669's settled screen on a test computer before turning its switch on.
+2. Check page tools on a test computer and turn them on; then compare turns on one model with the
+   settled screen off and on.
 3. Lane B: design in `/Volumes/fable-work/HANDOFF-12-21/lane-b-design.json`. A second meter card
    was not built: Settings already shows today's use against each daily limit, thirty days of
    history and computer time, and there is no weekly or monthly limit to show. A weekly computer
