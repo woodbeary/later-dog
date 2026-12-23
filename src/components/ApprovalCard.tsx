@@ -11,7 +11,7 @@ import { composioActionPhrase, outboundSummary, toolService, usesComputer } from
 import { niceDate, niceTime, scheduleLabel } from "@/lib/schedule-label";
 import { cronScheduleLabel } from "../../shared/cron-label";
 import { PROFILE_REQUEST_FIELDS, type ProfileRequestField } from "../../shared/profile-request";
-import type { RoutineRequestSchedule } from "../../shared/routine-request";
+import { routineRequestCheck, type RoutineRequestSchedule } from "../../shared/routine-request";
 import { plainClientError } from "@/lib/plain-client-error";
 
 interface ToolLabels {
@@ -342,10 +342,18 @@ export function ApprovalCard({
     ? appliedChange(card, bot?.name ?? t("approval.someone"))
     : undefined;
   const created = createdRoutineOf(card);
-  if (created) {
-    return <RoutineCreatedRow card={card} routine={created} threadId={threadId} canUndo={applied?.canUndo ?? false} />;
+  const check = card.routineRequest ? routineRequestCheck(card.routineRequest.operation) : undefined;
+  const line = created
+    ? <RoutineCreatedRow card={card} routine={created} threadId={threadId} canUndo={applied?.canUndo ?? false} />
+    : applied ? <AppliedChangeLine card={card} name={bot?.name ?? t("approval.someone")} threadId={threadId} summary={applied} /> : null;
+  if (line) {
+    return card.autoApplied && check ? (
+      <div className="flex w-full flex-col items-center gap-1">
+        {line}
+        <pre data-routine-check className="w-full max-w-[420px] whitespace-pre-wrap break-words rounded-lg bg-inset px-3 py-2 font-mono text-[12.5px] leading-relaxed text-ink">{check.command}</pre>
+      </div>
+    ) : line;
   }
-  if (applied) return <AppliedChangeLine card={card} name={bot?.name ?? t("approval.someone")} threadId={threadId} summary={applied} />;
   const settled = card.answered;
   const external = settled === "resolved";
   const expired = card.expired === true;
@@ -379,7 +387,7 @@ export function ApprovalCard({
               ? t("approval.aria.profileChange")
               : t("approval.aria.details")
       }
-      className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-inset px-3 py-2 font-mono text-[12.5px] leading-relaxed text-ink"
+      className={cn("mt-2 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-inset px-3 py-2 font-mono text-[12.5px] leading-relaxed text-ink", !check && "max-h-40")}
     >
       {card.subtitle}
     </pre>
@@ -408,7 +416,7 @@ export function ApprovalCard({
       {card.nativeActorLabel && <p className="mt-1 text-[11px] text-ink-secondary">Requested by {card.nativeActorLabel}</p>}
 
       {isProposal ? (
-        <details className="group mt-1.5 text-[13px] text-ink-secondary">
+        <details open={check ? true : undefined} className="group mt-1.5 text-[13px] text-ink-secondary">
           <summary className="flex w-fit cursor-pointer list-none items-center gap-1 hover:text-ink">{t("approval.viewDetails")}<ChevronRight size={13} className="transition-transform group-open:rotate-90" aria-hidden="true" /></summary>
           {details}
         </details>

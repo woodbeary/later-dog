@@ -19,6 +19,7 @@ export interface CatalogProfile {
   insideTask?: boolean;
   swarm?: boolean;
   poolFolder?: boolean;
+  routineChecks?: boolean;
   botId: string;
 }
 
@@ -33,6 +34,7 @@ export function catalogProfileFromEnv(env: NodeJS.ProcessEnv): CatalogProfile {
     insideTask: env.LATERDOG_IN_TASK === "1",
     swarm: env.LATERDOG_SWARM === "1",
     poolFolder: env.LATERDOG_POOL_FOLDER === "1",
+    routineChecks: env.LATERDOG_ROUTINE_CHECKS === "1",
     memoryEnabled: env.LATERDOG_MEMORY_ENABLED !== "0",
     botId: env.LATERDOG_BOT_ID ?? "",
   };
@@ -156,6 +158,31 @@ const ROUTINE_FIELDS_SCHEMA = {
     description: "While this routine is still working, skip scheduled occurrences (default) or queue at most one run. Queue skips further occurrences until the pending run starts; it never builds an unlimited backlog. Manual and webhook requests are separate.",
   },
 } as const;
+
+const ROUTINE_CHECK_FIELDS_SCHEMA = {
+  check: {
+    type: "object",
+    additionalProperties: false,
+    required: ["command"],
+    properties: { command: { type: "string", minLength: 1, maxLength: 2_000 } },
+    description:
+      "Optional. A shell command run before each run, in the dog's own folder, with no model. Use it when most runs would find nothing new: print {\"wakeAgent\":false} as the last line then, and the run ends at no cost. Any other output is added to the run's instructions. A failure or more than 60 seconds fails the run. The person approves the exact command on a card.",
+  },
+  clear_check: {
+    type: "boolean",
+    description: "Only for updates: set true to remove the check command. Do not combine with check.",
+  },
+} as const;
+
+function withRoutineChecks<T extends CatalogTool>(tool: T): T {
+  const properties = tool.inputSchema.properties;
+  if (tool.name === "propose_routine") {
+    return { ...tool, inputSchema: { ...tool.inputSchema, properties: { ...properties, check: ROUTINE_CHECK_FIELDS_SCHEMA.check } } };
+  }
+  if (tool.name !== "propose_routine_action") return tool;
+  const changes = properties.changes as { properties: Record<string, unknown> };
+  return { ...tool, inputSchema: { ...tool.inputSchema, properties: { ...properties, changes: { ...changes, properties: { ...changes.properties, ...ROUTINE_CHECK_FIELDS_SCHEMA } } } } };
+}
 
 const SELF_CHANGE_OUTCOME = " Read the result: a change to your own routines, skills, profile or model applies at once with an Undo, and on Full access so does a change for another dog; otherwise that may wait for the person. If applied, carry on without asking again; if pending, end the turn. Never claim success without an applied result.";
 
@@ -1057,7 +1084,7 @@ function withMacCommands<T extends CatalogTool>(tool: T): T {
 }
 
 export function availableTools(profile: CatalogProfile) {
-  const tools = catalogTools(profile);
+  const tools = profile.routineChecks ? catalogTools(profile).map(withRoutineChecks) : catalogTools(profile);
   if (!profile.cloudHome) return tools;
   return tools.map((tool) => tool.name === "select_computer"
     ? { ...tool, description: `${COMPUTER_RULE} Call with no arguments to inspect the choices. The Mac needs no switch: use run_on_computer with computer "mac" for its commands and shared_computer for its files and apps. A pending result means end this turn at once; later.dog resumes the request on that computer, so don't use the old tools or claim the action is done.`, inputSchema: { ...tool.inputSchema, properties: { surface: CLOUD_HOME_SURFACE, needs: CLOUD_HOME_NEEDS } } }

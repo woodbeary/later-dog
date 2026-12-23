@@ -94,6 +94,7 @@ import { claudeContextNote, claudeSeenVolatile } from "../laterdog/volatile-sect
 import { claudeHelperEnvironment } from "../laterdog/helper-model.ts";
 import { helperContractArgs, helperContractWanted, helperFlagRefused, SUBAGENT_PROMPT_FLAG } from "../laterdog/helper-contract.ts";
 import { disallowedWithOnePlan, hasSetPlan } from "../laterdog/one-plan.ts";
+import { claudeCommandEnvironment } from "../laterdog/claude-command-environment.ts";
 import { agentsServerLaunch } from "../laterdog/tool-loading.ts";
 import { claudeRareToolsOnDemand } from "../laterdog/defer-by-model.ts";
 import { CLAUDE_PICKS_CACHE_LIFETIME, claudeCacheLifetime } from "../laterdog/cache-lifetime.ts";
@@ -2772,6 +2773,10 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
           backgroundWork: true,
         },
         sendTurn,
+        commandEnvironment: (cwd) => {
+          const env = environment();
+          return claudeCommandEnvironment({ env, cwd, inheritsUserConfig: inheritsUserConfig(env), tools: config.tools, disallowedTools: config.disallowedTools });
+        },
         warm,
         steer,
         interruptTurn: async (threadId) => {
