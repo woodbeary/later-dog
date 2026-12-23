@@ -96,7 +96,7 @@ describe("where a Secure Form's value is typed on a 1280x800 cloud desktop", () 
 describe("what a dog is told when a key or a point is not there", () => {
   const run = (name: string, args: Record<string, unknown>, exec: ReturnType<typeof fakeXdotool>["exec"]) => runCloudComputerTool(cfg, "fixture", name, args, signal, undefined, undefined, exec);
   const said = (result: Awaited<ReturnType<typeof run>>) => result.content.map((part) => (part.type === "text" ? part.text : "")).join("\n");
-  const inputs = (log: string[]) => log.filter((line) => /^(mousemove|mousedown|mouseup|click|key) /.test(line));
+  const inputs = (log: string[]) => log.filter((line) => /^(mousemove|mousedown|mouseup|click|key|sleep) /.test(line));
   const framed = (width: number, height: number) => Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 4, 0, 0, 0xff, 0xc0, 0, 17, 8, height >> 8, height & 255, width >> 8, width & 255, 3]), Buffer.alloc(120)]).toString("base64");
 
   it("says a key there is no name for did not work, and presses the usual names", async () => {
@@ -118,14 +118,24 @@ describe("what a dog is told when a key or a point is not there", () => {
     }
   });
 
+  const DRAG = ["mousemove --sync 0 0", "mousedown 1", "mousemove --sync 1275 798", "sleep 0.2", "mousemove --sync 1278 798", "sleep 0.2", "mouseup 1"];
+
+  it("drags in a jump and a nudge with a pause after each, so a page's drop target sees the drag", async () => {
+    const fake = fakeXdotool();
+    expect((await run("drag", { x: 0, y: 0, to_x: 1023, to_y: 639 }, fake.exec)).isError).toBe(false);
+    expect(inputs(fake.log())).toEqual(DRAG);
+    const edge = fakeXdotool();
+    expect((await run("drag", { x: 500, y: 300, to_x: 1, to_y: 10 }, edge.exec)).isError).toBe(false);
+    expect(inputs(edge.log()).filter((line) => line.startsWith("mousemove"))).toEqual(["mousemove --sync 625 375", "mousemove --sync 5 12", "mousemove --sync 1 12"]);
+  });
+
   it("lets go of the button when a drag cannot finish its move, and says so", async () => {
-    const fake = fakeXdotool(undefined, { stuckAt: "1278 798" });
-    const result = await run("drag", { x: 0, y: 0, to_x: 1023, to_y: 639 }, fake.exec);
-    expect([result.isError, said(result)]).toEqual([true, expect.stringContaining("The drag did not finish")]);
-    expect(inputs(fake.log())).toEqual(["mousemove --sync 0 0", "mousedown 1", "mousemove --sync 1278 798", "mouseup 1"]);
-    const fine = fakeXdotool();
-    expect((await run("drag", { x: 0, y: 0, to_x: 1023, to_y: 639 }, fine.exec)).isError).toBe(false);
-    expect(inputs(fine.log())).toEqual(["mousemove --sync 0 0", "mousedown 1", "mousemove --sync 1278 798", "mouseup 1"]);
+    for (const [stuckAt, made] of [["1275 798", 3], ["1278 798", 5]] as const) {
+      const fake = fakeXdotool(undefined, { stuckAt });
+      const result = await run("drag", { x: 0, y: 0, to_x: 1023, to_y: 639 }, fake.exec);
+      expect([stuckAt, result.isError, said(result)]).toEqual([stuckAt, true, expect.stringContaining("The drag did not finish")]);
+      expect([stuckAt, inputs(fake.log())]).toEqual([stuckAt, [...DRAG.slice(0, made), "mouseup 1"]]);
+    }
   });
 
   it("acts as before when the screen's size is not known", async () => {

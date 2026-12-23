@@ -83,6 +83,10 @@ async function navigating(cdp, run) {
 const BLANK = /^(about:blank|chrome:\/\/new-?tab(-page)?\/?)$/;
 const DIALOG_UP = "A dialog is open on the page, or the page is stuck, so nothing was done. Take a screenshot and answer the dialog first.";
 const answers = (cdp) => Promise.race([cdp.send("Runtime.evaluate", { expression: "1" }).then(() => true, () => true), sleep(3000).then(() => false)]);
+const waitingDialog = (dialog) => "The page opened " + (dialog.type === "alert" ? "an " : "a ") + dialog.type + " dialog saying \"" + hide(String(dialog.message).replace(/\s+/g, " ")).slice(0, 200) + "\". It waits for an answer on the screen";
+const dialogOpening = (cdp) => new Promise((open) => cdp.on((event) => {
+  if (event.method === "Page.javascriptDialogOpening" && event.params.type !== "beforeunload") open(event.params);
+}));
 
 async function tabFor(list) {
   if (!input.fresh) {
@@ -107,19 +111,23 @@ async function arrive(list) {
   await fetch(base + "/json/activate/" + chosen.tab.id, { signal: AbortSignal.timeout(2000) }).catch(() => null);
   const tab = await connect(chosen.tab.webSocketDebuggerUrl);
   try {
-    if (input.action === "open" && !await answers(tab)) return finish({ ok: false, error: DIALOG_UP, ...where });
-    const moved = await navigating(tab, () => tab.send("Page.navigate", { url: input.url }));
-    if (moved.result && moved.result.errorText) return finish({ ok: false, error: "The page did not open: " + moved.result.errorText, ...where });
-    await settled(tab);
-    if (input.action === "go") {
-      const shown = await evaluate(tab, "[document.title, location.href]").catch(() => ["", input.url]);
-      const printed = input.masked ? maskUrl : String;
-      return finish({ ok: true, text: "Page: " + printed(shown[0]) + " (" + printed(shown[1]) + ")", ...where });
-    }
-    return finish({ ...(await reading(tab, "")), ...where });
+    if (!await answers(tab)) return finish({ ok: false, error: DIALOG_UP, ...where });
+    await tab.send("Page.bringToFront").catch(() => null);
+    const asked = dialogOpening(tab).then((dialog) => ({ ok: true, text: waitingDialog(dialog) + (input.action === "go" ? "" : ".") }));
+    return finish({ ...(await Promise.race([visit(tab), asked])), ...where });
   } finally {
     tab.close();
   }
+}
+
+async function visit(tab) {
+  const moved = await navigating(tab, () => tab.send("Page.navigate", { url: input.url }));
+  if (moved.result && moved.result.errorText) return { ok: false, error: "The page did not open: " + moved.result.errorText };
+  await settled(tab);
+  if (input.action === "open") return reading(tab, "");
+  const shown = await evaluate(tab, "[document.title, location.href]").catch(() => ["", input.url]);
+  const printed = input.masked ? maskUrl : String;
+  return { ok: true, text: "Page: " + printed(shown[0]) + " (" + printed(shown[1]) + ")" };
 }
 
 async function main() {

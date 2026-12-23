@@ -85,6 +85,7 @@ window.codes = []; marks.addEventListener("keydown", (event) => { codes.push(eve
 <form action="/welcome"><label>Secret word <input type="password" name="q"></label><button>Search in</button></form>`),
   "/welcome": () => html("Welcome", `<p>Signed in</p>`),
   "/danger": () => html("Danger", `<p>Danger</p>`),
+  "/onload": () => html("Onload", `<p>Before</p><script>alert("Session ends soon")</script><p>After</p>`),
   "/compose": () => html("Compose", `<form onsubmit="event.preventDefault(); sent.textContent = 'sent';"><input aria-label="Note" value="draft" autofocus><button>Send</button></form><p id="sent">unsent</p>`),
   "/busy": () => html("Busy", `<p>Busy page</p><script>setTimeout(() => { for (;;) {} }, 100);</script>`),
   "/nested": () => html("Nested", `<style>.box{width:60px;height:30px;margin:0;padding:0}.flush{display:inline-block;padding:0;margin:4px;line-height:0;vertical-align:top}.stack{position:relative;width:60px;height:30px}.stack button{position:absolute;inset:0;margin:0}</style>
@@ -485,7 +486,7 @@ esac
   it("chooses the option asked for, by its words first, and reports the one now shown", async () => {
     const read = await open("/codes");
     const canada = await call("page_select", { ref: refIn(read, "select", "Dialing code"), option: "Canada (+1)" });
-    expect(canada.text).toContain("Chose Canada (+1)");
+    expect(canada.text).toMatch(/^Chose Canada \(\+1\) in e\d+\.$/);
     expect(await ran("code.selectedIndex", "Codes")).toBe(1);
     await call("page_select", { ref: refIn(read, "select", "Step"), option: "2" });
     expect(await ran("step.value", "Codes")).toBe("3");
@@ -494,6 +495,7 @@ esac
     const stubborn = await call("page_select", { ref: refIn(read, "select", "Colour"), option: "Blue" });
     expect(stubborn.text).not.toContain("Chose Blue");
     expect(stubborn.text).toContain("shows Red");
+    expect(stubborn.text).not.toContain("No change seen");
   }, 90_000);
 
   const moreBelow = /\[\d+ lines? below; page_read with from: (\d+)/;
@@ -895,6 +897,38 @@ describe.skipIf(!headlessBrowser.available())("page tools with a dialog up", () 
     }
     await new Promise((settle) => setTimeout(settle, 500));
     expect((await call("page_read")).text).toMatch(/^Page: Danger /);
+  }, 90_000);
+
+  const listed = async () => (await (await fetch(`http://127.0.0.1:${chrome.port}/json/list`)).json()) as Array<{ id: string; title: string; url: string }>;
+  const bounded = async (name: string, args: Record<string, unknown>, target?: string) => {
+    const tabs = target ? { choose: () => ({ target, avoid: [] }), seen: () => [], closed: () => {} } : undefined;
+    const started = Date.now();
+    const result = await runCloudComputerTool(cfg, "fixture", name, args, AbortSignal.timeout(20_000), tabs, undefined, chrome.exec);
+    const text = result.content.map((part) => (part.type === "text" ? part.text : "")).join("\n");
+    return { failed: result.isError === true, text, quick: Date.now() - started < 10_000 };
+  };
+
+  it("answers open_url within seconds while a dialog is open, and opens nothing over it", async () => {
+    await bounded("page_open", { url: `${origin}/danger`, new_tab: true });
+    const target = (await listed()).find((page) => page.title === "Danger")!.id;
+    const release = await dialogHeld(chrome.port, "Danger");
+    try {
+      const refused = await bounded("open_url", { url: `${origin}/welcome` }, target);
+      expect([refused.failed, refused.quick, refused.text]).toEqual([true, true, expect.stringContaining("A dialog is open on the page")]);
+      expect((await listed()).find((page) => page.id === target)!.url).toBe(`${origin}/danger`);
+    } finally {
+      release(true);
+    }
+  }, 90_000);
+
+  it("answers within seconds when the page it opens raises a dialog as it loads", async () => {
+    for (const name of ["open_url", "page_open"]) {
+      const reply = await bounded(name, { url: `${origin}/onload`, new_tab: true });
+      expect([name, reply.failed, reply.quick, reply.text]).toEqual([name, false, true, expect.stringContaining('an alert dialog saying "Session ends soon". It waits for an answer on the screen')]);
+      expect(reply.text).not.toContain("..");
+      for (const page of (await listed()).filter((each) => each.url.endsWith("/onload"))) await fetch(`http://127.0.0.1:${chrome.port}/json/close/${page.id}`);
+      await new Promise((settle) => setTimeout(settle, 500));
+    }
   }, 90_000);
 });
 

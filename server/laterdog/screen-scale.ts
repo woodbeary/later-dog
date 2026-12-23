@@ -43,6 +43,15 @@ export function pointerTo(x: unknown, y: unknown): string {
   return `${insidePicture(x, y)} && { ${move}; }`;
 }
 
+const NUDGE = 3;
+const DRAG_PAUSE = "sleep 0.2";
+
+export function dragOnto(x: unknown, y: unknown): string {
+  const across = whole(x);
+  const short = across < NUDGE ? across + NUDGE : across - NUDGE;
+  return `${pointerTo(short, y)} && ${DRAG_PAUSE} && ${pointerTo(x, y)} && ${DRAG_PAUSE}`;
+}
+
 export function scaled(command: string, fullSize = false): string {
   return `${fullSize ? FULL_SIZE : SCALE}; ${command}`;
 }

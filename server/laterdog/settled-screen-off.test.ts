@@ -4,7 +4,7 @@ import type { AppConfig } from "../config.ts";
 import { withTabListing } from "./cloud-tabs.ts";
 import { keyPressCommand } from "./key-names.ts";
 import { openUrlCommand, type ExecResult } from "./page-tools.ts";
-import { insidePicture, pointerTo, scaled, SCREENSHOT_COMMAND } from "./screen-scale.ts";
+import { dragOnto, insidePicture, pointerTo, scaled, SCREENSHOT_COMMAND } from "./screen-scale.ts";
 import { secureFillCommand, type SecureFormDesk } from "./secure-form.ts";
 
 const ran = (stdout = ""): ExecResult => ({ ok: true, exitCode: 0, stdout, stderr: "" });
@@ -39,7 +39,7 @@ const quoted = (value: string) => `'${value}'`;
 const inputs: Array<[string, Record<string, unknown>, string]> = [
   ["click", { x: 10, y: 20 }, scaled(`${pointerTo(10, 20)} && xdotool click --repeat 1 --delay 100 1`)],
   ["move", { x: 10, y: 20 }, scaled(pointerTo(10, 20))],
-  ["drag", { x: 1, y: 2, to_x: 3, to_y: 4 }, scaled(`${insidePicture(3, 4)} && ${pointerTo(1, 2)} && xdotool mousedown 1 && { { ${pointerTo(3, 4)}; } || { xdotool mouseup 1; echo "The drag did not finish." >&2; false; }; } && xdotool mouseup 1`)],
+  ["drag", { x: 1, y: 2, to_x: 3, to_y: 4 }, scaled(`${insidePicture(3, 4)} && ${pointerTo(1, 2)} && xdotool mousedown 1 && { { ${dragOnto(3, 4)}; } || { xdotool mouseup 1; echo "The drag did not finish." >&2; false; }; } && xdotool mouseup 1`)],
   ["type_text", { text: "pay" }, `printf %s ${quoted(Buffer.from("pay").toString("base64"))} | base64 -d | xclip -selection clipboard && xdotool key --clearmodifiers ctrl+v`],
   ["key_press", { key: "Return" }, keyPressCommand("Return")],
   ["key_press", { key: "Tab" }, keyPressCommand("Tab")],

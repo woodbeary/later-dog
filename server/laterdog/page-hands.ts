@@ -437,7 +437,7 @@ async function changesSince(cdp, before, typed) {
   return seen();
 }
 
-const dialogSaid = (done, dialog) => ({ ok: true, text: done + " The page opened " + (dialog.type === "alert" ? "an " : "a ") + dialog.type + " dialog saying \"" + hide(String(dialog.message).replace(/\s+/g, " ")).slice(0, 200) + "\". It waits for an answer on the screen." });
+const dialogSaid = (done, dialog) => ({ ok: true, text: done + " " + waitingDialog(dialog) + "." });
 
 async function newPage(cdp, note) {
   const next = await reading(cdp, note, "");
@@ -463,7 +463,8 @@ async function answered(cdp, done, outcome, before, list, typed) {
   if (!seen) return dialogSaid(done, outcome.waiting());
   const { after, added, gone } = seen;
   const where = after.url === before.url ? "" : " Now at " + maskUrl(after.url) + ".";
-  if (!added.length && !gone.length) return { ok: true, text: note + where + (where || input.action === "fill" ? "" : " No change seen yet; page_read to confirm before doing it again.") };
+  const checked = where || input.action === "fill" || input.action === "select";
+  if (!added.length && !gone.length) return { ok: true, text: note + where + (checked ? "" : " No change seen yet; page_read to confirm before doing it again.") };
   const mark = (sign) => (line) => ({ ...line, t: sign + line.t.trim() });
   const plus = fit(added.map(mark("+ ")), 900);
   const minus = fit(gone.map(mark("- ")), 300);
