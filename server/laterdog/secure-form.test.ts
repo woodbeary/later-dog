@@ -560,7 +560,7 @@ describe("typing one Secure Form value", () => {
     });
     expect(result).toEqual({
       ok: true,
-      text: "Typed Password into the page on example.com and pressed Enter. You never see the value. Every field in this form is now typed. Take a screenshot to check the page, then tell later.dog what the site did with secure_form_result.",
+      text: "Typed Password into the page on example.com and pressed Enter. The value was not given to you: do not read it off the page or repeat it. Every field in this form is now typed. Take a screenshot to check the page, then tell later.dog what the site did with secure_form_result.",
     });
     expect(commands).toEqual([secureFillCommand({ host: "example.com", x: 640, y: 400, value: PASSWORD, submit: true, label: "Password" })]);
     expect(typed).toEqual([["form-1", "password", true]]);
@@ -630,7 +630,7 @@ describe("typing one Secure Form value", () => {
       commands.push(command);
       return { ok: true, exitCode: 0, stdout: "FIELD=held\n" };
     });
-    expect(result.text).toBe("Typed Password into the page on example.com. You never see the value. Take a screenshot to check the page.");
+    expect(result.text).toBe("Typed Password into the page on example.com. The value was not given to you: do not read it off the page or repeat it. Take a screenshot to check the page.");
     expect(commands[0]).not.toContain("Return");
   });
 
