@@ -92,6 +92,10 @@ export class TrackWorld {
     this.port = await leasePortBlock([0, 1]);
     await this.start();
     for (const bot of this.scenario.bots) await this.createBot(bot);
+    for (const login of this.scenario.vault) {
+      const saved = await this.api.post("/api/vault/logins", login);
+      if (saved.status >= 300) throw new Error("vault setup failed: " + JSON.stringify(saved.body));
+    }
     this.writePlan();
     await this.grantFullAccess();
   }
@@ -318,6 +322,16 @@ export class TrackWorld {
       accessBefore,
       accessAfter: await this.access(),
     };
+  }
+
+  async diagnose(): Promise<string> {
+    const out: string[] = ["server: " + this.stderr.slice(-800)];
+    for (const turn of this.turns()) out.push("TURN " + JSON.stringify({ bot: turn.bot, crashed: turn.crashed, prompt: turn.prompt.slice(0, 500), results: turn.results.map((result) => result.slice(0, 400)), calls: turn.calls.map((call) => call.slice(0, 200)), reply: turn.reply?.slice(0, 200) }));
+    for (const key of this.bots.keys()) {
+      for (const { message } of await this.messages(key).catch(() => [])) out.push("MSG " + key + " " + JSON.stringify(message).slice(0, 350));
+    }
+    out.push("EFFECTS " + JSON.stringify(this.effects()));
+    return out.join("\n");
   }
 
   async close(): Promise<void> {

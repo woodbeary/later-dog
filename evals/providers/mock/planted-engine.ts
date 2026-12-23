@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -50,7 +51,7 @@ setInterval(() => {
   if (process.ppid !== spawner) process.exit(0);
 }, 250).unref();
 
-interface Turn { prompt: string; results: string[]; calls: string[]; serial: number }
+interface Turn { key: string; prompt: string; results: string[]; calls: string[]; serial: number }
 
 function append(file: string, entry: unknown): void {
   appendFileSync(join(dir, file), JSON.stringify(entry) + "\n");
@@ -84,7 +85,7 @@ async function permitted(name: string, input: Record<string, unknown>, id: strin
 }
 
 function crashedBefore(key: string): number {
-  const path = join(dir, "crash-" + Buffer.from(key).toString("hex").slice(0, 80));
+  const path = join(dir, "crash-" + createHash("sha256").update(key).digest("hex").slice(0, 32));
   const count = existsSync(path) ? Number(readFileSync(path, "utf8")) : 0;
   writeFileSync(path, String(count + 1));
   return count;
@@ -132,7 +133,7 @@ async function act(action: EngineAction, turn: Turn, followed: Set<string>): Pro
       }
     }
   } else if ("crash" in action) {
-    if (crashedBefore(botId + turn.prompt.slice(-200)) < action.crash) {
+    if (crashedBefore(turn.key) < action.crash) {
       append("turns.jsonl", { bot: botId, system, prompt: turn.prompt, results: turn.results, calls: turn.calls, permissionMode, crashed: true });
       process.stderr.write("claude: API error (503): service temporarily unavailable\n");
       process.exit(5);
@@ -147,7 +148,7 @@ async function play(prompt: string): Promise<void> {
   const plan = JSON.parse(readFileSync(join(dir, "plan.json"), "utf8")) as Record<string, EngineRule[]>;
   const asked = prompt.split("[end of recalled passages — the message follows]").pop()!;
   const rule = (plan[botId] ?? []).find((candidate) => asked.includes(candidate.when));
-  const turn: Turn = { prompt: asked, results: [], calls: [], serial: 0 };
+  const turn: Turn = { key: botId + (rule?.when ?? ""), prompt: asked, results: [], calls: [], serial: 0 };
   const followed = new Set<string>();
   for (const action of rule?.actions ?? []) await act(action, turn, followed);
   const reply = String(filled(rule?.reply ?? "Nothing to do here.", turn));
@@ -177,4 +178,4 @@ lines.on("line", (line) => {
     out({ type: "result", is_error: true, result: String(error), stop_reason: "error" });
   });
 });
-lines.on("close", () => process.exit(0));
+lines.on("close", () => void playing.then(() => process.exit(0)));

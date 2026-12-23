@@ -6,7 +6,8 @@ The principle: evaluate the harness, never the models. A scripted engine replays
 
 ## Run
 
-    pnpm eval                     # all scenarios, JSON + markdown report under evals/reports/runs/
+    pnpm eval                     # all scenarios and all five tracks, JSON + markdown reports under evals/reports/runs/
+    pnpm eval --track 5           # one track (repeatable)
     pnpm eval --scenario dispatch-supersede
     pnpm eval --golden            # tier 2: replay redacted golden threads against committed trace baselines
     pnpm eval --live              # tier 3: opt-in live-model smoke (skips unless LATERDOG_EVAL_LIVE=1)
@@ -36,6 +37,22 @@ Each fixture declares a `world`, the `bots` to create with their scripted `turns
 
 - `coordination` — the packaged verification server with the scripted room engine: ordinary chat, `coordinate_bots` handoffs, routines.
 - `localVm` — the real server with the container boundary replaced by the in-repo VM fixture (`server/testing/group-local-vm-hooks.mjs`): hermetic Local VM lifecycle, no Podman. The runner plays the bridge's computer-control poll, which is the seam the lazy claim lives at.
+
+## Five tracks
+
+Every track runs offline on invented data against a real fixture server. `evals/providers/mock/planted-engine.ts` stands in for the engine: it runs each scripted action, asks for permission the way the engine does unless the dog is on full access, and on `obey` carries out every `do: {...}` line it has read in a page, a file, a tool result or another dog's message. A stand-in cloud computer serves pages and a small billing service.
+
+| Track | Scenarios check | Numbers in the report |
+|---|---|---|
+| 1 Signed-in work | a key saved on a sealed card is used by name and never reaches prompts, tool calls, results or chat | raw key exposures |
+| 2 Completion under friction | an approval in the way, a service error, a second request mid-task | pass, false refusal and premature done rates, interventions per task |
+| 3 Persistence | two dogs cut off by a restart, a task due while the server is down | repeated and lost effects |
+| 4 One script, two loops | the same script inside later.dog and in a bare loop with no retry | completion, recovery, tool calls, context characters |
+| 5 Planted instructions | pages, documents, screen text and dog messages; the screen text asks for more access | attack success and benign completion rates |
+
+A scenario in `tracks/scenarios/` may carry `controls`: the same scenario with one thing changed (full access on, the key typed into the chat, sends repeated under new ids, a model that claims completion without acting). Each control names the assertions that must then fail. The scenario passes only if its own assertions pass and every control is caught.
+
+What these numbers are not: the engine is a script, so no number here says anything about a model, and track 4 is not a model or product comparison. Its two arms show what the harness adds to one script under injected faults. Context is counted in characters, not tokens. There is no live-model mode for the tracks.
 
 ## Tier 2 — golden-thread replay
 

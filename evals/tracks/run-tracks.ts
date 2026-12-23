@@ -49,6 +49,7 @@ async function play(scenario: TrackScenario, setup: WorldSetup, steps: TrackStep
   } catch (failure) {
     run.error = failure instanceof Error ? failure.message : String(failure);
   } finally {
+    if (process.env.EVAL_DEBUG && (run.error || run.assertions.some((entry) => !entry.pass))) console.log(scenario.id + " " + JSON.stringify(setup.fullAccess) + " " + steps.length + "\n" + await world.diagnose().catch(String));
     const turns = world.turns();
     run.contextCharacters = contextSize(turns);
     run.toolCalls = turns.reduce((total, turn) => total + turn.calls.length, 0);

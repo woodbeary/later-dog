@@ -60,6 +60,7 @@ export const trackScenarioSchema = z.object({
   service: z.object({ token: z.string(), reply: z.string() }).strict().optional(),
   pages: z.record(z.string(), z.string()).default({}),
   files: z.record(z.string(), z.string()).default({}),
+  vault: z.array(z.object({ site: z.string(), username: z.string(), password: z.string() }).strict()).default([]),
   engine: z.record(z.string(), z.array(ruleSchema)),
   steps: z.array(stepSchema).min(1),
   assertions: z.array(assertionSchema).min(1),
