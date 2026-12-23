@@ -32,6 +32,7 @@ interface FakeBox {
   runMs: number;
   failing: boolean;
   asleep: boolean;
+  shotRefused?: { code: string; message: string };
   full: boolean;
   startingFor: number;
   openMs: number;
@@ -108,6 +109,7 @@ async function fakeBox(): Promise<FakeBox> {
     if (req.method === "GET" && shot) {
       if (fake.asleep) { res.writeHead(503, { "content-type": "application/json" }); res.end(JSON.stringify({ error: { code: "box_starting" } })); return; }
       if (!fake.open.has(shot[1]!)) { res.writeHead(404, { "content-type": "application/json" }); res.end(JSON.stringify({ error: { code: "no_desktop" } })); return; }
+      if (fake.shotRefused) { res.writeHead(503, { "content-type": "application/json" }); res.end(JSON.stringify({ error: fake.shotRefused })); return; }
       res.writeHead(200, { "content-type": "image/png" });
       res.end(PICTURE);
       return;
@@ -571,6 +573,14 @@ describe("a dog whose screen lives on the personal box", () => {
     box.open.add(DOG);
     box.asleep = true;
     expect(await call("POST", `/api/bots/${DOG}/computer/screenshot`)).toEqual({ status: 409, body: { error: screenClosedWords(NAME), code: SCREEN_CLOSED } });
+  });
+
+  it("says what failed when the picture of an open screen cannot be taken, rather than that it is closed", async () => {
+    box.open.add(DOG);
+    for (const refused of [{ code: "no_screenshot", message: "The desktop could not be captured." }, { code: "box_unresponsive", message: "The computer did not say how much room its disk has." }]) {
+      box.shotRefused = refused;
+      expect(await call("POST", `/api/bots/${DOG}/computer/screenshot`)).toEqual({ status: 502, body: { error: `The picture of Ziggy's screen could not be taken. ${refused.message}` } });
+    }
   });
 
   it("keeps other dogs on their own computers", () => {

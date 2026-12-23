@@ -108,6 +108,11 @@ const wait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(
 
 const pressed = (message: Buffer): boolean => message[0] === RFB_KEY || (message[0] === RFB_POINTER && message[1] !== 0);
 
+function refusalCode(answer: unknown): unknown {
+  const error = answer && typeof answer === "object" ? (answer as { error?: unknown }).error : undefined;
+  return error && typeof error === "object" ? (error as { code?: unknown }).code : undefined;
+}
+
 function refusalWords(answer: unknown): string {
   const error = answer && typeof answer === "object" ? (answer as { error?: unknown }).error : undefined;
   const message = error && typeof error === "object" ? (error as { message?: unknown }).message : undefined;
@@ -315,13 +320,11 @@ export function createBoxDogScreens(deps: BoxDogScreensDeps) {
     } catch {
       throw new BoxScreenError(BOX_SILENT, 502);
     }
-    if (response.status === 404 || response.status === 503) {
-      await response.body?.cancel();
-      throw new BoxScreenError(screenClosedWords(name), 409, SCREEN_CLOSED);
-    }
     if (!response.ok) {
-      await response.body?.cancel();
-      throw new BoxScreenError(BOX_SILENT, 502);
+      const refused: unknown = await response.json().catch(() => null);
+      if (response.status === 404 || (response.status === 503 && refusalCode(refused) === "box_starting")) throw new BoxScreenError(screenClosedWords(name), 409, SCREEN_CLOSED);
+      const why = refusalWords(refused);
+      throw new BoxScreenError(why === BOX_SILENT ? why : `The picture of ${name}'s screen could not be taken. ${why}`, 502);
     }
     return { png: Buffer.from(await response.arrayBuffer()).toString("base64"), format: "png" };
   };
