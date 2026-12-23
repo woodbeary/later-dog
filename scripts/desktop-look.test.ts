@@ -1,0 +1,75 @@
+import { describe, expect, it } from "vitest";
+import { findBrowser, lookVerdict, productionEnv, readBudget, renderReport, SCREENS, SKINS, steadyBudget, type LookResult } from "./desktop-look.ts";
+import { readMeasures, type PerfResult } from "./desktop-perf-measures.ts";
+
+const budget = readBudget();
+const steady = steadyBudget(budget);
+const shots = SKINS.flatMap(([tone]) => SCREENS.map((screen) => ({ screen, tone, file: `${screen}-${tone}.png`, bytes: 10 })));
+
+const SECTION: Record<string, string> = { working: "streaming", workingWithSettings: "streamingWithSettingsOpen" };
+
+function resultMeasuring(value: (measure: string, limit: number) => number): PerfResult {
+  const counted: Record<string, Record<string, number>> = {};
+  const moved = (measure: string) => value(measure, budget.lines.find((line) => line.measure === measure)!.budget);
+  for (const line of budget.lines.filter((candidate) => candidate.measure.startsWith("counted."))) {
+    const [, name, field] = line.measure.split(".") as [string, string, string];
+    (counted[SECTION[name] ?? name] ??= {})[field] = value(line.measure, line.budget);
+  }
+  return {
+    counted,
+    landing: {
+      cases: [
+        { follow: "scrolledUp", content: { mostPx: moved("landing.scrolledUp.rowsAboveMovedPx") }, viewport: { mostPx: moved("landing.scrolledUp.rowsInViewMovedPx") } },
+        { follow: "followingTheBottom", content: { mostPx: moved("landing.following.rowsAboveMovedPx") } },
+      ],
+    },
+  };
+}
+
+const look = (result: PerfResult | null, over: Partial<LookResult> = {}): LookResult => ({
+  commit: "abc123456",
+  changedFiles: 0,
+  platform: "test",
+  shots,
+  pageErrors: [],
+  budget,
+  perf: { result, output: "Reply landing: longest task FAIL" },
+  ...over,
+});
+
+describe("the look and speed report", () => {
+  it("decides on redraws and pixels moved, never on how fast the computer is", () => {
+    expect(steady.lines.length).toBeGreaterThan(8);
+    expect(steady.lines.map((line) => line.measure)).toContain("counted.typing.rendered");
+    expect(steady.lines.map((line) => line.measure)).toContain("landing.following.rowsAboveMovedPx");
+    expect(steady.lines.filter((line) => line.kind !== "count" || /Ms|timed|slowFrames|longTasks/.test(line.measure))).toEqual([]);
+  });
+
+  it("passes a run inside the budget with every picture", () => {
+    const result = resultMeasuring((_measure, limit) => limit);
+    expect(Object.keys(readMeasures(result))).toEqual(expect.arrayContaining(steady.lines.map((line) => line.measure)));
+    expect(lookVerdict(look(result))).toEqual({ pass: true, reasons: [] });
+    expect(renderReport(look(result))).toContain("LOOK: PASS");
+    expect(renderReport(look(result))).toContain("![computer-panel dark](computer-panel-dark.png)");
+  });
+
+  it("fails one redraw line over budget, a missing picture, a page error and a speed check that never ran", () => {
+    const within = resultMeasuring((_measure, limit) => limit);
+    const extra = resultMeasuring((measure, limit) => measure === "counted.typing.commits" ? limit + 120 : limit);
+    expect(lookVerdict(look(extra)).reasons).toEqual(["Typing 119 keys: commits: 367, budget 249"]);
+    expect(renderReport(look(extra))).toContain("LOOK: FAIL");
+    expect(lookVerdict(look(within, { shots: shots.slice(1) })).reasons).toEqual(["no picture of chat in light"]);
+    expect(lookVerdict(look(within, { pageErrors: ["boom"] })).reasons).toEqual(["page error: boom"]);
+    expect(lookVerdict(look(null)).reasons).toEqual(["the speed measures did not run"]);
+  });
+
+  it("takes a named browser before a system one, and says when there is none", () => {
+    expect(findBrowser({ PERF_BROWSER: "/mine" }, () => true)).toBe("/mine");
+    expect(findBrowser({}, (path) => path === "/usr/bin/chromium")).toBe("/usr/bin/chromium");
+    expect(findBrowser({}, () => false, "/nowhere")).toBeNull();
+  });
+
+  it("builds for production even when a test runner starts it", () => {
+    expect(productionEnv({ NODE_ENV: "test", VITEST: "true", VITEST_POOL_ID: "1", PATH: "/bin" })).toEqual({ PATH: "/bin" });
+  });
+});

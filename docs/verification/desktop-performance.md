@@ -15,8 +15,8 @@ node --experimental-strip-types scripts/desktop-perf.ts \
   --label after --out .laterdog-scratch/desktop-perf/after.json
 ```
 
-`--playwright` names a folder holding `node_modules/playwright-core`; keep it
-outside the checkout so it never joins the lockfile. `--browser` picks the
+`--playwright` names a folder holding `node_modules/playwright-core`; the
+checkout itself has one, so `--playwright .` works. `--browser` picks the
 Chrome binary (default `/usr/bin/chromium`). `--dist` serves another build,
 `--long-turns`, `--other-dogs`, `--other-turns`, `--cold-runs` and `--switches`
 size the run. The fixture serves the build because the launcher passes
@@ -116,6 +116,10 @@ pnpm exec vite build
 node --experimental-strip-types scripts/desktop-perf.ts --playwright /opt/node-tools \
   --browser /opt/pw-browsers/chromium --label check --out .laterdog-scratch/desktop-perf/check.json --budget
 ```
+
+The merge gate runs the redraw and pixel lines of that file as a test,
+`scripts/desktop-perf-budget-ui.e2e.test.ts`; see
+[look-and-speed.md](look-and-speed.md).
 
 - `--budget-quick` runs only the redraw counts and the landing measures (no cold loads, no timed pass) and lists the lines it skipped. It is the short subset: 90 s against 135 s for the full check on the computer below. It does not cover the frame, task and open-time lines of the timed pass, so it does not qualify a change that could slow typing or switching.
 - `--reference result.json` takes the reference of each ratio line (the calibration) from a saved result instead of this invocation.
