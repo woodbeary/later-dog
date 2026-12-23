@@ -71,7 +71,7 @@ afterAll(async () => {
 
 type Deps = Parameters<typeof cloudComputerRpc>[1];
 
-function computer(features: AppConfig["features"] = { clickWatch: true }, overrides: Partial<Deps> = {}, threadId = `thread-${++threads}`) {
+function computer(features: AppConfig["features"] = { clickWatch: true, settledInputs: false }, overrides: Partial<Deps> = {}, threadId = `thread-${++threads}`) {
   const sent: string[] = [];
   const replies: Array<Reply | ExecResult> = [];
   const during: Array<() => void> = [];
@@ -123,17 +123,15 @@ const unmarked = (command: string) => command.replace(/@@laterdog-screen(-end)? 
 
 describe("with click watch off", () => {
   it.each<[string, boolean]>([["left as they are", false], ["watched for a settled screen", true]])("sends the same commands and answers with inputs %s", async (_case, settledInputs) => {
-    const plain = computer({ settledInputs }, { chat: undefined });
+    const plain = computer({ settledInputs, clickWatch: false }, { chat: undefined });
     const answers: CloudComputerResult[] = [];
     for (const [name, args] of flow) answers.push(await plain.call(name, args));
-    for (const features of [{ settledInputs }, { settledInputs, clickWatch: false }]) {
-      const off = computer(features);
-      const again: CloudComputerResult[] = [];
-      for (const [name, args] of flow) again.push(await off.call(name, args));
-      expect(off.sent.map(unmarked)).toEqual(plain.sent.map(unmarked));
-      expect(again).toEqual(answers);
-      expect(await off.journal()).toEqual([]);
-    }
+    const off = computer({ settledInputs, clickWatch: false });
+    const again: CloudComputerResult[] = [];
+    for (const [name, args] of flow) again.push(await off.call(name, args));
+    expect(off.sent.map(unmarked)).toEqual(plain.sent.map(unmarked));
+    expect(again).toEqual(answers);
+    expect(await off.journal()).toEqual([]);
     expect(plain.sent.some((command) => command.includes("python3 -I - "))).toBe(false);
   });
 });
@@ -141,7 +139,7 @@ describe("with click watch off", () => {
 describe("with click watch on", () => {
   it("keeps the raw screen with the picture the dog is sent, and answers as before", async () => {
     const on = computer();
-    const off = computer({});
+    const off = computer({ clickWatch: false, settledInputs: false });
     const result = await on.call("screenshot");
     expect(result).toEqual(await off.call("screenshot"));
     const id = keepOf(on.sent[0]!)!;
@@ -152,7 +150,7 @@ describe("with click watch on", () => {
 
   it("judges a click on the click's own command, before the pointer moves, and takes the line out of the reply", async () => {
     const on = computer();
-    const off = computer({});
+    const off = computer({ clickWatch: false, settledInputs: false });
     await on.call("screenshot");
     const result = await on.call("click", at);
     expect(result).toEqual(await off.call("click", at));
@@ -295,8 +293,10 @@ describe("with click watch on", () => {
   });
 });
 
-describe("with click watch and settled inputs both on", () => {
-  const both = { clickWatch: true, settledInputs: true };
+describe.each<[string, AppConfig["features"]]>([
+  ["set on", { clickWatch: true, settledInputs: true }],
+  ["left unsaid", {}],
+])("with click watch and settled inputs both %s", (_case, both) => {
   const quiet = { state: "same" as const };
 
   it("keeps the raw screen with the settled picture, inside the same command", async () => {
@@ -316,7 +316,7 @@ describe("with click watch and settled inputs both on", () => {
 
   it("answers as it does without click watch", async () => {
     const on = computer(both);
-    const off = computer({ settledInputs: true });
+    const off = computer({ settledInputs: true, clickWatch: false });
     for (const [name, args] of flow) expect(await on.call(name, args)).toEqual(await off.call(name, args));
     expect((await on.lines()).map((fields) => fields!.verdict)).toEqual(["same", "same"]);
   });

@@ -707,11 +707,11 @@ export function builtInBrowserEnabled(_cfg: AppConfig, _env: NodeJS.ProcessEnv =
 }
 
 export function settledInputsEnabled(cfg: AppConfig): boolean {
-  return cfg.features?.settledInputs === true;
+  return cfg.features?.settledInputs !== false;
 }
 
 export function clickWatchEnabled(cfg: AppConfig): boolean {
-  return cfg.features?.clickWatch === true;
+  return cfg.features?.clickWatch !== false;
 }
 
 export function lightSummariesEnabled(cfg: AppConfig): boolean {

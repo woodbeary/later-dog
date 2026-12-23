@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
 import type { AppConfig } from "../config.ts";
+import { SCREEN_UNREAD } from "./settled-screen.ts";
 import { cloudComputerRpc } from "../cloud-computer-tools.ts";
 import type { TabWatch } from "./tab-keeper.ts";
 import { boxScreenExec, readBoxPlaces, readBoxScreens, screensOnBox, setBoxScreen, setBoxWork, workOnBoxIn } from "./box-screen.ts";
@@ -121,7 +122,10 @@ it("sends the screen tools and commands of a dog whose commands are on the box t
   expect(folderAsked).toBe(false);
 });
 
-it("keeps the tabs of a dog on the box as tidy as those of a dog with its own computer", async () => {
+it.each<[string, AppConfig, string[]]>([
+  ["set to false", { features: { settledInputs: false } } as AppConfig, ["Page: Shop (https://shop.test/). Opened in your tab; take a screenshot to see it before acting."]],
+  ["left unsaid", {} as AppConfig, ["Page: Shop (https://shop.test/). Opened in your tab.", SCREEN_UNREAD]],
+])("keeps the tabs of a dog on the box as tidy as those of a dog with its own computer, with settled inputs %s", async (_case, cfg, said) => {
   const commands: string[] = [];
   const after = JSON.stringify([{ id: "MINE0001", type: "page", url: "https://shop.test/" }, { id: "OLDTAB01", type: "page", url: "https://old.test/" }]);
   const answer = JSON.stringify({ ok: true, text: "Page: Shop (https://shop.test/)", tab: "MINE0001", opened: false });
@@ -135,9 +139,9 @@ it("keeps the tabs of a dog on the box as tidy as those of a dog with its own co
     watched.push(`${boxId} ${tool} ${onScreen ? "on the box" : "elsewhere"}`);
     return { choose: () => ({ target: "MINE0001", avoid: [] }), seen: (listing, opened) => { recorded.push(listing.after?.length, opened); return ["OLDTAB01"]; }, closed: (left) => { recorded.push(left); } };
   };
-  const deps = { cfg: {} as AppConfig, boxId: () => undefined, gate: async () => ({ held: false }), screenGate: async () => ({ held: false }), assertActive: () => {}, signal: new AbortController().signal, screen, screenCommands: true, tabs };
+  const deps = { cfg, boxId: () => undefined, gate: async () => ({ held: false }), screenGate: async () => ({ held: false }), assertActive: () => {}, signal: new AbortController().signal, screen, screenCommands: true, tabs };
   const opened = await cloudComputerRpc({ method: "tools/call", params: { name: "open_url", arguments: { url: "https://shop.test/" } } }, deps);
-  expect(opened).toEqual({ content: [{ type: "text", text: "Page: Shop (https://shop.test/). Opened in your tab; take a screenshot to see it before acting." }] });
+  expect(opened).toEqual({ content: said.map((text) => ({ type: "text", text })) });
   expect(recorded).toEqual([2, { id: "MINE0001", keep: false }, []]);
   expect(commands).toHaveLength(2);
   expect(commands[1]).toContain("/json/close/OLDTAB01");
