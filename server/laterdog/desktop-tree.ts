@@ -57,7 +57,7 @@ const UNAVAILABLE: Record<string, string> = {
 
 const record = (value: unknown): Record<string, unknown> => (value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {});
 const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
-const words = (value: unknown, limit: number): string => (typeof value === "string" ? value.replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, " ").trim().slice(0, limit) : "");
+const words = (value: unknown, limit: number): string => (typeof value === "string" ? value.replace(/[\p{Cc}\u2028\u2029]+/gu, " ").trim().slice(0, limit) : "");
 const whole = (value: unknown): value is number => Number.isInteger(value) && Math.abs(value as number) <= 1_000_000;
 
 function node(value: unknown): DesktopNode[] {
