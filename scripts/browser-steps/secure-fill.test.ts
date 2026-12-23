@@ -26,7 +26,7 @@ const FIELDS: SecureFormField[] = [
 const POINTS = {
   number: { x: 170, y: 35 }, brand: { x: 170, y: 85 }, month: { x: 170, y: 135 }, year: { x: 170, y: 185 },
   cvv: { x: 170, y: 235 }, short: { x: 170, y: 285 }, drawn: { x: 170, y: 335 }, name: { x: 170, y: 385 },
-  nothing: { x: 800, y: 600 }, split: { x: 455, y: 285 }, shown: { x: 520, y: 355 }, framedName: { x: 570, y: 55 }, framedMonth: { x: 570, y: 105 },
+  nothing: { x: 800, y: 600 }, panel: { x: 680, y: 485 }, editor: { x: 500, y: 585 }, split: { x: 455, y: 285 }, shown: { x: 520, y: 355 }, framedName: { x: 570, y: 55 }, framedMonth: { x: 570, y: 105 },
 };
 
 const at = (top: number) => `position:absolute;left:20px;top:${top}px;width:300px;height:30px;box-sizing:border-box`;
@@ -47,6 +47,12 @@ ${monthList("month", 120)}
 <button style="${at(420)}">Pay</button>
 </form>
 <div id="shown" tabindex="0" style="position:absolute;left:420px;top:340px;width:200px;height:30px">Ada Fixture</div>
+<div id="panel" tabindex="-1" style="position:absolute;left:420px;top:420px;width:300px;height:130px">
+<span id="panel-note" style="position:absolute;left:10px;top:10px">Order total</span>
+<input id="panel-box" style="position:absolute;left:10px;top:50px;width:200px;height:30px">
+<button type="button" id="panel-button" style="position:absolute;left:10px;top:90px">Help</button>
+</div>
+<div id="editor" contenteditable="true" style="position:absolute;left:420px;top:570px;width:300px;height:30px"></div>
 <div id="split" style="position:absolute;left:420px;top:270px">${[1, 2, 3, 4].map((part) => `<span><input id="part${part}" maxlength="4" style="width:70px;height:30px;box-sizing:border-box"></span>`).join("")}</div>
 <script>document.getElementById("part1").addEventListener("beforeinput", (event) => { event.preventDefault(); [...document.querySelectorAll("#split input")].forEach((box, place) => { box.value = event.data.slice(place * 4, place * 4 + 4); }); });</script>
 <iframe src="${frameSrc}" style="position:absolute;left:400px;top:20px;width:400px;height:200px;border:0"></iframe>
@@ -177,6 +183,17 @@ describe.skipIf(!headlessBrowser.available() || !openssl)("a Secure Form typed i
   const card = () => messages[0]!.secureForm!;
   const filled = () => card().fields.filter((field) => field.filled).map((field) => field.id);
 
+  const open = async (path: string) => {
+    await tab("Page.navigate", { url: "about:blank" });
+    await tab("Page.navigate", { url: `${origin}${path}` });
+    const deadline = Date.now() + 15_000;
+    while (Date.now() < deadline) {
+      const ready = await inPage("document.readyState === 'complete' && !!document.getElementById('number')").catch(() => false);
+      if (ready) break;
+      await new Promise((settle) => setTimeout(settle, 100));
+    }
+  };
+
   beforeEach(async () => {
     posted = [];
     said = [];
@@ -192,14 +209,7 @@ describe.skipIf(!headlessBrowser.available() || !openssl)("a Secure Form typed i
     desk = forms.desk("dog-1", "thread-1");
     desk.open({ title: "Pay", host: SITE, fields: FIELDS });
     forms.submit("dog-1", "thread-1", "form-1", VALUES);
-    await tab("Page.navigate", { url: "about:blank" });
-    await tab("Page.navigate", { url: `${origin}/checkout` });
-    const deadline = Date.now() + 15_000;
-    while (Date.now() < deadline) {
-      const ready = await inPage("document.readyState === 'complete' && !!document.getElementById('number')").catch(() => false);
-      if (ready) break;
-      await new Promise((settle) => setTimeout(settle, 100));
-    }
+    await open("/checkout");
   }, 30_000);
 
   const fill = async (field: string, point: keyof typeof POINTS, submit = false) => {
@@ -264,6 +274,28 @@ describe.skipIf(!headlessBrowser.available() || !openssl)("a Secure Form typed i
     expect(filled()).toEqual([]);
     expect(card().status).toBe("sending");
     expect(posted).toEqual([]);
+  }, 60_000);
+
+  it("turns only a box that takes text to dots, never the panel a near miss lands on", async () => {
+    for (const field of ["cvv", "number"]) {
+      const missed = await fill(field, "panel", true);
+      expect(await inPage("document.activeElement.id")).toBe("panel");
+      expect(missed).toMatchObject({ ok: false, text: expect.not.stringContaining("shows dots") });
+      for (const id of ["panel", "panel-note", "panel-button", "panel-box"]) expect(await masked(id)).toBe("none");
+      expect(keys()).not.toContain("Return");
+    }
+    expect(await fill("number", "editor")).toMatchObject({ ok: true, text: expect.stringContaining("shows dots") });
+    expect(await masked("editor")).toBe("disc");
+  }, 60_000);
+
+  it("checks the box, chooses in lists and presses Enter on a page with a very long address", async () => {
+    await open(`/checkout?state=${"a".repeat(6000)}`);
+    expect(await fill("month", "month")).toMatchObject({ ok: true, text: expect.stringContaining("Chose Expiry month") });
+    expect(await chosen("month")).toBe("January");
+    expect(await fill("number", "number")).toMatchObject({ ok: true, text: expect.stringContaining("shows dots") });
+    expect(await masked("number")).toBe("disc");
+    expect(await fill("cvv", "cvv", true)).toMatchObject({ ok: true, text: expect.stringContaining("pressed Enter") });
+    expect(keys().at(-1)).toBe("Return");
   }, 60_000);
 
   it("counts every paste against the try limit, landed or not", async () => {

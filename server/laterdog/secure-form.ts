@@ -217,6 +217,7 @@ export class SecureFormVault {
 }
 
 const quote = (value: string) => "'" + value.replace(/'/g, "'\\''") + "'";
+const ADDRESS_BAR_MAX_BYTES = 65536;
 
 export function secureFillCommand(input: { host: string; x: number; y: number; value: string; submit: boolean; fullSize?: boolean; label?: string; secret?: boolean }): string {
   const { host, x, y } = input;
@@ -235,7 +236,7 @@ export function secureFillCommand(input: { host: string; x: number; y: number; v
     "sleep 0.3",
     "xdotool key --clearmodifiers ctrl+c",
     "sleep 0.3",
-    "u=$(xclip -o -selection clipboard 2>/dev/null | head -c 2048 | tr -d '\\r\\n')",
+    `u=$(xclip -o -selection clipboard 2>/dev/null | head -c ${ADDRESS_BAR_MAX_BYTES} | tr -d '\\r\\n')`,
     "printf '' | xclip -selection clipboard",
     "xdotool key --clearmodifiers Escape",
     "case \"$u\" in https://*) ;; http://*) exit 6;; *) exit 5;; esac",

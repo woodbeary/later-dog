@@ -252,7 +252,8 @@ function inspect(about) {
     boxes = boxes.filter((box) => { const needed = room < about.digits; room += box.maxLength; return needed; });
   }
   const card = cardHint([about.label, this.getAttribute("autocomplete"), this.getAttribute("name"), this.id, this.getAttribute("placeholder"), this.getAttribute("aria-label"), ...Array.from(this.labels || [], (label) => label.textContent)]);
-  const masked = this.type !== "password" && (about.digits > 0 || card || about.secret);
+  const takesText = input || this.isContentEditable;
+  const masked = takesText && this.type !== "password" && (about.digits > 0 || card || about.secret);
   if (masked) for (const box of boxes) box.style.setProperty("-webkit-text-security", "disc", "important");
   return { held: input ? boxes.map((box) => box.value).join("") : this.isContentEditable ? this.textContent : "", masked };
 }

@@ -269,6 +269,7 @@ describe.skipIf(process.platform === "win32")("the fill script on a stand-in des
         "#!/bin/sh",
         "printf 'page %s\\n' \"$4\" >> \"$FAKE_X/log\"",
         "printf '%s\\n' \"$@\" >> \"$FAKE_X/node-args\"",
+        "printf '%s' \"$LATERDOG_FILL_URL\" > \"$FAKE_X/address\"",
         "cat > \"$FAKE_X/stdin-$4\"",
         "cat \"$FAKE_X/page-$4\"",
         "",
@@ -386,6 +387,13 @@ describe.skipIf(process.platform === "win32")("the fill script on a stand-in des
     expect(run.typed).toBe(PASSWORD);
     expect(run.stdout).toBe(`FIELD=${word}\n`);
     expect(run.calls).not.toContain("key --clearmodifiers Return");
+  });
+
+  it("hands the page check the whole address of a long sign-in page", () => {
+    const url = `https://accounts.example.com/authorize?state=${"a".repeat(8000)}&nonce=end`;
+    const run = fill({ url });
+    expect(run.status).toBe(0);
+    expect(run.read("address")).toBe(url);
   });
 
   it("chooses from a drop-down list instead of pasting into it", () => {
