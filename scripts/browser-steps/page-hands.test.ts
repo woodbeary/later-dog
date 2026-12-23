@@ -766,7 +766,7 @@ esac
 
   it("leaves the open_url reply as it was while the page tools are off", async () => {
     await open("/welcome");
-    const reply = await runCloudComputerTool({} as AppConfig, "fixture", "open_url", { url: `${origin}/welcome?access_token=abc123def&page=2` }, signal, undefined, undefined, chrome.exec);
+    const reply = await runCloudComputerTool({ features: { pageTools: false } } as AppConfig, "fixture", "open_url", { url: `${origin}/welcome?access_token=abc123def&page=2` }, signal, undefined, undefined, chrome.exec);
     expect(reply.content.map((part) => (part.type === "text" ? part.text : "")).join("")).toContain(`Page: Welcome (${origin}/welcome?access_token=abc123def&page=2)`);
   }, 60_000);
 
