@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { liveStatusEnabled } from "../config.ts";
 import { createLiveStatusRoutes } from "../routes/live-status.ts";
 import type { LivePush, LiveSendAnswer } from "./live-status-apns.ts";
-import { createLiveStatusPush, liveStatusOf, CHANGE_GAP_MS, SETTLE_MS, START_AFTER_MS, STEP_GAP_MS, URGENT_PER_HOUR, type LiveDog } from "./live-status-push.ts";
+import { createLiveStatusPush, liveStatusOf, CHANGE_GAP_MS, SETTLE_MS, START_AFTER_MS, STEP_GAP_MS, UNSENT_START_MS, URGENT_PER_HOUR, type LiveDog } from "./live-status-push.ts";
 
 const START = "a".repeat(64);
 const ACTIVITY = "b".repeat(64);
@@ -270,6 +270,21 @@ describe("a status the home starts", () => {
     pass(SETTLE_MS);
     see(push, asking);
     expect(events().map(([event]) => event)).toEqual(["start", "update", "end", "start"]);
+  });
+});
+
+describe("a start that never reached Apple", () => {
+  it("is tried again after a minute, not sooner", async () => {
+    const push = live();
+    answer = () => ({ ok: false, gone: false, reason: "no route" });
+    push.register({ kind: "start", token: START });
+    see(push, asking);
+    await push.settled();
+    see(push, asking);
+    expect(sent).toHaveLength(1);
+    pass(UNSENT_START_MS);
+    see(push, asking);
+    expect(events()).toEqual([["start", "needsYou", 10], ["start", "needsYou", 10]]);
   });
 });
 

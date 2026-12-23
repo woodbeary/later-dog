@@ -19,6 +19,7 @@ const STALE_AFTER_S = 30 * 60;
 const SHOWN_AFTER_END_S = 10 * 60;
 const TOKEN_LASTS_MS = 12 * 60 * 60_000;
 export const UNANSWERED_START_MS = 8 * 60 * 60_000;
+export const UNSENT_START_MS = 60_000;
 const MAX_START_TOKENS = 5;
 const MAX_ACTIVITY_TOKENS = 40;
 const NAME_CHARS = 40;
@@ -185,6 +186,7 @@ export function createLiveStatusPush(options: {
     const work = Promise.all(tokens.map(async (token) => ({ token, answer: await sender({ ...push, token }) }))).then((results) => {
       const gone = new Set(results.filter((result) => result.answer.gone).map((result) => result.token));
       if (gone.size) drop(gone);
+      if (event === "start" && !results.some((result) => result.answer.ok)) unanswered.set(botId, now() - UNANSWERED_START_MS + UNSENT_START_MS);
       const errors = results.flatMap((result) => (result.answer.ok ? [] : [result.answer.reason ?? "refused"]));
       if (errors.length) warn(`[live-status] ${event}: ${errors.join("; ")}`);
       options.note(LIVE_PUSH, {
