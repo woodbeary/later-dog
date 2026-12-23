@@ -488,14 +488,20 @@ person's devices has the Mac's screen open, with a menu line naming that
 device. **Controlled** means its pointer, keys or clipboard arrived in the last
 ten seconds. The Mac asks a quiet viewer whether it is still there inside the
 screen stream and closes the screen after thirty seconds without a word, so a
-viewer whose connection died behind a relay does not stay listed. The pictures a
-dog's live preview takes are not a person watching.
+viewer whose connection died behind a relay does not stay listed.
+
+The pictures a dog's live preview takes are not a person watching, but they do
+leave the Mac for the Cloud, which shows them to the person's signed-in devices.
+While they are going, and for a few seconds after the last one, the menu says
+**My Cloud is getting a live picture of this Mac's screen**, under the title
+**Live picture** when there is nothing else to name.
 
 **Stop screen sharing** in that menu, or the **Screen sharing** switch under
 lending in Settings, closes every open screen, refuses new ones and stops the
-live preview, and is remembered until the person allows it again. Lending and
-dog work go on. On other computers the item shows only while the Cloud is
-running something.
+live preview, and is remembered until the person allows it again. A stop takes
+effect even when the choice can't be saved, and the failure is reported; allowing
+takes effect only once it is saved. Lending and dog work go on. On other
+computers the item shows only while the Cloud is running something.
 
 **Turn off for this Mac** stops lending at once, as turning the switch off does:
 the Cloud is told, a running action is cancelled (the computer-control transport

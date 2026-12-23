@@ -1393,7 +1393,7 @@ function sharingController() {
     presence: macPresence(),
     onChange: summary => {
       const busy = Boolean(summary.busy && summary.lending.includes(summary.busy.env));
-      lendingIndicator().update({ lending: summary.lending.length > 0, busy, connected: summary.connected, screen: process.platform === "darwin" ? summary.screen : null });
+      lendingIndicator().update({ lending: summary.lending.length > 0, busy, connected: summary.connected, sendingPictures: summary.sendingPictures, screen: process.platform === "darwin" ? summary.screen : null });
       setUpdaterMacInUse(busy);
     },
     cuaConnection: lendingCua,

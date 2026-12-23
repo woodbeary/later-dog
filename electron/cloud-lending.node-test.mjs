@@ -108,7 +108,7 @@ async function hangingDriver(dir) {
   await writeFile(script, `import readline from 'node:readline'; import fs from 'node:fs'; fs.writeFileSync(${JSON.stringify(pid)}, String(process.pid));
 readline.createInterface({input:process.stdin}).on('line', line => { const m=JSON.parse(line); if(!m.id)return;
 if(m.method==='tools/call'){ const a=m.params.arguments??{}; fs.appendFileSync(${JSON.stringify(calls)}, (m.params.name==='set_agent_cursor_enabled'?m.params.name+':'+a.enabled+':'+a.session:m.params.name==='start_session'?m.params.name+':'+(a.cursor_theme?.theme_id??''):m.params.name)+'\\n'); if(m.params.name==='drag') return; }
-const result=m.method==='initialize'?{protocolVersion:'2024-11-05',capabilities:{tools:{}}}:m.method==='tools/list'?{tools:[{name:'drag'},{name:'click'}]}:m.params?.name==='start_session'?{content:[{type:'text',text:'ok'}],structuredContent:{session:m.params.arguments?.session||'implicit'}}:{content:[{type:'text',text:'ok'}]};
+const result=m.params?.name==='get_desktop_state'?{content:[{type:'image',mimeType:'image/png',data:'cGljdHVyZQ=='}]}:m.method==='initialize'?{protocolVersion:'2024-11-05',capabilities:{tools:{}}}:m.method==='tools/list'?{tools:[{name:'drag'},{name:'click'}]}:m.params?.name==='start_session'?{content:[{type:'text',text:'ok'}],structuredContent:{session:m.params.arguments?.session||'implicit'}}:{content:[{type:'text',text:'ok'}]};
 process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n'); });`);
   return { connection: { mcpCommand: process.execPath, mcpArgs: [script] }, calls, pid };
 }
@@ -137,6 +137,7 @@ async function lendingFixture(t, options = {}) {
       pairCloud: async () => { pairings++; return pair(server); },
       cuaConnection: async () => driver.connection,
       hostControl: async id => { leases.push(`acquire:${id}`); return { renew: async () => {}, release: async () => { leases.push(`release:${id}`); } }; },
+      ...(options.clock ? { clock: options.clock } : {}),
       onChange: summary => summaries.push(summary),
       ...(options.presence ? { presence: options.presence } : {}),
       ...(options.egress ? { egress: options.egress } : {}),
@@ -311,7 +312,7 @@ test("turning it off is instant and remembered; turning it on again reconnects w
   server.push({ action: "computer_call", tool_name: "click", arguments: {} });
   await delay(300);
   assert.equal((await readFile(driver.calls, "utf8")).trim(), "drag");
-  await until(() => isDeepStrictEqual(summaries.at(-1), { lending: [], busy: null, connected: false, screen: null }), "the indicator to show the Mac is no longer lent");
+  await until(() => isDeepStrictEqual(summaries.at(-1), { lending: [], busy: null, connected: false, sendingPictures: false, screen: null }), "the indicator to show the Mac is no longer lent");
   assert.equal((await saved()).homeOff, true);
   setCloud(signedOut);
   sharing.cloudChanged();
@@ -533,6 +534,24 @@ test("a person watching or controlling is said beside a dog's job, never hidden 
   assert.deepEqual(host.labels().slice(0, 3), ["later.dog for iPhone is watching this Mac", "Safari on Mac is controlling this Mac", "Rex \u00b7 clicking Save in Notes"]);
   host.indicator.update(lent({ busy: true }));
   assert.equal(host.tray().title, "Rex");
+});
+
+test("pictures of the screen going to My Cloud are never shown as a Mac nobody is using", async () => {
+  const pictured = "My Cloud is getting a live picture of this Mac's screen";
+  const host = trayHost();
+  host.indicator.update(lent({ sendingPictures: true }));
+  assert.equal(host.tray().title, "Live picture");
+  assert.equal(host.tray().tip, `later.dog: ${pictured}`);
+  assert.equal(host.labels()[0], pictured);
+  assert.ok(!host.labels().includes(IDLE));
+  host.indicator.update(lent({ busy: true, sendingPictures: true }));
+  assert.equal(host.tray().title, "In use");
+  assert.deepEqual(host.labels().slice(0, 2), ["My Cloud is using this Mac", pictured]);
+  host.indicator.update(lent({ sendingPictures: true, screen: screenIs([{ by: "later.dog for iPhone", controlling: false }]) }));
+  assert.equal(host.tray().title, "Watched \u00b7 In use");
+  host.indicator.update(lent());
+  await delay(100);
+  assert.deepEqual([host.tray().title, host.labels()[0]], ["", IDLE]);
 });
 
 test("the menu bar item stops screen sharing and turns it back on", () => {
@@ -784,5 +803,69 @@ test("stopping screen sharing is remembered across launches, leaves lending and 
   assert.deepEqual(macScreen.shares().slice(1), [false], "and tells the screen line before it dials");
   next.setScreenSharing(true);
   assert.deepEqual(macScreen.shares().at(-1), true);
+  assert.equal((await saved()).screenOff, undefined);
+});
+
+function heldClock() {
+  const waiting = new Map();
+  let last = 0;
+  return {
+    setTimeout: (run, ms) => { waiting.set(++last, { run, ms }); return last; },
+    clearTimeout: id => { waiting.delete(id); },
+    waits: () => [...waiting.values()].map(entry => entry.ms),
+    elapse: () => { const due = [...waiting.values()]; waiting.clear(); for (const entry of due) entry.run(); },
+  };
+}
+
+test("while pictures of the screen go to My Cloud the Mac says so, until a while after the last one", async t => {
+  const macScreen = screenLine(), clock = heldClock();
+  const { server, sharing, summaries } = await lendingFixture(t, { macScreen, clock, server: { macScreen: true } });
+  await connected(sharing, 1, server);
+  const picture = async () => {
+    const before = server.results.length;
+    server.push({ action: "screen_frame" }, "Rex");
+    await until(() => server.results.length === before + 1, "the preview picture");
+    return server.results.at(-1);
+  };
+  assert.equal(summaries.at(-1).sendingPictures, false);
+  assert.equal((await picture()).png, "cGljdHVyZQ==");
+  assert.deepEqual([summaries.at(-1).sendingPictures, summaries.at(-1).busy, summaries.at(-1).screen.viewers], [true, null, []]);
+  const told = summaries.length;
+  await picture();
+  assert.equal(summaries.length, told, "a steady run of pictures redraws nothing");
+  assert.deepEqual(clock.waits(), [8000], "only the last picture starts the quiet spell");
+  clock.elapse();
+  assert.equal(summaries.at(-1).sendingPictures, false);
+  await picture();
+  sharing.setScreenSharing(false);
+  assert.deepEqual([summaries.at(-1).sendingPictures, clock.waits()], [false, []], "stopping screen sharing ends it at once");
+  assert.equal((await picture()).isError, true);
+  assert.equal(summaries.at(-1).sendingPictures, false, "a refused picture is not one that was sent");
+  sharing.setScreenSharing(true);
+  await picture();
+  assert.equal(summaries.at(-1).sendingPictures, true);
+  await sharing.setHome(false);
+  assert.deepEqual([summaries.at(-1).sendingPictures, clock.waits()], [false, []]);
+});
+
+test("Stop screen sharing takes effect even when it can't be saved, and Allow waits until it can", async t => {
+  const macScreen = screenLine();
+  const { file, server, sharing, summaries, saved } = await lendingFixture(t, { macScreen, server: { macScreen: true } });
+  await connected(sharing, 1, server);
+  await mkdir(`${file}.tmp`);
+  assert.throws(() => sharing.setScreenSharing(false), { code: "EISDIR" });
+  assert.equal(sharing.screenShared(), false);
+  assert.deepEqual(macScreen.shares(), [false], "open screens close and new ones are refused");
+  assert.equal(summaries.at(-1).screen.shared, false, "and the menu bar says so");
+  server.push({ action: "screen_frame" }, "Rex");
+  await until(() => server.results.length === 1, "the refused picture");
+  assert.equal(server.results[0].isError, true);
+  assert.throws(() => sharing.setScreenSharing(true), { code: "EISDIR" });
+  assert.equal(sharing.screenShared(), false, "it never reads On while screens are refused");
+  assert.deepEqual(macScreen.shares(), [false]);
+  await rm(`${file}.tmp`, { recursive: true });
+  sharing.setScreenSharing(true);
+  assert.equal(sharing.screenShared(), true);
+  assert.deepEqual(macScreen.shares(), [false, true]);
   assert.equal((await saved()).screenOff, undefined);
 });

@@ -67,6 +67,7 @@ export function createComputerSharing(options: {
     lending: string[];
     busy: { env: string; action: string; by?: string } | null;
     connected: boolean;
+    sendingPictures: boolean;
     screen: { shared: boolean; viewers: { by: string; controlling: boolean }[] } | null;
   }) => void;
   presence?: {
@@ -86,6 +87,7 @@ export function createComputerSharing(options: {
     watch?(listener: () => void): void;
     viewers?(): { by: string; controlling: boolean }[];
   } | null;
+  clock?: { setTimeout(run: () => void, ms: number): unknown; clearTimeout(timer: unknown): void };
 }): {
   state(id: string): SharingState;
   activity(id?: string, limit?: number): LendingActivityEntry[];

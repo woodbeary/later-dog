@@ -112,6 +112,15 @@ test("a picture taken as screen sharing is stopped never leaves the Mac", async 
   assert.doesNotMatch(JSON.stringify(result), /c21hbGw=/);
 });
 
+test("a picture still waiting to go when screen sharing is stopped never leaves the Mac", async t => {
+  let sharing;
+  const hostControl = async () => ({ renew: async () => {}, release: async () => { sharing.setScreenSharing(false); } });
+  const encodeFrame = async () => ({ data: "c21hbGw=", mime: "image/jpeg" });
+  const { result } = await lendOnce(t, { work: { action: SCREEN_FRAME }, hostControl, encodeFrame, onSharing: made => { sharing = made; } });
+  assert.equal(result.isError, true);
+  assert.doesNotMatch(JSON.stringify(result), /c21hbGw=/);
+});
+
 test("a frame comes from the first picture in the driver's answer", () => {
   assert.deepEqual(screenFrameFrom({ content: [{ type: "text", text: "x" }, { type: "image", mimeType: "image/png", data: "QQ==" }] }), { data: "QQ==", mime: "image/png" });
   assert.throws(() => screenFrameFrom({ content: [{ type: "text", text: "x" }] }), /no picture/);

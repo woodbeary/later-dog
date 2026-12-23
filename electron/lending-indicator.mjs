@@ -10,6 +10,7 @@ export function createLendingIndicator({
   let doing = null;
   let using = false;
   let connected = true;
+  let sendingPictures = false;
   let screen = null;
   let drawn = null;
   const live = () => Boolean(tray) && !tray.isDestroyed();
@@ -17,9 +18,10 @@ export function createLendingIndicator({
     if (!live()) return;
     const viewers = screen?.viewers ?? [];
     const person = viewers.some(viewer => viewer.controlling) ? "Controlled" : viewers.length ? "Watched" : "";
-    const title = [person, using ? doing?.name ?? "In use" : ""].filter(Boolean).join(" \u00b7 ");
+    const title = [person, using ? doing?.name ?? "In use" : ""].filter(Boolean).join(" \u00b7 ") || (sendingPictures ? "Live picture" : "");
     const lines = viewers.map(viewer => `${viewer.by} is ${viewer.controlling ? "controlling" : "watching"} this ${device}`);
     if (using) lines.push(doing ? `${doing.name} \u00b7 ${doing.step}` : `My Cloud is using this ${device}`);
+    if (sendingPictures) lines.push(`My Cloud is getting a live picture of this ${device}'s screen`);
     if (!lines.length) lines.push(connected ? `No one is watching or using this ${device}` : "Not connected to My Cloud");
     if (screen && !screen.shared) lines.push("Screen sharing is off");
     const actions = [
@@ -47,6 +49,7 @@ export function createLendingIndicator({
     hide = null;
     doing = null;
     using = false;
+    sendingPictures = false;
     drop();
   };
   const show = () => {
@@ -62,6 +65,7 @@ export function createLendingIndicator({
     update(next) {
       if (!next.lending) { remove(); return; }
       connected = next.connected !== false;
+      sendingPictures = next.sendingPictures === true;
       screen = next.screen ?? null;
       if (next.busy) {
         clearTimeout(hide);
