@@ -221,7 +221,8 @@ import { connectorCardText } from "./connector-card-text.ts";
 import { withMainDogRouting } from "./laterdog/main-dog-prompt.ts";
 import { MAIN_DOG_DELETE_REFUSAL, MAIN_DOG_REQUIRED } from "../shared/main-dog.ts";
 import { buildRecallInBackground, type RecallLookups } from "./recall.ts";
-import { createMemoryUpkeep, upkeepEnabled } from "./memory-upkeep.ts";
+import { createMemoryUpkeep, upkeepEnabled, type UpkeepEngine } from "./memory-upkeep.ts";
+import { createSkillSuggest } from "./laterdog/skill-suggest.ts";
 import { appendAboutMe, commitLearned, holdLearned, listPendingLearned, planLearned } from "./profile-learned.ts";
 import { canAccessTeam, canReachPeer, livePeerRoster, livePeerRosterBlock, peerAllowed, peerName, PEERS_PROMPT, peerStatus, peerStatusWords, reachablePeers, resolveTeammate, roomRosterLine } from "./peer-roster.ts";
 import {
@@ -263,6 +264,7 @@ import {
   showToolCallsEnabled,
   claudeUserMcpEnabled,
   skillAuthoringEnabled,
+  skillSuggestionsEnabled,
   autoRecallEnabled,
   captureQuietMs,
   tidyHour,
@@ -7017,35 +7019,66 @@ bus.subscribe((event: RuntimeEvent) => {
   }
 });
 
+function upkeepEngine(botId: string, purpose: "memory" | "skill"): UpkeepEngine | null {
+  const bot = store.bot(botId);
+  const instance = bot ? registry.get(bot.modelSelection.instanceId) : undefined;
+  if (!bot || !instance || policyModelRefusal(instance)) return null;
+  const generate = dogWriter(instance, memoryWriterModel(instance.driverKind, bot.modelSelection.model,
+    { custom: Boolean((providerConfigs()[instance.instanceId]?.config as { managed?: boolean } | undefined)?.managed) || decodeInjectId(bot.modelSelection.model) !== null }), bot.id);
+  return generate ? {
+    generateText: async (prompt, options) => {
+      assertWithinBudget(cfg, DATA_DIR);
+      const threadId = `${purpose}-${randomUUID()}`;
+      return generate(prompt, { ...options, onUsage: (usage) => bookTurnUsage({
+        botId: bot.id,
+        botName: bot.name,
+        threadId,
+        instanceId: instance.instanceId,
+        driverKind: instance.driverKind,
+        model: usage.model,
+        input: usage.input ?? 0,
+        output: usage.output ?? 0,
+        ...(usage.cachedInput !== undefined ? { cachedInput: usage.cachedInput } : {}),
+        costUsd: usage.costUsd ?? null,
+        trigger: { kind: "bot", botId: bot.id },
+      }, usage.input !== undefined && usage.output !== undefined, bot.threadId) });
+    },
+  } : {};
+}
+
+const skillSuggest = createSkillSuggest({
+  file: join(DATA_DIR, "skill-suggest.json"),
+  dataDir: DATA_DIR,
+  enabled: () => skillSuggestionsEnabled(cfg) && skillAuthoringEnabled(cfg),
+  quietMs: () => captureQuietMs(cfg),
+  busy: (botId) => botHasActiveTurn(botId),
+  bot: (botId) => store.bot(botId),
+  messages: (threadId) => store.activePath(threadId),
+  fromOwner: (ask) => Boolean(CLOUD_HOME) || !ask.sender,
+  writer: (botId) => upkeepEngine(botId, "skill")?.generateText ?? null,
+  savedValues: () => vaultStore.savedValues(),
+  appendCard: (args) => appendSkillRequestCard(args),
+  log: (line) => console.log(line),
+});
+
+bus.subscribe((event: RuntimeEvent) => {
+  if (event.type !== "turn.completed" || shouldIgnoreProviderEvent(event)) return;
+  const bot = store.botByThread(event.threadId);
+  if (!bot) return;
+  try {
+    const own = !store.groupByThread(event.threadId) && !isInternalTurn(event.threadId) && !isUnattended(bot.id, event.threadId)
+      && !routineTurn(event.threadId) && !helperTurn(bot.id, event.threadId)
+      && (!CLOUD_HOME || (cloudOwnerOnlyThread(event.threadId) && !cloudGuestDriven(event.threadId)));
+    skillSuggest.turnEnded({ botId: bot.id, threadId: event.threadId, turnId: event.turnId, ok: event.ok, own });
+  } catch (error) {
+    console.warn(`skill suggestions: could not look at a finished turn: ${(error as Error).message}`);
+  }
+});
+
 const memoryUpkeep = createMemoryUpkeep({
   bots: () => store.bots,
   bot: (id) => store.bot(id) ?? undefined,
-  engine: (botId) => {
-    const bot = store.bot(botId);
-    const instance = bot ? registry.get(bot.modelSelection.instanceId) : undefined;
-    if (!bot || !instance || policyModelRefusal(instance)) return null;
-    const generate = dogWriter(instance, memoryWriterModel(instance.driverKind, bot.modelSelection.model,
-      { custom: Boolean((providerConfigs()[instance.instanceId]?.config as { managed?: boolean } | undefined)?.managed) || decodeInjectId(bot.modelSelection.model) !== null }), bot.id);
-    return generate ? {
-      generateText: async (prompt, options) => {
-        assertWithinBudget(cfg, DATA_DIR);
-        const threadId = `memory-${randomUUID()}`;
-        return generate(prompt, { ...options, onUsage: (usage) => bookTurnUsage({
-          botId: bot.id,
-          botName: bot.name,
-          threadId,
-          instanceId: instance.instanceId,
-          driverKind: instance.driverKind,
-          model: usage.model,
-          input: usage.input ?? 0,
-          output: usage.output ?? 0,
-          ...(usage.cachedInput !== undefined ? { cachedInput: usage.cachedInput } : {}),
-          costUsd: usage.costUsd ?? null,
-          trigger: { kind: "bot", botId: bot.id },
-        }, usage.input !== undefined && usage.output !== undefined, bot.threadId) });
-      },
-    } : {};
-  },
+  engine: (botId) => upkeepEngine(botId, "memory"),
   busy: (botId) => botHasActiveTurn(botId),
   addToAboutMe: (from, texts) => {
     const current = cfg.profile?.aboutMe ?? "";
@@ -13758,6 +13791,7 @@ const {
   store,
   connectorThread,
   fullAccessForSource,
+  suggestionDenied: (botId, name) => skillSuggest.denied(botId, name),
 });
 
 const cardResumes = createCardResumes({
@@ -14418,8 +14452,8 @@ const workspaceBackupAccess = {
       teamComputers.list().every(computer => !teamComputerInUse(computer)) &&
       store.bots.every((bot) => !botHasActiveTurn(bot.id) && !routines?.activeRunForBot(bot.id) && !botComputerControlSnapshot(bot.id).held) &&
       store.groups.every((group) => !groupIsWorking(group)),
-    pause: () => { routines?.stop(); objectRoutines?.stop(); objectInbox?.stop(); calendarCalls?.stop(); watchdog.stop(); memoryUpkeep.pause(); },
-    resume: () => { routines?.start(); objectRoutines?.start(); objectInbox?.start(); calendarCalls?.start(); watchdog.start(); memoryUpkeep.resume(); },
+    pause: () => { routines?.stop(); objectRoutines?.stop(); objectInbox?.stop(); calendarCalls?.stop(); watchdog.stop(); memoryUpkeep.pause(); skillSuggest.pause(); },
+    resume: () => { routines?.start(); objectRoutines?.start(); objectInbox?.start(); calendarCalls?.start(); watchdog.start(); memoryUpkeep.resume(); skillSuggest.resume(); },
     flush: async () => {
       if (assignedJobFolders) await checkpointAssignedFolders(process.env.LATERDOG_WORK_FOLDER_CHECKPOINT_SOCKET);
       await Promise.all([flushAllProfileHistory(), flushAllMemoryJournals(), flushUsageLedger(DATA_DIR), flushDecisionLog(DATA_DIR), flushAdminActivity(DATA_DIR)]);
@@ -23382,6 +23416,7 @@ const gracefulShutdown = createGracefulShutdown({
       objectInbox?.stop();
       calendarCalls?.stop();
       memoryUpkeep.stop();
+      skillSuggest.stop();
       webhookIngress?.server.close();
     },
     { name: "profile history", run: () => flushAllProfileHistory() },
