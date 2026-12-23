@@ -121,14 +121,14 @@ export async function writeHistorySummary(history: readonly ReplayEntry[], optio
     let limit = within();
     let unusable = false;
     for (const [turn, writer] of writers.entries()) {
-      const another = writer !== writers[turn + 1] && turn + 1 < writers.length;
-      if (turn > 0 && writer !== writers[turn - 1]) limit = within();
+      const fallsBack = options.lighter !== undefined && turn === 0;
+      if (options.lighter !== undefined && turn > 0) limit = within();
       const answer = await attempt(writer, fencedSummaryPrompt(history, undefined, unusable), limit);
       options.signal.throwIfAborted();
       const failed = answer === undefined ? "no answer" : saysUsageLimit(answer) ? "the account is at its limit" : null;
       if (failed !== null) {
         rejected.push(failed);
-        if (another) continue;
+        if (fallsBack) continue;
         break;
       }
       const verdict = checkSummary(answer, folded);

@@ -10319,10 +10319,10 @@ async function startTurn(
       const briefs = pointerBriefsEnabled(cfg) && agentsMounted && !replaysTranscript(instance.adapter.capabilities) &&
         ["session_read", "tool_result_read"].every((name) => allowsTool(toolScope, { kind: "mcp", server: "agents", name })) &&
         (!CLOUD_HOME || cloudOwnerOnlyThread(threadId));
-      const replayed = briefs ? pointerBrief({ ...rebuild, threadId, readableChars: SESSION_READ_MAX_CHARS,
+      const replayEntries = briefs ? pointerBrief({ ...rebuild, threadId, readableChars: SESSION_READ_MAX_CHARS,
         stored: (id) => { const message = activeMessages.find((m) => m.id === id); return message?.kind === "text" ? message.text ?? null : null; },
         keep: (text) => toolResults.keep({ botId: bot.id, threadId }, text).id }, withDroppedSummary(rebuild)) : withDroppedSummary(rebuild);
-      const transcript = withRecords(replayed, records, ownLastAsk(activeMessages, cfg.profile?.name)).map(({ role, text }) => ({ role, text }));
+      const transcript = withRecords(replayEntries, records, ownLastAsk(activeMessages, cfg.profile?.name)).map(({ role, text }) => ({ role, text }));
       const contextReset = selection.compacted > 0 && record?.id !== task.appliedCompactionId;
       if (contextReset) store.patchTask(bot.id, threadId, { resumeCursors: {} });
 

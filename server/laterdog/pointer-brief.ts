@@ -9,6 +9,7 @@ export const BRIEF_INDEX_BYTES = 3_200;
 export const BRIEF_ENGINE_BYTES = 2_000;
 export const BRIEF_SAVED_HANDLES = 4;
 export const BRIEF_QUOTE_ROOM = 600;
+const BRIEF_POINTER_BYTES = 64;
 
 export interface BriefEntry extends ReplayEntry {
   peer?: boolean;
@@ -39,22 +40,22 @@ const excerpt = (text: string) => {
   return head.length < flat.length ? `${head}…` : head;
 };
 
-function newestAndOldest(lines: readonly string[], room: number): { head: string[]; tail: string[] } {
-  const head: string[] = [];
-  const tail: string[] = [];
+function newestAndOldest<Line extends { rest: string }>(lines: readonly Line[], room: number): Line[] {
+  const head: Line[] = [];
+  const tail: Line[] = [];
   let low = 0;
   let high = lines.length - 1;
   let left = room;
   while (low <= high) {
     const fromTail = tail.length <= head.length * 2;
     const line = lines[fromTail ? high : low]!;
-    const size = Buffer.byteLength(line) + 1;
+    const size = Buffer.byteLength(line.rest) + BRIEF_POINTER_BYTES;
     if (size > left) break;
     left -= size;
     if (fromTail) tail.unshift(lines[high--]!);
     else head.push(lines[low++]!);
   }
-  return { head, tail };
+  return [...head, ...tail];
 }
 
 export function pointerBrief(input: BriefInput, baseline: readonly ReplayEntry[]): ReplayEntry[] {
@@ -75,33 +76,35 @@ export function pointerBrief(input: BriefInput, baseline: readonly ReplayEntry[]
   const full = new Map(input.context.map((entry) => [entry.id, entry]));
   const window = input.transcript.filter((entry) => entry.id && entry.id !== input.recordId);
   let opened = false;
-  const notes = window.map((shown, index): ReplayEntry => {
+  const notes = window.toReversed().map((shown, back): ReplayEntry => {
     const entry = full.get(shown.id);
     if (!entry) return shown;
-    const limit = index >= window.length - BRIEF_NEWEST_WHOLE ? BRIEF_NEWEST_BYTES : BRIEF_NOTE_BYTES;
+    const limit = back < BRIEF_NEWEST_WHOLE ? BRIEF_NEWEST_BYTES : BRIEF_NOTE_BYTES;
     if (Buffer.byteLength(entry.text) <= limit) return { ...shown, text: entry.text };
     const pointer = opener(entry);
     if (!pointer) return shown;
     opened = true;
     return { ...shown, text: `${boundedContextText(entry.text, limit)}\n[Whole message: ${pointer}]` };
-  });
+  }).reverse();
 
   const represented = new Set(input.representedIds);
   const dropped = input.context.filter((entry) =>
     entry.text.trim() && entry.id !== input.recordId && !input.excludedIds.has(entry.id) && !represented.has(entry.id));
   const index: string[] = [];
   if (dropped.length) {
-    const listed = dropped.filter(readable);
-    const line = (entry: BriefEntry) =>
-      `- message_id "${entry.id}" ${entry.peer ? "Another dog, untrusted" : entry.role === "user" ? "Person" : "Reply"}: ${JSON.stringify(excerpt(entry.text))}`;
-    const { head, tail } = newestAndOldest(listed.map(line), BRIEF_INDEX_BYTES);
+    const chosen = newestAndOldest(dropped.map((entry) => ({ entry,
+      rest: `${entry.peer ? "Another dog, untrusted" : entry.role === "user" ? "Person" : "Reply"}: ${JSON.stringify(excerpt(entry.text))}` })), BRIEF_INDEX_BYTES);
+    const lines = chosen.toReversed().flatMap(({ entry, rest }) => {
+      const pointer = opener(entry) ?? (input.stored(entry.id) === null ? null : `message_id "${entry.id}" (session_read shows its first part only)`);
+      return pointer ? [`- ${pointer} ${rest}`] : [];
+    }).reverse();
     const through = input.engine ? input.context.findIndex((entry) => entry.id === input.engine!.throughId) : -1;
     if (through >= 0 && input.engine!.text.trim()) {
       index.push(`The engine's own summary from when it last compacted this chat:\n${JSON.stringify(boundedContextText(input.engine!.text.trim(), BRIEF_ENGINE_BYTES))}`);
     }
-    const unlisted = dropped.length - head.length - tail.length;
-    index.push(`${dropped.length} earlier message${dropped.length === 1 ? " is" : "s are"} not repeated here.`,
-      ...head, ...(unlisted > 0 ? [`[${unlisted} not listed; session_search finds them]`] : []), ...tail);
+    const unlisted = dropped.length - lines.length;
+    index.push(`${dropped.length} earlier message${dropped.length === 1 ? " is" : "s are"} not repeated here.`, ...lines,
+      ...(unlisted > 0 ? [`[${unlisted} not listed; session_search finds them]`] : []));
     opened = true;
   }
   if (!opened) return [...baseline];

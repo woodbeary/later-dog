@@ -50,6 +50,15 @@ describe("new-session brief", () => {
     expect(text).not.toContain("earlier messages omitted from this context");
   });
 
+  it("lists a long message that no longer fits under a saved handle, then by its id once the handles run out", () => {
+    const context = Array.from({ length: 9 }, (_, n) => entry(`m${n}`, long(`HUGE${n}`, 1_500)));
+    const { brief, keep } = build(context, {}, 2_000);
+    const text = joined(brief);
+    expect(keep).toHaveBeenCalledTimes(BRIEF_SAVED_HANDLES);
+    expect(text).toMatch(/- tool_result_read id "r-saved-\d+", kept one hour Person: "HUGE7 /);
+    expect(text).toContain('- message_id "m0" (session_read shows its first part only) Person: "HUGE0 ');
+  });
+
   it("says how many messages it could not list", () => {
     const context = Array.from({ length: 200 }, (_, n) => entry(`message-${n}`, long(`MESSAGE${n}`, 60)));
     const text = joined(build(context, {}, 6_000).brief);
@@ -62,9 +71,9 @@ describe("new-session brief", () => {
     const context = Array.from({ length: 6 }, (_, n) => entry(`m${n}`, long(`HUGE${n}`, 1_500)));
     const { brief, keep } = build(context, { stored: () => null }, 100_000);
     expect(keep).toHaveBeenCalledTimes(BRIEF_SAVED_HANDLES);
-    expect(keep.mock.calls[0]![0]).toBe(context[0]!.text);
-    expect(joined(brief)).toContain('[Whole message: tool_result_read id "r-saved-1", kept one hour]');
-    expect(brief.find((item) => item.id === "m5")!.text).toBe(context[5]!.text);
+    expect(keep.mock.calls[0]![0]).toBe(context[5]!.text);
+    expect(brief.find((item) => item.id === "m5")!.text).toContain('[Whole message: tool_result_read id "r-saved-1", kept one hour]');
+    expect(brief.find((item) => item.id === "m0")!.text).toBe(context[0]!.text);
   });
 
   it("uses a saved handle when session_read would cut the message or return something else", () => {
