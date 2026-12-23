@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.51 — 2026-12-23
+
+- **Your Mac's menu bar says who is watching.** A lent Mac keeps a menu bar item that shows when a dog is using it or its screen is being sent to My Cloud, and can stop screen sharing from there.
+- **A lent Mac does a thing once.** An approval covers one exact command or message and shows both ends of a long one, and a send whose answer got lost is held back instead of being repeated.
+- **Secure Forms handle drop-down lists.** A dog's sign-up or payment form can have lists chosen from your answers, and the card says which boxes really landed.
+- **Screen tools say when something did not work.** Key names like Backspace and Esc work, a key or a point that cannot be pressed is reported, and a drag drops onto a web page.
+- **Cloud computers save and come back more reliably.** A save sends only what changed, large homes can be saved and restored, and you can go back to a saved day.
+- **Cloud computer time is in Settings,** next to what your dogs used of their models.
+- **Dogs share how you like things done.** A standing preference about how you want work done reaches every dog, and with Only dogs I name, a dog messages another only when you asked.
+
 ## 0.3.50 — 2026-12-14
 
 - **A dog's Computer tab shows the screen it really uses, and never opens on an error.** A dog on your personal box shows its browser live in the tab, and Take control opens it in its own window. While the dog isn't using its browser, the tab says so and turns into the live screen by itself as soon as it does.

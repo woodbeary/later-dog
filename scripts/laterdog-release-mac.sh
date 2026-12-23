@@ -148,5 +148,5 @@ if [ "${LATERDOG_RELEASE_DRY_RUN:-}" = 1 ]; then
   echo "Dry run: built and notarized ${assets[*]} for $RELEASE_TAG; not published."
   exit 0
 fi
-gh release create "$RELEASE_TAG" "${assets[@]}" -R "$REPO" --target "$SHA" "${prerelease[@]}" --title "later.dog $RELEASE_TAG" --notes-file out/NOTES.md
+gh release create "$RELEASE_TAG" "${assets[@]}" -R "$REPO" --target "$SHA" ${prerelease[@]+"${prerelease[@]}"} --title "later.dog $RELEASE_TAG" --notes-file out/NOTES.md
 echo "Published $RELEASE_TAG from $SHA."
