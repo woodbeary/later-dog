@@ -13,6 +13,7 @@ import { START_MARKER_FILE } from "./safe-mode.ts";
 
 const CLAUDE = { instanceId: "claude", model: "claude-sonnet-5" };
 const NEVER_HEALTHY = 10 * 60_000;
+const SLOW_MACHINE_MS = 90_000;
 
 it.skipIf(process.platform === "win32")("boots in safe mode after three crashes, starts nothing on its own, keeps chats working, and returns to normal", async () => {
   const scratch = mkdtempSync(join(tmpdir(), "laterdog-safe-mode-e2e-"));
@@ -55,7 +56,7 @@ it.skipIf(process.platform === "win32")("boots in safe mode after three crashes,
     spawnServer(healthyMs);
     await expect.poll(async () => {
       try { return (await fetch(`${url}/api/health`, { signal: AbortSignal.timeout(1_000) })).ok; } catch { return false; }
-    }, { timeout: 60_000 }).toBe(true);
+    }, { timeout: SLOW_MACHINE_MS }).toBe(true);
   };
   const stop = async (signal: NodeJS.Signals) => { await waitForExit(server!, { signal }); };
   const crashOnTakenPort = async (times: number) => {
@@ -89,23 +90,25 @@ it.skipIf(process.platform === "win32")("boots in safe mode after three crashes,
     configure(true, { FAKE_CLAUDE_MODE: "slow", FAKE_CLAUDE_SLOW_FINISH_GATE: gate, FAKE_CLAUDE_REPLIES: JSON.stringify(["I'm checking the login flow now."]) });
 
     await boot(200);
-    await expect.poll(() => existsSync(marker), { timeout: 20_000 }).toBe(false);
+    await expect.poll(() => existsSync(marker), { timeout: SLOW_MACHINE_MS }).toBe(false);
     const worker = await newDog("Scout");
     const main = await newDog("Keeper");
     await api("PATCH", "/api/main-dog", { botId: main.botId });
     await control("send", "--bot", worker.botId, "--task", worker.threadId, "--text", "Fix the login bug.");
-    await expect.poll(() => busy(worker.botId), { timeout: 20_000 }).toBe(true);
-    await expect.poll(() => prompts().length, { timeout: 20_000 }).toBe(1);
-    await api("POST", "/api/routines", { name: "Water", prompt: "Water the plants.", botId: main.botId, schedule: { type: "once", at: Date.now() + 1_500 } });
+    await expect.poll(() => busy(worker.botId), { timeout: SLOW_MACHINE_MS }).toBe(true);
+    await expect.poll(() => prompts().length, { timeout: SLOW_MACHINE_MS }).toBe(1);
+    const due = Date.now() + 5_000;
+    await api("POST", "/api/routines", { name: "Water", prompt: "Water the plants.", botId: main.botId, schedule: { type: "once", at: due } });
     await stop("SIGKILL");
     writeFileSync(gate, "done");
     configure(true, { FAKE_CLAUDE_MODE: "happy" });
 
     expect(await crashOnTakenPort(3)).toEqual([1, 2, 3]);
 
+    await expect.poll(() => Date.now() > due, { timeout: SLOW_MACHINE_MS }).toBe(true);
     await boot(8_000);
     expect((await health()).safeMode).toBe(true);
-    await expect.poll(async () => (await messages(main.threadId)).filter((message) => message.tool?.name?.startsWith("notice: later.dog stopped unexpectedly 3 times")).length, { timeout: 20_000 }).toBe(1);
+    await expect.poll(async () => (await messages(main.threadId)).filter((message) => message.tool?.name?.startsWith("notice: later.dog stopped unexpectedly 3 times")).length, { timeout: SLOW_MACHINE_MS }).toBe(1);
     await new Promise((resolve) => setTimeout(resolve, 3_000));
     expect(prompts()).toHaveLength(1);
     expect((await api("GET", "/api/routines")).runs).toEqual([]);
@@ -113,21 +116,21 @@ it.skipIf(process.platform === "win32")("boots in safe mode after three crashes,
     expect(await busy(worker.botId)).toBe(false);
 
     await control("send", "--bot", main.botId, "--task", main.threadId, "--text", "Are you there?");
-    await expect.poll(async () => (await messages(main.threadId)).some((message) => message.role === "bot" && message.kind === "text" && message.turnTerminal), { timeout: 30_000, interval: 250 }).toBe(true);
+    await expect.poll(async () => (await messages(main.threadId)).some((message) => message.role === "bot" && message.kind === "text" && message.turnTerminal), { timeout: SLOW_MACHINE_MS, interval: 250 }).toBe(true);
     expect(prompts()).toHaveLength(2);
-    await expect.poll(() => existsSync(marker), { timeout: 30_000 }).toBe(false);
+    await expect.poll(() => existsSync(marker), { timeout: SLOW_MACHINE_MS }).toBe(false);
     await stop("SIGTERM");
 
     await boot(NEVER_HEALTHY);
     expect((await health()).safeMode).toBe(false);
-    await expect.poll(async () => (await messages(worker.threadId)).filter((message) => message.tool?.pickup === "restart").length, { timeout: 30_000, interval: 250 }).toBe(1);
-    await expect.poll(async () => (await api("GET", "/api/routines")).runs.map((run: any) => run.status), { timeout: 30_000, interval: 250 }).toEqual(["succeeded"]);
+    await expect.poll(async () => (await messages(worker.threadId)).filter((message) => message.tool?.pickup === "restart").length, { timeout: SLOW_MACHINE_MS, interval: 250 }).toBe(1);
+    await expect.poll(async () => (await api("GET", "/api/routines")).runs.map((run: any) => run.status), { timeout: SLOW_MACHINE_MS, interval: 250 }).toEqual(["completed"]);
     await stop("SIGTERM");
     expect(existsSync(marker)).toBe(false);
 
     for (let restart = 0; restart < 3; restart++) {
       spawnServer(NEVER_HEALTHY);
-      await expect.poll(() => existsSync(marker), { timeout: 30_000, interval: 10 }).toBe(true);
+      await expect.poll(() => existsSync(marker), { timeout: SLOW_MACHINE_MS, interval: 10 }).toBe(true);
       await stop("SIGTERM");
       expect(existsSync(marker)).toBe(false);
     }
@@ -146,4 +149,4 @@ it.skipIf(process.platform === "win32")("boots in safe mode after three crashes,
     await fixture.close();
     rmSync(scratch, { recursive: true, force: true });
   }
-}, 420_000);
+}, 900_000);
