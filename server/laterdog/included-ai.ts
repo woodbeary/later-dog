@@ -24,6 +24,7 @@ const FREE_CHOICES = [
   { id: "gpt-oss-120b", label: "GPT-OSS 120B", servedAs: "gpt-oss-120b" },
   { id: "qwen3.8-27b", label: "Qwen 3.8 27B", servedAs: "qwen3.8-27b" },
 ] as const;
+const TEXT_ONLY_CHOICES: ReadonlySet<string> = new Set(["glm-5.3", "gpt-oss-120b"]);
 interface IncludedModels {
   default: string;
   options: Array<{ id: string; label: string; contextWindow: number; effortLevels: readonly EffortLevel[]; defaultEffort?: EffortLevel }>;
@@ -148,6 +149,7 @@ function includedDriver(driverKind: string, account = trialAi): ProviderDriver<R
         generateModel: () => models.default,
         reasoningInContent: (model) => !asksGrok(model),
         computerUse: true,
+        imageInput: (model) => !TEXT_ONLY_CHOICES.has(model),
         nudgeAnnouncedAction: true,
         servedBy: (served, asked) => servedNote(served, asked),
         nativeLog: {

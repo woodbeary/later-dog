@@ -17,6 +17,7 @@ import { GrokDriver } from "./grok.ts";
 import { CerebrasDriver } from "./cerebras.ts";
 import { MinimaxDriver } from "./minimax.ts";
 import { OpenAICompatDriver } from "./openai-compat.ts";
+import { includedGuestDriver, INCLUDED_AI_DRIVER } from "../laterdog/included-ai.ts";
 import { readJsonLines, parseJsonLines } from "../testing/json-lines.ts";
 
 interface ChatRequest {
@@ -32,7 +33,7 @@ interface ChatRequest {
 }
 
 type Script = (body: ChatRequest, response: ServerResponse, round: number) => void;
-type Provider = "openai-compat" | "grok" | "minimax" | "cerebras";
+type Provider = "openai-compat" | "grok" | "minimax" | "cerebras" | "included";
 const API_KEY_CANARY = "fixture-credential-cda00ee8d8384f54";
 
 function deferred<T = void>() {
@@ -119,6 +120,8 @@ async function fixture(script: Script, provider: Provider = "openai-compat", api
   const common = { instanceId: randomUUID(), displayName: "Tool contract fixture", enabled: true };
   const instance: ProviderInstance = provider === "minimax"
     ? await MinimaxDriver.create({ ...common, config: { url: `${origin}/v1` }, environment: { MINIMAX_API_KEY: apiKey } })
+    : provider === "included"
+    ? await includedGuestDriver(INCLUDED_AI_DRIVER, `${origin}/v1`, () => apiKey)!.create({ ...common, config: {}, environment: {} })
     : provider === "cerebras"
     ? await CerebrasDriver.create({ ...common, config: CerebrasDriver.decodeConfig({ url: `${origin}/v1` }), environment: { CEREBRAS_API_KEY: apiKey } })
     : await (provider === "grok" ? GrokDriver : OpenAICompatDriver).create({
@@ -416,13 +419,18 @@ describe("OpenAI-compatible computer images", () => {
   });
 
   it.each([
-    ["gpt-oss-120b", false],
-    ["qwen-3.8-27b", true],
-  ] as const)("Cerebras %s keeps the browser and receives screenshots only if it can see images", async (model, sees) => {
+    ["cerebras", "gpt-oss-120b", false],
+    ["cerebras", "qwen-3.8-27b", true],
+    ["included", "gpt-oss-120b", false],
+    ["included", "glm-5.3", false],
+    ["included", "qwen3.8-27b", true],
+    ["included", "kimi-k2.6", true],
+    ["included", "grok-4.3", true],
+  ] as const)("%s %s keeps the browser and receives screenshots only if it can see images", async (provider, model, sees) => {
     const f = await fixture((_body, response, round) => {
       if (round === 1) sse(response, [chunk({ tool_calls: [{ ...toolCall(), function: { ...toolCall().function, name: "browser_write" } }] }, "tool_calls")]);
       else answer(response, "Read the page.");
-    }, "cerebras");
+    }, provider);
     writeFileSync(join(f.directory, "mcp.mjs"), MCP_SCRIPT.replace(
       'text: "Stored " + args.name + "=" + args.value',
       `text: "Screenshot captured" }, { type: "image", mimeType: "image/png", data: ${JSON.stringify(png)}`,
