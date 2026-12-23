@@ -15,7 +15,7 @@ export interface WatchPlan {
 export interface ScreenLook {
   sight: Sight;
   epoch(): string;
-  held(): Promise<string | null>;
+  held(): Promise<boolean>;
   report?(seen: ScreenSeen): void;
   reading?: WatchPlan;
 }
@@ -153,20 +153,21 @@ export function readWatched(stdout: string, mark: string): { stdout: string; wat
 }
 
 export const SCREEN_UNREAD = "The screen could not be read. Take a screenshot.";
-export const SCREEN_TAKEN = "A person took control, so the screen was not read.";
+const TAKEN_AFTER_INPUT = "The input ran. A person then took control, so the screen was not read. Do not repeat it; look after they hand it back.";
+const TAKEN_BEFORE_READING = "A person then took control, so the screen was not read. Do not repeat what already ran; look after they hand it back.";
 const STILL_WORKING = " The page may still be working, so look again before you repeat this.";
 
 const words = (text: string): Content[number] => ({ type: "text", text });
 const image = (data: string): Content[number] => ({ type: "image", mimeType: "image/jpeg", data });
 const place = (box: ScreenBox) => `x=${box.x} y=${box.y} width=${box.width} height=${box.height}`;
 
-export function screenAnswer(watched: Watched | null, plan: WatchPlan, sight: Sight, taken: string | null): ScreenAnswer {
+export function screenAnswer(watched: Watched | null, plan: WatchPlan, sight: Sight, taken: boolean): ScreenAnswer {
   const only = (text: string): ScreenAnswer => ({ content: [words(text)], seen: "words" });
-  if (taken !== null) return only(taken ? `${SCREEN_TAKEN} ${taken}` : SCREEN_TAKEN);
+  const reading = plan.rule === "always";
+  if (taken) return only(reading ? TAKEN_BEFORE_READING : TAKEN_AFTER_INPUT);
   const unread: ScreenAnswer = { content: [words(SCREEN_UNREAD)], seen: "words", unread: true };
   const verdict = watched?.verdict;
   const picture = watched?.picture ?? null;
-  const reading = plan.rule === "always";
   if (!verdict) return reading && picture ? { content: [image(picture)], seen: "words" } : unread;
   const seconds = (verdict.ms / 1000).toFixed(1);
   const slow = plan.floor === "slow";
@@ -198,8 +199,8 @@ export async function sendWatched(send: RemoteExec, command: string, plan: Watch
   const { stdout, watched } = readWatched(sent.stdout, mark);
   const raw = { ...sent, stdout };
   if (!raw.ok) return { raw, answer: null };
-  const control = await look.held().then((blocked) => ({ blocked }), () => null);
+  const held = await look.held().catch(() => null);
   signal.throwIfAborted();
-  if (!control) return { raw, answer: screenAnswer(null, plan, look.sight, null) };
-  return { raw, answer: screenAnswer(watched, plan, look.sight, control.blocked ?? (look.epoch() === before ? null : "")) };
+  if (held === null) return { raw, answer: screenAnswer(null, plan, look.sight, false) };
+  return { raw, answer: screenAnswer(watched, plan, look.sight, held || look.epoch() !== before) };
 }

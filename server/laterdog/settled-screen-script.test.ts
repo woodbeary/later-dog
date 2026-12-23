@@ -80,6 +80,16 @@ cases = {
     "opened late": settled(after(2.0, ANSWER), "slow", expects=True),
 }
 
+ENTRY = painted(painted(BASE, 100, 100, 8, 14), 110, 100, 2, 20)
+GLYPH = painted(BASE, 100, 100, 8, 14)
+BLINK = watch.moving_tiles(CARET, BASE, SIZE)
+typing = lambda now, look: ENTRY if look % 2 else GLYPH
+cases["typed at a blinking caret"] = settled(typing, "quick", masked=BLINK)
+cases["erased at a blinking caret"] = settled(alternating(CARET), "quick", before=GLYPH, masked=watch.moving_tiles(ENTRY, GLYPH, SIZE))
+cases["typed at a blinking caret beside something moving"] = settled(
+    lambda now, look: painted(typing(now, look), 320, 200, 32, 32, 100 + look % 2), "quick",
+    masked=watch.moving_tiles(painted(CARET, 320, 200, 32, 32), BASE, SIZE))
+
 def shaped(state, box=None, size=SIZE, still_box=None):
     return {"state": state, "ms": 700, "box": box, "still": still_box, "stirring": False, "loading": False}
 
@@ -92,6 +102,9 @@ cases["told"] = {
     "always same": watch.told(shaped("same"), "always", SIZE),
     "scaled": watch.told(shaped("changed", (0, 0, 1920, 1080)), "changed", (1920, 1080, 7680)),
 }
+cases["blinks masked"] = [bool(watch.moving_tiles(BASE, painted(BASE, x, y, wide, high), SIZE))
+    for x, y, wide, high in ((111, 100, 2, 20), (100, 90, 3, 40), (639, 380, 1, 20), (100, 100, 4, 20), (100, 100, 2, 41))]
+cases["typed at a blinking caret told"] = watch.told(cases["typed at a blinking caret"], "typed", SIZE)[0]["state"]
 cases["differing"] = [watch.differing(BASE, painted(BASE, 639, 399, 1, 1), SIZE), watch.differing(BASE, BASE, SIZE)]
 print(json.dumps(cases))
 `;
@@ -136,6 +149,17 @@ describe.skipIf(!python)("how the watcher decides the screen has settled", () =>
     expect(cases["already moving"]).toMatchObject({ state: "same", stirring: true, box: null });
     expect(cases["already moving and a change"]).toMatchObject({ state: "changed", stirring: true, box: [16, 16, 80, 80] });
     expect(cases["moving everywhere"]).toMatchObject({ state: "moving", ms: 650 });
+  });
+
+  it("never hides what is typed or erased at a caret that blinked before the input", () => {
+    expect(cases["typed at a blinking caret"]).toMatchObject({ state: "changed", box: [100, 100, 108, 114], stirring: false });
+    expect(cases["typed at a blinking caret told"]).toBe("small");
+    expect(cases["erased at a blinking caret"]).toMatchObject({ state: "changed", box: [100, 100, 108, 114], stirring: false });
+    expect(cases["typed at a blinking caret beside something moving"]).toMatchObject({ state: "changed", box: [100, 100, 108, 114], stirring: true });
+  });
+
+  it("leaves only a caret-sized blink out of what was already moving", () => {
+    expect(cases["blinks masked"]).toEqual([false, false, false, true, true]);
   });
 
   it("does not settle while the page is loading", () => {

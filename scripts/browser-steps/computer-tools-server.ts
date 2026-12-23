@@ -13,7 +13,7 @@ export function servedTools(cfg: AppConfig) {
 if (import.meta.main) {
   const cfg = (process.env.LATERDOG_BROWSER_STEPS_PAGE_TOOLS === "1" ? { features: { pageTools: true } } : {}) as AppConfig;
   const exec = localExec({});
-  const look: ScreenLook | undefined = process.env.LATERDOG_BROWSER_STEPS_SETTLED === "1" ? { sight: "sees", epoch: () => "", held: async () => null } : undefined;
+  const look: ScreenLook | undefined = process.env.LATERDOG_BROWSER_STEPS_SETTLED === "1" ? { sight: "sees", epoch: () => "", held: async () => false } : undefined;
   serveStdio("computer", {
     list: () => servedTools(cfg),
     call: async (tool, args) => LEFT_OUT.has(tool)

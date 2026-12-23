@@ -84,11 +84,37 @@ def differing(one, two, size):
     return None if top is None else (left, top, right, bottom)
 
 
+def around(tiles, columns, rows):
+    return {
+        (column + right, row + down)
+        for column, row in tiles
+        for right in (-1, 0, 1)
+        for down in (-1, 0, 1)
+        if 0 <= column + right < columns and 0 <= row + down < rows
+    }
+
+
+def only_a_caret(tiles, one, two, size):
+    width, height, stride = size
+    columns = [column for column, _ in tiles]
+    rows = [row for _, row in tiles]
+    left, top = min(columns) * TILE, min(rows) * TILE
+    wide = min((max(columns) + 1) * TILE, width) - left
+    high = min((max(rows) + 1) * TILE, height) - top
+    if wide > CARET_WIDE + 2 * TILE or high > CARET_HIGH + 2 * TILE:
+        return False
+    crops = [
+        b"".join(frame[line * stride + left * 4:line * stride + (left + wide) * 4] for line in range(top, top + high))
+        for frame in (one, two)
+    ]
+    return caret(differing(crops[0], crops[1], (wide, high, wide * 4)))
+
+
 def moving_tiles(one, two, size):
     width, height, stride = size
-    found = set()
     if one == two:
-        return found
+        return set()
+    changed = set()
     columns = (width + TILE - 1) // TILE
     rows = (height + TILE - 1) // TILE
     for line in range(height):
@@ -100,14 +126,17 @@ def moving_tiles(one, two, size):
             start = at + column * TILE * 4
             stop = min(start + TILE * 4, end)
             if one[start:stop] != two[start:stop]:
-                found.add((column, line // TILE))
-    return {
-        (column + right, row + down)
-        for column, row in found
-        for right in (-1, 0, 1)
-        for down in (-1, 0, 1)
-        if 0 <= column + right < columns and 0 <= row + down < rows
-    }
+                changed.add((column, line // TILE))
+    moving = set()
+    while changed:
+        group = [changed.pop()]
+        for tile in group:
+            joined = changed & around([tile], columns, rows)
+            changed -= joined
+            group += joined
+        if not only_a_caret(group, one, two, size):
+            moving.update(group)
+    return around(moving, columns, rows)
 
 
 def blanked(frame, tiles, size):

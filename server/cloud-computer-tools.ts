@@ -342,7 +342,7 @@ export async function cloudComputerRpc(
     return now.held ? now.blockedReason || CONTROL_REFUSAL_PLAIN : null;
   };
   const look: ScreenLook | undefined = settledInputsEnabled(deps.cfg) && (Boolean(onScreen) || servedByComputers(boxId))
-    ? { sight: deps.sight?.() ?? "unsure", epoch: () => deps.controlEpoch?.(Boolean(onScreen)) ?? "", held: checkpoint }
+    ? { sight: deps.sight?.() ?? "unsure", epoch: () => deps.controlEpoch?.(Boolean(onScreen)) ?? "", held: async () => await checkpoint() !== null }
     : undefined;
   if (params.name === "fill_secure_field") {
     if (!deps.secureForms) return { isError: true, content: [{ type: "text", text: SECURE_FORMS_UNAVAILABLE }] };

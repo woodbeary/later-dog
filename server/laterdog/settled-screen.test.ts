@@ -12,7 +12,7 @@ import { createScreenChecks, type ScreenTurn } from "./screen-checks.ts";
 import { INPUT_MAY_HAVE_HAPPENED, UNANSWERED_INPUT_TEXT } from "./screen-input.ts";
 import { SCREENSHOT_COMMAND } from "./screen-scale.ts";
 import { secureFillCommand, type SecureFormDesk } from "./secure-form.ts";
-import { controlEpoch, modelSight, SCREEN_TAKEN, SCREEN_UNREAD, watchPlan, type Sight, type Verdict } from "./settled-screen.ts";
+import { controlEpoch, modelSight, SCREEN_UNREAD, watchPlan, type Sight, type Verdict } from "./settled-screen.ts";
 import { lookedAtImage } from "./turn-images.ts";
 import { openUnansweredCommands } from "./unanswered-commands.ts";
 
@@ -26,6 +26,8 @@ const changed: Verdict = { state: "changed", ms: 1650, box };
 const same: Verdict = { state: "same", ms: 1620 };
 const small: Verdict = { state: "small", ms: 410, box };
 const moving: Verdict = { state: "moving", ms: 4020 };
+const INPUT_UNSEEN = "The input ran. A person then took control, so the screen was not read. Do not repeat it; look after they hand it back.";
+const READING_UNSEEN = "A person then took control, so the screen was not read. Do not repeat what already ran; look after they hand it back.";
 
 const planOf = (command: string) => /watch\.py" "\$ld_w" (slow|quick) (changed|typed|always) ([01]) ([01]) /.exec(command)?.slice(1) ?? null;
 
@@ -66,7 +68,7 @@ function computer(overrides: Partial<Deps> = {}) {
       signal: new AbortController().signal,
       gate: async () => {
         if (state.broken) throw new Error("the control state could not be read");
-        return { held: state.held, ...(state.held ? { blockedReason: "They are typing." } : {}) };
+        return { held: state.held };
       },
       assertActive: () => {},
       commands,
@@ -200,11 +202,37 @@ describe("the watcher's lines never reach the parsers", () => {
 });
 
 describe("a person taking control while the screen is watched", () => {
-  it("sends no picture and no box, and leaves the result's error state alone", async () => {
+  it("says the input ran and not to repeat it, with no picture and no box", async () => {
     const { call, during, state } = computer();
     during.push(() => { state.held = true; });
     const result = await call("click", click);
-    expect(result).toEqual({ isError: false, content: [{ type: "text", text: JSON.stringify(ran()) }, { type: "text", text: `${SCREEN_TAKEN} They are typing.` }] });
+    expect(result).toEqual({ isError: false, content: [{ type: "text", text: JSON.stringify(ran()) }, { type: "text", text: INPUT_UNSEEN }] });
+  });
+
+  it.each([["the gate"], ["the gate of a dog's own screen"]])("never says an input that ran was not performed, whatever %s gives as its reason", async (which) => {
+    const reason = "This call was NOT performed.";
+    const held = { now: false };
+    const gate = async () => held.now ? { held: true, blockedReason: reason } : { held: false };
+    const { call, during } = computer(which === "the gate" ? { gate } : { screenGate: gate });
+    during.push(() => { held.now = true; });
+    expect(texts(await call("click", click))).toEqual([JSON.stringify(ran()), INPUT_UNSEEN]);
+  });
+
+  it("says an opened page ran before the person took control", async () => {
+    const { call, during, state, replies } = computer();
+    replies.push({ output: JSON.stringify({ ok: true, text: "Shop" }) });
+    during.push(() => { state.held = true; });
+    expect(texts(await call("open_url", { url: "http://shop.example.test/" }))).toEqual(["Shop. Opened in your tab.", INPUT_UNSEEN]);
+  });
+
+  it("says the Enter of a secure fill went through before the person took control", async () => {
+    const { call, during, state, replies } = computer();
+    replies.push({ output: "FIELD=held\n" });
+    during.push(() => { state.held = true; });
+    const result = await call("fill_secure_field", { form_id: "form-1", field_id: "password", x: 10, y: 200, submit: true });
+    expect(texts(result).at(-1)).toBe(INPUT_UNSEEN);
+    expect(texts(result)).toHaveLength(2);
+    expect(images(result)).toEqual([]);
   });
 
   it("keeps the command's answer and withholds the screen when control cannot be checked afterwards", async () => {
@@ -220,7 +248,7 @@ describe("a person taking control while the screen is watched", () => {
     during.push(() => { control.take(shared); control.release(shared); });
     const taken = await call("click", click);
     expect(control.snapshot(shared).held).toBe(false);
-    expect(texts(taken)[1]).toBe(SCREEN_TAKEN);
+    expect(texts(taken)[1]).toBe(INPUT_UNSEEN);
     expect(images(taken)).toEqual([]);
     expect(used).toEqual([["click", true, "words"]]);
     expect(images(await call("click", click))).toHaveLength(1);
@@ -286,7 +314,7 @@ describe("a run that ends with a screenshot", () => {
     during.push(() => {}, () => {}, () => { state.held = true; });
     const result = await call("run_actions", { steps, reading: "screenshot" });
     expect(images(result)).toEqual([]);
-    expect(texts(result).at(-1)).toBe(`${SCREEN_TAKEN} They are typing.`);
+    expect(texts(result)).toEqual(["Done, 2 steps: click 10,20; type 3 characters.", READING_UNSEEN]);
   });
 });
 
