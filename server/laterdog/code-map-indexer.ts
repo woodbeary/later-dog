@@ -17,6 +17,7 @@ import {
 import { dirname, join, posix } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gunzipSync, gzipSync } from "node:zlib";
+import "./code-map-script-paths.ts";
 import ts from "typescript";
 
 export const CODE_MAP_VERSION = 1;
@@ -156,7 +157,7 @@ function isGitTree(root: string): boolean {
   }
 }
 
-function walk(root: string, limit: number): string[] {
+function walk(root: string, limit: number): { found: string[]; cut: boolean } {
   const found: string[] = [];
   const waiting = [""];
   let seen = 0;
@@ -176,7 +177,7 @@ function walk(root: string, limit: number): string[] {
       } else if (entry.isFile()) found.push(path);
     }
   }
-  return found;
+  return { found, cut: seen > limit };
 }
 
 function readInside(root: string, path: string, maxBytes: number): Buffer | "large" | null {
@@ -237,11 +238,10 @@ export function collectRepository(folder: string, limits: IndexLimits = INDEX_LI
     }
   }
   const listed = inGit
-    ? git(root, ["ls-files", "-z", "--cached", "--others", "--exclude-standard"]).split("\0").filter(Boolean)
+    ? { found: git(root, ["ls-files", "-z", "--cached", "--others", "--exclude-standard"]).split("\0").filter(Boolean), cut: false }
     : walk(root, limits.listed);
-  const paths = [...new Set(listed)].filter(indexable).sort();
-  const truncated = new Set<string>();
-  if (listed.length >= limits.listed) truncated.add("listed");
+  const paths = [...new Set(listed.found)].filter(indexable).sort();
+  const truncated = new Set<string>(listed.cut ? ["listed"] : []);
   const algorithm = commit && commit.length === 64 ? "sha256" : "sha1";
   const sources: Source[] = [];
   const configs: Source[] = [];
@@ -351,7 +351,7 @@ export function parseSource(path: string, text: string): Omit<CodeFile, "blob"> 
   const lineOf = (position: number) => file.getLineAndCharacterOfPosition(position).line + 1;
   const head = (node: ts.Node, end: number) => tidy(text.slice(node.getStart(file), end));
   const add = (node: ts.Node, symbol: Omit<CodeSymbol, "line" | "endLine">) => {
-    if (symbols.length >= INDEX_LIMITS.fileSymbols || symbol.name.length > INDEX_LIMITS.name) {
+    if (symbols.length >= INDEX_LIMITS.fileSymbols || symbol.name.length > INDEX_LIMITS.name || (symbol.container?.length ?? 0) > INDEX_LIMITS.name) {
       partial = true;
       return;
     }
@@ -363,10 +363,10 @@ export function parseSource(path: string, text: string): Omit<CodeFile, "blob"> 
       partial = true;
       return;
     }
-    imports.push({ spec, to: null, names, ...(reexport ? { reexport } : {}) });
+    imports.push({ spec, to: null, names: names.filter((pair) => pair.every((name) => name.length <= INDEX_LIMITS.name)), ...(reexport ? { reexport } : {}) });
   };
   const exportAs = (name: string, local: string) => {
-    if (exports.length < INDEX_LIMITS.fileSymbols && name.length <= INDEX_LIMITS.name) exports.push({ name, local });
+    if (exports.length < INDEX_LIMITS.fileSymbols && name.length <= INDEX_LIMITS.name && local.length <= INDEX_LIMITS.name) exports.push({ name, local });
   };
   const functionSignature = (node: ts.FunctionLikeDeclaration) => head(node, node.body ? node.body.getStart(file) : node.getEnd());
 
