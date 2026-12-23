@@ -128,6 +128,21 @@ describe("stopping a command on the dog's computer", () => {
     expect(jobs.unannounced()).toEqual([]);
   });
 
+  it("does not call a job stopped when which computer holds it could not be read", async () => {
+    const jobs = new ComputerJobs(null);
+    jobs.started({ id: "abcd1234", botId: "b1", threadId: "t1", command: "pnpm test", startedAt: 1, computerId: "cmp_own" });
+    let asked = 0;
+    const result = await stopComputerJobs(jobs, "t1", {
+      computer: async () => ({ state: "running", unplaced: true, box: { computerId: "cmp_shared" } as RunBox }),
+      stop: async () => { asked += 1; return "gone"; },
+      couldNotStop: () => {},
+      partlyStopped: () => {},
+    });
+    expect(result).toEqual({ stopped: [], partly: [], left: ["abcd1234"] });
+    expect(asked).toBe(0);
+    expect(jobs.count("t1")).toBe(1);
+  });
+
   it("removes a job only once its end is confirmed, says when part of it may still run, keeps it with a line when it could not be stopped, and leaves a sleeping computer's job to the watch", async () => {
     const jobs = new ComputerJobs(null);
     const job = (id: string, botId: string): ComputerJob => ({ id, botId, threadId: "t1", command: "pnpm dev", startedAt: 1 });

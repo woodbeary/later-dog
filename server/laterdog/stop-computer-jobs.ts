@@ -1,5 +1,5 @@
 import { failedTurnTool, type FailedTurnTool } from "../../shared/failed-turn.ts";
-import type { ComputerJob, ComputerJobs, JobComputer } from "./computer-jobs.ts";
+import { computerForJob, type ComputerJob, type ComputerJobs, type JobComputer } from "./computer-jobs.ts";
 import type { RunBox, RunStop } from "./computer-runs.ts";
 
 export interface StopComputerJobsDeps {
@@ -35,7 +35,7 @@ export async function stopComputerJobs(jobs: ComputerJobs, threadId: string, dep
     const release = jobs.hold(job.id);
     let result: RunStop = "alive";
     try {
-      const computer = await deps.computer(job.botId).catch(() => null);
+      const computer = await deps.computer(job.botId).then((found) => computerForJob(found, job)).catch(() => null);
       if (computer?.state === "asleep") {
         left.push(job.id);
         continue;
