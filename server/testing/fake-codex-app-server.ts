@@ -80,6 +80,50 @@ const notify = (method: string, params: any) => out({
   },
 });
 
+let compacting: { turnId: string; timer: ReturnType<typeof setTimeout> | undefined } | null = null;
+
+const reportToolServers = () => {
+  for (const name of (process.env.FAKE_CODEX_MCP_FAIL ?? "").split(",").filter(Boolean)) {
+    const params = { threadId: nativeThreadId, name, error: null, failureReason: null };
+    out({ jsonrpc: "2.0", method: "mcpServer/startupStatus/updated", params: { ...params, status: "starting" } });
+    out({ jsonrpc: "2.0", method: "mcpServer/startupStatus/updated", params: { ...params, status: "failed", error: "fixture tool server exited before it answered",
+      failureReason: process.env.FAKE_CODEX_MCP_FAIL_REASON ?? null } });
+  }
+};
+
+const compact = (msg: any) => {
+  const how = process.env.FAKE_CODEX_IDLE_COMPACT ?? "happy";
+  if (how === "unsupported") {
+    out({ jsonrpc: "2.0", id: msg.id, error: { code: -32601, message: "method not found" } });
+    return;
+  }
+  nativeThreadId = msg.params?.threadId ?? nativeThreadId;
+  const turnId = "compact-turn-1";
+  const scoped = (method: string, params: Record<string, unknown>) => notify(method, { turnId, ...params });
+  compacting = { turnId, timer: undefined };
+  out({ jsonrpc: "2.0", id: msg.id, result: {} });
+  notify("turn/started", { turn: { id: turnId, status: "inProgress" } });
+  scoped("item/started", { item: { id: "c-idle", type: "contextCompaction" } });
+  if (how === "hang" || how === "stuck") return;
+  compacting.timer = setTimeout(() => {
+    compacting = null;
+    if (how === "fail") {
+      scoped("error", { willRetry: false, error: { message: "fixture could not summarize" } });
+      notify("turn/completed", { turn: { id: turnId, status: "failed", error: { message: "fixture could not summarize" } } });
+      return;
+    }
+    if (how !== "nothing") {
+      scoped("thread/tokenUsage/updated", { tokenUsage: {
+        total: { inputTokens: 207, cachedInputTokens: 4, outputTokens: 53 },
+        last: { inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, totalTokens: 12209 },
+        modelContextWindow: 272000,
+      } });
+      scoped("item/completed", { item: { id: "c-idle", type: "contextCompaction" } });
+    }
+    notify("turn/completed", { turn: { id: turnId, status: "completed" } });
+  }, Number(process.env.FAKE_CODEX_IDLE_COMPACT_MS ?? 50));
+};
+
 const resolvedSandbox = (params: Record<string, unknown>) => {
   if (process.env.FAKE_CODEX_RESOLVED_SANDBOX) return JSON.parse(process.env.FAKE_CODEX_RESOLVED_SANDBOX);
   if (params.sandbox === "danger-full-access") return { type: "dangerFullAccess" };
@@ -358,6 +402,7 @@ process.stdin.on("data", (chunk) => {
         } else if (mode === "resume" || mode === "usage-limit" || mode === "review-events" || mode === "helper-events" || mode === "instructions-unsupported" || mode === "config-profile" || mode === "config-profile-unsupported" ||
             (mode === "resume-then-missing" && !existsSync(process.env.FAKE_CODEX_STATE ?? ""))) {
           threadReply({ jsonrpc: "2.0", id: msg.id, result: { thread: { id: msg.params?.threadId, ...(process.env.FAKE_CODEX_THREAD_PATH ? { path: process.env.FAKE_CODEX_THREAD_PATH } : {}) }, sandbox: resolvedSandbox(msg.params ?? {}) } });
+          reportToolServers();
         } else {
           out({ jsonrpc: "2.0", id: msg.id, error: { code: -32600, message: `no rollout found for thread id ${msg.params?.threadId}` } });
         }
@@ -395,8 +440,20 @@ process.stdin.on("data", (chunk) => {
         }
         break;
       }
+      case "thread/compact/start":
+        dump();
+        compact(msg);
+        break;
       case "turn/interrupt":
         dump();
+        if (compacting && msg.params?.turnId === compacting.turnId) {
+          if (process.env.FAKE_CODEX_IDLE_COMPACT === "stuck") break;
+          clearTimeout(compacting.timer);
+          out({ jsonrpc: "2.0", id: msg.id, result: {} });
+          notify("turn/completed", { turn: { id: compacting.turnId, status: "interrupted" } });
+          compacting = null;
+          break;
+        }
         if (process.env.FAKE_CODEX_INTERRUPT_SILENT) break;
         out({ jsonrpc: "2.0", id: msg.id, result: {} });
         notify("turn/completed", { turn: { status: "interrupted" } });
@@ -409,6 +466,7 @@ process.stdin.on("data", (chunk) => {
         } else if (msg.params?.permissions && (!experimentalApi || mode === "config-profile-unsupported")) {
           out({ jsonrpc: "2.0", id: msg.id, error: { code: -32602, message: "experimental API required for permissions" } });
         } else {
+          reportToolServers();
           threadReply({ jsonrpc: "2.0", id: msg.id, result: { thread: { id: "codex-thread-1", ...(process.env.FAKE_CODEX_THREAD_PATH ? { path: process.env.FAKE_CODEX_THREAD_PATH } : {}) }, model: "fake-codex-model", sandbox: resolvedSandbox(msg.params ?? {}) } });
         }
         break;
