@@ -120,6 +120,33 @@ describe("an attachment read from the computer side", () => {
   });
 
   it.each([
+    ["no extension", ""],
+    ["a long extension", ".excalidraw"],
+    ["an image", ".png"],
+  ])("copies an attachment a command names by itself after moving into the folder (%s)", async (_case, extension) => {
+    const name = `${randomUUID()}${extension}`;
+    const source = join(attachments, name);
+    writeFileSync(source, `bytes of ${name}`);
+    const messages = [{ role: "user", text: `<attached-file path="${source}" name="sent${extension}" />`, attachments: [{ path: source }] }];
+    const chat = { owned: (asked: string) => chatAttachmentPath(join(attachments, asked), attachments, messages), computer: async () => ({ ...computer, computerId: `cmp_bare_${name}` }) };
+    const command = `cd ~/attachments && cat ${name}`;
+
+    expect(await createAttachmentCarrier()(command, chat)).toBe(command);
+    expect(await bash(command)).toMatchObject({ exitCode: 0, stdout: `bytes of ${name}` });
+  });
+
+  it("leaves a command alone, without reaching for the computer, when it names no attachment this chat owns", async () => {
+    let asked = 0;
+    const chat = { owned: (name: string) => chatAttachmentPath(join(attachments, name), attachments, []), computer: async () => { asked += 1; return computer; } };
+    const carry = createAttachmentCarrier();
+
+    for (const command of ["ls -la ~/attachments", `cat ${OTHER}`, `cd ~/attachments && cat ${NAME}`, `resume ${randomUUID()}`]) {
+      expect(await carry(command, chat)).toBe(command);
+    }
+    expect(asked).toBe(0);
+  });
+
+  it.each([
     ["one byte over a part", 4 * 1024 + 1],
     ["exactly three parts", 3 * 4 * 1024],
     ["many parts", 10 * 4 * 1024 + 7],
