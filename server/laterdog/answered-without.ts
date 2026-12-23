@@ -1,7 +1,7 @@
+import { ANSWERED_WITHOUT, isAnsweredWithout } from "../../shared/answered-without.ts";
 import type { RuntimeEvent } from "../../shared/runtime-events.ts";
 import type { WireMessage } from "../../shared/wire.ts";
 
-export const ANSWERED_WITHOUT = "notice: Answered without ";
 export const COMPUTER_NOT_READY = "computer tools (the cloud computer was not ready)";
 
 const SERVER_LINE = /^MCP server (?:failed to load: (.{1,120})|(.{1,120}?): (failed|needs-auth))$/;
@@ -36,10 +36,8 @@ export function answeredWithoutLine(parts: readonly string[]): string {
 
 function alreadySaid(path: readonly WireMessage[]): Set<string> {
   const said = new Set<string>();
-  for (const message of path) {
-    const name = message.kind === "activity" ? message.tool?.name : undefined;
-    if (!name?.startsWith(ANSWERED_WITHOUT)) continue;
-    for (const part of name.slice(ANSWERED_WITHOUT.length, -1).split(", ")) said.add(part);
+  for (const message of path.filter(isAnsweredWithout)) {
+    for (const part of message.tool!.name.slice(ANSWERED_WITHOUT.length, -1).split(", ")) said.add(part);
   }
   return said;
 }

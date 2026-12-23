@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { argumentProblem, toolNamed } from "../../deploy/laterdog/computers/src/mcp-tools.ts";
 import { STUCK_CASES } from "../../scripts/decision-eval/stuck-cases.ts";
 import type { WireMessage } from "../../shared/wire.ts";
 import {
@@ -143,7 +144,9 @@ describe("the included decide tool", () => {
     expect(await decide(stuckState("do it", STUCK))).toEqual({ ok: true, p: 0.91 });
     const [url, init] = fetchImpl.mock.calls[0]!;
     expect(url).toBe("http://127.0.0.1:9/mcp");
-    expect(JSON.parse(init!.body as string).params).toEqual({ name: "decide", arguments: { state: { request: "do it", last_reply: STUCK }, questions: { can_proceed: STUCK_QUESTION } } });
+    const sent = JSON.parse(init!.body as string).params;
+    expect(sent).toEqual({ name: "decide", arguments: { state: { request: "do it", last_reply: STUCK }, questions: { can_proceed: STUCK_QUESTION } } });
+    expect(argumentProblem(toolNamed(sent.name)!, sent.arguments)).toBeNull();
   });
 
   it("fails open on a refusal, an unreadable answer and a slow service", async () => {
