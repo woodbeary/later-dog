@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { launchVerificationServer, runControlLaterDog, type VerificationServer } from "./control-laterdog.ts";
-import { compare, table, type Budget, type BudgetLine } from "./desktop-perf-budget.ts";
+import { compare, table, type Budget, type BudgetLine, type Comparison } from "./desktop-perf-budget.ts";
 import { readMeasures, type PerfResult } from "./desktop-perf-measures.ts";
 import { agentBrowser, ensureUiBrowser, installedChrome, sessionEnv, UI_TOOLS_DIR } from "./testing/control-laterdog-ui.ts";
 import { fixtureApi, mountPreview, REPO_ROOT, type MountedPreview } from "./testing/preview-fixture.ts";
@@ -19,6 +19,9 @@ const SYSTEM_BROWSERS = ["/usr/bin/chromium"];
 const TEST_RUNNER_ENV = /^(?:NODE_ENV|TEST|MODE|DEV|PROD|VITEST.*)$/;
 const PERF_TIMEOUT_MS = 15 * 60_000;
 const BUILD_TIMEOUT_MS = 10 * 60_000;
+export const KEEPING_UP_CALIBRATION_MS = 300;
+const HOLDS_WHEN_BUSY = /^(?:counted\.typing\.|landing\.following\.rowsAboveMovedPx$|landing\.scrolledUp\.rowsInViewMovedPx$)/;
+const ANIMATIONS_DONE = "document.getAnimations().every((animation) => animation.playState !== 'running' || animation.effect.getTiming().iterations === Infinity)";
 
 export const SKINS = [["light", "daylight"], ["dark", "midnight"]] as const;
 export const SCREENS = ["chat", "sidebar", "computer-panel", "settings"] as const;
@@ -50,12 +53,25 @@ export interface LookResult {
   perf: { result: PerfResult | null; output: string };
 }
 
-export function holdsOnAnyComputer(line: BudgetLine): boolean {
-  return line.kind === "count" && (line.measure.startsWith("counted.") || line.measure.endsWith("MovedPx"));
+export function redrawBudget(budget: Budget): Budget {
+  return { lines: budget.lines.filter((line) => line.kind === "count" && (line.measure.startsWith("counted.") || line.measure.endsWith("MovedPx"))) };
 }
 
-export function steadyBudget(budget: Budget): Budget {
-  return { lines: budget.lines.filter(holdsOnAnyComputer) };
+export function judgedLines(budget: Budget, result: PerfResult): { lines: BudgetLine[]; note: string | null } {
+  const { lines } = redrawBudget(budget);
+  const calibration = result.calibration?.ms;
+  if (calibration !== undefined && calibration <= KEEPING_UP_CALIBRATION_MS) return { lines, note: null };
+  const held = lines.filter((line) => HOLDS_WHEN_BUSY.test(line.measure));
+  const left = lines.filter((line) => !held.includes(line));
+  return {
+    lines: held,
+    note: `This computer was too slow or busy to judge ${left.length} lines (calibration ${calibration ?? "not measured"} ms, limit ${KEEPING_UP_CALIBRATION_MS} ms): ${left.map((line) => line.label).join("; ")}.`,
+  };
+}
+
+export function judge(budget: Budget, result: PerfResult): { comparison: Comparison; note: string | null } {
+  const { lines, note } = judgedLines(budget, result);
+  return { comparison: compare({ lines }, readMeasures(result)), note };
 }
 
 export function readBudget(path = BUDGET_FILE): Budget {
@@ -116,7 +132,7 @@ export function lookVerdict(look: LookResult): { pass: boolean; reasons: string[
     return shot && shot.bytes > 0 && !shot.problem ? [] : [`no picture of ${screen} in ${tone}${shot?.problem ? ` (${shot.problem})` : ""}`];
   }));
   const speed = look.perf.result
-    ? compare(steadyBudget(look.budget), readMeasures(look.perf.result)).results
+    ? judge(look.budget, look.perf.result).comparison.results
         .filter((line) => line.verdict === "FAIL")
         .map((line) => `${line.line.label}: ${line.measured ?? "not measured"}, budget ${line.limit}`)
     : ["the speed measures did not run"];
@@ -130,7 +146,7 @@ export function renderReport(look: LookResult): string {
     const shot = look.shots.find((candidate) => candidate.screen === screen && candidate.tone === tone);
     return shot && shot.bytes > 0 && !shot.problem ? `![${screen} ${tone}](${shot.file})` : `missing${shot?.problem ? `: ${shot.problem}` : ""}`;
   };
-  const judged = look.perf.result ? table(compare(steadyBudget(look.budget), readMeasures(look.perf.result))) : "not measured";
+  const speed = look.perf.result ? judge(look.budget, look.perf.result) : null;
   return [
     "# Look and speed",
     "",
@@ -149,15 +165,16 @@ export function renderReport(look: LookResult): string {
     "",
     "## Speed lines that decide the verdict",
     "",
-    "Redraw counts and pixels moved, which do not depend on how fast this computer is.",
+    "Redraw counts and pixels moved.",
+    ...(speed?.note ? ["", speed.note] : []),
     "",
     "```",
-    judged,
+    speed ? table(speed.comparison) : "not measured",
     "```",
     "",
     "## Everything the quick check printed",
     "",
-    "Task times in this table depend on the computer and its load, and do not decide the verdict.",
+    "Lines left out of the table above, task times among them, do not decide the verdict.",
     "",
     "```",
     look.perf.output.trim().slice(-6_000),
@@ -182,7 +199,7 @@ async function shoot(out: string, note: (line: string) => void): Promise<{ shots
     await api("POST", `/api/bots/${bot.id}/messages`, { text: "Where does the release stand?", threadId: bot.threadId, sendId: randomUUID().replaceAll("-", "") });
     await runControlLaterDog(["wait", "--bot", bot.id, "--timeout", "90", "--url", url]);
     preview = await mountPreview(fixture, { entry: "/scripts/testing/threads-preview.tsx", route: "/__threads.html", title: "Isolated later.dog Chat", logLevel: "warn" });
-    env = sessionEnv({ home: fixture.info.dataDir, session: `laterdog-look-${new URL(url).port}`, chrome });
+    env = { ...sessionEnv({ home: fixture.info.dataDir, session: `laterdog-look-${new URL(url).port}`, chrome }), AGENT_BROWSER_DEFAULT_TIMEOUT: "90000" };
     const browserEnv = env;
     const page = (...args: string[]) => agentBrowser(binary, browserEnv, args, 120_000);
     const until = (expression: string) => page("wait", "--fn", expression);
@@ -208,6 +225,7 @@ async function shoot(out: string, note: (line: string) => void): Promise<{ shots
         const file = `${screen}-${tone}.png`;
         try {
           await reach();
+          await until(ANIMATIONS_DONE);
           await page("wait", "800");
           await page("screenshot", SELECTORS[screen], join(out, file));
           shots.push({ screen, tone, file, bytes: statSync(join(out, file)).size });

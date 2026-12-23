@@ -16,10 +16,9 @@ and a dark skin. It then builds the window and runs
 the eight pictures and `perf.json`. `--dist DIR` reuses a build you already made.
 
 `report.md` starts with `LOOK: PASS` or `LOOK: FAIL`, and the command exits 0 or 1.
-It passes when all eight pictures were taken, the page threw no error, and every
-redraw count and pixel line of the budget holds. Task times are printed and do
-not decide, so two reports on one commit give the same answer on a busy computer.
-A person still has to look at the pictures.
+It passes when all eight pictures were taken, the page threw no error, and the
+redraw and pixel lines it judges hold (below). Task, frame and duration lines are
+printed and do not decide. A person still has to look at the pictures.
 
 The pictures use the browser the other interface checks install; set
 `LATERDOG_AGENT_BROWSER_PATH` and `AGENT_BROWSER_EXECUTABLE_PATH` to use one you
@@ -36,10 +35,19 @@ redraw and pixel lines of `scripts/desktop-perf.budget.json` when
 LATERDOG_UI_E2E=1 pnpm exec vitest run scripts/desktop-perf-budget-ui.e2e.test.ts
 ```
 
-It fails on `BUDGET: FAIL`. It needs `playwright-core` (installed with the
-checkout) and a Chromium, and says which one is missing when it skips. It leaves
-out the task, frame and duration lines, which move with the computer's load; run
-the full budget for those ([desktop-performance.md](desktop-performance.md)).
+It fails when a line it judges is over budget, and prints the table. It needs
+`playwright-core` (installed with the checkout) and a Chromium, and says which
+one is missing when it skips. It leaves out the task, frame and duration lines;
+run the full budget for those ([desktop-performance.md](desktop-performance.md)).
+
+How many commits a working turn takes depends on how long the computer needs for
+it. The run times a fixed piece of work (`calibration.ms`, about 190 ms on the
+computer the budget was set on). Up to 300 ms every redraw and pixel line is
+judged. Above that, only the lines that stayed put on a heavily loaded computer
+are: typing commits, typing components, the rows above a reply landing while
+following, and the rows in view while scrolled up. The run names the lines it did
+not judge, so read that sentence before trusting a pass. The report uses the same
+rule.
 
 ## Prompt size
 

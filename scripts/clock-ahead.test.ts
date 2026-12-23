@@ -32,7 +32,7 @@ describe("a clock that runs ahead", () => {
   it("shifts the global clock once however often it is installed, and not at all without days", () => {
     const was = globalThis.Date;
     try {
-      installClockAhead(undefined);
+      installClockAhead("");
       const real = Date.now();
       installClockAhead("7");
       installClockAhead("7");
