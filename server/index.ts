@@ -23349,7 +23349,7 @@ server.listen(PORT, "127.0.0.1", async () => {
     if (companyShutdown) return;
   }
   routines!.start();
-  if (safeMode.active) await postSafeModeNotice();
+  if (safeMode.active) await postSafeModeNotice().catch((error) => console.warn(`[safe mode] the chat line could not be posted: ${(error as Error).message}`));
   else {
     objectRoutines?.start();
     objectInbox?.start();
@@ -23370,7 +23370,7 @@ server.listen(PORT, "127.0.0.1", async () => {
 async function postSafeModeNotice(): Promise<void> {
   const main = store.bot(store.mainBotId() ?? "");
   if (!main) return;
-  await readChatHistory(main.threadId).catch(() => {});
+  await readChatHistory(main.threadId);
   store.appendMessage(main.threadId, { role: "bot", kind: "activity", tool: { name: `notice: ${safeMode.notice}`, ok: true } });
 }
 
