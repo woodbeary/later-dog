@@ -8,6 +8,7 @@ import {
   UNANSWERED_MAC_INPUT_TEXT,
   UNANSWERED_MAC_TYPED_TEXT,
   answerWasLost,
+  carriedYes,
   createMacScreens,
   macCallDigest,
   macExactDetail,
@@ -145,6 +146,13 @@ describe("what an Allow is bound to", () => {
     expect(macExactDetail(typed)).toBe("typing into a command it already started\nyes");
     expect(macExactDetail({ action: "command_input", input: "hunter2", shown: { input: "the saved password" } })).toBe("typing into a command it already started\nthe saved password");
     expect(macExactDetail({ action: "run_command", command: "ls" })).toBeNull();
+  });
+
+  it("carries a yes from an earlier card only to the Mac it was asked about", () => {
+    expect(carriedYes(true, true, MAC)).toEqual({ personSaidYes: true, named: { computer_id: MAC } });
+    expect(carriedYes(true, true, undefined)).toEqual({ personSaidYes: false, named: {} });
+    expect(carriedYes(true, false, MAC)).toEqual({ personSaidYes: false, named: {} });
+    expect(carriedYes(false, true, MAC)).toEqual({ personSaidYes: true, named: {} });
   });
 
   it("counts only an unclear answer as lost", () => {

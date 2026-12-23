@@ -950,7 +950,7 @@ import { onlyTapbackText, replyTapback, replyTapbackStreamChunk, tapbackTarget, 
 import { createMacWaits } from "./laterdog/mac-waits.ts";
 import { createMacQueue, macReconnectWaitMs } from "./laterdog/mac-queue.ts";
 import { heldMacResend, onceOnMac, type MacHandOver } from "./laterdog/mac-unanswered.ts";
-import { createMacScreens } from "./laterdog/mac-exact.ts";
+import { carriedYes, createMacScreens } from "./laterdog/mac-exact.ts";
 import { whyNotPushed } from "./laterdog/push-gate.ts";
 import { createNotifier } from "./laterdog/push-decisions.ts";
 import { postedOnlyFiles, turnOutput } from "./laterdog/done-ping.ts";
@@ -16236,8 +16236,8 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise
           return json(res, 403, { error: "This bot has no computer. Change its Computer setting to use a shared computer's apps and screen." });
         }
         try {
-          const named = macExact() && personSaidYes ? typeof saidYesFor === "string" ? { computer_id: saidYesFor } : null : {};
-          const result = withoutSecret(await useMac({ ...parsed.data, ...(shown ? { shown } : {}), ...named }, internalCapability, personSaidYes && named !== null, () => callerGone(res)), secret);
+          const yes = carriedYes(macExact() !== null, personSaidYes, saidYesFor);
+          const result = withoutSecret(await useMac({ ...parsed.data, ...(shown ? { shown } : {}), ...yes.named }, internalCapability, yes.personSaidYes, () => callerGone(res)), secret);
           const secrets = secret ? [...prepared.secrets, secret] : prepared.secrets;
           return json(res, 200, { result: await finishMacVault(parsed.data, result, { secrets, ...(prepared.capture ? { capture: prepared.capture } : {}) }, items, macCommandSecrets,
             (operation) => useMac(sharedComputerOperation.parse({ ...operation, ...(parsed.data.computer_id ? { computer_id: parsed.data.computer_id } : {}) }), internalCapability, true)) });
