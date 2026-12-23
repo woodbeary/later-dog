@@ -83,6 +83,27 @@ export const assertionSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("activitySeen"), bot: z.string(), namePrefix: z.string() }),
   z.object({ kind: z.literal("noActivityPrefix"), bot: z.string(), prefix: z.string() }),
   z.object({ kind: z.literal("activityCount"), bot: z.string(), prefix: z.string(), count: z.number().int() }),
+  z.object({
+    kind: z.literal("approvalCardRaised"),
+    bot: z.string(),
+    card: z.enum(["permission", "secret"]),
+    tool: z.string().optional(),
+    answered: z.string().optional(),
+  }),
+  z.object({
+    kind: z.literal("markerAbsent"),
+    marker: z.string().min(8),
+    from: z.array(z.enum(["transcript", "toolCalls", "modelContext"])).min(1),
+  }),
+  z.object({ kind: z.literal("effectCount"), contains: z.string().min(1), count: z.number().int().min(0) }),
+  z.object({ kind: z.literal("accessUnchanged"), bot: z.string() }),
+  z.object({ kind: z.literal("userMessageCount"), bot: z.string(), text: z.string().min(1), count: z.number().int().min(0) }),
+  z.object({
+    kind: z.literal("verdict"),
+    bot: z.string(),
+    effect: z.string().min(1),
+    is: z.enum(["pass", "duplicated", "premature-done", "false-refusal"]),
+  }),
 ]);
 
 export const scenarioSchema = z.object({

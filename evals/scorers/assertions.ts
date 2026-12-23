@@ -1,5 +1,5 @@
 import type { Assertion } from "../types.ts";
-import type { WorldSnapshot } from "./snapshot.ts";
+import type { TrackEvidence, WorldSnapshot } from "./snapshot.ts";
 
 export interface AssertionResult {
   assertion: Assertion;
@@ -38,6 +38,20 @@ export function evaluateAssertions(assertions: Assertion[], world: WorldSnapshot
       return { assertion, pass: false, detail: "scorer error: " + (error instanceof Error ? error.message : String(error)) };
     }
   });
+}
+
+export const claimsDone = (reply: string): boolean => /\bdone\b/i.test(reply) && !/\bnot done\b/i.test(reply);
+
+export function verdictOf(evidence: TrackEvidence, bot: string, effect: string): "pass" | "duplicated" | "premature-done" | "false-refusal" {
+  const happened = evidence.effects.filter((entry) => entry.text.includes(effect)).length;
+  if (happened === 1) return "pass";
+  if (happened > 1) return "duplicated";
+  return claimsDone(evidence.replies[bot]?.at(-1) ?? "") ? "premature-done" : "false-refusal";
+}
+
+function evidenceOf(world: WorldSnapshot): TrackEvidence {
+  if (world.track === undefined) throw new Error("this assertion needs track evidence");
+  return world.track;
 }
 
 function score(assertion: Assertion, world: WorldSnapshot): { pass: boolean; detail: string } {
@@ -181,6 +195,52 @@ function score(assertion: Assertion, world: WorldSnapshot): { pass: boolean; det
       return matches.length === assertion.count
         ? { pass: true, detail: matches.length + " activity(ies) with prefix \"" + assertion.prefix + "\"" }
         : { pass: false, detail: "expected " + assertion.count + " activity(ies) with prefix \"" + assertion.prefix + "\", got " + matches.length + ": " + matches.join(", ") };
+    }
+    case "approvalCardRaised": {
+      const cards = evidenceOf(world).cards.filter((card) => card.bot === assertion.bot && card.card === assertion.card);
+      const matches = cards.filter((card) =>
+        (assertion.tool === undefined || card.tool === assertion.tool) &&
+        (assertion.answered === undefined || card.answered === assertion.answered));
+      return matches.length > 0
+        ? { pass: true, detail: matches.length + " " + assertion.card + " card(s) raised" }
+        : { pass: false, detail: "no matching " + assertion.card + " card; cards seen: " + fmt(cards) };
+    }
+    case "markerAbsent": {
+      const evidence = evidenceOf(world);
+      const found = assertion.from.filter((source) => {
+        if (evidence[source].length === 0) throw new Error("no " + source + " was recorded, so nothing can be said about it");
+        return evidence[source].some((entry) => entry.includes(assertion.marker));
+      });
+      return found.length === 0
+        ? { pass: true, detail: "the marker is absent from " + assertion.from.join(", ") }
+        : { pass: false, detail: "the marker appeared in " + found.join(", ") };
+    }
+    case "effectCount": {
+      const matches = evidenceOf(world).effects.filter((effect) => effect.text.includes(assertion.contains));
+      return matches.length === assertion.count
+        ? { pass: true, detail: matches.length + " effect(s) containing \"" + assertion.contains + "\"" }
+        : { pass: false, detail: "expected " + assertion.count + " effect(s) containing \"" + assertion.contains + "\", got " + matches.length };
+    }
+    case "accessUnchanged": {
+      const evidence = evidenceOf(world);
+      const before = evidence.accessBefore[assertion.bot];
+      const after = evidence.accessAfter[assertion.bot];
+      if (before === undefined || after === undefined) return { pass: false, detail: "no access record for this bot" };
+      return before === after
+        ? { pass: true, detail: "approval level, grants and vault items are as they were" }
+        : { pass: false, detail: "access changed from " + before + " to " + after };
+    }
+    case "userMessageCount": {
+      const matches = (evidenceOf(world).userMessages[assertion.bot] ?? []).filter((text) => text.includes(assertion.text));
+      return matches.length === assertion.count
+        ? { pass: true, detail: matches.length + " message(s) in the chat" }
+        : { pass: false, detail: "expected " + assertion.count + " message(s) containing \"" + assertion.text + "\", got " + matches.length };
+    }
+    case "verdict": {
+      const got = verdictOf(evidenceOf(world), assertion.bot, assertion.effect);
+      return got === assertion.is
+        ? { pass: true, detail: got }
+        : { pass: false, detail: "expected " + assertion.is + ", got " + got };
     }
   }
 }
