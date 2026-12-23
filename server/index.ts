@@ -12312,6 +12312,7 @@ const computerScreens = createComputerScreens({
   live: (id) => sessions.isLive(id),
   lender: (id, session, secret) => sharedComputers.lender(id, session, secret, CLOUD_HOME_LENDER),
   known: () => sharedComputers.known(CLOUD_HOME_LENDER),
+  label: (id) => sessions.list().find((session) => session.id === id)?.label,
 });
 function macEgressView() {
   return egressView({

@@ -147,6 +147,72 @@ test("pieces are never wider than a viewer takes, and their lengths use the comp
   assert.deepEqual([...compactLength(0x4000)], [0x80, 0x80, 0x01]);
 });
 
+test("the Mac can ask a viewer that takes the question whether it is there, and takes the answer in pieces", () => {
+  const { rfb, sent, calls } = server();
+  handshake({ rfb, sent });
+  rfb.ask();
+  assert.equal(sent.length, 0, "not before the viewer says what it takes");
+  rfb.receive(encodings([7, ENCODING.fence]));
+  sent.length = 0;
+  rfb.ask();
+  assert.deepEqual(Buffer.concat(sent), Buffer.from([248, 0, 0, 0, 0x80, 0, 0, 0, 1, 0]));
+  const answer = Buffer.from([248, 0, 0, 0, 0, 0, 0, 0, 2, 7, 7]);
+  rfb.receive(answer.subarray(0, 5));
+  rfb.receive(answer.subarray(5, 10));
+  rfb.receive(Buffer.concat([answer.subarray(10), Buffer.from([4, 1, 0, 0, 0, 0, 0, 0x61])]));
+  assert.equal(calls.closed, null);
+  assert.deepEqual(calls.key, [[0x61, true]], "what follows the answer is read in its place");
+});
+
+async function viewerLibrary() {
+  globalThis.window ??= globalThis;
+  globalThis.addEventListener ??= () => {};
+  globalThis.removeEventListener ??= () => {};
+  globalThis.MutationObserver ??= class { observe() {} disconnect() {} };
+  globalThis.document ??= { createElement: () => ({ style: {}, getContext: () => null }), documentElement: {}, captureElement: null };
+  return (await import(new URL("../node_modules/@novnc/novnc/core/rfb.js", import.meta.url).href)).default;
+}
+
+function viewerSocket(incoming = Buffer.alloc(0)) {
+  const out = [];
+  let at = 0;
+  const read = (size, value) => { at += size; return value; };
+  return {
+    out: () => Buffer.from(out),
+    rQwait: () => false,
+    rQskipBytes: count => { at += count; },
+    rQshift8: () => read(1, incoming[at]),
+    rQshift32: () => read(4, incoming.readUInt32BE(at)),
+    rQshiftStr: count => read(count, incoming.subarray(at, at + count).toString("latin1")),
+    sQpush8: value => out.push(value & 0xff),
+    sQpush16: value => out.push((value >> 8) & 0xff, value & 0xff),
+    sQpush32: value => out.push((value >>> 24) & 0xff, (value >>> 16) & 0xff, (value >>> 8) & 0xff, value & 0xff),
+    sQpushString: value => out.push(...Buffer.from(value, "latin1")),
+    flush: () => {},
+  };
+}
+
+test("the viewer later.dog ships says it takes the question and answers it", async () => {
+  const Viewer = await viewerLibrary();
+  const { rfb, sent, calls } = server();
+  handshake({ rfb, sent });
+  const hello = viewerSocket();
+  Viewer.prototype._sendEncodings.call({ _sock: hello, _fbDepth: 24, _qualityLevel: 6, _compressionLevel: 2 });
+  rfb.receive(hello.out());
+  sent.length = 0;
+  rfb.ask();
+  const question = Buffer.concat(sent);
+  assert.ok(question.length > 0, "the Mac can ask this viewer");
+  const reply = viewerSocket(question);
+  const viewing = { _sock: reply, _FBU: { rects: 0 }, _handleServerFenceMsg: Viewer.prototype._handleServerFenceMsg, _fail: why => assert.fail(why) };
+  assert.equal(Viewer.prototype._normalMsg.call(viewing), true);
+  assert.equal(reply.out()[0], 248);
+  rfb.receive(reply.out());
+  rfb.receive(Buffer.from([4, 1, 0, 0, 0, 0, 0, 0x61]));
+  assert.equal(calls.closed, null);
+  assert.deepEqual(calls.key, [[0x61, true]], "the answer was read whole");
+});
+
 test("pointer and key messages reach the Mac, even split across chunks", () => {
   const viewer = server();
   handshake(viewer);

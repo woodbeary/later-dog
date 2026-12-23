@@ -38,11 +38,13 @@ export interface CloudLendingSnapshot {
   screenAvailable: boolean;
   state?: CloudLendingState;
   activity?: LendingActivityEntry[];
+  screenSharing?: boolean;
 }
 export interface CloudLendingBridge {
   state(): Promise<CloudLendingSnapshot>;
   setHome(on: boolean): Promise<CloudLendingSnapshot>;
   setPresence?(on: boolean): Promise<CloudLendingSnapshot>;
+  setScreenSharing?(on: boolean): Promise<CloudLendingSnapshot>;
 }
 export type CloudLendingVerdict = { allow: true } | { pause: string } | { stop: "signed-out" | "account-changed" | "machine-changed" };
 export function cloudLendingVerdict(binding: { accountId: string; origin: string } | null | undefined, current: { status: string; accountId: string | null; origin: string | null } | null, env: { origin: string } | null | undefined): CloudLendingVerdict;
@@ -61,7 +63,13 @@ export function createComputerSharing(options: {
   home?: string;
   activityFile?: string;
   cloud?: () => { status: string; accountId: string | null; origin: string | null } | null;
-  onChange?: (summary: { lending: string[]; busy: { env: string; action: string; by?: string } | null }) => void;
+  onChange?: (summary: {
+    lending: string[];
+    busy: { env: string; action: string; by?: string } | null;
+    connected: boolean;
+    sendingPictures: boolean;
+    screen: { shared: boolean; viewers: { by: string; controlling: boolean }[] } | null;
+  }) => void;
   presence?: {
     begin(job: { id: string; by: string; operation: Record<string, unknown>; grant: unknown; cursor?: (on: boolean, session: string) => Promise<void> }): Promise<void> | void;
     end(id: string): void;
@@ -72,6 +80,14 @@ export function createComputerSharing(options: {
   computerName?: () => Promise<string> | string;
   retryMs?: number;
   egress?: Pick<MacEgressClient, "start" | "stop" | "homeHolds" | "connected"> | null;
+  macScreen?: {
+    start(options: { origin: string; grantId: string; secret: string; live: () => boolean }): void;
+    stop(): void;
+    share?(on: boolean): void;
+    watch?(listener: () => void): void;
+    viewers?(): { by: string; controlling: boolean }[];
+  } | null;
+  clock?: { setTimeout(run: () => void, ms: number): unknown; clearTimeout(timer: unknown): void };
 }): {
   state(id: string): SharingState;
   activity(id?: string, limit?: number): LendingActivityEntry[];
@@ -85,6 +101,8 @@ export function createComputerSharing(options: {
   setHome(on: boolean): Promise<void>;
   presenceShown(): boolean;
   setPresence(on: boolean): void;
+  screenShared(): boolean;
+  setScreenSharing(on: boolean): void;
   cloudChanged(): void;
   start(options?: { maintainer?: boolean }): void;
   close(): void;

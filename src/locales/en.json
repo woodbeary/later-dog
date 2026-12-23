@@ -421,6 +421,8 @@
   "lending.mac.egress": "Dogs' web traffic leaves through the internet of {name}.",
   "lending.presence.title": "Show what dogs do on this Mac",
   "lending.presence.explain": "A small bar at the top of the screen names the dog and what it's doing, with Stop. The screen edges glow while it uses apps.",
+  "lending.screen.title": "Screen sharing",
+  "lending.screen.explain": "Your phone and other signed-in devices can see and control this Mac's screen. The menu bar says when one does. Off also stops the live picture while a dog works.",
   "lending.status.paused": "Paused until you sign in to later.dog Cloud again.",
   "lending.activity.title": "What My Cloud did on this Mac",
   "lending.activity.empty": "Nothing yet.",

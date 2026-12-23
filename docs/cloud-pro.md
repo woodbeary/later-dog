@@ -481,12 +481,32 @@ open: quitting it (or the Mac sleeping) only pauses lending, and it resumes
 when the app runs again with the switch still on. Below the choices, **Activity
 on this computer** lists every request the Cloud made, refused ones included.
 
-While lending is on, a menu-bar item shows it (**In use** while the Cloud is
-running something on this Mac) with **Stop lending**. Turning the switch off or
-choosing **Stop lending** stops at once: the Cloud is told, a running action
-is cancelled (the computer-control transport is closed and the screen lease
-released), and nothing more runs. An action an app had already started may
-still finish.
+On a Mac, a menu bar item stays while lending is on. Its title is empty while
+nothing is happening, **In use** (or the dog's name) while the Cloud runs
+something, and starts with **Watched** or **Controlled** while one of the
+person's devices has the Mac's screen open, with a menu line naming that
+device. **Controlled** means its pointer, keys or clipboard arrived in the last
+ten seconds. The Mac asks a quiet viewer whether it is still there inside the
+screen stream and closes the screen after thirty seconds without a word, so a
+viewer whose connection died behind a relay does not stay listed.
+
+The pictures a dog's live preview takes are not a person watching, but they do
+leave the Mac for the Cloud, which shows them to the person's signed-in devices.
+While they are going, and for a few seconds after the last one, the menu says
+**My Cloud is getting a live picture of this Mac's screen**, under the title
+**Live picture** when there is nothing else to name.
+
+**Stop screen sharing** in that menu, or the **Screen sharing** switch under
+lending in Settings, closes every open screen, refuses new ones and stops the
+live preview, and is remembered until the person allows it again. A stop takes
+effect even when the choice can't be saved, and the failure is reported; allowing
+takes effect only once it is saved. Lending and dog work go on. On other
+computers the item shows only while the Cloud is running something.
+
+**Turn off for this Mac** stops lending at once, as turning the switch off does:
+the Cloud is told, a running action is cancelled (the computer-control transport
+is closed and the screen lease released), and nothing more runs. An action an
+app had already started may still finish.
 
 ### How it is enforced
 

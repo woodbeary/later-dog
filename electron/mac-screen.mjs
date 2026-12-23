@@ -6,19 +6,33 @@ const OPEN = 1;
 export const WAKE_CHECK_MS = 5000;
 export const SLEPT_AFTER_MS = 30_000;
 const NOT_READY = Object.freeze({ screen: false, need: null });
+export const CONTROL_CALM_MS = 10_000;
+export const SHARING_OFF = Object.freeze({ screen: false, need: "off" });
+export const UNNAMED_VIEWER = "One of your devices";
+const viewerName = value => (typeof value === "string" ? value.replace(/[\p{Cc}\p{Cf}]+/gu, " ").replace(/\s+/g, " ").trim().slice(0, 60) : "") || UNNAMED_VIEWER;
 const ASKABLE = new Set(["screen", "control", "screen-and-control"]);
 
 export function createMacScreen({
   headers = async () => ({}), WebSocket: Socket = globalThis.WebSocket, engine, clock = globalThis, retryMs = SCREEN_RETRY_MS,
-  now = () => Date.now(), wakeCheckMs = WAKE_CHECK_MS, sleptAfterMs = SLEPT_AFTER_MS,
+  now = () => Date.now(), wakeCheckMs = WAKE_CHECK_MS, sleptAfterMs = SLEPT_AFTER_MS, calmMs = CONTROL_CALM_MS,
 } = {}) {
   let run = null;
   let askedForAccess = false;
+  let shared = true;
+  let listener = () => {};
   const views = new Set();
+  const viewers = () => [...views].filter(entry => entry.watching).map(entry => ({ by: entry.by, controlling: entry.calming !== null }));
+  const tell = () => { try { listener(); } catch {} };
 
   const say = (socket, said) => { if (socket.readyState === OPEN) socket.send(JSON.stringify(said)); };
   const address = current => `${current.origin.replace(/^http/i, "ws")}${SCREEN_PATH}${current.grantId}/relay`;
-  const ready = () => engine.ready().catch(() => NOT_READY);
+  const ready = async () => {
+    if (shared) {
+      const found = await engine.ready().catch(() => NOT_READY);
+      if (shared) return found;
+    }
+    return SHARING_OFF;
+  };
   const askForAccess = need => {
     if (askedForAccess || !ASKABLE.has(need)) return;
     askedForAccess = true;
@@ -32,20 +46,41 @@ export function createMacScreen({
     current.timer = clock.setTimeout(() => { current.timer = null; void standBy(current); }, wait);
   };
 
-  const view = (current, socket) => {
+  const view = (current, socket, by) => {
     const stream = engine.connect();
     let ended = false;
     const entry = {
-      write: data => { if (!ended && current.live()) stream.write(Buffer.from(data)); else entry.end(); },
+      by,
+      watching: false,
+      calming: null,
+      write: data => {
+        if (ended || !current.live()) { entry.end(); return; }
+        if (!entry.watching) { entry.watching = true; tell(); }
+        stream.write(Buffer.from(data));
+      },
+      refuse: state => {
+        say(socket, { t: "refused", ...state });
+        entry.end();
+      },
       end: () => {
         if (ended) return;
         ended = true;
         views.delete(entry);
+        clock.clearTimeout(entry.calming);
         stream.destroy();
         if (socket.readyState === OPEN) socket.close(1000, "done");
+        if (entry.watching) tell();
       },
     };
     views.add(entry);
+    stream.on("input", () => {
+      if (ended) return;
+      const already = entry.calming !== null;
+      clock.clearTimeout(entry.calming);
+      entry.calming = clock.setTimeout(() => { entry.calming = null; tell(); }, calmMs);
+      entry.calming?.unref?.();
+      if (!already) tell();
+    });
     stream.once("connect", () => say(socket, { t: "opened" }));
     stream.on("data", chunk => {
       if (socket.readyState !== OPEN) { entry.end(); return; }
@@ -80,7 +115,11 @@ export function createMacScreen({
     current.socket = socket;
     let link = null;
     let opening = false;
-    socket.addEventListener("open", () => { current.failures = 0; say(socket, { t: "hello", engine: ENGINE_VERSION, ...state }); });
+    socket.addEventListener("open", () => {
+      current.failures = 0;
+      say(socket, { t: "hello", engine: ENGINE_VERSION, ...(shared ? state : SHARING_OFF) });
+      if (shared && state.need === SHARING_OFF.need) void ready().then(found => say(socket, { t: "state", ...found }));
+    });
     socket.addEventListener("message", event => {
       if (typeof event.data !== "string") { link?.write(event.data); return; }
       let said = null;
@@ -95,7 +134,7 @@ export function createMacScreen({
         void ready().then(found => {
           if (socket.readyState !== OPEN) return;
           if (!found.screen) { say(socket, { t: "refused", ...found }); socket.close(1000, "screen not ready"); askForAccess(found.need); return; }
-          link = view(current, socket);
+          link = view(current, socket, viewerName(said.by));
         });
       }
     });
@@ -148,6 +187,14 @@ export function createMacScreen({
     },
     stop,
     connected: () => run?.socket?.readyState === OPEN,
-    viewing: () => views.size,
+    viewers,
+    watch(next) { listener = next; },
+    share(on) {
+      if (shared === (on === true)) return;
+      shared = on === true;
+      if (!shared) for (const entry of views) entry.refuse(SHARING_OFF);
+      const socket = run?.socket;
+      if (socket?.readyState === OPEN) void ready().then(found => say(socket, { t: "state", ...found }));
+    },
   };
 }

@@ -351,6 +351,35 @@ describe("Settings → Computer, the lending switch", () => {
     expect(host.querySelector("[data-lending-presence]")?.getAttribute("data-lending-presence")).toBe("off");
   });
 
+  it("stops screen sharing and turns it back on, so a hidden menu bar item strands nobody", async () => {
+    let snapshot: CloudLendingSnapshot = { available: true, screenAvailable: true, screenSharing: true, state: { on: true, enabled: true, busy: false, connected: true }, activity: [] };
+    const lending: CloudLendingBridge = {
+      state: vi.fn(async () => snapshot),
+      setHome: vi.fn(),
+      setScreenSharing: vi.fn(async (on) => { snapshot = { ...snapshot, screenSharing: on }; return snapshot; }),
+    };
+    await showLending(lending);
+    const sharing = () => host.querySelector<HTMLButtonElement>("[data-lending-screen] [role=switch]");
+    expect(sharing()?.getAttribute("aria-checked")).toBe("true");
+    await act(async () => { sharing()!.click(); });
+    expect(lending.setScreenSharing).toHaveBeenLastCalledWith(false);
+    expect(sharing()?.getAttribute("aria-checked")).toBe("false");
+    await act(async () => { sharing()!.click(); });
+    expect(lending.setScreenSharing).toHaveBeenLastCalledWith(true);
+    expect(sharing()?.getAttribute("aria-checked")).toBe("true");
+    expect(lending.setHome).not.toHaveBeenCalled();
+  });
+
+  it("has no screen switch while lending is off, or on a computer that cannot show its screen", async () => {
+    const off: CloudLendingBridge = { state: vi.fn(async () => ({ available: true, screenAvailable: true, screenSharing: true, state: { on: false, enabled: false, busy: false } })), setHome: vi.fn(), setScreenSharing: vi.fn() };
+    await showLending(off);
+    expect(host.querySelector("[data-lending-screen]")).toBeNull();
+    const other: CloudLendingBridge = { state: vi.fn(async () => ({ available: true, screenAvailable: true, state: { on: true, enabled: true, busy: false } })), setHome: vi.fn(), setScreenSharing: vi.fn() };
+    await showLending(other);
+    expect(host.querySelector("[data-cloud-lending]")).not.toBeNull();
+    expect(host.querySelector("[data-lending-screen]")).toBeNull();
+  });
+
   it("has no presence switch while lending is off, or on an app too old to offer it", async () => {
     const off: CloudLendingBridge = { state: vi.fn(async () => ({ available: true, screenAvailable: true, state: { on: false, enabled: false, busy: false } })), setHome: vi.fn(), setPresence: vi.fn() };
     await showLending(off);

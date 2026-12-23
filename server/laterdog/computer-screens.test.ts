@@ -106,6 +106,7 @@ beforeEach(async () => {
     live: (id) => sessions.isLive(id),
     lender: (id, session, secret) => lent && id === GRANT && session === mac.session.id && secret === SECRET ? { id, name: "Jo's Mac mini" } : null,
     known: () => [{ id: GRANT, name: "Jo's Mac mini", online: lent }],
+    label: (id) => sessions.list().find((session) => session.id === id)?.label,
     openMs,
     lineWaitMs,
     probeMs,
@@ -318,6 +319,32 @@ describe("seeing a lent Mac's screen from the person's own devices", () => {
     sessions.revoke(phone.session.id);
     expect((await call("GET", `${linkPath}status`, "none")).status).toBe(404);
     await expect(viewer(String(joined.body.joinUrl))).rejects.toMatchObject({ status: 404 });
+  });
+
+  it("tells the Mac which of the person's devices is opening its screen", async () => {
+    const line = await relay(true);
+    const joined = await call("POST", `/api/computer-screens/${GRANT}/join`);
+    await viewer(String(joined.body.joinUrl));
+    await until(() => opened(line));
+    expect(line.said.find((said) => said.t === "open")).toEqual({ t: "open", by: "iPhone" });
+  });
+
+  it("says screen sharing is off on a Mac that turned it off, and has macOS asked for nothing", async () => {
+    const line = await relay(false, {}, { engine: 1, need: "off" });
+    expect(screenNeedWords("off")).toBe("Screen sharing is turned off on this Mac. On the Mac, allow it again from later.dog in the menu bar or in Settings.");
+    expect(await call("POST", `/api/computer-screens/${GRANT}/join`)).toEqual({ status: 409, body: { error: screenNeedWords("off"), online: true, screen: false, need: "off" } });
+    expect(opened(line)).toBe(false);
+  });
+
+  it("ends an open screen when the Mac turns sharing off, and status says why", async () => {
+    const line = await relay(true);
+    const joined = await call("POST", `/api/computer-screens/${GRANT}/join`);
+    const view = await viewer(String(joined.body.joinUrl));
+    await until(() => opened(line));
+    line.ws.send(JSON.stringify({ t: "opened" }));
+    line.ws.send(JSON.stringify({ t: "refused", screen: false, need: "off" }));
+    expect((await view.closed)[0]).toBe(SCREEN_CLOSE.notReady);
+    expect((await call("GET", `${new URL(String(joined.body.joinUrl)).pathname}status`, "none")).body).toEqual({ state: "error", problem: screenNeedWords("off") });
   });
 
   it("keeps one waiting line per Mac and reads only plain messages from it", async () => {
