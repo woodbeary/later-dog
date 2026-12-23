@@ -2,7 +2,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSy
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, expect, it, onTestFinished, vi } from "vitest";
-import { ensureDirs } from "../config.ts";
+import { DATA_DIR, ensureDirs } from "../config.ts";
 import { recordEvents } from "../testing/events.ts";
 import { CodexDriver } from "./codex.ts";
 import * as placement from "../laterdog/engine-placement.ts";
@@ -118,6 +118,23 @@ it("keeps a Codex dog's engine running on its computer between messages and save
   expect(computer.planned[0]!.publish).toHaveBeenCalledTimes(3);
   expect(computer.planned[0]!.publish.mock.calls.every(([cursor]) => cursor === session)).toBe(true);
   console.log(`[codex computer warm engine] first message ${first.ms.toFixed(0)} ms (new engine), second ${second.ms.toFixed(0)} ms, third ${third.ms.toFixed(0)} ms (warm)`);
+}, 60_000);
+
+it("summarizes a resting computer engine and saves the summary's checkpoint", async () => {
+  onTestFinished(() => rmSync(join(DATA_DIR, "config.json"), { force: true }));
+  const dog = await computerDog(() => null);
+  writeFileSync(join(DATA_DIR, "config.json"), JSON.stringify({ features: { codexIdleCompaction: true } }));
+  const first = await dog.send("One");
+  expect(first.completed).toMatchObject({ ok: true });
+
+  await expect(dog.instance.adapter.compactIdle!("computer-chat", new AbortController().signal)).resolves.toMatchObject({ kind: "compacted" });
+
+  expect(computer.planned[0]!.publish).toHaveBeenCalledTimes(2);
+  expect(computer.planned[0]!.publish.mock.calls[1]).toEqual(["codex-thread-1", expect.any(String), "compact-turn-1"]);
+  const second = await dog.send("Two", "codex-thread-1");
+  expect(second.completed).toMatchObject({ ok: true });
+  expect(second.seen.pid).toBe(first.seen.pid);
+  expect(dog.opened).toHaveLength(1);
 }, 60_000);
 
 it("starts a new computer engine when the resting one can no longer be trusted to stay warm", async () => {
