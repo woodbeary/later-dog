@@ -25,11 +25,12 @@ it.skipIf(process.platform === "win32")("costs no turn on no news, one turn on n
   const cli = (...args: string[]) => runControlLaterDog([...args, "--url", fixture.info.url]) as Promise<any>;
   const turns = () => existsSync(`${planPath}.evidence.jsonl`) ? readJsonLines(`${planPath}.evidence.jsonl`) : [];
   const command = [
-    `case "$(cat "$HOME/check-mode")" in`,
+    `read -r mode < "$HOME/check-mode"`,
+    `case "$mode" in`,
     `  quiet) echo looked; echo '{"wakeAgent":false}' ;;`,
-    `  news) echo two new items; env > "$HOME/check-env"; pwd -P > "$HOME/check-cwd"; id -u > "$HOME/check-uid" ;;`,
+    `  news) echo two new items; /usr/bin/env > "$HOME/check-env"; pwd -P > "$HOME/check-cwd"; /usr/bin/id -u > "$HOME/check-uid" ;;`,
     `  fail) echo the feed is down >&2; exit 3 ;;`,
-    `  hang) sleep 90 ;;`,
+    `  hang) /bin/sleep 90 ;;`,
     `esac`,
   ].join("\n");
   try {

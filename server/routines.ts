@@ -1636,7 +1636,11 @@ export class RoutineManager {
   }
 
   private emitRun(run: RoutineRun) {
-    if (run.status !== "queued") this.checkNews.delete(run.id);
+    if (run.status !== "queued") {
+      this.checkNews.delete(run.id);
+      this.checks.get(run.id)?.abort();
+      this.checks.delete(run.id);
+    }
     this.options.emit?.({ kind: "routine.run", run: cloneRun(run) });
     this.notifyRunChanged(run);
     if (run.status === "completed" || run.status === "failed") {

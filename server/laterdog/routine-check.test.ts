@@ -251,6 +251,8 @@ describe("a routine with a check", () => {
     await routines.tick();
     expect(runCheck).toHaveBeenCalledTimes(1);
     await routines.cancelRun(run.id);
+    expect(signal.aborted).toBe(true);
+    expect(routines.isTicking).toBe(false);
     finish({ kind: "news", output: "late" });
     await settled();
     expect(routines.findRun(run.id)?.status).toBe("cancelled");
