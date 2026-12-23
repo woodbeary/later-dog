@@ -118,7 +118,7 @@ choice for dogs using it: **Always allow** (the default), **Ask every time** or 
 
 When a dog needs to sign in to a site on its cloud computer, it opens the sign-in page and asks you in the chat with a
 **Secure Form**. Click **Open**, fill in what it asks for and choose **Continue**. later.dog types each value straight
-into that site's page: the dog never sees them, they never appear in the chat, and they are only typed into the site the
+into that site's page, or chooses it in a drop-down list there: the dog never sees them, they never appear in the chat, and they are only typed into the site the
 form names. later.dog keeps them in memory, never on disk, and forgets them two minutes after the last one is typed, or
 ten minutes after you send them. For a CAPTCHA, a passkey or a payment, the dog hands you its screen instead. Fill
 Secure Forms in the desktop app; the phone shows that one is waiting.

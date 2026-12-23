@@ -57,14 +57,14 @@ export const headlessBrowser = {
   available(): boolean {
     return Boolean(chromiumPath()) && spawnSync("node", ["-e", "process.exit(typeof WebSocket === 'function' ? 0 : 1)"]).status === 0;
   },
-  async start(): Promise<HeadlessBrowser> {
+  async start(flags: readonly string[] = []): Promise<HeadlessBrowser> {
     const binary = chromiumPath();
     if (!binary) throw new Error("no Chromium found");
     const port = await freePort();
     const profile = mkdtempSync(join(tmpdir(), "laterdog-no-vision-"));
     const child: ChildProcess = spawn(binary, [
       "--headless=new", "--no-sandbox", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
-      `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`, "--window-size=1280,800", "about:blank",
+      `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`, "--window-size=1280,800", ...flags, "about:blank",
     ], { stdio: "ignore" });
     const deadline = Date.now() + 20_000;
     while (Date.now() < deadline) {

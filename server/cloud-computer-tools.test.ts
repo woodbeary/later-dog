@@ -575,7 +575,7 @@ describe("cloud computer tools", () => {
   });
 
   describe("Secure Forms", () => {
-    const SECURE_FORMS_UNAVAILABLE = "Secure Forms are not available in this conversation. Ask the person with request_takeover instead.";
+    const SECURE_FORMS_UNAVAILABLE = "Secure Forms are not available in this conversation. Ask the person with request_takeover (one of your agents tools, not a computer tool) instead.";
     const request = (site: string) => ({
       method: "tools/call",
       params: { name: "request_secure_form", arguments: { title: "Sign in to Example", site, fields: [{ id: "password", label: "Password", type: "password" }] } },
@@ -654,6 +654,7 @@ describe("cloud computer tools", () => {
     });
 
     it("types a value through the gate as base64 and never reports it back", async () => {
+      commandReply = { exitCode: 0, stdout: "FIELD=held\n", stderr: "" };
       const forms = desk();
       const call = rpc(fill, { held: false }, undefined, forms);
       const result = await call.done as { isError?: boolean; content: Array<{ text: string }> };
@@ -665,7 +666,7 @@ describe("cloud computer tools", () => {
       expect(calls[0].body.command).toContain("exec env -i");
       expect(calls[0].body.command).toContain(Buffer.from("correct horse 'battery' $(staple)").toString("base64"));
       expect(calls[0].body.command).not.toContain("staple");
-      expect(forms.typed).toHaveBeenCalledWith("form-1", "password");
+      expect(forms.typed).toHaveBeenCalledWith("form-1", "password", true);
     });
 
     it("types nothing while a person holds the computer or the conversation has no forms", async () => {
@@ -674,6 +675,17 @@ describe("cloud computer tools", () => {
       expect(forms.field).not.toHaveBeenCalled();
       expect(await rpc(fill).done).toEqual({ isError: true, content: [{ type: "text", text: SECURE_FORMS_UNAVAILABLE }] });
       expect(calls).toEqual([]);
+    });
+
+    it("lets a dog name a field by its label, and counts the try under the field's own id", async () => {
+      commandReply = { exitCode: 0, stdout: "FIELD=held\n", stderr: "" };
+      const forms = desk();
+      forms.field.mockReturnValue({ ok: true, id: "password", host: "example.com", label: "Account password", value: "S3cret-pass!" });
+      const byLabel = { method: "tools/call", params: { name: "fill_secure_field", arguments: { ...fill.params.arguments, field_id: "Account password" } } };
+      const result = await rpc(byLabel, { held: false }, undefined, forms).done as { isError?: boolean };
+      expect(result.isError).not.toBe(true);
+      expect(forms.field).toHaveBeenCalledWith("form-1", "Account password");
+      expect(forms.typed).toHaveBeenCalledWith("form-1", "password", true);
     });
 
     it("tells the dog why a value was not typed, without counting it", async () => {

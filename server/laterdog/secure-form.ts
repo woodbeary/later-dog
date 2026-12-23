@@ -19,6 +19,8 @@ import {
   type SecureFormVaultState,
 } from "../../shared/secure-form.ts";
 import { onScreen, pointerTo, scaled } from "./screen-scale.ts";
+import { secureFieldPageShell } from "./secure-field-page.ts";
+import { TAKEOVER_TOOL_WORDS } from "./takeover.ts";
 import { fitsOnOneLine } from "../../shared/bot-profile.ts";
 import { detailsFromForm, savesAsLogin, vaultFieldPlan, vaultSite, type VaultDetails, type VaultFieldPlan, type VaultLogin } from "../../shared/vault.ts";
 
@@ -30,6 +32,7 @@ const TITLE_CHARS = 80;
 const LABEL_CHARS = 40;
 const coordinate = { type: "integer", minimum: 0, maximum: 32767 };
 const fieldId = { type: "string", pattern: SECURE_FIELD_ID.source };
+const fieldIdOrLabel = { type: "string", minLength: 1, maxLength: LABEL_CHARS, description: "The field's id in the form, or its label." };
 
 export const SECURE_FORM_TOOLS = [
   {
@@ -67,12 +70,12 @@ export const SECURE_FORM_TOOLS = [
   {
     name: "fill_secure_field",
     description:
-      "Type one value from a filled Secure Form into the field at x, y of the browser page. later.dog checks the browser is on the form's site over HTTPS, clicks the field and types the value; you never see it. Set submit to press Enter afterwards, then take a screenshot to check the page and tell later.dog what the site did with secure_form_result.",
+      "Type one value from a filled Secure Form into the field at x, y of the browser page, or choose it in a drop-down list there. later.dog checks the browser is on the form's site over HTTPS, clicks the field, types or chooses the value and then looks at what the box holds; you never see the value, and card numbers and security codes show as dots afterwards. For a card-type list, give the card number's field and later.dog picks the type. Set submit to press Enter once the value is seen to have landed, then take a screenshot to check the page and tell later.dog what the site did with secure_form_result.",
     inputSchema: {
       type: "object",
       properties: {
         form_id: { type: "string", pattern: "^[A-Za-z0-9_-]{1,128}$" },
-        field_id: fieldId,
+        field_id: fieldIdOrLabel,
         x: coordinate,
         y: coordinate,
         submit: { type: "boolean" },
@@ -215,7 +218,7 @@ export class SecureFormVault {
 
 const quote = (value: string) => "'" + value.replace(/'/g, "'\\''") + "'";
 
-export function secureFillCommand(input: { host: string; x: number; y: number; value: string; submit: boolean; fullSize?: boolean }): string {
+export function secureFillCommand(input: { host: string; x: number; y: number; value: string; submit: boolean; fullSize?: boolean; label?: string; secret?: boolean }): string {
   const { host, x, y } = input;
   if (!Number.isInteger(x) || !Number.isInteger(y) || !/^[a-z0-9.-]+$/.test(host)) throw new RangeError("invalid secure fill target");
   const encoded = Buffer.from(input.value, "utf8").toString("base64");
@@ -241,6 +244,16 @@ export function secureFillCommand(input: { host: string; x: number; y: number; v
     `{ ${pointerTo(x, y)}; } && xdotool click 1 || exit 9`,
     "sleep 0.2",
     "[ \"$(xdotool getactivewindow 2>/dev/null)\" = \"$w\" ] || exit 10",
+    ...secureFieldPageShell({ host, label: input.label ?? "", secret: input.secret === true }),
+    "f=$(page look </dev/null)",
+    'case "$f" in',
+    "none) exit 13 ;;",
+    "list)",
+    "xdotool key --clearmodifiers Escape",
+    `f=$(printf %s ${quote(encoded)} | page choose)`,
+    'case "$f" in no-match) exit 14 ;; ambiguous) exit 15 ;; mismatch) f=list-mismatch ;; unchecked) f=list-unchecked ;; esac',
+    ";;",
+    "*)",
     "xdotool key --clearmodifiers ctrl+a",
     `printf %s ${quote(encoded)} | base64 -d | xclip -selection clipboard || exit 11`,
     "i=0",
@@ -250,21 +263,27 @@ export function secureFillCommand(input: { host: string; x: number; y: number; v
     "sleep 0.5",
     "printf '' | xclip -selection clipboard",
     "[ \"$s\" = 0 ] || exit 11",
-    ...(input.submit ? ["sleep 0.2", "xdotool key --clearmodifiers Return"] : []),
+    `if [ "$f" = box ]; then f=$(printf %s ${quote(encoded)} | page check); else f=unchecked; fi`,
+    ";;",
+    "esac",
+    "printf 'FIELD=%s\\n' \"$f\"",
+    ...(input.submit ? ['case "$f" in held|held-masked|chosen) sleep 0.2; xdotool key --clearmodifiers Return ;; esac'] : []),
     "exit 0",
   ].join("\n"), input.fullSize);
 }
 
 const NOT_CONFIRMED = "Typing did not finish, so the field may be empty or partly filled. Take a screenshot to check the page.";
+const NOTHING_TYPED: ReadonlySet<number> = new Set([3, 4, 5, 6, 7, 8, 9, 10, 12, 13, 14, 15]);
+const ASK_TAKEOVER = `ask with ${TAKEOVER_TOOL_WORDS}`;
 
-export function secureFillProblem(exitCode: number | null, stdout: string, formHost: string): string {
+export function secureFillProblem(exitCode: number | null, stdout: string, formHost: string, label = "the value"): string {
   switch (exitCode) {
     case 3:
       return "No window is active on the cloud computer, so nothing was typed. Take a screenshot and bring the browser to the front.";
     case 4:
       return "The active window is not the web browser, so nothing was typed. Bring the browser with the sign-in page to the front, then try again.";
     case 5:
-      return "later.dog could not read the browser's address, so nothing was typed. If the sign-in is in a popup or an app window, ask with request_takeover instead.";
+      return `later.dog could not read the browser's address, so nothing was typed. If the sign-in is in a popup or an app window, ${ASK_TAKEOVER} instead.`;
     case 6:
       return "The page is not using HTTPS, so nothing was typed.";
     case 7: {
@@ -281,6 +300,12 @@ export function secureFillProblem(exitCode: number | null, stdout: string, formH
       return "Another window took focus after the click, so nothing was typed. Take a screenshot and try again.";
     case 12:
       return "The cloud computer's clipboard did not take the value, so nothing was typed. Call fill_secure_field again.";
+    case 13:
+      return `That point is not a box to type in or a list to choose from, so nothing was typed. Take a screenshot and use the box's own position. If the page draws its own drop-down, ${ASK_TAKEOVER}.`;
+    case 14:
+      return `The list at that point has no choice that matches ${label}, so nothing was typed or chosen. Check it is the right list; if it is, ${ASK_TAKEOVER}.`;
+    case 15:
+      return `More than one choice in the list at that point matches ${label}, so nothing was typed or chosen. To have the person pick it, ${ASK_TAKEOVER}.`;
     default:
       return NOT_CONFIRMED;
   }
@@ -288,12 +313,48 @@ export function secureFillProblem(exitCode: number | null, stdout: string, formH
 
 export interface SecureFormDesk {
   open(input: SecureFormInput): { formId: string } | { error: string };
-  field(formId: string, fieldId: string): { ok: true; host: string; label: string; value: string } | { ok: false; text: string };
-  typed(formId: string, fieldId: string): { last: boolean };
+  field(formId: string, fieldId: string): { ok: true; id?: string; host: string; label: string; value: string; secret?: boolean } | { ok: false; text: string };
+  typed(formId: string, fieldId: string, landed: boolean): { last: boolean };
   result(formId: string, result: SecureFormResult, said?: string): { ok: boolean; text: string };
 }
 
-export type SecureFillRun = (command: string) => Promise<{ ok: boolean; exitCode: number | null; stdout: string }>;
+export type SecureFillRun = (command: string) => Promise<{ ok: boolean; exitCode: number | null; stdout: string; refused?: boolean }>;
+
+interface FieldSeen {
+  landed: boolean;
+  text(field: { label: string; host: string; submit: boolean }): string;
+}
+
+const pressed = (submit: boolean) => (submit ? " and pressed Enter" : "");
+const unsent = (submit: boolean) => (submit ? " Enter was not pressed." : "");
+const MASKED_NOW = "That box now shows dots in place of what it holds.";
+const boxHolds = (masked: boolean): FieldSeen => ({
+  landed: true,
+  text: ({ label, host, submit }) => `Typed ${label} into the page on ${host}${pressed(submit)}. You never see the value.${masked ? ` ${MASKED_NOW}` : ""}`,
+});
+const boxDiffers = (masked: boolean): FieldSeen => ({
+  landed: false,
+  text: ({ label, host, submit }) => [
+    `Pasted ${label} into the page on ${host}, but the box does not hold it as entered: the page may have cut or changed it, or that point is not a plain box. It is not marked as typed.${unsent(submit)}`,
+    masked ? MASKED_NOW : "",
+    "Take a screenshot and check the position.",
+    masked ? "" : "If the page only rewrote its layout, carry on and report what the site does with secure_form_result.",
+    `If the box cannot take it, ${ASK_TAKEOVER}.`,
+  ].filter(Boolean).join(" "),
+});
+const UNCHECKED: FieldSeen = {
+  landed: false,
+  text: ({ label, host, submit }) => `Pasted ${label} into the page on ${host}, but later.dog could not check the box, so it may not be there.${unsent(submit)} Take a screenshot; if the box looks filled, carry on and report what the site does with secure_form_result. If it is empty or wrong, try again or ${ASK_TAKEOVER}.`,
+};
+const FIELD_SEEN = new Map<string, FieldSeen>([
+  ["held", boxHolds(false)],
+  ["held-masked", boxHolds(true)],
+  ["mismatch", boxDiffers(false)],
+  ["mismatch-masked", boxDiffers(true)],
+  ["chosen", { landed: true, text: ({ label, host, submit }) => `Chose ${label} in the list on ${host}${pressed(submit)}. You never see the value.` }],
+  ["list-mismatch", { landed: false, text: ({ label, host, submit }) => `The list on ${host} did not keep the choice for ${label}.${unsent(submit)} Take a screenshot; if it stays that way, ${ASK_TAKEOVER}.` }],
+  ["list-unchecked", { landed: false, text: ({ label, host, submit }) => `later.dog tried to choose ${label} in the list on ${host} but could not check it.${unsent(submit)} Take a screenshot; if the list is wrong, ${ASK_TAKEOVER}.` }],
+]);
 
 export async function fillSecureField(args: Record<string, unknown>, desk: SecureFormDesk, run: SecureFillRun, fullSize = false): Promise<{ ok: boolean; text: string }> {
   const formId = String(args.form_id ?? "");
@@ -304,21 +365,26 @@ export async function fillSecureField(args: Record<string, unknown>, desk: Secur
   const submit = args.submit === true;
   const slot = desk.field(formId, field);
   if (!slot.ok) return { ok: false, text: slot.text };
+  const id = slot.id ?? field;
   let result: Awaited<ReturnType<SecureFillRun>>;
   try {
-    result = await run(secureFillCommand({ host: slot.host, x, y, value: slot.value, submit, fullSize }));
+    result = await run(secureFillCommand({ host: slot.host, x, y, value: slot.value, submit, fullSize, label: slot.label, secret: slot.secret }));
   } catch {
+    desk.typed(formId, id, false);
     return { ok: false, text: NOT_CONFIRMED };
   }
-  if (!result.ok || result.exitCode !== 0) return { ok: false, text: secureFillProblem(result.exitCode, result.stdout, slot.host) };
-  const { last } = desk.typed(formId, field);
-  return {
-    ok: true,
-    text: [
-      `Typed ${slot.label} into the page on ${slot.host}${submit ? " and pressed Enter" : ""}. You never see the value.`,
-      last ? "Every field in this form is now typed. Take a screenshot to check the page, then tell later.dog what the site did with secure_form_result." : "Take a screenshot to check the page.",
-    ].filter(Boolean).join(" "),
-  };
+  if (!result.ok || result.exitCode !== 0) {
+    if (!result.refused && !NOTHING_TYPED.has(result.exitCode ?? -1)) desk.typed(formId, id, false);
+    return { ok: false, text: secureFillProblem(result.exitCode, result.stdout, slot.host, slot.label) };
+  }
+  const word = /^FIELD=([a-z-]+)$/m.exec(result.stdout)?.[1] ?? "";
+  if (word === "chosen-type") {
+    return { ok: true, text: `Chose the card type that matches ${slot.label} in the list on ${slot.host}. Only the list changed: type the number into its own box.${unsent(submit)}` };
+  }
+  const seen = FIELD_SEEN.get(word) ?? UNCHECKED;
+  const { last } = desk.typed(formId, id, seen.landed);
+  const next = !seen.landed ? "" : last ? "Every field in this form is now typed. Take a screenshot to check the page, then tell later.dog what the site did with secure_form_result." : "Take a screenshot to check the page.";
+  return { ok: seen.landed, text: [seen.text({ label: slot.label, host: slot.host, submit }), next].filter(Boolean).join(" ") };
 }
 
 export function secureFormRequestedText(formId: string): string {
@@ -337,7 +403,7 @@ export function secureFormResumePrompt(card: SecureFormCardData, formId: string,
     `later.dog secure form update: the person filled in ${JSON.stringify(card.title)} for ${card.host}${again ? " again, after the site turned down the last try" : ""}.`,
     `Take a screenshot, then call fill_secure_field with form_id ${JSON.stringify(formId)} for each field: ${fields}.`,
     empty.length ? `They left ${empty.join(", ")} empty: leave ${empty.length === 1 ? "that box" : "those boxes"} on the page as ${empty.length === 1 ? "it is" : "they are"}.` : "",
-    "Give the x, y of each field on the page; later.dog checks the site, clicks the field and types the value. You never see the values.",
+    "Give the x, y of each field on the page, drop-down lists included; later.dog checks the site, clicks there, types or chooses the value and looks at what landed. You never see the values.",
     "Set submit to true on the last field of each step, then take a screenshot to check the result.",
     `Then call secure_form_result with form_id ${JSON.stringify(formId)}: signed_in, next_step, or rejected with what the site said.`,
     "If the site then asks for something new, such as a verification code, ask with request_secure_form again. Never ask for these details in chat.",
@@ -421,6 +487,14 @@ interface Attempt {
 }
 
 const formKey = (threadId: string, messageId: string) => `${threadId}:${messageId}`;
+
+function fieldNamed(fields: readonly SecureFormField[], asked: string): SecureFormField | undefined {
+  const byId = fields.find((field) => field.id === asked);
+  if (byId) return byId;
+  const spoken = (text: string) => text.replace(/\s+/g, " ").trim().toLowerCase();
+  const labelled = fields.filter((field) => spoken(field.label) === spoken(asked));
+  return labelled.length === 1 ? labelled[0] : undefined;
+}
 export const asksForPassword = (fields: readonly Pick<SecureFormField, "type">[]) => fields.some((field) => field.type === "password");
 const bareField = (field: SecureFormField): SecureFormField => ({
   id: field.id,
@@ -457,7 +531,7 @@ export class SecureForms {
     return {
       open: (input) => this.open(botId, threadId, input),
       field: (formId, field) => this.field(botId, threadId, formId, field),
-      typed: (formId, field) => this.typed(botId, threadId, formId, field),
+      typed: (formId, field, landed) => this.typed(botId, threadId, formId, field, landed),
       result: (formId, result, said) => this.result(botId, threadId, formId, result, said),
     };
   }
@@ -601,7 +675,16 @@ export class SecureForms {
       if (other) this.host.patch(threadId, messageId, { ...other, vault: state });
     }
     const vault = kept.get(formId) ?? (card.vault === "pending" ? "unsure" : card.vault);
-    this.host.patch(threadId, formId, { ...card, outcome: result === "signed_in" ? "signed-in" : "next-step", ...(vault ? { vault } : {}) });
+    const key = formKey(threadId, formId);
+    const tries = this.typings.get(key);
+    const settled = card.status === "sending" && card.fields.every((field) => field.filled || tries?.has(field.id));
+    if (settled) this.vault.shorten(key, SECURE_FORM_AFTER_FILLED_MS);
+    this.host.patch(threadId, formId, {
+      ...card,
+      ...(settled ? { status: "filled" as const, fields: card.fields.map((field) => ({ ...field, filled: true })) } : {}),
+      outcome: result === "signed_in" ? "signed-in" : "next-step",
+      ...(vault ? { vault } : {}),
+    });
     const savedNote = [...kept.values()].includes("saved") ? " The login is now saved in the person's vault." : "";
     return {
       ok: true,
@@ -727,16 +810,16 @@ export class SecureForms {
     return tried && Object.keys(tried).length ? tried : undefined;
   }
 
-  private field(botId: string, threadId: string, formId: string, field: string): ReturnType<SecureFormDesk["field"]> {
+  private field(botId: string, threadId: string, formId: string, asked: string): ReturnType<SecureFormDesk["field"]> {
     const card = this.find(botId, threadId, formId);
     if (!card) return { ok: false, text: "There is no Secure Form with that form_id in this conversation. Use the form_id from request_secure_form." };
     if (card.status === "open") return { ok: false, text: "The person has not filled in this form yet. End your turn; later.dog wakes you when they press Continue." };
     if (card.status === "superseded") return { ok: false, text: "A newer Secure Form replaced this one. Use the newest form_id." };
     if (isSetAside(card.status)) return { ok: false, text: secureFormClosedText(card.status) };
-    const entry = card.fields.find((candidate) => candidate.id === field);
-    if (!entry) return { ok: false, text: `This form has no field ${JSON.stringify(field)}. Its fields are ${card.fields.map((candidate) => candidate.id).join(", ")}.` };
+    const entry = fieldNamed(card.fields, asked);
+    if (!entry) return { ok: false, text: `This form has no field ${JSON.stringify(asked)}. Its fields are ${card.fields.map((candidate) => candidate.id).join(", ")}.` };
     const key = formKey(threadId, formId);
-    const value = this.vault.value(key, field);
+    const value = this.vault.value(key, entry.id);
     if (value === undefined && entry.optional && entry.filled && this.vault.has(key)) {
       return { ok: false, text: `${entry.label} was left empty, so there is nothing to type: leave that box on the page as it is.` };
     }
@@ -744,20 +827,20 @@ export class SecureForms {
       if (card.status === "sending") this.host.patch(threadId, formId, { ...card, status: "expired" });
       return { ok: false, text: "The details from this form were cleared. If they are still needed, ask again with request_secure_form." };
     }
-    if ((this.typings.get(key)?.get(field) ?? 0) >= SECURE_FIELD_MAX_TYPINGS) {
-      return { ok: false, text: `${entry.label} was already typed ${SECURE_FIELD_MAX_TYPINGS} times. If it is still needed, ask again with request_secure_form.` };
+    if ((this.typings.get(key)?.get(entry.id) ?? 0) >= SECURE_FIELD_MAX_TYPINGS) {
+      return { ok: false, text: `${entry.label} was already tried ${SECURE_FIELD_MAX_TYPINGS} times. If it is still needed, ask again with request_secure_form.` };
     }
-    return { ok: true, host: card.host, label: entry.label, value };
+    return { ok: true, id: entry.id, host: card.host, label: entry.label, value, secret: entry.type === "password" };
   }
 
-  private typed(botId: string, threadId: string, formId: string, field: string): { last: boolean } {
+  private typed(botId: string, threadId: string, formId: string, field: string, landed: boolean): { last: boolean } {
     const key = formKey(threadId, formId);
     const counts = this.typings.get(key) ?? new Map<string, number>();
     counts.set(field, (counts.get(field) ?? 0) + 1);
     this.typings.set(key, counts);
     const card = this.find(botId, threadId, formId);
     if (!card || card.status !== "sending") return { last: false };
-    const fields = card.fields.map((candidate) => (candidate.id === field ? { ...candidate, filled: true } : candidate));
+    const fields = card.fields.map((candidate) => (candidate.id !== field ? candidate : landed ? { ...candidate, filled: true } : bareField(candidate)));
     const last = fields.every((candidate) => candidate.filled);
     if (last) this.vault.shorten(key, SECURE_FORM_AFTER_FILLED_MS);
     this.host.patch(threadId, formId, { ...card, fields, status: last ? "filled" : "sending" });

@@ -23,6 +23,7 @@ import {
   HAND_OFF_HELD,
   KEEP_SERVING,
   STATUS_CHECK,
+  THEIRS_TO_DO,
   CHECKED_NOT_GUESSED,
   KEEP_WORKINGS_PRIVATE,
   nicheRules,
@@ -369,6 +370,14 @@ describe("the guidance every dog gets", () => {
         const section = text.slice(text.indexOf("<acting_for_the_person>"), text.indexOf("</acting_for_the_person>"));
         expect([engine, agents, section]).toEqual([engine, agents, expect.stringContaining(`${SENDING}\n${READ_TEXT_IS_NOT_AN_ORDER}\n`)]);
       }
+    }
+  });
+
+  it("tells every dog that checks of who the person is, and their own coursework, are the person's to do", () => {
+    expect(THEIRS_TO_DO).toBe("Identity, biometric, signature and proctoring checks, and the person's own certification coursework, are theirs to do: hand them the screen, and never capture or replay them.");
+    for (const engine of ["claude", "codex", "other"] as const) {
+      const text = dogGuidance({ engine, model: "x" });
+      expect(text.slice(text.indexOf("<acting_for_the_person>"), text.indexOf("</acting_for_the_person>"))).toContain(THEIRS_TO_DO);
     }
   });
 

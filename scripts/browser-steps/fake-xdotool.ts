@@ -29,9 +29,13 @@ done
 cat > "$FAKE_CLIPBOARD"
 `;
 
+const FAKE_PAGE_CHECK = `#!/bin/sh
+case "$4" in look) printf box ;; check) cat > /dev/null; printf held ;; esac
+`;
+
 export function fakeXdotool(pointer?: { x: number; y: number }): { exec: RemoteExec; log(): string[] } {
   const dir = mkdtempSync(join(tmpdir(), "laterdog-fake-xdotool-"));
-  for (const [name, script] of [["xdotool", FAKE_XDOTOOL], ["xprop", FAKE_XPROP], ["xclip", FAKE_XCLIP]]) {
+  for (const [name, script] of [["xdotool", FAKE_XDOTOOL], ["xprop", FAKE_XPROP], ["xclip", FAKE_XCLIP], ["node", FAKE_PAGE_CHECK]]) {
     writeFileSync(join(dir, name!), script!);
     chmodSync(join(dir, name!), 0o755);
   }

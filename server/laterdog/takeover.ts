@@ -7,6 +7,7 @@ import {
 } from "../../shared/takeover.ts";
 
 export const TAKEOVER_STEP_CHARS = 200;
+export const TAKEOVER_TOOL_WORDS = "request_takeover (one of your agents tools, not a computer tool)";
 
 export const TAKEOVER_PROMPT =
   " When a step needs the person on your screen (a sign-in or code you have no Secure Form for, a CAPTCHA, a passkey, a payment or a final yes), do all the legwork first, then call request_takeover with that one step and end the turn; you are woken when they hand the screen back. For a new account or a new API key, set it up yourself in the browser the same way and save the key through the secure credential card. A sign-in or a missing key is never a reason to refuse or stop, and passwords, codes and keys never belong in chat.";

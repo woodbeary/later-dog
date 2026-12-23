@@ -223,7 +223,7 @@ describe("the fill script", () => {
 
   it("presses Enter only when asked to", () => {
     expect(command()).not.toContain("Return");
-    expect(command({ submit: true }).split("\n").slice(-3)).toEqual(["sleep 0.2", "xdotool key --clearmodifiers Return", "exit 0"]);
+    expect(command({ submit: true })).toContain("xdotool key --clearmodifiers Return");
   });
 
   it.each([{ x: 1.5 }, { y: Number.NaN }, { host: "Example.com" }, { host: "example.com'; reboot; '" }, { host: "" }])("refuses to build a script for %j", (patch) => {
@@ -265,6 +265,14 @@ describe.skipIf(process.platform === "win32")("the fill script on a stand-in des
       xprop: "#!/bin/sh\ncat \"$FAKE_X/class\"\n",
       xclip: "#!/bin/sh\nif [ \"$1\" = \"-o\" ]; then cat \"$FAKE_X/clipboard\" 2>/dev/null; elif [ -f \"$FAKE_X/clipboard-stuck\" ]; then cat > /dev/null; else cat > \"$FAKE_X/clipboard\"; fi\n",
       sleep: "#!/bin/sh\nexit 0\n",
+      node: [
+        "#!/bin/sh",
+        "printf 'page %s\\n' \"$4\" >> \"$FAKE_X/log\"",
+        "printf '%s\\n' \"$@\" >> \"$FAKE_X/node-args\"",
+        "cat > \"$FAKE_X/stdin-$4\"",
+        "cat \"$FAKE_X/page-$4\"",
+        "",
+      ].join("\n"),
     };
     for (const [name, body] of Object.entries(tools)) {
       writeFileSync(join(bin, name), body);
@@ -288,6 +296,9 @@ describe.skipIf(process.platform === "win32")("the fill script on a stand-in des
     x?: number;
     y?: number;
     submit?: boolean;
+    look?: string | null;
+    check?: string;
+    choose?: string;
   } = {}) => {
     const dir = join(root, `run-${++runs}`);
     mkdirSync(dir);
@@ -298,6 +309,9 @@ describe.skipIf(process.platform === "win32")("the fill script on a stand-in des
     if (options.focusAfterClick) writeFileSync(join(dir, "focus-after-click"), options.focusAfterClick);
     if (options.clickFails) writeFileSync(join(dir, "click-fails"), "");
     if (options.clipboardStuck) writeFileSync(join(dir, "clipboard-stuck"), "");
+    if (options.look !== null) writeFileSync(join(dir, "page-look"), options.look ?? "box");
+    writeFileSync(join(dir, "page-check"), options.check ?? "held");
+    writeFileSync(join(dir, "page-choose"), options.choose ?? "chosen");
     const script = secureFillCommand({ host: "example.com", x: options.x ?? 640, y: options.y ?? 400, value: PASSWORD, submit: options.submit ?? false });
     const run = spawnSync("/bin/bash", ["-c", script], {
       cwd: dir,
@@ -311,6 +325,7 @@ describe.skipIf(process.platform === "win32")("the fill script on a stand-in des
       status: run.status,
       stdout: run.stdout,
       typed: read("typed"),
+      read,
       clipboard: read("clipboard"),
       calls: read("log").split("\n").filter((line) => line && !line.startsWith("get")),
     };
@@ -321,7 +336,7 @@ describe.skipIf(process.platform === "win32")("the fill script on a stand-in des
     expect(run.status).toBe(0);
     expect(run.typed).toBe(PASSWORD);
     expect(run.clipboard).toBe("");
-    expect(run.stdout).toBe("");
+    expect(run.stdout).toBe("FIELD=held\n");
     expect(existsSync(join(run.dir, "pwned"))).toBe(false);
     expect(run.calls).toEqual([
       "key --clearmodifiers ctrl+l",
@@ -329,9 +344,20 @@ describe.skipIf(process.platform === "win32")("the fill script on a stand-in des
       "key --clearmodifiers Escape",
       "mousemove --sync 640 400",
       "click 1",
+      "page look",
       "key --clearmodifiers ctrl+a",
       "key --clearmodifiers ctrl+v",
+      "page check",
     ]);
+  });
+
+  it("hands the page check the value on standard input, never in its arguments", () => {
+    const run = fill();
+    expect(run.read("stdin-look")).toBe("");
+    expect(run.read("stdin-check")).toBe(base64(PASSWORD));
+    expect(run.read("node-args")).toContain("--input-type=module");
+    expect(run.read("node-args")).not.toContain(base64(PASSWORD));
+    expect(run.read("node-args")).not.toContain("touch pwned");
   });
 
   it("pastes nothing when the clipboard never takes the value", () => {
@@ -342,10 +368,46 @@ describe.skipIf(process.platform === "win32")("the fill script on a stand-in des
     expect(secureFillProblem(run.status, run.stdout, "example.com")).toContain("nothing was typed");
   });
 
-  it("presses Enter after typing only when asked", () => {
-    const run = fill({ submit: true });
+  it.each(["held", "held-masked"])("presses Enter when asked, after the page check said %s", (check) => {
+    const run = fill({ submit: true, check });
     expect(run.status).toBe(0);
-    expect(run.calls.at(-1)).toBe("key --clearmodifiers Return");
+    expect(run.calls.slice(-2)).toEqual(["page check", "key --clearmodifiers Return"]);
+  });
+
+  it.each([
+    ["the box holds something else", { check: "mismatch" }, "mismatch"],
+    ["a masked box holds something else", { check: "mismatch-masked" }, "mismatch-masked"],
+    ["the box cannot be read afterwards", { check: "unchecked" }, "unchecked"],
+    ["the page cannot be looked at", { look: null }, "unchecked"],
+    ["the point is in a part that cannot be looked into", { look: "blind" }, "unchecked"],
+  ] as const)("presses no Enter when %s", (_label, options, word) => {
+    const run = fill({ submit: true, ...options });
+    expect(run.status).toBe(0);
+    expect(run.typed).toBe(PASSWORD);
+    expect(run.stdout).toBe(`FIELD=${word}\n`);
+    expect(run.calls).not.toContain("key --clearmodifiers Return");
+  });
+
+  it("chooses from a drop-down list instead of pasting into it", () => {
+    const run = fill({ look: "list", submit: true });
+    expect(run.status).toBe(0);
+    expect(run.stdout).toBe("FIELD=chosen\n");
+    expect(run.typed).toBe("");
+    expect(run.read("stdin-choose")).toBe(base64(PASSWORD));
+    expect(run.calls.slice(-4)).toEqual(["page look", "key --clearmodifiers Escape", "page choose", "key --clearmodifiers Return"]);
+  });
+
+  it.each([
+    ["a point that is not a box", { look: "none" }, 13],
+    ["a list without the choice", { look: "list", choose: "no-match" }, 14],
+    ["a list with several such choices", { look: "list", choose: "ambiguous" }, 15],
+  ])("changes nothing on %s", (_label, options, status) => {
+    const run = fill({ ...options, submit: true });
+    expect(run.status).toBe(status);
+    expect(run.typed).toBe("");
+    expect(run.calls).not.toContain("key --clearmodifiers ctrl+v");
+    expect(run.calls).not.toContain("key --clearmodifiers Return");
+    expect(secureFillProblem(run.status, run.stdout, "example.com")).toContain("nothing was typed");
   });
 
   it.each([
@@ -413,7 +475,11 @@ describe("what the dog hears when typing could not happen", () => {
     expect(secureFillProblem(7, "", "example.com")).toBe(elsewhere);
   });
 
-  it.each([3, 4, 5, 6, 8, 9, 10, 12])("says nothing was typed after exit %i", (code) => {
+  it("names the takeover tool where it lives, since the computer tools have none", () => {
+    expect(secureFillProblem(5, "", "example.com")).toContain("request_takeover (one of your agents tools, not a computer tool)");
+  });
+
+  it.each([3, 4, 5, 6, 8, 9, 10, 12, 13, 14, 15])("says nothing was typed after exit %i", (code) => {
     expect(secureFillProblem(code, "", "example.com")).toContain("nothing was typed");
   });
 
@@ -425,13 +491,13 @@ describe("what the dog hears when typing could not happen", () => {
 describe("typing one Secure Form value", () => {
   const slot = { ok: true as const, host: "example.com", label: "Password", value: PASSWORD };
   const deskWith = (field: SecureFormDesk["field"] = () => slot, last = false) => {
-    const typed: Array<[string, string]> = [];
+    const typed: Array<[string, string, boolean]> = [];
     const desk: SecureFormDesk = {
       open: () => ({ error: "unused" }),
       field,
-      typed: (formId, fieldId) => {
-        typed.push([formId, fieldId]);
-        return { last };
+      typed: (formId, fieldId, landed) => {
+        typed.push([formId, fieldId, landed]);
+        return { last: last && landed };
       },
       result: () => ({ ok: true, text: "unused" }),
     };
@@ -443,14 +509,53 @@ describe("typing one Secure Form value", () => {
     const commands: string[] = [];
     const result = await fillSecureField({ form_id: "form-1", field_id: "password", x: 640, y: 400, submit: true }, desk, async (command) => {
       commands.push(command);
-      return { ok: true, exitCode: 0, stdout: "captured" };
+      return { ok: true, exitCode: 0, stdout: "FIELD=held\n" };
     });
     expect(result).toEqual({
       ok: true,
       text: "Typed Password into the page on example.com and pressed Enter. You never see the value. Every field in this form is now typed. Take a screenshot to check the page, then tell later.dog what the site did with secure_form_result.",
     });
-    expect(commands).toEqual([secureFillCommand({ host: "example.com", x: 640, y: 400, value: PASSWORD, submit: true })]);
-    expect(typed).toEqual([["form-1", "password"]]);
+    expect(commands).toEqual([secureFillCommand({ host: "example.com", x: 640, y: 400, value: PASSWORD, submit: true, label: "Password" })]);
+    expect(typed).toEqual([["form-1", "password", true]]);
+  });
+
+  const answered = async (stdout: string, submit = false) => {
+    const { desk, typed } = deskWith(undefined, true);
+    const result = await fillSecureField({ form_id: "form-1", field_id: "password", x: 1, y: 2, submit }, desk, async () => ({ ok: true, exitCode: 0, stdout }));
+    return { ...result, typed };
+  };
+
+  it.each([
+    ["held-masked", "shows dots", [["form-1", "password", true]]],
+    ["chosen", "Chose Password in the list", [["form-1", "password", true]]],
+    ["chosen-type", "Chose the card type that matches Password", []],
+  ])("reports what the page check saw as %s", async (word, text, typed) => {
+    const result = await answered(`FIELD=${word}\n`);
+    expect(result).toMatchObject({ ok: true, text: expect.stringContaining(text), typed });
+  });
+
+  it("lets the dog carry on after a visible box was only laid out differently, never after a masked one", async () => {
+    expect((await answered("FIELD=mismatch\n")).text).toContain("only rewrote its layout");
+    expect((await answered("FIELD=mismatch-masked\n")).text).not.toContain("only rewrote its layout");
+  });
+
+  it("says Enter was not pressed when only the card type was chosen", async () => {
+    const result = await answered("FIELD=chosen-type\n", true);
+    expect(result.text).toContain("Enter was not pressed");
+  });
+
+  it.each([
+    ["mismatch", "does not hold it"],
+    ["mismatch-masked", "does not hold it"],
+    ["unchecked", "could not check"],
+    ["list-mismatch", "did not keep the choice"],
+    ["list-unchecked", "could not check"],
+    ["", "could not check"],
+  ])("never reports success for %j, and counts the try", async (word, text) => {
+    const result = await answered(word ? `FIELD=${word}\n` : "captured", true);
+    expect(result).toMatchObject({ ok: false, text: expect.stringContaining(text), typed: [["form-1", "password", false]] });
+    expect(result.text).not.toContain("and pressed Enter");
+    expect(result.text).not.toContain("Every field in this form is now typed");
   });
 
   it("presses Enter only when submit is exactly true", async () => {
@@ -458,7 +563,7 @@ describe("typing one Secure Form value", () => {
     const commands: string[] = [];
     const result = await fillSecureField({ form_id: "form-1", field_id: "password", x: 640, y: 400, submit: "true" }, desk, async (command) => {
       commands.push(command);
-      return { ok: true, exitCode: 0, stdout: "" };
+      return { ok: true, exitCode: 0, stdout: "FIELD=held\n" };
     });
     expect(result.text).toBe("Typed Password into the page on example.com. You never see the value. Take a screenshot to check the page.");
     expect(commands[0]).not.toContain("Return");
@@ -483,16 +588,19 @@ describe("typing one Secure Form value", () => {
   });
 
   it.each([
-    ["the computer call fails", async () => { throw new Error(`failed with ${PASSWORD}`); }, NOT_CONFIRMED],
-    ["the command never reports back", async () => ({ ok: false, exitCode: null, stdout: PASSWORD }), NOT_CONFIRMED],
-    ["the browser is elsewhere", async () => ({ ok: false, exitCode: 7, stdout: "HOST=evil.test\n" }), "The browser is on evil.test"],
-  ] as Array<[string, SecureFillRun, string]>)("reports and counts nothing as typed when %s", async (_label, run, text) => {
+    ["the computer call fails", async () => { throw new Error(`failed with ${PASSWORD}`); }, NOT_CONFIRMED, 1],
+    ["the command never reports back", async () => ({ ok: false, exitCode: null, stdout: PASSWORD }), NOT_CONFIRMED, 1],
+    ["the paste itself fails", async () => ({ ok: false, exitCode: 11, stdout: "" }), NOT_CONFIRMED, 1],
+    ["the computer refuses the command", async () => ({ ok: false, exitCode: null, stdout: "", refused: true }), NOT_CONFIRMED, 0],
+    ["the browser is elsewhere", async () => ({ ok: false, exitCode: 7, stdout: "HOST=evil.test\n" }), "The browser is on evil.test", 0],
+    ["the point is not a box", async () => ({ ok: false, exitCode: 13, stdout: "" }), "nothing was typed", 0],
+  ] as Array<[string, SecureFillRun, string, number]>)("reports nothing as typed when %s, counting a try only if a paste may have happened", async (_label, run, text, tries) => {
     const { desk, typed } = deskWith();
     const result = await fillSecureField({ form_id: "form-1", field_id: "password", x: 1, y: 2 }, desk, run);
     expect(result.ok).toBe(false);
     expect(result.text).toContain(text);
     expect(result.text).not.toContain("pwned");
-    expect(typed).toEqual([]);
+    expect(typed).toEqual(Array.from({ length: tries }, () => ["form-1", "password", false]));
   });
 });
 
@@ -584,8 +692,8 @@ describe("a Secure Form from request to typing", () => {
     expect(resumed[0]!.prompt).toContain("for each field: name (Full name), email (Email), street (Address), zip (ZIP code).");
     expect(resumed[0]!.prompt).toContain("They left Apartment empty: leave that box on the page as it is.");
     expect(desk.field("form-1", "unit")).toEqual({ ok: false, text: "Apartment was left empty, so there is nothing to type: leave that box on the page as it is." });
-    for (const field of ["name", "email", "street"]) desk.typed("form-1", field);
-    expect(desk.typed("form-1", "zip")).toEqual({ last: true });
+    for (const field of ["name", "email", "street"]) desk.typed("form-1", field, true);
+    expect(desk.typed("form-1", "zip", true)).toEqual({ last: true });
     expect(card("form-1")?.status).toBe("filled");
   });
 
@@ -598,7 +706,7 @@ describe("a Secure Form from request to typing", () => {
       text: "The person has not filled in this form yet. End your turn; later.dog wakes you when they press Continue.",
     });
     forms.submit("dog-1", "thread-1", "form-1", SECRET);
-    expect(desk.field("form-1", "password")).toEqual({ ok: true, host: "example.com", label: "Password", value: "correct horse battery staple" });
+    expect(desk.field("form-1", "password")).toEqual({ ok: true, id: "password", host: "example.com", label: "Password", value: "correct horse battery staple", secret: true });
     expect(desk.field("form-1", "pin")).toEqual({ ok: false, text: "This form has no field \"pin\". Its fields are email, password." });
     expect(desk.field("form-9", "password")).toMatchObject({ ok: false, text: expect.stringContaining("There is no Secure Form with that form_id") });
     expect(forms.desk("dog-1", "elsewhere").field("form-1", "password")).toMatchObject({ ok: false });
@@ -609,11 +717,62 @@ describe("a Secure Form from request to typing", () => {
     const desk = forms.desk("dog-1", "thread-1");
     desk.open(INPUT);
     forms.submit("dog-1", "thread-1", "form-1", SECRET);
-    expect(desk.typed("form-1", "email")).toEqual({ last: false });
+    expect(desk.typed("form-1", "email", true)).toEqual({ last: false });
     expect(card("form-1")).toMatchObject({ status: "sending", fields: [{ id: "email", filled: true }, { id: "password" }] });
     expect(card("form-1")?.fields[1]?.filled).toBeUndefined();
-    expect(desk.typed("form-1", "password")).toEqual({ last: true });
+    expect(desk.typed("form-1", "password", true)).toEqual({ last: true });
     expect(card("form-1")).toMatchObject({ status: "filled", fields: [{ filled: true }, { filled: true }] });
+  });
+
+  it("finds a field by its label when the id given does not match", () => {
+    const { forms } = chat();
+    const desk = forms.desk("dog-1", "thread-1");
+    desk.open({ title: "Pay", host: "example.com", fields: [
+      { id: "card_number", label: "Card number", type: "text" },
+      { id: "first", label: "Name", type: "text" },
+      { id: "last", label: "name", type: "text" },
+    ] });
+    forms.submit("dog-1", "thread-1", "form-1", { card_number: "4111111111111111", first: "Kit", last: "Doe" });
+    expect(desk.field("form-1", " card   NUMBER ")).toMatchObject({ ok: true, id: "card_number", value: "4111111111111111" });
+    expect(desk.field("form-1", "first")).toMatchObject({ ok: true, id: "first", value: "Kit" });
+    expect(desk.field("form-1", "Name")).toEqual({ ok: false, text: "This form has no field \"Name\". Its fields are card_number, first, last." });
+  });
+
+  it("marks a field filled only when it was seen to land, and keeps the values their full time until then", () => {
+    const { forms, card } = chat();
+    const desk = forms.desk("dog-1", "thread-1");
+    desk.open(INPUT);
+    forms.submit("dog-1", "thread-1", "form-1", SECRET);
+    desk.typed("form-1", "email", true);
+    expect(desk.typed("form-1", "password", false)).toEqual({ last: false });
+    expect(card("form-1")).toMatchObject({ status: "sending", fields: [{ filled: true }, { id: "password" }] });
+    expect(card("form-1")?.fields[1]?.filled).toBeUndefined();
+    vi.advanceTimersByTime(SECURE_FORM_AFTER_FILLED_MS + 1);
+    expect(desk.field("form-1", "password")).toMatchObject({ ok: true });
+    expect(desk.typed("form-1", "email", false)).toEqual({ last: false });
+    expect(card("form-1")?.fields[0]?.filled).toBeUndefined();
+  });
+
+  it("settles as filled when the site's answer confirms pastes nobody could check", () => {
+    const { forms, card } = chat();
+    const desk = forms.desk("dog-1", "thread-1");
+    desk.open(INPUT);
+    forms.submit("dog-1", "thread-1", "form-1", SECRET);
+    desk.typed("form-1", "email", false);
+    desk.typed("form-1", "password", false);
+    expect(card("form-1")?.status).toBe("sending");
+    desk.result("form-1", "signed_in");
+    expect(card("form-1")).toMatchObject({ status: "filled", outcome: "signed-in", fields: [{ filled: true }, { filled: true }] });
+  });
+
+  it("does not settle a form as filled while a field was never tried", () => {
+    const { forms, card } = chat();
+    const desk = forms.desk("dog-1", "thread-1");
+    desk.open(INPUT);
+    forms.submit("dog-1", "thread-1", "form-1", SECRET);
+    desk.typed("form-1", "email", true);
+    desk.result("form-1", "next_step");
+    expect(card("form-1")).toMatchObject({ status: "sending", outcome: "next-step" });
   });
 
   it(`types each value at most ${SECURE_FIELD_MAX_TYPINGS} times`, () => {
@@ -623,11 +782,11 @@ describe("a Secure Form from request to typing", () => {
     forms.submit("dog-1", "thread-1", "form-1", SECRET);
     for (let typing = 0; typing < SECURE_FIELD_MAX_TYPINGS; typing++) {
       expect(desk.field("form-1", "password")).toMatchObject({ ok: true });
-      desk.typed("form-1", "password");
+      desk.typed("form-1", "password", typing === 0);
     }
     expect(desk.field("form-1", "password")).toEqual({
       ok: false,
-      text: `Password was already typed ${SECURE_FIELD_MAX_TYPINGS} times. If it is still needed, ask again with request_secure_form.`,
+      text: `Password was already tried ${SECURE_FIELD_MAX_TYPINGS} times. If it is still needed, ask again with request_secure_form.`,
     });
     expect(desk.field("form-1", "email")).toMatchObject({ ok: true });
   });
@@ -652,8 +811,8 @@ describe("a Secure Form from request to typing", () => {
     const desk = forms.desk("dog-1", "thread-1");
     desk.open(INPUT);
     forms.submit("dog-1", "thread-1", "form-1", SECRET);
-    desk.typed("form-1", "email");
-    desk.typed("form-1", "password");
+    desk.typed("form-1", "email", true);
+    desk.typed("form-1", "password", true);
     vi.advanceTimersByTime(SECURE_FORM_AFTER_FILLED_MS - 1);
     expect(desk.field("form-1", "password")).toMatchObject({ ok: true });
     vi.advanceTimersByTime(1);
@@ -970,8 +1129,8 @@ describe("a Secure Form and the person's saved logins", () => {
     const desk = forms.desk("dog-1", "thread-1");
     desk.open(INPUT);
     forms.submit("dog-1", "thread-1", "form-1", { email: "Kit@Example.com", password: "wrong one" }, { save: true });
-    desk.typed("form-1", "email");
-    desk.typed("form-1", "password");
+    desk.typed("form-1", "email", true);
+    desk.typed("form-1", "password", true);
     expect(card("form-1")).toMatchObject({ status: "filled", vault: "pending" });
     expect(desk.open(INPUT)).toEqual({ formId: "form-2" });
     expect(card("form-1")).toMatchObject({ status: "filled" });
@@ -990,8 +1149,8 @@ describe("a Secure Form and the person's saved logins", () => {
     const desk = forms.desk("dog-1", "thread-1");
     desk.open(INPUT);
     forms.submit("dog-1", "thread-1", "form-1", { email: "kit@example.com", password: "right one" }, { save: true });
-    desk.typed("form-1", "email");
-    desk.typed("form-1", "password");
+    desk.typed("form-1", "email", true);
+    desk.typed("form-1", "password", true);
     expect(desk.open({ ...INPUT, title: "Enter the code", fields: [{ id: "code", label: "Code", type: "code" }] })).toEqual({ formId: "form-2" });
     expect(card("form-2")).not.toHaveProperty("tried");
     forms.submit("dog-1", "thread-1", "form-2", { code: "123456" });

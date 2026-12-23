@@ -69,18 +69,30 @@ value with one shell command on the computer. The command types nothing unless:
 - the point is inside the window and below its top 100 px, so the click cannot land in the address bar;
 - the same window still has focus after the click.
 
-It then pastes the value through the clipboard, clears the clipboard, and presses Enter only when the dog asks. A field
-can be typed at most three times. The values are wiped two minutes after the last field is typed, ten minutes after they
-are sent, when a newer form replaces the card, or when later.dog restarts (a card still waiting then shows **Not
-filled**). The dog's tool results say whether a field was typed and, if not, why; they never include the value or the
-computer's output.
+It then looks at what is at the point, through the browser's DevTools port on the computer
+(`server/laterdog/secure-field-page.ts`):
+
+- In a box it pastes the value through the clipboard, clears the clipboard, and reads the box back. Card number and
+  security code boxes are turned to dots.
+- In a drop-down list it chooses the matching entry and checks that the list kept it. Months, two or four digit years,
+  US states and card types are matched in the ways pages usually write them.
+
+Enter is pressed only when the dog asks and the value was seen to land. A field counts as typed only then; otherwise the
+tool result says what happened. A field can be tried at most three times, landed or not. The values are wiped two
+minutes after the last field is typed, ten minutes after they are sent, when a newer form replaces the card, or when
+later.dog restarts (a card still waiting then shows **Not filled**). The dog's tool results say whether a field was
+typed and, if not, why; they never include the value or the computer's output.
 
 Limits, as of 2026-10-12:
 
 - **Tested on fakes only.** The command has run only against fake `xdotool`, `xclip` and `xprop`
-  (`server/laterdog/secure-form.test.ts`), including shell-injection and look-alike-host cases. It has not run on a live
-  cloud computer, so the address-bar copy, clipboard clearing, `mousemove --sync` and window geometry under xfwm4 are
-  unconfirmed there. Fixture success does not qualify a live computer.
+  (`server/laterdog/secure-form.test.ts`), including shell-injection and look-alike-host cases, and with a headless
+  browser behind those fakes for the boxes, lists and payment frames (`scripts/browser-steps/secure-fill.test.ts`). It
+  has not run on a live cloud computer, so the address-bar copy, clipboard clearing, `mousemove --sync`, window geometry
+  under xfwm4 and closing an open list with Escape are unconfirmed there. Fixture success does not qualify a live
+  computer.
+- **Checking needs the DevTools port.** A computer whose browser does not offer it, or a box that cannot be read back,
+  gets the paste but no Enter, and the field is not marked as typed.
 - **A hostile page can fool the address check.** The address is read through keys a page can intercept, so a page built
   to fool the check can hand back a fake address. The check stops wrong tabs, wrong sites and look-alike hosts, not a
   page that attacks it. Reading the address from the browser itself needs a DevTools connection on the computer, which
@@ -89,7 +101,7 @@ Limits, as of 2026-10-12:
   line, for a second or two. A dog running commands on its computer to watch for it could capture it; later.dog itself
   never hands it to the dog.
 - **Typed text stays on the page.** Email, username and code fields show what was typed, so screenshots show them;
-  password fields are masked by the page.
+  password fields are masked by the page, and card number and security code boxes are turned to dots once checked.
 - **Main browser window only.** Popups, app windows and pages without an address bar are refused, and the dog falls back
   to `request_takeover`.
 - **Desktop only.** The phone shows the card with "Open this chat on the host computer to fill this in." A live call
