@@ -5,7 +5,7 @@ import type { AppConfig } from "../config.ts";
 import { CONTROL_REFUSAL_PLAIN } from "../control-client.ts";
 import { screenTouchingTool } from "../screen-frame-gate.ts";
 
-const off = {} as AppConfig;
+const off = { features: { pageTools: false } } as AppConfig;
 const on = { features: { pageTools: true } } as AppConfig;
 const signal = new AbortController().signal;
 const JPEG = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(200, 7)]).toString("base64");
@@ -44,8 +44,8 @@ describe("one call for a run of actions", () => {
       .toEqual(["click", "type", "key", "scroll", "shot"]);
   });
 
-  it("ends with the page's structure, and no picture, while the page tools are on", async () => {
-    const result = await run(on, { steps: [{ action: "page_fill", ref: "e16", text: "Ada" }, { action: "page_select", ref: "e19", option: "Billing" }, { action: "page_click", ref: "e25" }] });
+  it.each<[string, AppConfig]>([["set on", on], ["left unsaid", {} as AppConfig]])("ends with the page's structure, and no picture, with the page tools %s", async (_case, cfg) => {
+    const result = await run(cfg, { steps: [{ action: "page_fill", ref: "e16", text: "Ada" }, { action: "page_select", ref: "e19", option: "Billing" }, { action: "page_click", ref: "e25" }] });
     expect(result.isError).not.toBe(true);
     expect(result.content.map((part) => part.type)).toEqual(["text", "text"]);
     expect((result.content[1] as { text: string }).text).toContain("Page: Contact us");
