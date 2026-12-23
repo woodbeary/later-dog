@@ -38,7 +38,7 @@ export const SECURE_FORM_TOOLS = [
   {
     name: "request_secure_form",
     description:
-      "Ask the person for details only they know (an email or username, a password, a one-time code) with a sealed Secure Form card, to sign in on this cloud computer. Open the sign-in page in the browser first; site is the host shown in its address bar, for example accounts.google.com. Ask for everything the sign-in needs in one form: the email or username and the password together, even when the site asks for the password on a later page. The values stay ready for ten minutes, so type the email, continue, then type the password from the same form. Ask again only for what can't be known up front, such as a one-time code that arrives later. Name the step plainly, for example \"Sign in to iCloud\". When the site turns the details down, say so with secure_form_result instead of asking again: the person gets the same form back. You never see the values. End your turn right after; later.dog wakes you when they press Continue, then type each value with fill_secure_field. Ask the same way for their contact details on a checkout, booking or sign-up page: one field per box on the page, each with its autocomplete name (name, given-name, family-name, email, tel, organization, street-address, address-line1, address-line2, address-level2 for the city, address-level1 for the state or region, postal-code, country-name) so they can fill it from the details saved in their vault, and optional: true on boxes the page doesn't require.",
+      "Ask the person for details only they know (an email or username, a password, a one-time code) with a sealed Secure Form card, to sign in on this cloud computer. Open the sign-in page in the browser first; site is the host shown in its address bar, for example accounts.google.com. Ask for everything the sign-in needs in one form: the email or username and the password together, even when the site asks for the password on a later page. The values stay ready for ten minutes, so type the email, continue, then type the password from the same form. Ask again only for what can't be known up front, such as a one-time code that arrives later. Name the step plainly, for example \"Sign in to iCloud\". When the site turns the details down, say so with secure_form_result instead of asking again: the person gets the same form back. The values are never given to you. End your turn right after; later.dog wakes you when they press Continue, then type each value with fill_secure_field. Ask the same way for their contact details on a checkout, booking or sign-up page: one field per box on the page, each with its autocomplete name (name, given-name, family-name, email, tel, organization, street-address, address-line1, address-line2, address-level2 for the city, address-level1 for the state or region, postal-code, country-name) so they can fill it from the details saved in their vault, and optional: true on boxes the page doesn't require.",
     inputSchema: {
       type: "object",
       properties: {
@@ -70,7 +70,7 @@ export const SECURE_FORM_TOOLS = [
   {
     name: "fill_secure_field",
     description:
-      "Type one value from a filled Secure Form into the field at x, y of the browser page, or choose it in a drop-down list there. later.dog checks the browser is on the form's site over HTTPS, clicks the field, types or chooses the value and then looks at what the box holds; you never see the value, and card numbers and security codes show as dots afterwards. For a card-type list, give the card number's field and later.dog picks the type. Set submit to press Enter once the value is seen to have landed, then take a screenshot to check the page and tell later.dog what the site did with secure_form_result.",
+      "Type one value from a filled Secure Form into the field at x, y of the browser page, or choose it in a drop-down list there. later.dog checks the browser is on the form's site over HTTPS, clicks the field, types or chooses the value and then looks at what the box holds; the value is never given to you, so do not read it off the page or repeat it, and card numbers and security codes show as dots afterwards. For a card-type list, give the card number's field and later.dog picks the type. Set submit to press Enter once the value is seen to have landed, then take a screenshot to check the page and tell later.dog what the site did with secure_form_result.",
     inputSchema: {
       type: "object",
       properties: {
@@ -336,7 +336,7 @@ const FOCUS_LOST_BEFORE_ENTER = `Another window took focus, so Enter was not pre
 const MASKED_NOW = "That box now shows dots in place of what it holds.";
 const boxHolds = (masked: boolean): FieldSeen => ({
   landed: true,
-  text: ({ label, host, submit }) => `Typed ${label} into the page on ${host}${pressed(submit)}. You never see the value.${masked ? ` ${MASKED_NOW}` : ""}`,
+  text: ({ label, host, submit }) => `Typed ${label} into the page on ${host}${pressed(submit)}. The value was not given to you: do not read it off the page or repeat it.${masked ? ` ${MASKED_NOW}` : ""}`,
 });
 const boxDiffers = (masked: boolean): FieldSeen => ({
   landed: false,
@@ -357,7 +357,7 @@ const FIELD_SEEN = new Map<string, FieldSeen>([
   ["held-masked", boxHolds(true)],
   ["mismatch", boxDiffers(false)],
   ["mismatch-masked", boxDiffers(true)],
-  ["chosen", { landed: true, text: ({ label, host, submit }) => `Chose ${label} in the list on ${host}${pressed(submit)}. You never see the value.` }],
+  ["chosen", { landed: true, text: ({ label, host, submit }) => `Chose ${label} in the list on ${host}${pressed(submit)}. The value was not given to you: do not read it off the page or repeat it.` }],
   ["list-mismatch", { landed: false, text: ({ label, host, submit }) => `The list on ${host} did not keep the choice for ${label}.${unsent(submit)} Take a screenshot; if it stays that way, ${ASK_TAKEOVER}.` }],
   ["list-unchecked", { landed: false, text: ({ label, host, submit }) => `later.dog tried to choose ${label} in the list on ${host} but could not check it.${unsent(submit)} Take a screenshot; ${submit ? `if the list shows the right choice, ${SUBMIT_YOURSELF}, then report what the site does with secure_form_result. If it is wrong` : "if the list is wrong"}, ${ASK_TAKEOVER}.` }],
 ]);
@@ -411,7 +411,7 @@ export function secureFormResumePrompt(card: SecureFormCardData, formId: string,
     `later.dog secure form update: the person filled in ${JSON.stringify(card.title)} for ${card.host}${again ? " again, after the site turned down the last try" : ""}.`,
     `Take a screenshot, then call fill_secure_field with form_id ${JSON.stringify(formId)} for each field: ${fields}.`,
     empty.length ? `They left ${empty.join(", ")} empty: leave ${empty.length === 1 ? "that box" : "those boxes"} on the page as ${empty.length === 1 ? "it is" : "they are"}.` : "",
-    "Give the x, y of each field on the page, drop-down lists included; later.dog checks the site, clicks there, types or chooses the value and looks at what landed. You never see the values.",
+    "Give the x, y of each field on the page, drop-down lists included; later.dog checks the site, clicks there, types or chooses the value and looks at what landed. The values are never given to you: do not read them off the page or repeat them.",
     "Set submit to true on the last field of each step, then take a screenshot to check the result.",
     `Then call secure_form_result with form_id ${JSON.stringify(formId)}: signed_in, next_step, or rejected with what the site said.`,
     "If the site then asks for something new, such as a verification code, ask with request_secure_form again. Never ask for these details in chat.",
