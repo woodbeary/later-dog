@@ -1672,6 +1672,10 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
             continue;
           }
           stderrSinceOutput = "";
+          if (state.settled && !compaction) {
+            if (msg.method === "mcpServer/startupStatus/updated") noteToolServer(msg.params ?? {});
+            continue;
+          }
           if (externalAuth?.receive(msg)) continue;
           const loggedMessage = codexNativeIncomingLogMessage(msg, sensitiveResponseIds);
           appendNative(threadId, { dir: "in", source: "codex.app-server", msg: loggedMessage });
@@ -1897,12 +1901,10 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
           lastTotal = result.total ?? lastTotal;
           lastContextTokens = result.contextTokens ?? lastContextTokens;
           if (result.outcome.kind === "compacted") forgetDeliveredContext(threadId, engine.session);
-          if (result.engineFree) await saveCompacted(engine.session, result.nativeTurnId);
+          if (!result.engineFree) await (parkedAs === engine ? engine.close("its idle summary did not stop") : terminate());
+          if (result.engineFree || !remote) await saveCompacted(engine.session, result.nativeTurnId);
           compaction = undefined;
-          if (parkedAs === engine) {
-            if (result.engineFree) rest(engine);
-            else await engine.close("its idle summary did not stop");
-          }
+          if (parkedAs === engine) rest(engine);
           return result.outcome;
         }).finally(() => { engine.stopCompacting = undefined; });
         engine.stopCompacting = async (why) => {
@@ -1940,6 +1942,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         reviewWarning = false;
         timedOutReview = false;
         stderrSinceOutput = "";
+        buf = buf.slice(buf.lastIndexOf("\n") + 1);
         Object.assign(state, { settled: false, lastError: "", lastErrorSetup: false, retryError: "", authRecovery: false, usageLimited: false,
           lastText: "", sawStreamDelta: false, usage: undefined, usageBaseline: lastTotal });
         helpers = newHelpers();
