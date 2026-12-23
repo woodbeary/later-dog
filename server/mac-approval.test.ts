@@ -18,6 +18,7 @@ import {
   type MacApprovalDeps,
   type MacCheck,
 } from "./mac-approval.ts";
+import { MAC_ALLOWED_ONCE, MAC_SCREEN_MOVED, createMacScreens, type MacScreens } from "./laterdog/mac-exact.ts";
 import { closeMessageDb } from "./message-db.ts";
 import { isUnsent, type Notification } from "./notify.ts";
 import { Store, type BotRecord } from "./store.ts";
@@ -34,7 +35,7 @@ describe("Mac approval gate", () => {
   let notes: Array<Notification | null>;
   let gate: MacApprovals;
 
-  const make = (extra: { cardMs?: MacApprovalDeps["cardMs"]; sweepMs?: number; shown?: MacApprovalDeps["shown"]; waived?: MacApprovalDeps["waived"]; changed?: MacApprovalDeps["changed"] } = {}) =>
+  const make = (extra: { cardMs?: MacApprovalDeps["cardMs"]; sweepMs?: number; shown?: MacApprovalDeps["shown"]; waived?: MacApprovalDeps["waived"]; changed?: MacApprovalDeps["changed"]; exact?: MacApprovalDeps["exact"] } = {}) =>
     new MacApprovals({ store, file: join(folder, "mac-access.json"), notify: (note) => notes.push(isUnsent(note) ? null : note), ...extra });
 
   const ask = (operation: MacCheck["operation"], over: Partial<MacCheck> = {}) =>
@@ -160,6 +161,121 @@ describe("Mac approval gate", () => {
     closeMessageDb();
     rmSync(folder, { recursive: true, force: true });
     rmSync(DATA_DIR, { recursive: true, force: true });
+  });
+
+  describe("with exact approvals on", () => {
+    let screens: MacScreens;
+    let on: boolean;
+
+    beforeEach(() => {
+      screens = createMacScreens();
+      on = true;
+      gate = make({ exact: () => on ? screens : null });
+      asking();
+      gate.update({ computers: { [OTHER_MAC_ID]: "ask" } });
+    });
+
+    const allowed = async (operation: MacCheck["operation"], over: Partial<MacCheck> = {}) => {
+      const waiting = ask(operation, over);
+      await vi.waitFor(() => expect(openCards()).toHaveLength(1));
+      const card = openCards()[0]!.card!;
+      gate.resolve(card.requestId!, "allow");
+      return { verdict: await waiting, card };
+    };
+    const asksAgain = async (operation: MacCheck["operation"], over: Partial<MacCheck> = {}) => {
+      const waiting = ask(operation, over);
+      await vi.waitFor(() => expect(openCards()).toHaveLength(1));
+      gate.resolve(openCards()[0]!.card!.requestId!, "deny");
+      expect(await waiting).toMatchObject({ ok: false, error: MAC_DENIED });
+    };
+    const silent = async (operation: MacCheck["operation"], over: Partial<MacCheck> = {}) => {
+      expect(await ask(operation, over)).toEqual({ ok: true });
+      expect(openCards()).toHaveLength(0);
+    };
+
+    const status = { action: "run_command", command: "git status", cwd: "~/code/site" };
+    const click = { action: "computer_call", tool_name: "click", arguments: { pid: 4, window_id: 9, x: 10, y: 20 } };
+    const look = { action: "computer_call", tool_name: "get_window_state", arguments: { pid: 4, window_id: 9 } };
+
+    it("lets the identical call through again and asks for a changed one", async () => {
+      expect((await allowed(status)).verdict).toEqual({ ok: true });
+      await silent({ ...status });
+      await silent({ ...status, wait_seconds: 5 } as MacCheck["operation"]);
+      await asksAgain({ ...status, command: "git push" });
+      await asksAgain({ ...status, cwd: "~/code/other" } as MacCheck["operation"]);
+      await asksAgain(status, { computerId: OTHER_MAC_ID });
+      await asksAgain({ action: "write_file", path: "Desktop/a.md", content: "one" } as MacCheck["operation"]);
+    });
+
+    it("asks again for the same file with different contents", async () => {
+      const save = { action: "write_file", path: "Desktop/a.md", content: "one" } as MacCheck["operation"];
+      expect((await allowed(save)).verdict).toEqual({ ok: true });
+      await silent(save);
+      await asksAgain({ ...save, content: "two" } as MacCheck["operation"]);
+    });
+
+    it("lets a dog read and stop a command it was allowed to start, and asks before typing into it", async () => {
+      expect((await allowed(status)).verdict).toEqual({ ok: true });
+      await silent({ action: "command_output", command_id: "c1" } as MacCheck["operation"]);
+      await silent({ action: "command_stop", command_id: "c1" } as MacCheck["operation"]);
+      const typed = { action: "command_input", command_id: "c1", input: "y\n" } as MacCheck["operation"];
+      const { verdict, card } = await allowed(typed);
+      expect(verdict).toEqual({ ok: true });
+      expect(card.subtitle).toBe("typing into a command it already started\ny");
+      await asksAgain(typed);
+    });
+
+    it("lets one Allow cover one click, and shows the click on the card", async () => {
+      const { verdict, card } = await allowed(click);
+      expect(verdict).toEqual({ ok: true });
+      expect(card.subtitle).toBe("click: x 10, y 20");
+      await asksAgain(click);
+    });
+
+    it("keeps an Allow to look for that same look", async () => {
+      expect((await allowed(look)).verdict).toEqual({ ok: true });
+      screens.for(dog.id).saw(MAC_ID, look, { content: [{ type: "text", text: "a window" }] });
+      await silent(look);
+      await asksAgain({ ...look, arguments: { pid: 5, window_id: 1 } });
+    });
+
+    it.each([
+      ["another input reached that Mac", () => screens.for("another dog").using(MAC_ID, click)],
+      ["the dog saw a different screen", () => screens.for(dog.id).saw(MAC_ID, look, { content: [{ type: "text", text: "a new dialog" }] })],
+    ])("does not act on an Allow after %s", async (_what, change) => {
+      const waiting = ask(click);
+      await vi.waitFor(() => expect(openCards()).toHaveLength(1));
+      change();
+      gate.resolve(openCards()[0]!.card!.requestId!, "allow");
+      expect(await waiting).toEqual({ ok: false, status: 409, error: MAC_SCREEN_MOVED });
+    });
+
+    it("still acts when the change was on another Mac", async () => {
+      const waiting = ask(click);
+      await vi.waitFor(() => expect(openCards()).toHaveLength(1));
+      screens.for("another dog").using(OTHER_MAC_ID, click);
+      gate.resolve(openCards()[0]!.card!.requestId!, "allow");
+      expect(await waiting).toEqual({ ok: true });
+    });
+
+    it("runs one of two identical calls waiting on one card", async () => {
+      const command = { action: "run_command", command: "osascript -e 'tell application \"Messages\" to send \"hi\" to buddy \"+15550104477\"'" };
+      const first = ask(command);
+      const second = ask(command);
+      await vi.waitFor(() => expect(openCards()).toHaveLength(1));
+      gate.resolve(openCards()[0]!.card!.requestId!, "allow");
+      expect(await Promise.all([first, second])).toEqual([{ ok: false, status: 409, error: MAC_ALLOWED_ONCE }, { ok: true }]);
+    });
+
+    it("keeps an Allow per kind of action when the switch is off", async () => {
+      on = false;
+      expect((await allowed(status)).verdict).toEqual({ ok: true });
+      await silent({ ...status, command: "git push" });
+      await silent({ action: "command_input", command_id: "c1", input: "y\n" } as MacCheck["operation"]);
+      const { card } = await allowed(click);
+      expect(card.subtitle).toBe("");
+      await silent({ ...click, arguments: { x: 99 } });
+    });
   });
 
   it("asks once with a card naming the Mac and the folder, and lets the dog go on Allow", async () => {

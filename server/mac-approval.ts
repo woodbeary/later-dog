@@ -7,6 +7,10 @@ import { composeNotification, type NotificationOutcome } from "./notify.ts";
 import { commandSends, commandSendWords, inputSends, typedSends, type CommandSend } from "./laterdog/mac-send-command.ts";
 import { vaultLinesAsAssigned } from "./laterdog/vault-refs.ts";
 import { callDigest } from "./laterdog/approval-digest.ts";
+import {
+  MAC_ALLOWED_ONCE, MAC_SCREEN_MOVED, allowedOnceOnly, followsCommandAllow, macCallDigest, macExactDetail, screenUse,
+  type MacScreens,
+} from "./laterdog/mac-exact.ts";
 import { bothEnds, type Shown } from "./laterdog/card-text.ts";
 import type { BotRecord, Store } from "./store.ts";
 
@@ -159,6 +163,8 @@ interface OpenCard {
   kind: MacKind;
   detail: string;
   call: string | undefined;
+  exact: boolean;
+  once: boolean;
   waiters: Set<Waiter>;
   timer: ReturnType<typeof setTimeout>;
 }
@@ -172,6 +178,7 @@ export interface MacApprovalDeps {
   shown?: (card: { threadId: string; requestId: string; botId: string; botName: string; tool: MacTool; summary: string }) => void;
   waived?: (ran: { threadId: string; botId: string; tool: MacTool; operation: MacOperation; sends: boolean }) => void;
   changed?: () => void;
+  exact?: () => MacScreens | null;
 }
 
 export interface MacCheck {
@@ -191,7 +198,7 @@ export class MacApprovals {
   private readonly deps: MacApprovalDeps;
   private access: MacAccess;
   private readonly open = new Map<string, OpenCard>();
-  private readonly grants = new Map<string, { messageId: string | undefined; kinds: Set<MacKind> }>();
+  private readonly grants = new Map<string, { messageId: string | undefined; kinds: Set<MacKind>; calls: Set<string> }>();
   private readonly settledByChoice = new Set<string>();
   private sweeper: ReturnType<typeof setInterval> | null = null;
 
@@ -257,18 +264,33 @@ export class MacApprovals {
     if (mode === "always" && !eachTime) return ALLOWED;
     if (input.personSaidYes && !eachTime) return ALLOWED;
     const requestMessageId = input.requestMessageId ?? this.latestPerson(input.threadId);
+    const screens = this.deps.exact?.()?.for(input.bot.id) ?? null;
+    const exact = screens !== null;
+    const once = exact && (eachTime || allowedOnceOnly(input.operation));
+    const screen = screens && screenUse(input.operation) === "input" ? screens.mark(input.computerId) : undefined;
+    const call = exact ? macCallDigest(tool, input.computerId, input.operation, screen) : callDigest(tool, input.operation);
     const grant = this.grants.get(grantKey(input.threadId, input.bot.id, input.computerId));
-    if (!eachTime && grant && grant.kinds.has(kind) && grant.messageId === requestMessageId) return ALLOWED;
+    if (!eachTime && grant && grant.messageId === requestMessageId) {
+      const covered = !exact || followsCommandAllow(input.operation)
+        ? grant.kinds.has(kind)
+        : !once && call !== undefined && grant.calls.has(call);
+      if (covered) return ALLOWED;
+    }
     if (!input.active()) return { ok: false, status: 401, error: TURN_ENDED };
-    const call = callDigest(tool, input.operation);
+    const sameCall = (candidate: OpenCard) => call !== undefined && candidate.call === call;
     const card = [...this.open.values()].find((candidate) =>
       candidate.threadId === input.threadId && candidate.botId === input.bot.id && candidate.computerId === input.computerId &&
-      candidate.kind === kind && (eachTime ? call !== undefined && candidate.call === call : candidate.requestMessageId === requestMessageId))
-      ?? this.openCard(input, tool, kind, requestMessageId, call);
-    return await new Promise<MacVerdict>((resolve) => {
+      candidate.kind === kind && candidate.exact === exact &&
+      (eachTime ? sameCall(candidate) : candidate.requestMessageId === requestMessageId && (!exact || sameCall(candidate))))
+      ?? this.openCard(input, tool, kind, requestMessageId, call, exact, once);
+    const verdict = await new Promise<MacVerdict>((resolve) => {
       card.waiters.add({ resolve, active: input.active });
       this.sweep(true);
     });
+    if (verdict.ok && screen !== undefined && this.modeFor(input.computerId) !== "always" && screens?.mark(input.computerId) !== screen) {
+      return { ok: false, status: 409, error: MAC_SCREEN_MOVED };
+    }
+    return verdict;
   }
 
   resolve(requestId: string, behavior: string | undefined, lasting?: MacLasting): boolean {
@@ -280,11 +302,14 @@ export class MacApprovals {
       const key = grantKey(card.threadId, card.botId, card.computerId);
       const messageId = card.requestMessageId;
       const current = this.grants.get(key);
-      const kinds = current && current.messageId === messageId ? current.kinds : new Set<MacKind>();
+      const same = current && current.messageId === messageId ? current : undefined;
+      const kinds = same?.kinds ?? new Set<MacKind>();
+      const calls = same?.calls ?? new Set<string>();
       kinds.add(card.kind);
-      this.grants.set(key, { messageId, kinds });
+      if (card.exact && !card.once && card.call !== undefined) calls.add(card.call);
+      this.grants.set(key, { messageId, kinds, calls });
     }
-    this.settle(card, { answered: allow ? "allow" : "deny" }, allow ? ALLOWED : { ok: false, status: 403, error: MAC_DENIED });
+    this.settle(card, { answered: allow ? "allow" : "deny" }, allow ? ALLOWED : { ok: false, status: 403, error: MAC_DENIED }, allow && card.once);
     return true;
   }
 
@@ -310,12 +335,12 @@ export class MacApprovals {
     this.sweeper = null;
   }
 
-  private openCard(input: MacCheck, tool: MacTool, kind: MacKind, requestMessageId: string | undefined, call: string | undefined): OpenCard {
+  private openCard(input: MacCheck, tool: MacTool, kind: MacKind, requestMessageId: string | undefined, call: string | undefined, exact: boolean, once: boolean): OpenCard {
     const { store } = this.deps;
     const { bot, threadId } = input;
     const requestId = newId();
     const room = store.groupByThread(threadId);
-    const subtitle = macDetail(input.operation);
+    const subtitle = (exact && kind !== "send" ? macExactDetail(input.operation) : null) ?? macDetail(input.operation);
     const askOnce = kind === "send";
     const message = store.appendMessage(threadId, {
       role: "bot",
@@ -334,7 +359,7 @@ export class MacApprovals {
     });
     const cardMs = this.deps.cardMs ?? MAC_CARD_MS;
     const card: OpenCard = {
-      requestId, messageId: message.id, threadId, botId: bot.id, computerId: input.computerId, requestMessageId, kind, detail: subtitle, call, waiters: new Set(),
+      requestId, messageId: message.id, threadId, botId: bot.id, computerId: input.computerId, requestMessageId, kind, detail: subtitle, call, exact, once, waiters: new Set(),
       timer: setTimeout(() => {
         const open = this.open.get(requestId);
         if (open) this.settle(open, { answered: "unavailable", expired: true }, { ok: false, status: 408, error: MAC_EXPIRED });
@@ -362,7 +387,7 @@ export class MacApprovals {
     this.settle(card, { answered: "unavailable", dismissed: true }, { ok: false, status: 409, error: MAC_CANCELLED });
   }
 
-  private settle(card: OpenCard, patch: { answered: string; expired?: true; dismissed?: true }, verdict: MacVerdict): void {
+  private settle(card: OpenCard, patch: { answered: string; expired?: true; dismissed?: true }, verdict: MacVerdict, oneCall = false): void {
     const { store } = this.deps;
     this.open.delete(card.requestId);
     clearTimeout(card.timer);
@@ -379,7 +404,8 @@ export class MacApprovals {
         if (waiting?.activity === "waiting-on-you") store.setActivity(waiting.id, waiting.busy ? "working" : "idle");
       }
     }
-    for (const waiter of card.waiters) waiter.resolve(verdict);
+    const taker = oneCall ? [...card.waiters].findLast((waiter) => waiter.active()) : undefined;
+    for (const waiter of card.waiters) waiter.resolve(oneCall && waiter !== taker ? { ok: false, status: 409, error: MAC_ALLOWED_ONCE } : verdict);
     card.waiters.clear();
     this.sweep(false);
   }

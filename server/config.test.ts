@@ -29,6 +29,7 @@ import { cacheUntilConfigChanges,
   saveConfig,
   skillAuthoringEnabled,
   sharedComputersEnabled,
+  exactApprovalsEnabled,
   builtInBrowserEnabled,
   browserProfilePartitionId,
   browserProfilePartitionTarget,
@@ -602,6 +603,13 @@ describe("configuration boundaries", () => {
     expect(() => parseConfigPatch({ features: { sharedComputers: "yes" } })).toThrow(
       "features.sharedComputers",
     );
+  });
+
+  it("keeps exact Mac approvals off unless config.json explicitly turns them on", () => {
+    expect(exactApprovalsEnabled({})).toBe(false);
+    expect(exactApprovalsEnabled({ features: { exactApprovals: false } })).toBe(false);
+    expect(exactApprovalsEnabled({ features: { exactApprovals: true } })).toBe(true);
+    expect(parseConfigPatch({ features: { exactApprovals: true } })).toEqual({ features: { exactApprovals: true } });
   });
 
   it("keeps tool-call chips off by default and accepts an explicit opt-in", () => {
