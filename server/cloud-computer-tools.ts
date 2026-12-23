@@ -17,6 +17,7 @@ import { keyPressCommand } from "./laterdog/key-names.ts";
 import { agentTab, OPEN_OPTIONS, type ExecResult, openUrlCommand, PAGE_TOOL_NAMES, PAGE_TOOLS, pageToolsEnabled, readAgentAnswer, runPageAgent, type RemoteExec } from "./laterdog/page-tools.ts";
 import { refusedBeforeSending, type CommandTicket, type DogCommands } from "./laterdog/unanswered-commands.ts";
 import { abortableWait, RUN_ACTIONS_TOOL, runActions } from "./laterdog/action-run.ts";
+import { UNSENT_NOTICE_SCRIPT } from "./laterdog/unsent-notice.ts";
 import { leftRunningNote, newExecMark, takeLeftRunning, watchLeftRunning, type LeftRunning } from "./laterdog/left-running.ts";
 import { refuseSleepPoll } from "./laterdog/sleep-poll.ts";
 import { BOX_SCREEN, screenInputKey, screenInputs, sentInput, type ScreenStep } from "./laterdog/screen-input.ts";
@@ -183,7 +184,7 @@ export async function runCloudComputerTool(
         let raw: ExecResult;
         try {
           raw = ownExec ? await ownExec(proxy ? withEgressExports(wrapped, proxy) : wrapped, abort)
-            : await runCommand(cfg, boxId, isolatedRemoteCommand(watchLeftRunning(wrapped, mark), proxy), { signal: abort });
+            : await runCommand(cfg, boxId, isolatedRemoteCommand(`${UNSENT_NOTICE_SCRIPT}\n${watchLeftRunning(wrapped, mark)}`, proxy), { signal: abort });
         } catch (error) {
           if (refusedBeforeSending(error)) ticket?.notSent();
           throw error;

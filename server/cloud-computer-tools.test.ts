@@ -1,9 +1,11 @@
-import { mkdtempSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AppConfig } from "./config.ts";
+import { UNSENT_NOTICE } from "./laterdog/unsent-notice.ts";
 import { openUnansweredCommands, UNANSWERED_COMMAND_TEXT } from "./laterdog/unanswered-commands.ts";
 import type { SecureFormDesk } from "./laterdog/secure-form.ts";
 import type { Opened, Target } from "./laterdog/cloud-tabs.ts";
@@ -120,6 +122,24 @@ describe("an exec command whose answer never came", () => {
     await call(async () => gone.abort(), gone.signal);
     expect(await call(async () => {}, new AbortController().signal)).toEqual({ isError: true, content: [{ type: "text", text: UNANSWERED_COMMAND_TEXT }] });
     expect(calls).toHaveLength(1);
+  });
+});
+
+describe("an exec command after a restart set files aside", () => {
+  it("tells the dog once, on stderr, and keeps the command's exit status", async () => {
+    const home = mkdtempSync(join(tmpdir(), "unsent-exec-"));
+    mkdirSync(join(home, "unsent-work"));
+    writeFileSync(join(home, "unsent-work", "gen3-site-aaaaaaaa.txt"), "not saved\n");
+    replyTo = (command) => {
+      const out = spawnSync("bash", ["-c", command], { env: { ...process.env, HOME: home }, encoding: "utf8" });
+      return { exitCode: out.status, stdout: out.stdout, stderr: out.stderr };
+    };
+    const answer = async () => {
+      const result = await rpc({ method: "tools/call", params: { name: "exec", arguments: { command: "echo hi; exit 7" } } }).done as { content: Array<{ text: string }> };
+      return JSON.parse(result.content[0]!.text) as unknown;
+    };
+    expect(await answer()).toMatchObject({ exitCode: 7, stdout: "hi\n", stderr: `${UNSENT_NOTICE}\n` });
+    expect(await answer()).toMatchObject({ exitCode: 7, stdout: "hi\n", stderr: "" });
   });
 });
 
