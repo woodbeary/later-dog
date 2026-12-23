@@ -26,6 +26,7 @@ CONTROLS = frozenset((
     "radio menu item", "combo box", "entry", "text", PASSWORD, "slider", "spin button", "page tab", "link",
     "list item", "tree item", "table cell", "icon", "terminal", "canvas", "scroll bar", "tree table", "table",
 ))
+NAMED_ONLY = frozenset(("table cell", "icon"))
 SHOWN_STATES = (("focused", "FOCUSED"), ("checked", "CHECKED"), ("selected", "SELECTED"), ("expanded", "EXPANDED"), ("pressed", "PRESSED"), ("editable", "EDITABLE"))
 
 
@@ -116,7 +117,7 @@ class Walk:
         name = name_of(self.atspi, node, role)
         bounds = bounds_of(self.atspi, node)
         below = depth
-        if bounds is not None and (root or web or name or role in CONTROLS):
+        if bounds is not None and (root or web or name or (role in CONTROLS and role not in NAMED_ONLY)):
             shown = [word for word, state in SHOWN_STATES if has_state(self.atspi, states, state)]
             if not has_state(self.atspi, states, "SENSITIVE") and not root:
                 shown.append("disabled")

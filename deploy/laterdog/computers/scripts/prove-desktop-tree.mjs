@@ -22,6 +22,7 @@ label.set_mnemonic_widget(entry)
 grid.attach(label, 0, 0, 1, 1)
 grid.attach(entry, 1, 0, 1, 1)
 grid.attach(Gtk.Button(label="Continue"), 1, 1, 1, 1)
+entry.connect("changed", lambda changed: open("/tmp/typed", "w").write(changed.get_text()))
 window.add(grid)
 window.show_all()
 entry.grab_focus()
@@ -114,6 +115,34 @@ const [first, second] = [await read("ld-on"), await read("ld-on")];
 assert.deepEqual(second.observation.nodes.map((entry) => entry.id), first.observation.nodes.map((entry) => entry.id));
 console.log(`same ids on a re-read, same hash: ${first.observation.hash === second.observation.hash}`);
 
+const DUMP = `import gi
+gi.require_version("Atspi", "2.0")
+from gi.repository import Atspi
+
+def walk(node, depth, inside):
+    role = node.get_role_name()
+    inside = inside or role in ("directory pane", "layered pane")
+    if inside:
+        states = node.get_state_set()
+        component = node.get_component_iface()
+        box = component and Atspi.Component.get_extents(component, Atspi.CoordType.SCREEN)
+        print("  " * depth, role, repr(node.get_name()), "VIS" if states.contains(Atspi.StateType.VISIBLE) else "-", "SHOW" if states.contains(Atspi.StateType.SHOWING) else "-", box and (box.x, box.y, box.width, box.height), node.get_child_count())
+    for index in range(min(node.get_child_count(), 4 if inside else 60)):
+        walk(node.get_child_at_index(index), depth + 1, inside)
+
+desktop = Atspi.get_desktop(0)
+for index in range(desktop.get_child_count()):
+    app = desktop.get_child_at_index(index)
+    if app.get_name() == "Thunar":
+        walk(app, 0, False)
+`;
+docker(["exec", "-i", "-u", "1000:1000", "ld-on", "bash", "-c", "cat > /tmp/dump.py"], { input: DUMP });
+console.log("--- icon view dump ---\n" + asDog("ld-on", "python3 /tmp/dump.py"));
+asDog("ld-on", "xdotool key ctrl+3");
+await pause(1500);
+console.log("--- list view dump ---\n" + asDog("ld-on", "python3 /tmp/dump.py"));
+await report("ld-on", "file manager in list view");
+
 start("ld-on", "xfce4-terminal");
 await until("the terminal", async () => (await read("ld-on")).observation?.nodes.some((entry) => entry.role === "terminal"));
 await pause(1500);
@@ -139,7 +168,8 @@ await until("the sign-in window", async () => (await read("ld-on")).observation?
 asDog("ld-on", `xdotool type --delay 20 ${SECRET}`);
 await pause(1000);
 const signIn = await report("ld-on", "a password field with text in it");
-assert.ok(find(signIn, "push button", "Continue"));
+assert.ok(find(signIn, "button", "Continue"));
+assert.equal(asDog("ld-on", "cat /tmp/typed"), SECRET, "the field holds the password");
 assert.ok(!signIn.raw.includes(SECRET) && !signIn.raw.includes("correct-horse"), "the password text must not be read");
 console.log("the typed password is not in the reader's answer");
 
