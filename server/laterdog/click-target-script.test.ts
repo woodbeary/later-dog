@@ -100,7 +100,7 @@ cases["another display"] = judge(PAGE)
 os.environ["DISPLAY"] = ":7.0"
 cases["files"] = sorted(os.listdir(FOLDER))
 cases["mode"] = os.stat(click.kept_path()).st_mode & 0o777
-cases["name"] = os.path.basename(click.kept_path()) == "laterdog-click-%d-_7_0" % os.getuid()
+cases["name"] = os.path.basename(click.kept_path()) == "laterdog-click-%d" % os.getuid()
 
 BIG = (1920, 1080, 7680)
 black = bytes(1920 * 4 * 1080)
@@ -202,7 +202,7 @@ describe.skipIf(!python)("how a click's target is judged against the kept pictur
     }
   });
 
-  it("keeps one file for a display, readable by its owner only", () => {
+  it("keeps one file for its user, readable by its owner only", () => {
     expect(cases.files).toHaveLength(1);
     expect(cases.mode).toBe(0o600);
     expect(cases.name).toBe(true);

@@ -28,7 +28,7 @@ KEEP_GAP = ${CLICK_TARGET.keepGap}
 ROOM_FOR = ${CLICK_TARGET.roomFor}
 LIMIT = ${CLICK_TARGET.limit}
 SHOT_WIDTH = ${SCREENSHOT_MAX_WIDTH}
-FOLDER = "/dev/shm"
+FOLDER = "/tmp"
 
 
 ${SCREEN_COMPARE}
@@ -41,8 +41,7 @@ ${WATCHDOG}
 
 
 def kept_path():
-    display = "".join(letter if letter.isalnum() else "_" for letter in os.environ.get("DISPLAY", ""))
-    return os.path.join(FOLDER, "laterdog-click-%d-%s" % (os.getuid(), display))
+    return os.path.join(FOLDER, "laterdog-click-%d" % os.getuid())
 
 
 def keep(picture):
@@ -53,16 +52,15 @@ def keep(picture):
         return
     time.sleep(KEEP_GAP)
     restless = sorted(moving_tiles(first, grab(), size))
+    header = {"picture": picture, "display": os.environ.get("DISPLAY", ""), "wide": size[0], "high": size[1], "restless": restless}
     path = kept_path()
-    part = "%s.%d" % (path, os.getpid())
     try:
-        with os.fdopen(os.open(part, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as out:
-            out.write(json.dumps({"picture": picture, "wide": size[0], "high": size[1], "restless": restless}).encode() + b"\n")
-            out.write(first)
-        os.replace(part, path)
-    finally:
-        if os.path.exists(part):
-            os.unlink(part)
+        os.unlink(path)
+    except FileNotFoundError:
+        pass
+    with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as out:
+        out.write(json.dumps(header).encode() + b"\n")
+        out.write(first)
 
 
 def read_kept(picture):
@@ -70,7 +68,7 @@ def read_kept(picture):
         if os.fstat(source.fileno()).st_uid != os.getuid():
             return None
         header = json.loads(source.readline())
-        if header["picture"] != picture:
+        if (header["picture"], header["display"]) != (picture, os.environ.get("DISPLAY", "")):
             return None
         pixels = source.read()
     return (header, pixels) if len(pixels) == header["wide"] * header["high"] * 4 else None
