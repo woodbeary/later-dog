@@ -16,7 +16,7 @@ const OUTPUT_CAP = 512 * 1024;
 export const DESKTOP_TOOLS = [
   {
     name: "desktop_read",
-    description: "Read the controls of the desktop app in front on the cloud computer: each one's role, name, state and centre in screenshot coordinates, ready for click. app reads another open app instead. Web pages are not covered; use the page tools for them.",
+    description: "Read the controls of the desktop app in front on the cloud computer: each one's role, name, state and centre in screenshot coordinates, ready for click. app reads another open app instead. Web pages and parts an app draws itself, such as the files in an icon view, are not listed.",
     inputSchema: { type: "object", properties: { app: { type: "string", maxLength: NAME_CHARS } }, required: [] as string[], additionalProperties: false },
   },
 ];
@@ -24,7 +24,7 @@ export const DESKTOP_TOOLS = [
 export const DESKTOP_TOOL_NAMES: ReadonlySet<string> = new Set(DESKTOP_TOOLS.map((entry) => entry.name));
 
 export const DESKTOP_FIRST_PROMPT =
-  " For a desktop app window, read its controls with desktop_read and click the point it gives; take a screenshot when it shows no structure, or for a picture or a canvas.";
+  " For a desktop app window, read its controls with desktop_read and click the point it gives; take a screenshot when it shows no structure, or for what it leaves out: a picture, a canvas or the files in an icon view.";
 
 export interface DesktopNode {
   id: string;

@@ -163,6 +163,7 @@ form = Node("application", "Login", [window("Sign in",
     Node("menu", "File", [Node("menu item", "Quit", states=("VISIBLE", "SENSITIVE"))]),
     Node("filler", "", states=()),
     Node("document web", "A page", [Node("link", "inside the page")]),
+    Node("table", "", [Node("table cell", "", [Node("icon", "")])]),
 )])
 other = Node("application", "xfce4-terminal", [window("Terminal", Node("terminal", "Terminal"), states=ON)], pid=9)
 manager = Node("application", "xfwm4", [window("")], pid=3)
@@ -213,7 +214,7 @@ describe.runIf(python)("the reader in the image", () => {
 
   it("lists the showing controls of the app in front and only the titles of the rest", () => {
     const { form, asked, front, unregistered } = answers();
-    expect(named(form)).toEqual(["frame:Sign in", "password text:Password", "password text:", "push button:Submit the form", "menu:File", "document web:A page"]);
+    expect(named(form)).toEqual(["frame:Sign in", "password text:Password", "password text:", "push button:Submit the form", "menu:File", "document web:A page", "table:"]);
     expect(form.nodes.find((entry: DesktopNode) => entry.role === "push button").states).toEqual(["disabled"]);
     expect(form.app).toBe("Login");
     expect(answers().managerAlone).toBe("xfwm4");
