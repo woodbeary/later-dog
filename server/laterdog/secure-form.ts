@@ -227,6 +227,7 @@ export function secureFillCommand(input: { host: string; x: number; y: number; v
     `SX=${onScreen(x)}`,
     `SY=${onScreen(y)}`,
     "w=$(xdotool getactivewindow 2>/dev/null) || exit 3",
+    'front() { [ "$(xdotool getactivewindow 2>/dev/null)" = "$w" ]; }',
     "c=$(xprop -id \"$w\" WM_CLASS 2>/dev/null | head -n 1)",
     "printf '%s\\n' \"$c\" | grep -qiE '\"(chromium|chromium-browser|google-chrome|chrome|firefox|firefox-esr|navigator)\"' || exit 4",
     "eval \"$(xdotool getwindowgeometry --shell \"$w\" 2>/dev/null | grep -E '^(X|Y|WIDTH|HEIGHT)=-?[0-9]+$')\"",
@@ -244,9 +245,10 @@ export function secureFillCommand(input: { host: string; x: number; y: number; v
     `case "$h" in ${quote(host)}|*.${quote(host)}) ;; *) printf 'HOST=%s\\n' "$h"; exit 7;; esac`,
     `{ ${pointerTo(x, y)}; } && xdotool click 1 || exit 9`,
     "sleep 0.2",
-    "[ \"$(xdotool getactivewindow 2>/dev/null)\" = \"$w\" ] || exit 10",
+    "front || exit 10",
     ...secureFieldPageShell({ host, label: input.label ?? "", secret: input.secret === true }),
     "f=$(page look </dev/null)",
+    "front || exit 10",
     'case "$f" in',
     "none) exit 13 ;;",
     "list)",
@@ -259,6 +261,7 @@ export function secureFillCommand(input: { host: string; x: number; y: number; v
     `printf %s ${quote(encoded)} | base64 -d | xclip -selection clipboard || exit 11`,
     "i=0",
     `until [ "$(xclip -o -selection clipboard 2>/dev/null | base64 | tr -d '\\n')" = ${quote(encoded)} ]; do i=$((i + 1)); [ "$i" -lt 5 ] || { printf '' | xclip -selection clipboard; exit 12; }; sleep 0.1; done`,
+    "front || { printf '' | xclip -selection clipboard; exit 10; }",
     "xdotool key --clearmodifiers ctrl+v",
     "s=$?",
     "sleep 0.5",
@@ -268,7 +271,7 @@ export function secureFillCommand(input: { host: string; x: number; y: number; v
     ";;",
     "esac",
     "printf 'FIELD=%s\\n' \"$f\"",
-    ...(input.submit ? ['case "$f" in held|held-masked|chosen) sleep 0.2; xdotool key --clearmodifiers Return ;; esac'] : []),
+    ...(input.submit ? ['case "$f" in held|held-masked|chosen) sleep 0.2; if front; then xdotool key --clearmodifiers Return; else echo ENTER=withheld; fi ;; esac'] : []),
     "exit 0",
   ].join("\n"), input.fullSize);
 }
@@ -328,6 +331,8 @@ interface FieldSeen {
 
 const pressed = (submit: boolean) => (submit ? " and pressed Enter" : "");
 const unsent = (submit: boolean) => (submit ? " Enter was not pressed." : "");
+const SUBMIT_YOURSELF = "press Enter or the page's button yourself";
+const FOCUS_LOST_BEFORE_ENTER = `Another window took focus, so Enter was not pressed: bring the browser back to the front, check the page, then ${SUBMIT_YOURSELF}.`;
 const MASKED_NOW = "That box now shows dots in place of what it holds.";
 const boxHolds = (masked: boolean): FieldSeen => ({
   landed: true,
@@ -345,7 +350,7 @@ const boxDiffers = (masked: boolean): FieldSeen => ({
 });
 const UNCHECKED: FieldSeen = {
   landed: false,
-  text: ({ label, host, submit }) => `Pasted ${label} into the page on ${host}, but later.dog could not check the box, so it may not be there.${unsent(submit)} Take a screenshot; if the box looks filled, carry on and report what the site does with secure_form_result. If it is empty or wrong, try again or ${ASK_TAKEOVER}.`,
+  text: ({ label, host, submit }) => `Pasted ${label} into the page on ${host}, but later.dog could not check the box, so it may not be there.${unsent(submit)} Take a screenshot; if the box looks filled, ${submit ? `${SUBMIT_YOURSELF}, then` : "carry on and"} report what the site does with secure_form_result. If it is empty or wrong, try again or ${ASK_TAKEOVER}.`,
 };
 const FIELD_SEEN = new Map<string, FieldSeen>([
   ["held", boxHolds(false)],
@@ -354,7 +359,7 @@ const FIELD_SEEN = new Map<string, FieldSeen>([
   ["mismatch-masked", boxDiffers(true)],
   ["chosen", { landed: true, text: ({ label, host, submit }) => `Chose ${label} in the list on ${host}${pressed(submit)}. You never see the value.` }],
   ["list-mismatch", { landed: false, text: ({ label, host, submit }) => `The list on ${host} did not keep the choice for ${label}.${unsent(submit)} Take a screenshot; if it stays that way, ${ASK_TAKEOVER}.` }],
-  ["list-unchecked", { landed: false, text: ({ label, host, submit }) => `later.dog tried to choose ${label} in the list on ${host} but could not check it.${unsent(submit)} Take a screenshot; if the list is wrong, ${ASK_TAKEOVER}.` }],
+  ["list-unchecked", { landed: false, text: ({ label, host, submit }) => `later.dog tried to choose ${label} in the list on ${host} but could not check it.${unsent(submit)} Take a screenshot; ${submit ? `if the list shows the right choice, ${SUBMIT_YOURSELF}, then report what the site does with secure_form_result. If it is wrong` : "if the list is wrong"}, ${ASK_TAKEOVER}.` }],
 ]);
 
 export async function fillSecureField(args: Record<string, unknown>, desk: SecureFormDesk, run: SecureFillRun, fullSize = false): Promise<{ ok: boolean; text: string }> {
@@ -384,8 +389,10 @@ export async function fillSecureField(args: Record<string, unknown>, desk: Secur
   }
   const seen = FIELD_SEEN.get(word) ?? UNCHECKED;
   const { last } = desk.typed(formId, id, seen.landed);
+  const withheld = /^ENTER=withheld$/m.test(result.stdout);
   const next = !seen.landed ? "" : last ? "Every field in this form is now typed. Take a screenshot to check the page, then tell later.dog what the site did with secure_form_result." : "Take a screenshot to check the page.";
-  return { ok: seen.landed, text: [seen.text({ label: slot.label, host: slot.host, submit }), next].filter(Boolean).join(" ") };
+  const said = seen.text({ label: slot.label, host: slot.host, submit: submit && !withheld });
+  return { ok: seen.landed, text: [said, withheld ? FOCUS_LOST_BEFORE_ENTER : "", next].filter(Boolean).join(" ") };
 }
 
 export function secureFormRequestedText(formId: string): string {

@@ -104,7 +104,7 @@ const key = (send, name, code, extra) => send("Input.dispatchKeyEvent", { type: 
   .then(() => send("Input.dispatchKeyEvent", { type: "keyUp", key: name, code: name, windowsVirtualKeyCode: code }));
 async function main() {
   if (args[0] === "getdisplaygeometry") return say("1024 768");
-  if (args[0] === "getactivewindow") return say("77");
+  if (args[0] === "getactivewindow") return say(read("active") || "77");
   if (args[0] === "getwindowgeometry") return say("WINDOW=77\\nX=0\\nY=0\\nWIDTH=1024\\nHEIGHT=868\\nSCREEN=0");
   if (args[0] === "getmouselocation") return say(read("pointer") || "X=0\\nY=0\\nSCREEN=0\\nWINDOW=77");
   if (args[0] === "mousemove") return fs.writeFileSync(dir + "/pointer", "X=" + args[2] + "\\nY=" + args[3]);
@@ -135,6 +135,14 @@ const XPROP = `#!/bin/sh
 echo 'WM_CLASS(STRING) = "chromium", "Chromium"'
 `;
 
+const PAGE_NODE = `#!/bin/sh
+if [ "$1" = "--input-type=module" ]; then
+  if [ "$(cat "$FAKE_X/page-fails" 2>/dev/null)" = "$4" ]; then exit 1; fi
+  if [ "$(cat "$FAKE_X/taken-during" 2>/dev/null)" = "$4" ]; then printf 99 > "$FAKE_X/active"; fi
+fi
+exec '${process.execPath}' "$@"
+`;
+
 describe.skipIf(!headlessBrowser.available() || !openssl)("a Secure Form typed into a real browser's page", () => {
   let dir = "";
   let chrome: HeadlessBrowser;
@@ -147,7 +155,7 @@ describe.skipIf(!headlessBrowser.available() || !openssl)("a Secure Form typed i
 
   beforeAll(async () => {
     dir = mkdtempSync(join(tmpdir(), "laterdog-secure-fill-browser-"));
-    for (const [name, body] of [["xdotool", XDOTOOL], ["xclip", XCLIP], ["xprop", XPROP]]) {
+    for (const [name, body] of [["xdotool", XDOTOOL], ["xclip", XCLIP], ["xprop", XPROP], ["node", PAGE_NODE]]) {
       writeFileSync(join(dir, name!), body!);
       chmodSync(join(dir, name!), 0o755);
     }
@@ -195,6 +203,7 @@ describe.skipIf(!headlessBrowser.available() || !openssl)("a Secure Form typed i
   };
 
   beforeEach(async () => {
+    for (const name of ["active", "page-fails", "taken-during"]) rmSync(join(dir, name), { force: true });
     posted = [];
     said = [];
     messages = [];
@@ -296,6 +305,28 @@ describe.skipIf(!headlessBrowser.available() || !openssl)("a Secure Form typed i
     expect(await masked("number")).toBe("disc");
     expect(await fill("cvv", "cvv", true)).toMatchObject({ ok: true, text: expect.stringContaining("pressed Enter") });
     expect(keys().at(-1)).toBe("Return");
+  }, 60_000);
+
+  it("gives a window that took focus while the page was looked at no key or paste", async () => {
+    writeFileSync(join(dir, "taken-during"), "look");
+    expect(await fill("number", "number", true)).toMatchObject({ ok: false, text: expect.stringContaining("Another window took focus") });
+    expect(keys()).toEqual(["ctrl+l", "ctrl+c", "Escape"]);
+    expect(await value("number")).toBe("");
+  }, 60_000);
+
+  it("presses no Enter in a window that took focus while the box was checked", async () => {
+    writeFileSync(join(dir, "taken-during"), "check");
+    expect(await fill("number", "number", true)).toMatchObject({ ok: true, text: expect.stringContaining("Enter was not pressed") });
+    expect(keys().at(-1)).toBe("ctrl+v");
+    expect(posted).toEqual([]);
+  }, 60_000);
+
+  it("asks the dog to submit a box the page check could not read", async () => {
+    writeFileSync(join(dir, "page-fails"), "check");
+    expect(await fill("number", "number", true)).toMatchObject({ ok: false, text: expect.stringContaining("press Enter or the page's button yourself") });
+    expect(await value("number")).toBe("4111 1111 1111 1111");
+    expect(keys().at(-1)).toBe("ctrl+v");
+    expect(posted).toEqual([]);
   }, 60_000);
 
   it("counts every paste against the try limit, landed or not", async () => {

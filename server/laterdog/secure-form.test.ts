@@ -263,7 +263,16 @@ describe.skipIf(process.platform === "win32")("the fill script on a stand-in des
         "",
       ].join("\n"),
       xprop: "#!/bin/sh\ncat \"$FAKE_X/class\"\n",
-      xclip: "#!/bin/sh\nif [ \"$1\" = \"-o\" ]; then cat \"$FAKE_X/clipboard\" 2>/dev/null; elif [ -f \"$FAKE_X/clipboard-stuck\" ]; then cat > /dev/null; else cat > \"$FAKE_X/clipboard\"; fi\n",
+      xclip: [
+        "#!/bin/sh",
+        "if [ \"$1\" = \"-o\" ]; then cat \"$FAKE_X/clipboard\" 2>/dev/null",
+        "elif [ -f \"$FAKE_X/clipboard-stuck\" ]; then cat > /dev/null",
+        "else",
+        "  cat > \"$FAKE_X/clipboard\"",
+        "  if [ -s \"$FAKE_X/clipboard\" ] && [ -f \"$FAKE_X/taken-during-paste\" ]; then cp \"$FAKE_X/taken-during-paste\" \"$FAKE_X/active\"; fi",
+        "fi",
+        "",
+      ].join("\n"),
       sleep: "#!/bin/sh\nexit 0\n",
       node: [
         "#!/bin/sh",
@@ -271,6 +280,7 @@ describe.skipIf(process.platform === "win32")("the fill script on a stand-in des
         "printf '%s\\n' \"$@\" >> \"$FAKE_X/node-args\"",
         "printf '%s' \"$LATERDOG_FILL_URL\" > \"$FAKE_X/address\"",
         "cat > \"$FAKE_X/stdin-$4\"",
+        "if [ -f \"$FAKE_X/taken-during-$4\" ]; then cp \"$FAKE_X/taken-during-$4\" \"$FAKE_X/active\"; fi",
         "cat \"$FAKE_X/page-$4\"",
         "",
       ].join("\n"),
@@ -292,6 +302,7 @@ describe.skipIf(process.platform === "win32")("the fill script on a stand-in des
     geometry?: string;
     active?: string;
     focusAfterClick?: string;
+    takenDuring?: "look" | "paste" | "check" | "choose";
     clickFails?: boolean;
     clipboardStuck?: boolean;
     x?: number;
@@ -308,6 +319,7 @@ describe.skipIf(process.platform === "win32")("the fill script on a stand-in des
     writeFileSync(join(dir, "geometry"), options.geometry ?? "WINDOW=4194307\nX=0\nY=0\nWIDTH=1280\nHEIGHT=800\nSCREEN=0\n");
     if (options.url !== null) writeFileSync(join(dir, "url"), `${options.url ?? "https://accounts.example.com/signin?continue=%2F"}\n`);
     if (options.focusAfterClick) writeFileSync(join(dir, "focus-after-click"), options.focusAfterClick);
+    if (options.takenDuring) writeFileSync(join(dir, `taken-during-${options.takenDuring}`), "4194399");
     if (options.clickFails) writeFileSync(join(dir, "click-fails"), "");
     if (options.clipboardStuck) writeFileSync(join(dir, "clipboard-stuck"), "");
     if (options.look !== null) writeFileSync(join(dir, "page-look"), options.look ?? "box");
@@ -387,6 +399,33 @@ describe.skipIf(process.platform === "win32")("the fill script on a stand-in des
     expect(run.typed).toBe(PASSWORD);
     expect(run.stdout).toBe(`FIELD=${word}\n`);
     expect(run.calls).not.toContain("key --clearmodifiers Return");
+  });
+
+  it.each(["box", "list"])("gives a window that took focus during the first page check no key or paste, for a %s", (look) => {
+    const run = fill({ look, takenDuring: "look", submit: true });
+    expect(run.status).toBe(10);
+    expect(run.calls.at(-1)).toBe("page look");
+    expect(run.typed).toBe("");
+    expect(run.clipboard).toBe("");
+    expect(secureFillProblem(run.status, run.stdout, "example.com")).toContain("nothing was typed");
+  });
+
+  it("pastes nothing into a window that took focus while the value reached the clipboard", () => {
+    const run = fill({ takenDuring: "paste", submit: true });
+    expect(run.status).toBe(10);
+    expect(run.calls.at(-1)).toBe("key --clearmodifiers ctrl+a");
+    expect(run.typed).toBe("");
+    expect(run.clipboard).toBe("");
+  });
+
+  it.each([
+    ["the pasted box was checked", "check", "box", "held"],
+    ["the list choice was made", "choose", "list", "chosen"],
+  ] as const)("sends no Return to a window that took focus while %s, and says so", (_label, takenDuring, look, word) => {
+    const run = fill({ look, takenDuring, submit: true });
+    expect(run.status).toBe(0);
+    expect(run.calls.at(-1)).toBe(`page ${takenDuring}`);
+    expect(run.stdout).toBe(`FIELD=${word}\nENTER=withheld\n`);
   });
 
   it("hands the page check the whole address of a long sign-in page", () => {
@@ -545,6 +584,24 @@ describe("typing one Secure Form value", () => {
   it("lets the dog carry on after a visible box was only laid out differently, never after a masked one", async () => {
     expect((await answered("FIELD=mismatch\n")).text).toContain("only rewrote its layout");
     expect((await answered("FIELD=mismatch-masked\n")).text).not.toContain("only rewrote its layout");
+  });
+
+  it.each(["held", "held-masked", "chosen"])("asks the dog to press Enter itself after %s when another window took focus before it", async (word) => {
+    const result = await answered(`FIELD=${word}\nENTER=withheld\n`, true);
+    expect(result).toMatchObject({ ok: true, typed: [["form-1", "password", true]] });
+    expect(result.text).toContain("Another window took focus, so Enter was not pressed");
+    expect(result.text).toContain("press Enter or the page's button yourself");
+    expect(result.text).not.toContain("and pressed Enter");
+  });
+
+  it.each([
+    ["unchecked", "if the box looks filled, press Enter or the page's button yourself"],
+    ["", "if the box looks filled, press Enter or the page's button yourself"],
+    ["list-unchecked", "if the list shows the right choice, press Enter or the page's button yourself"],
+  ])("asks the dog to look and then submit itself when a submit was asked for and the check could not run (%j)", async (word, ask) => {
+    const stdout = word ? `FIELD=${word}\n` : "captured";
+    expect((await answered(stdout, true)).text).toContain(ask);
+    expect((await answered(stdout)).text).not.toContain("press Enter");
   });
 
   it("says Enter was not pressed when only the card type was chosen", async () => {
