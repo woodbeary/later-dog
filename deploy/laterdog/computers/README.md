@@ -602,8 +602,7 @@ of the app in front: role, name, state and position, at most 200, never what a p
 reader answers `off` and no accessibility process runs.
 
 - A computer gets the reader with the image: a new computer, or `POST /computers/:id/update` for an existing one. The
-  variable is read at every start. Apps already open in a restored snapshot are not a concern, since wake starts the
-  desktop fresh.
+  variable is read at every start.
 - Only computers of their own are covered. On the personal box, the box agent starts each dog's screen itself, sets
   `NO_AT_BRIDGE=1` and starts no accessibility bus, so the reader answers `off` there.
 - Not listed: web pages (the page tools read those), what an app draws itself, such as the files in the file manager's
