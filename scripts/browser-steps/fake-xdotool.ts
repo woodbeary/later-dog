@@ -13,7 +13,8 @@ case "$1" in
   getwindowgeometry) printf 'WINDOW=77\\nX=0\\nY=0\\nWIDTH=1280\\nHEIGHT=800\\nSCREEN=0\\n' ;;
   *)
     case "$*" in key*Nonsense*) echo "(symbol) No such key name 'Nonsense'. Ignoring it." >&2 ;; esac
-    echo "$@" >> "$FAKE_XDOTOOL_LOG" ;;
+    echo "$@" >> "$FAKE_XDOTOOL_LOG"
+    if [ "$*" = "mousemove --sync \${FAKE_STUCK_AT:-}" ]; then echo "the pointer did not move" >&2; exit 1; fi ;;
 esac
 `;
 
@@ -35,7 +36,7 @@ const FAKE_PAGE_CHECK = `#!/bin/sh
 case "$4" in look) printf box ;; check) cat > /dev/null; printf held ;; esac
 `;
 
-export function fakeXdotool(pointer?: { x: number; y: number }, screen: { unknown?: boolean } = {}): { exec: RemoteExec; log(): string[] } {
+export function fakeXdotool(pointer?: { x: number; y: number }, screen: { unknown?: boolean; stuckAt?: string } = {}): { exec: RemoteExec; log(): string[] } {
   const dir = mkdtempSync(join(tmpdir(), "laterdog-fake-xdotool-"));
   for (const [name, script] of [["xdotool", FAKE_XDOTOOL], ["xprop", FAKE_XPROP], ["xclip", FAKE_XCLIP], ["node", FAKE_PAGE_CHECK]]) {
     writeFileSync(join(dir, name!), script!);
@@ -45,6 +46,7 @@ export function fakeXdotool(pointer?: { x: number; y: number }, screen: { unknow
   writeFileSync(logFile, "");
   const env: Record<string, string> = { PATH: `${dir}:${process.env.PATH ?? ""}`, FAKE_XDOTOOL_LOG: logFile, FAKE_CLIPBOARD: join(dir, "clipboard") };
   if (screen.unknown) env.FAKE_NO_SCREEN = "1";
+  if (screen.stuckAt) env.FAKE_STUCK_AT = screen.stuckAt;
   if (pointer) {
     writeFileSync(join(dir, "x"), String(pointer.x));
     writeFileSync(join(dir, "y"), String(pointer.y));

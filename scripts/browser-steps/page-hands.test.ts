@@ -114,6 +114,30 @@ ${Array.from({ length: 150 }, (_, index) => `<p id="p${index + 1}">Item ${index 
   "/wrapped": () => html("Wrapped", `<x-wrap><p>Slotted words</p></x-wrap><div id="away" style="display:none"></div><div id="bare"></div><input type="range"><video controls></video>
 <script>customElements.define("x-wrap", class extends HTMLElement { connectedCallback() { this.attachShadow({ mode: "closed" }).innerHTML = "<style>:host{display:block}</style><slot></slot>"; } });
 away.attachShadow({ mode: "closed" }).innerHTML = "<p>Put away</p>"; bare.attachShadow({ mode: "closed" }).innerHTML = "<style>p{}</style>";</script>`),
+  "/covered": () => html("Covered", `<style>.field{position:relative;width:220px;height:34px;margin:6px}.field>input,.field>select,.over{position:absolute;left:0;top:0;width:220px;height:34px;margin:0;padding:0;box-sizing:border-box}.over{background:#fff;line-height:34px}.tick{width:20px;height:20px}</style>
+<div class="field"><input id="email"><label class="over" for="email">Email address</label></div>
+<div class="field"><input type="checkbox" id="news" class="tick" style="width:20px;height:20px" aria-label="Newsletter"><label class="over tick" for="news"></label></div>
+<div class="field"><select id="country"><option>France</option><option>Spain</option></select><label class="over" for="country">Country</label></div>
+<label class="field" style="display:block"><input type="checkbox" id="keep" style="width:20px;height:20px"><span class="over tick"></span><span style="margin-left:28px">Remember me</span></label>
+<div class="field"><input id="order" aria-label="Order code"><label class="over" for="order" style="text-align:center">Order <a href="#help" style="display:inline-block;width:80px">help</a></label></div>
+<div class="field"><input aria-label="Loose field"><span class="over">Floating words</span></div>
+<div class="field"><input aria-label="Other field"><label class="over" for="news">Someone else's label</label></div>
+<div class="field"><input id="cleared" aria-label="Cleared field"><label class="over" for="cleared"><button style="display:block;width:100%;height:100%;margin:0">Clear</button></label></div>`),
+  "/wrappers": () => html("Wrappers", `<style>.wide{display:block;width:200px;margin:0;padding:0}.pad{display:block;padding:10px}</style>
+<a class="wide" href="#report" onclick="said('report')"><div tabindex="0" class="pad">Open report</div></a>
+<a class="wide" href="#draft" onclick="said('draft')"><span onclick="said('span')" class="pad">Delete draft</span></a>
+<button onclick="said('saved')" style="padding:0"><div tabindex="0" class="pad">Save all</div></button>
+<a class="wide" href="#mug" onclick="said('mug')"><h4 style="margin:0;height:40px">Blue mug</h4><div tabindex="0" aria-label="Favorite" style="height:20px"></div></a>
+<p id="log"></p><script>function said(word) { log.textContent += " " + word; }</script>`),
+  "/combos": () => html("Combos", `<span id="country">Country</span><div role="combobox" aria-labelledby="country" tabindex="0" onclick="this.textContent='Spain'">Portugal</div>
+<span id="size">Size</span><div role="combobox" aria-labelledby="size picked" tabindex="0"><span id="picked">Medium</span></div>
+<div role="combobox" aria-label="Colour" tabindex="0">Green</div>
+<span id="city">City</span><input role="combobox" aria-labelledby="city" value="Lisbon">
+<span id="number">Card number</span><div role="combobox" aria-labelledby="number" tabindex="0">${CARD}</div>`),
+  "/folded": () => html("Folded", `<details><summary>More</summary>Tucked bare words <p>Tucked paragraph</p><button>Tucked button</button></details>
+<div style="content-visibility:hidden">Skipped bare words <p>Skipped paragraph</p><button>Skipped button</button></div>
+<table><tr><td>Row one</td></tr><tr style="visibility:hidden"><td>Unseen words <button>Unseen button</button></td></tr><tr style="visibility:hidden"><td style="visibility:visible">Shown again</td></tr><tr><td style="visibility:hidden">Unseen beside <span style="visibility:visible">peeking</span><button>Unseen too</button></td></tr></table>
+<details open><summary>Open one</summary>Open words</details>`),
   "/inner-same": () => INNER("same"),
   "/inner-cross": () => INNER("cross"),
 };
@@ -575,6 +599,61 @@ esac
   it("says when part of a page is sealed in a closed shadow root, and only then", async () => {
     for (const path of ["/closed", "/sealed", "/bare-words"]) expect([path, await open(path)]).toEqual([path, expect.stringContaining("closed shadow root")]);
     for (const path of ["/wrapped", "/frames", "/real"]) expect([path, (await open(path)).includes("closed shadow root")]).toEqual([path, false]);
+  }, 90_000);
+
+  it("presses a control through its own label or mark, and nothing through anyone else's", async () => {
+    const read = await open("/covered");
+    for (const [name, args] of [
+      ["page_fill", { ref: refIn(read, "textbox", "Email address"), text: "sam@example.test" }],
+      ["page_click", { ref: refIn(read, "checkbox", "Newsletter") }],
+      ["page_select", { ref: refIn(read, "select", "Country"), option: "Spain" }],
+      ["page_click", { ref: refIn(read, "checkbox", "Remember me") }],
+      ["page_fill", { ref: refIn(read, "textbox", "Order code"), text: "A-17" }],
+    ] as const) {
+      const done = await call(name, args);
+      expect([name, args, done.failed, done.text]).toEqual([name, args, false, expect.any(String)]);
+    }
+    expect(await ran("[email.value, news.checked, country.value, keep.checked, order.value, location.hash].join()", "Covered")).toBe("sam@example.test,true,Spain,true,A-17,");
+    for (const label of ["Loose field", "Other field", "Cleared field"]) {
+      const refused = await fill(read, label, "nothing");
+      expect([label, refused.failed, refused.text]).toEqual([label, true, expect.stringMatching(/is covered at that point by .*Nothing was typed/)]);
+    }
+    expect(await ran("news.checked", "Covered")).toBe(true);
+  }, 120_000);
+
+  it("names a link by the words of a wrapper it holds, and counts a wrapper that only takes focus as the link itself", async () => {
+    const read = await open("/wrappers");
+    for (const line of [/link "Open report" \[e\d+\]/, /link "Delete draft" \[e\d+\]/, /button "Delete draft" \[e\d+\]/, /button "Save all" \[e\d+\]/, /link "Blue mug" \[e\d+\]/, /button "Favorite" \[e\d+\]/]) expect(read).toMatch(line);
+    for (const word of ['button "Open report"', 'link ""', 'button ""']) expect([word, read.includes(word)]).toEqual([word, false]);
+    expect(read.match(/"Save all"/g)).toHaveLength(1);
+    for (const [kind, label] of [["link", "Open report"], ["button", "Save all"]] as const) {
+      const pressed = await click(read, kind, label);
+      expect([label, pressed.failed, pressed.text]).toEqual([label, false, expect.any(String)]);
+    }
+    const refused = await click(read, "link", "Delete draft");
+    const inner = refIn(read, "button", "Delete draft");
+    expect([refused.failed, refused.text]).toEqual([true, expect.stringContaining(`button "Delete draft" [${inner}] inside it. Nothing was pressed. Use ${inner} `)]);
+    expect(await ran("log.textContent", "Wrappers")).toBe(" report saved");
+    expect((await call("page_click", { ref: inner })).failed).toBe(false);
+    expect(await ran("log.textContent", "Wrappers")).toBe(" report saved span draft");
+  }, 120_000);
+
+  it("names a combobox by its label and shows what it holds, unless that is a secret", async () => {
+    const read = await open("/combos");
+    for (const line of [/combobox "Country" \(shows: Portugal\) \[e\d+\]/, /combobox "Size" \(shows: Medium\) \[e\d+\]/, /combobox "Colour" \(shows: Green\) \[e\d+\]/, /textbox "City" \(filled\) \[e\d+\]/, /combobox "Card number" \(filled\) \[e\d+\]/]) expect(read).toMatch(line);
+    expect(read).not.toContain(CARD);
+    const country = refIn(read, "combobox", "Country");
+    expect((await call("page_click", { ref: country })).text).toMatch(/\+ combobox "Country" \(shows: Spain\)/);
+    expect((await call("page_click", { ref: country })).failed).toBe(false);
+  }, 90_000);
+
+  it("leaves out what a page folds away or hides", async () => {
+    const read = await open("/folded");
+    for (const reply of [read, (await call("page_text", { selector: "body" })).text]) {
+      for (const word of ["More", "Row one", "Open one", "Open words"]) expect([word, reply.includes(word)]).toEqual([word, true]);
+      for (const word of ["Tucked", "Skipped", "Unseen"]) expect([word, reply.includes(word)]).toEqual([word, false]);
+    }
+    for (const word of ["Shown again", "peeking"]) expect([word, read.includes(word)]).toEqual([word, true]);
   }, 90_000);
 
   it("leaves the open_url reply as it was while the page tools are off", async () => {

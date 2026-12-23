@@ -160,7 +160,7 @@ export async function runCloudComputerTool(
     case "get_screen_size": command = screenSizeCommand(fullSize); break;
     case "click": command = scaled(`${mouse} && xdotool click --repeat ${a.count ?? 1} --delay 100 ${buttons[String(a.button ?? "left")]}`, fullSize); break;
     case "move": command = scaled(mouse, fullSize); break;
-    case "drag": command = scaled(`${insidePicture(a.to_x, a.to_y)} && ${mouse} && xdotool mousedown 1 && ${pointerTo(a.to_x, a.to_y)} && xdotool mouseup 1`, fullSize); break;
+    case "drag": command = scaled(`${insidePicture(a.to_x, a.to_y)} && ${mouse} && xdotool mousedown 1 && { { ${pointerTo(a.to_x, a.to_y)}; } || { xdotool mouseup 1; echo "The drag did not finish." >&2; false; }; } && xdotool mouseup 1`, fullSize); break;
     case "type_text": command = `printf %s ${quote(Buffer.from(String(a.text)).toString("base64"))} | base64 -d | xclip -selection clipboard && xdotool key --clearmodifiers ctrl+v`; break;
     case "key_press": command = keyPressCommand(String(a.key)); break;
     case "scroll": command = scaled(`${mouse} && xdotool click --repeat ${a.amount ?? 3} --delay 80 ${scrollButtons[String(a.direction)]}`, fullSize); break;

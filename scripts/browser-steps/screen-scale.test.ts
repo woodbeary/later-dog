@@ -118,6 +118,16 @@ describe("what a dog is told when a key or a point is not there", () => {
     }
   });
 
+  it("lets go of the button when a drag cannot finish its move, and says so", async () => {
+    const fake = fakeXdotool(undefined, { stuckAt: "1278 798" });
+    const result = await run("drag", { x: 0, y: 0, to_x: 1023, to_y: 639 }, fake.exec);
+    expect([result.isError, said(result)]).toEqual([true, expect.stringContaining("The drag did not finish")]);
+    expect(inputs(fake.log())).toEqual(["mousemove --sync 0 0", "mousedown 1", "mousemove --sync 1278 798", "mouseup 1"]);
+    const fine = fakeXdotool();
+    expect((await run("drag", { x: 0, y: 0, to_x: 1023, to_y: 639 }, fine.exec)).isError).toBe(false);
+    expect(inputs(fine.log())).toEqual(["mousemove --sync 0 0", "mousedown 1", "mousemove --sync 1278 798", "mouseup 1"]);
+  });
+
   it("acts as before when the screen's size is not known", async () => {
     const fake = fakeXdotool(undefined, { unknown: true });
     expect((await run("click", { x: 5000, y: 10 }, fake.exec)).isError).toBe(false);
