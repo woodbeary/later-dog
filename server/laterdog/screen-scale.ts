@@ -16,17 +16,31 @@ const FULL_SIZE = [
   "P=100",
 ].join("; ");
 
+const whole = (value: unknown) => Math.max(0, Math.trunc(Number(value)) || 0);
+
 export function onScreen(value: unknown): string {
-  return `$(( ${Math.max(0, Math.trunc(Number(value)) || 0)} * 100 / P ))`;
+  return `$(( ${whole(value)} * 100 / P ))`;
+}
+
+const PICTURE_WIDTH = "$(( W * P / 100 ))";
+const PICTURE_HEIGHT = "$(( H * P / 100 ))";
+
+export function insidePicture(x: unknown, y: unknown): string {
+  const [across, down] = [whole(x), whole(y)];
+  const unknown = '[ "${W:-0}" -le 0 ] || [ "${H:-0}" -le 0 ]';
+  const inside = `{ [ ${across} -lt ${PICTURE_WIDTH} ] && [ ${down} -lt ${PICTURE_HEIGHT} ]; }`;
+  const refuse = `{ echo "(${across}, ${down}) is outside the picture, which is ${PICTURE_WIDTH}x${PICTURE_HEIGHT}. Nothing was done." >&2; false; }`;
+  return `{ ${unknown} || ${inside} || ${refuse}; }`;
 }
 
 export function pointerTo(x: unknown, y: unknown): string {
-  return [
+  const move = [
     `TX=${onScreen(x)}`,
     `TY=${onScreen(y)}`,
     'eval "$(xdotool getmouselocation --shell 2>/dev/null | grep -E \'^[XY]=[0-9]+$\')"',
     'if [ "${X:-}" != "$TX" ] || [ "${Y:-}" != "$TY" ]; then xdotool mousemove --sync "$TX" "$TY"; fi',
   ].join("; ");
+  return `${insidePicture(x, y)} && { ${move}; }`;
 }
 
 export function scaled(command: string, fullSize = false): string {
@@ -50,10 +64,23 @@ export function imageFromOutput(stdout: string): string | null {
   return bytes[0] === 0xff && bytes[1] === 0xd8 ? data : null;
 }
 
-const whole = (value: unknown) => Math.max(0, Math.trunc(Number(value)) || 0);
+export function pictureSize(data: string): string | null {
+  const bytes = Buffer.from(data, "base64");
+  for (let at = 2; at + 9 <= bytes.length && bytes[at] === 0xff; at += 2 + bytes.readUInt16BE(at + 2)) {
+    const marker = bytes[at + 1]!;
+    if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) return `${bytes.readUInt16BE(at + 7)}x${bytes.readUInt16BE(at + 5)}`;
+  }
+  return null;
+}
+
+export function pictureParts(data: string): Array<{ type: "text"; text: string } | { type: "image"; mimeType: string; data: string }> {
+  const size = pictureSize(data);
+  return [{ type: "image", mimeType: "image/jpeg", data }, ...(size ? [{ type: "text" as const, text: `The picture is ${size} pixels.` }] : [])];
+}
 
 export function zoomCommand(region: { x: unknown; y: unknown; width: unknown; height: unknown }, fullSize = false): string {
   return scaled([
+    `${insidePicture(region.x, region.y)} || exit 1`,
     `X=$(( ${whole(region.x)} * 100 / P ))`,
     `Y=$(( ${whole(region.y)} * 100 / P ))`,
     `RW=$(( ${whole(region.width)} * 100 / P ))`,

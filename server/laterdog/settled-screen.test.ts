@@ -118,10 +118,22 @@ describe("what an input answers once the screen was watched", () => {
     ["key_press", { key: "Tab" }, ["quick", "typed", "1", "0"]],
     ["key_press", { key: "Return" }, ["slow", "changed", "1", "0"]],
     ["key_press", { key: "ctrl+KP_Enter" }, ["slow", "changed", "1", "0"]],
+    ["key_press", { key: "Enter" }, ["slow", "changed", "1", "0"]],
+    ["key_press", { key: "ctrl+enter" }, ["slow", "changed", "1", "0"]],
+    ["run_actions", { steps: [{ action: "key", key: "Enter" }], reading: "screenshot" }, null],
   ])("%s %o is watched as %o", async (name, args, plan) => {
     const { call, sent } = computer();
     await call(name, args);
-    expect(planOf(sent[0]!)).toEqual(plan);
+    expect(plan ? planOf(sent[0]!) : planOf(sent.at(-1)!)![0]).toEqual(plan ?? "slow");
+  });
+
+  it("says the size of the picture that comes with an input or an opened page", async () => {
+    const framed = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xc0, 0, 17, 8, 2, 128, 4, 0, 3]), Buffer.alloc(120)]).toString("base64");
+    const { call, replies } = computer();
+    replies.push({ picture: framed }, { output: JSON.stringify({ ok: true, text: "Shop" }), picture: framed });
+    for (const result of [await call("click", click), await call("open_url", { url: "http://shop.example.test/" })]) {
+      expect(result.content.slice(-2)).toEqual([{ type: "image", mimeType: "image/jpeg", data: framed }, { type: "text", text: "The picture is 1024x640 pixels." }]);
+    }
   });
 
   it.each<[string, Reply, string[], number]>([

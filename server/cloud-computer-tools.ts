@@ -12,7 +12,8 @@ import type { TabListing, TabWatch } from "./laterdog/tab-keeper.ts";
 import { asksForPassword, fillSecureField, parseSecureFormInput, SECURE_FORM_TOOLS, secureFormRequestedText, type SecureFormDesk } from "./laterdog/secure-form.ts";
 import { TAKEOVER_TOOL_WORDS } from "./laterdog/takeover.ts";
 import type { SecureFormResult } from "../shared/secure-form.ts";
-import { imageFromOutput, pointerTo, scaled, screenSizeCommand, SCREENSHOT_COMMAND, zoomCommand } from "./laterdog/screen-scale.ts";
+import { imageFromOutput, insidePicture, pictureParts, pointerTo, scaled, screenSizeCommand, SCREENSHOT_COMMAND, zoomCommand } from "./laterdog/screen-scale.ts";
+import { keyPressCommand } from "./laterdog/key-names.ts";
 import { agentTab, OPEN_OPTIONS, type ExecResult, openUrlCommand, PAGE_TOOL_NAMES, PAGE_TOOLS, pageToolsEnabled, readAgentAnswer, runPageAgent, type RemoteExec } from "./laterdog/page-tools.ts";
 import { refusedBeforeSending, type CommandTicket, type DogCommands } from "./laterdog/unanswered-commands.ts";
 import { abortableWait, RUN_ACTIONS_TOOL, runActions } from "./laterdog/action-run.ts";
@@ -135,7 +136,7 @@ export async function runCloudComputerTool(
   if (name === "screenshot" && fullSize) {
     const shot = await screenshotBoat(cfg, "", boxId, { signal, nativeSize: true });
     signal.throwIfAborted();
-    return { content: [{ type: "image", mimeType: "image/jpeg", data: shot.png }] };
+    return { content: pictureParts(shot.png) };
   }
   if (name === "screenshot" && watch?.reading) {
     const { raw, answer } = await sendWatched(exec, "true", watch.reading, watch, signal);
@@ -150,7 +151,7 @@ export async function runCloudComputerTool(
     signal.throwIfAborted();
     const data = shot.ok ? imageFromOutput(shot.stdout) : null;
     if (!data) return screenshotFailed(shot);
-    return { content: [{ type: "image", mimeType: "image/jpeg", data }] };
+    return { content: name === "zoom" ? [{ type: "image", mimeType: "image/jpeg", data }] : pictureParts(data) };
   }
   const a = args;
   const mouse = pointerTo(a.x, a.y);
@@ -159,9 +160,9 @@ export async function runCloudComputerTool(
     case "get_screen_size": command = screenSizeCommand(fullSize); break;
     case "click": command = scaled(`${mouse} && xdotool click --repeat ${a.count ?? 1} --delay 100 ${buttons[String(a.button ?? "left")]}`, fullSize); break;
     case "move": command = scaled(mouse, fullSize); break;
-    case "drag": command = scaled(`${mouse} && xdotool mousedown 1 && ${pointerTo(a.to_x, a.to_y)} && xdotool mouseup 1`, fullSize); break;
+    case "drag": command = scaled(`${insidePicture(a.to_x, a.to_y)} && ${mouse} && xdotool mousedown 1 && ${pointerTo(a.to_x, a.to_y)} && xdotool mouseup 1`, fullSize); break;
     case "type_text": command = `printf %s ${quote(Buffer.from(String(a.text)).toString("base64"))} | base64 -d | xclip -selection clipboard && xdotool key --clearmodifiers ctrl+v`; break;
-    case "key_press": command = `xdotool key --clearmodifiers ${quote(String(a.key))}`; break;
+    case "key_press": command = keyPressCommand(String(a.key)); break;
     case "scroll": command = scaled(`${mouse} && xdotool click --repeat ${a.amount ?? 3} --delay 80 ${scrollButtons[String(a.direction)]}`, fullSize); break;
     case "open_url": command = openUrlCommand(String(a.url), tabs ? choose(tabs) : undefined, a.new_tab === true, pageToolsEnabled(cfg)); break;
     case "exec": {

@@ -92,3 +92,43 @@ describe("where a Secure Form's value is typed on a 1280x800 cloud desktop", () 
     }
   });
 });
+
+describe("what a dog is told when a key or a point is not there", () => {
+  const run = (name: string, args: Record<string, unknown>, exec: ReturnType<typeof fakeXdotool>["exec"]) => runCloudComputerTool(cfg, "fixture", name, args, signal, undefined, undefined, exec);
+  const said = (result: Awaited<ReturnType<typeof run>>) => result.content.map((part) => (part.type === "text" ? part.text : "")).join("\n");
+  const inputs = (log: string[]) => log.filter((line) => /^(mousemove|mousedown|mouseup|click|key) /.test(line));
+  const framed = (width: number, height: number) => Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 4, 0, 0, 0xff, 0xc0, 0, 17, 8, height >> 8, height & 255, width >> 8, width & 255, 3]), Buffer.alloc(120)]).toString("base64");
+
+  it("says a key there is no name for did not work, and presses the usual names", async () => {
+    const fake = fakeXdotool();
+    const unknown = await run("key_press", { key: "Nonsense" }, fake.exec);
+    expect([unknown.isError, said(unknown)]).toEqual([true, expect.stringContaining("No such key name 'Nonsense'")]);
+    expect((await run("key_press", { key: "Backspace" }, fake.exec)).isError).toBe(false);
+    expect(fake.log()).toContain("key --clearmodifiers BackSpace");
+    const ran = await run("run_actions", { steps: [{ action: "key", key: "Nonsense" }], reading: "screenshot" }, fake.exec);
+    expect([ran.isError, said(ran)]).toEqual([true, expect.stringContaining("Step 1 of 1 (key Nonsense) failed")]);
+  });
+
+  it("does nothing at a point outside the picture, and says how large the picture is", async () => {
+    for (const [name, args] of [["click", { x: 1024, y: 10 }], ["move", { x: 10, y: 640 }], ["scroll", { x: 2000, y: 2000, direction: "down" }], ["drag", { x: 1100, y: 0, to_x: 5, to_y: 5 }], ["drag", { x: 5, y: 5, to_x: 1100, to_y: 0 }], ["zoom", { x: 1024, y: 0, width: 100, height: 100 }]] as const) {
+      const fake = fakeXdotool();
+      const result = await run(name, args, fake.exec);
+      expect([name, args, result.isError, said(result)]).toEqual([name, args, true, expect.stringContaining("outside the picture, which is 1024x640")]);
+      expect([name, args, inputs(fake.log())]).toEqual([name, args, []]);
+    }
+  });
+
+  it("acts as before when the screen's size is not known", async () => {
+    const fake = fakeXdotool(undefined, { unknown: true });
+    expect((await run("click", { x: 5000, y: 10 }, fake.exec)).isError).toBe(false);
+    expect(inputs(fake.log())).toEqual(["mousemove --sync 5000 10", "click --repeat 1 --delay 100 1"]);
+  });
+
+  it("says the picture's size with a screenshot, and not with a zoomed region", async () => {
+    const data = framed(1024, 640);
+    const camera = async () => ({ ok: true, exitCode: 0, stdout: data, stderr: "" });
+    const picture = { type: "image", mimeType: "image/jpeg", data };
+    expect((await run("screenshot", {}, camera)).content).toEqual([picture, { type: "text", text: "The picture is 1024x640 pixels." }]);
+    expect((await run("zoom", { x: 0, y: 0, width: 100, height: 100 }, camera)).content).toEqual([picture]);
+  });
+});

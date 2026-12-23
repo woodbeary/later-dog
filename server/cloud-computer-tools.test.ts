@@ -419,7 +419,7 @@ describe("cloud computer tools", () => {
   it.each([
     ["click", { x: 3, y: 4, button: "right", count: 2 }, "click --repeat 2 --delay 100 3"],
     ["move", { x: 7, y: 8 }, "TX=$(( 7 * 100 / P )); TY=$(( 8 * 100 / P ))"],
-    ["drag", { x: 1, y: 2, to_x: 3, to_y: 4 }, "xdotool mousedown 1 && TX=$(( 3 * 100 / P )); TY=$(( 4 * 100 / P ))"],
+    ["drag", { x: 1, y: 2, to_x: 3, to_y: 4 }, "TX=$(( 3 * 100 / P )); TY=$(( 4 * 100 / P ))"],
     ["scroll", { x: 4, y: 3, direction: "down", amount: 2 }, "click --repeat 2 --delay 80 5"],
     ["key_press", { key: "ctrl+l" }, "key --clearmodifiers"],
     ["type_text", { text: "Unicode: 日本語 ' $(echo unsafe)" }, "base64 -d | xclip"],
@@ -449,7 +449,7 @@ describe("cloud computer tools", () => {
   it("returns screenshots capped at 1024 pixels wide and compressed, taken in one command, as MCP images", async () => {
     const seen: string[] = [];
     const result = await tools.runCloudComputerTool(cfg, "fixture", "screenshot", {}, new AbortController().signal, undefined, undefined, ownComputer(`${jpeg}\n`, seen));
-    expect(result).toEqual({ content: [{ type: "image", mimeType: "image/jpeg", data: jpeg }] });
+    expect(result).toEqual({ content: [{ type: "image", mimeType: "image/jpeg", data: jpeg }, { type: "text", text: "The picture is 1x1 pixels." }] });
     expect(seen).toHaveLength(1);
     expect(seen[0]).toContain("--quality 60 --thumb");
     expect(seen[0]).toContain("102400");
@@ -463,7 +463,7 @@ describe("cloud computer tools", () => {
 
   it("keeps today's full-size screenshot and real coordinates on a computer from the older provider", async () => {
     const shot = await rpc({ method: "tools/call", params: { name: "screenshot", arguments: {} } }).done;
-    expect(shot).toEqual({ content: [{ type: "image", mimeType: "image/jpeg", data: Buffer.from(jpeg, "base64").toString("base64") }] });
+    expect(shot).toEqual({ content: [{ type: "image", mimeType: "image/jpeg", data: Buffer.from(jpeg, "base64").toString("base64") }, { type: "text", text: "The picture is 1x1 pixels." }] });
     expect(calls[0].body.command).toContain("laterdog-panel.jpg.model.jpg");
     expect(calls[1].path).toContain("laterdog-panel.jpg.model.jpg");
     calls.length = 0;

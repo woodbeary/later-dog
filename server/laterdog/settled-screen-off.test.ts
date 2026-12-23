@@ -2,8 +2,9 @@ import { describe, expect, it } from "vitest";
 import { cloudComputerRpc } from "../cloud-computer-tools.ts";
 import type { AppConfig } from "../config.ts";
 import { withTabListing } from "./cloud-tabs.ts";
+import { keyPressCommand } from "./key-names.ts";
 import { openUrlCommand, type ExecResult } from "./page-tools.ts";
-import { pointerTo, scaled, SCREENSHOT_COMMAND } from "./screen-scale.ts";
+import { insidePicture, pointerTo, scaled, SCREENSHOT_COMMAND } from "./screen-scale.ts";
 import { secureFillCommand, type SecureFormDesk } from "./secure-form.ts";
 
 const ran = (stdout = ""): ExecResult => ({ ok: true, exitCode: 0, stdout, stderr: "" });
@@ -38,10 +39,10 @@ const quoted = (value: string) => `'${value}'`;
 const inputs: Array<[string, Record<string, unknown>, string]> = [
   ["click", { x: 10, y: 20 }, scaled(`${pointerTo(10, 20)} && xdotool click --repeat 1 --delay 100 1`)],
   ["move", { x: 10, y: 20 }, scaled(pointerTo(10, 20))],
-  ["drag", { x: 1, y: 2, to_x: 3, to_y: 4 }, scaled(`${pointerTo(1, 2)} && xdotool mousedown 1 && ${pointerTo(3, 4)} && xdotool mouseup 1`)],
+  ["drag", { x: 1, y: 2, to_x: 3, to_y: 4 }, scaled(`${insidePicture(3, 4)} && ${pointerTo(1, 2)} && xdotool mousedown 1 && ${pointerTo(3, 4)} && xdotool mouseup 1`)],
   ["type_text", { text: "pay" }, `printf %s ${quoted(Buffer.from("pay").toString("base64"))} | base64 -d | xclip -selection clipboard && xdotool key --clearmodifiers ctrl+v`],
-  ["key_press", { key: "Return" }, `xdotool key --clearmodifiers ${quoted("Return")}`],
-  ["key_press", { key: "Tab" }, `xdotool key --clearmodifiers ${quoted("Tab")}`],
+  ["key_press", { key: "Return" }, keyPressCommand("Return")],
+  ["key_press", { key: "Tab" }, keyPressCommand("Tab")],
   ["scroll", { x: 10, y: 20, direction: "down" }, scaled(`${pointerTo(10, 20)} && xdotool click --repeat 3 --delay 80 5`)],
 ];
 
@@ -71,7 +72,7 @@ describe.each<[string, AppConfig["features"]]>([
 
   it("ends a run with one screenshot and no wait", async () => {
     const made = await call(features, "run_actions", { steps: [{ action: "key", key: "Return" }], reading: "screenshot" }, (command) => ran(command === SCREENSHOT_COMMAND ? PICTURE : ""));
-    expect(made.sent).toEqual([`xdotool key --clearmodifiers ${quoted("Return")}`, SCREENSHOT_COMMAND]);
+    expect(made.sent).toEqual([keyPressCommand("Return"), SCREENSHOT_COMMAND]);
     expect(made.result).toEqual({ content: [{ type: "text", text: "Done, 1 steps: key Return." }, { type: "image", mimeType: "image/jpeg", data: PICTURE }] });
     expect(made.used).toEqual([["key_press", true], ["screenshot", true], ["run_actions", true]]);
     expect(made.gates).toBe(3);

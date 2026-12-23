@@ -1,7 +1,7 @@
 import { newExecMark } from "./left-running.ts";
 import type { ExecResult, RemoteExec } from "./page-tools.ts";
 import type { ScreenSeen } from "./screen-input.ts";
-import { imageFromOutput, SCREENSHOT_COMMAND } from "./screen-scale.ts";
+import { imageFromOutput, pictureParts, SCREENSHOT_COMMAND } from "./screen-scale.ts";
 import { SETTLED_SCREEN_SCRIPT } from "./settled-screen-script.ts";
 
 export type Sight = "sees" | "unsure" | "blind";
@@ -63,7 +63,7 @@ export function modelSight(driverKind: string | undefined, model: string | undef
 export const controlEpoch = (control: { handovers(key: string): number }, botId: string, sharedKey: string, presses = 0): string =>
   `${control.handovers(botId)}.${control.handovers(sharedKey)}.${presses}`;
 
-const SENDING_KEY = /(?:^|\+)(?:Return|KP_Enter)$/;
+const SENDING_KEY = /(?:^|\+)(?:Return|Enter|KP_Enter)$/i;
 const SLOW: WatchPlan = { floor: "slow", rule: "changed" };
 const QUICK: WatchPlan = { floor: "quick", rule: "changed" };
 const TYPED: WatchPlan = { floor: "quick", rule: "typed" };
@@ -168,7 +168,6 @@ function unseenAfter(interruption: Interruption, reading: boolean): string {
 const STILL_WORKING = " The page may still be working, so look again before you repeat this.";
 
 const words = (text: string): Content[number] => ({ type: "text", text });
-const image = (data: string): Content[number] => ({ type: "image", mimeType: "image/jpeg", data });
 const place = (box: ScreenBox) => `x=${box.x} y=${box.y} width=${box.width} height=${box.height}`;
 
 export function screenAnswer(watched: Watched | null, plan: WatchPlan, sight: Sight, interruption: Interruption | null): ScreenAnswer {
@@ -178,7 +177,7 @@ export function screenAnswer(watched: Watched | null, plan: WatchPlan, sight: Si
   const unread: ScreenAnswer = { content: [words(SCREEN_UNREAD)], seen: "words", unread: true };
   const verdict = watched?.verdict;
   const picture = watched?.picture ?? null;
-  if (!verdict) return reading && picture ? { content: [image(picture)], seen: "words" } : unread;
+  if (!verdict) return reading && picture ? { content: pictureParts(picture), seen: "words" } : unread;
   const seconds = (verdict.ms / 1000).toFixed(1);
   const slow = plan.floor === "slow";
   const warning = slow ? STILL_WORKING : "";
@@ -197,7 +196,8 @@ export function screenAnswer(watched: Watched | null, plan: WatchPlan, sight: Si
         : `The screen ${seconds} s after this.`}${verdict.still ? ` The area at ${place(verdict.still)} is still moving.` : ""}${warning}`;
   const seen: ScreenSeen = shown && !moving && sight === "sees" ? "picture" : "words";
   if (!shown) return { content: [words(said)], seen };
-  return { content: reading ? [image(picture!), words(said)] : [words(said), image(picture!)], seen };
+  const pictured = pictureParts(picture!);
+  return { content: reading ? [...pictured, words(said)] : [words(said), ...pictured], seen };
 }
 
 export async function sendWatched(send: RemoteExec, command: string, plan: WatchPlan, look: ScreenLook, signal: AbortSignal): Promise<{ raw: ExecResult; answer: ScreenAnswer | null }> {
