@@ -126,15 +126,39 @@ away.attachShadow({ mode: "closed" }).innerHTML = "<p>Put away</p>"; bare.attach
   "/wrappers": () => html("Wrappers", `<style>.wide{display:block;width:200px;margin:0;padding:0}.pad{display:block;padding:10px}</style>
 <a class="wide" href="#report" onclick="said('report')"><div tabindex="0" class="pad">Open report</div></a>
 <a class="wide" href="#draft" onclick="said('draft')"><span onclick="said('span')" class="pad">Delete draft</span></a>
-<button onclick="said('saved')" style="padding:0"><div tabindex="0" class="pad">Save all</div></button>
+<button onclick="said('saved')" style="padding:0;border:0"><div tabindex="0" class="pad">Save all</div></button>
 <a class="wide" href="#mug" onclick="said('mug')"><h4 style="margin:0;height:40px">Blue mug</h4><div tabindex="0" aria-label="Favorite" style="height:20px"></div></a>
 <p id="log"></p><script>function said(word) { log.textContent += " " + word; }</script>`),
+  "/cards": () => html("Cards", `<style>.card{display:block;position:relative;width:240px;margin:6px;background:linear-gradient(#ddd,#bbb)}.low{height:30px;margin-top:40px}.all{position:absolute;inset:0}</style>
+<a class="card" href="/welcome?from=shelf"><div tabindex="0" class="low" id="quick">Quick add</div></a>
+<a class="card" href="#vector"><svg width="240" height="40"><rect width="240" height="40"/></svg><div tabindex="0" class="low" style="margin:0" id="peek">Quick view</div></a>
+<a class="card" href="/welcome"><img alt="" style="display:block;width:240px;height:40px;background:#999"><div onclick="said('added'); event.preventDefault()">Add to cart</div></a>
+<a class="card" href="#whole" style="height:40px"><div tabindex="0" class="all">Cover all</div></a>
+<p id="log"></p><script>function said(word) { log.textContent += " " + word; }
+quick.addEventListener("click", (event) => { event.preventDefault(); said("quick"); });
+peek.addEventListener("click", (event) => { event.preventDefault(); said("peek"); });</script>`),
+  "/addresses": (other) => html("Addresses", `<style>a{display:inline-block;width:30px;height:20px;background:#ccc}</style>
+<a href="/shop/blue-mug?size=2"></a><a href="${other}/away"></a><a href="/reset?token=abc123def&step=2"></a>
+<a href="/catalogue/outdoor-living/garden-furniture-and-accessories/benches/oak-one"></a><a href="/catalogue/outdoor-living/garden-furniture-and-accessories/benches/oak-two"></a>
+<a href="#"></a><a href="javascript:void('script words')"></a><a href="mailto:sam@example.test"></a>
+<h2><a href="/shop/banner"></a></h2>`),
+  "/faced": () => html("Faced", `<style>.face{position:relative;width:200px;height:34px;margin:6px;border:1px solid #999}.face select,.face .over{position:absolute;inset:0;width:100%;height:100%;margin:0}.face select{opacity:0}.over{background:#fff}</style>
+<div class="face"><span>France</span><select aria-label="Country" id="country"><option>France</option><option>Spain</option></select></div>
+<div class="face"><select aria-label="Colour" id="colour"><option>Red</option><option>Blue</option></select><span class="over" style="pointer-events:none">Red</span></div>
+<div class="face"><select aria-label="Size" id="size"><option>Small</option><option>Large</option></select><span class="over">Small</span></div>
+<div style="opacity:0"><select aria-label="Faded panel" id="faded"><option>One</option><option>Two</option></select></div>
+<select aria-label="Unseen list" id="unseen" style="visibility:hidden"><option>Ash</option><option>Oak</option></select>`),
   "/combos": () => html("Combos", `<span id="country">Country</span><div role="combobox" aria-labelledby="country" tabindex="0" onclick="this.textContent='Spain'">Portugal</div>
 <span id="size">Size</span><div role="combobox" aria-labelledby="size picked" tabindex="0"><span id="picked">Medium</span></div>
 <div role="combobox" aria-label="Colour" tabindex="0">Green</div>
 <span id="city">City</span><input role="combobox" aria-labelledby="city" value="Lisbon">
 <span id="number">Card number</span><div role="combobox" aria-labelledby="number" tabindex="0">${CARD}</div>`),
-  "/folded": () => html("Folded", `<details><summary>More</summary>Tucked bare words <p>Tucked paragraph</p><button>Tucked button</button></details>
+  "/folded": () => html("Folded", `<style>.shown::details-content{content-visibility:visible}.gone::details-content{display:none}.shut::details-content{content-visibility:hidden}.ghost::details-content{content-visibility:visible;visibility:hidden}</style>
+<details class="shown"><summary>Always there</summary>Revealed bare words <p>Revealed paragraph</p><button onclick="document.title = 'revealed pressed'">Revealed button</button></details>
+<details open class="gone"><summary>Emptied</summary>Tucked away bare <p>Tucked away paragraph</p></details>
+<details open class="shut"><summary>Held shut</summary>Skipped held bare <p>Skipped held paragraph</p></details>
+<details class="ghost"><summary>Ghost</summary>Unseen ghost bare <p>Unseen ghost paragraph</p><p style="visibility:visible">Ghost line that shows</p></details>
+<details><summary>More</summary>Tucked bare words <p>Tucked paragraph</p><button>Tucked button</button></details>
 <div style="content-visibility:hidden">Skipped bare words <p>Skipped paragraph</p><button>Skipped button</button></div>
 <table><tr><td>Row one</td></tr><tr style="visibility:hidden"><td>Unseen words <button>Unseen button</button></td></tr><tr style="visibility:hidden"><td style="visibility:visible">Shown again</td></tr><tr><td style="visibility:hidden">Unseen beside <span style="visibility:visible">peeking</span><button>Unseen too</button></td></tr></table>
 <details open><summary>Open one</summary>Open words</details>`),
@@ -352,7 +376,7 @@ esac
     expect(agreed.text).toContain('+ checkbox "Agree" checked');
     expect(agreed.text).not.toContain('- checkbox "Agree"');
     expect(back.text).toMatch(/button "Keep for later" \[e\d+\]/);
-    const card = await call("page_click", { ref: refIn(back.text, "link", "") });
+    const card = await call("page_click", { ref: refIn(back.text, "link", "#card") });
     expect(card.failed, card.text).toBeFalsy();
     expect(card.text).toContain("#card");
   }, 90_000);
@@ -481,7 +505,8 @@ esac
     const read = await open("/nested");
     for (const line of [/link "Blue mug" \[e\d+\]/, /link "Red kettle" \[e\d+\]/, /button "Save to favorites" \[e\d+\]/, /button "Remove photo" \[e\d+\]/, /link "terms" \[e\d+\]/, /checkbox "I agree to the" \[e\d+\]/, /button "Remove row" \[e\d+\]/, /button "Clear list" \[e\d+\]/, /button "Archive all" \[e\d+\]/]) expect(read).toMatch(line);
     for (const word of ["Delete item", "Delete forever", "Empty the bin"]) expect([word, read.includes(word)]).toEqual([word, false]);
-    expect(read.match(/link "" \[e\d+\]/g)).toHaveLength(3);
+    for (const goes of ["#bare", "#spanned", "#photo"]) expect(read).toMatch(new RegExp(`link "${goes}" \\[e\\d+\\]`));
+    expect(read).not.toContain('link ""');
     for (const selector of ['[href="#bare"] button', ".stack button", '[href="#spanned"] span']) expect(read).toContain(`button "" [${await refOn(selector, "Nested")}]`);
   }, 90_000);
 
@@ -621,21 +646,76 @@ esac
     expect(await ran("news.checked", "Covered")).toBe(true);
   }, 120_000);
 
-  it("names a link by the words of a wrapper it holds, and counts a wrapper that only takes focus as the link itself", async () => {
+  it("keeps every wrapper a control of its own, and names a link with no words by where it goes", async () => {
     const read = await open("/wrappers");
-    for (const line of [/link "Open report" \[e\d+\]/, /link "Delete draft" \[e\d+\]/, /button "Delete draft" \[e\d+\]/, /button "Save all" \[e\d+\]/, /link "Blue mug" \[e\d+\]/, /button "Favorite" \[e\d+\]/]) expect(read).toMatch(line);
-    for (const word of ['button "Open report"', 'link ""', 'button ""']) expect([word, read.includes(word)]).toEqual([word, false]);
+    for (const line of [/link "#report" \[e\d+\]/, /button "Open report" \[e\d+\]/, /link "#draft" \[e\d+\]/, /button "Delete draft" \[e\d+\]/, /button "" \[e\d+\]/, /button "Save all" \[e\d+\]/, /link "Blue mug" \[e\d+\]/, /button "Favorite" \[e\d+\]/]) expect(read).toMatch(line);
+    for (const word of ['link "Open report"', 'link "Delete draft"', 'link ""']) expect([word, read.includes(word)]).toEqual([word, false]);
     expect(read.match(/"Save all"/g)).toHaveLength(1);
-    for (const [kind, label] of [["link", "Open report"], ["button", "Save all"]] as const) {
-      const pressed = await click(read, kind, label);
-      expect([label, pressed.failed, pressed.text]).toEqual([label, false, expect.any(String)]);
+    for (const [kind, label, held] of [["link", "#report", "Open report"], ["link", "#draft", "Delete draft"], ["button", "", "Save all"]] as const) {
+      const refused = await click(read, kind, label);
+      const inner = refIn(read, "button", held);
+      expect([label, refused.failed, refused.text]).toEqual([label, true, expect.stringContaining(`button "${held}" [${inner}] inside it. Nothing was pressed. Use ${inner} `)]);
     }
-    const refused = await click(read, "link", "Delete draft");
-    const inner = refIn(read, "button", "Delete draft");
-    expect([refused.failed, refused.text]).toEqual([true, expect.stringContaining(`button "Delete draft" [${inner}] inside it. Nothing was pressed. Use ${inner} `)]);
-    expect(await ran("log.textContent", "Wrappers")).toBe(" report saved");
-    expect((await call("page_click", { ref: inner })).failed).toBe(false);
-    expect(await ran("log.textContent", "Wrappers")).toBe(" report saved span draft");
+    expect(await ran("log.textContent", "Wrappers")).toBe("");
+    for (const held of ["Open report", "Delete draft", "Save all"]) expect((await click(read, "button", held)).failed).toBe(false);
+    expect(await ran("log.textContent", "Wrappers")).toBe(" report span draft saved");
+  }, 120_000);
+
+  it("never gives a card link the words of a control laid on it", async () => {
+    const read = await open("/cards");
+    for (const goes of ["/welcome?from=shelf", "#vector", "/welcome", "#whole"]) expect(read).toContain(`link "${goes}" [`);
+    for (const held of ["Quick add", "Quick view", "Add to cart", "Cover all"]) {
+      expect(read).toMatch(new RegExp(`button "${held}" \\[e\\d+\\]`));
+      expect(read).not.toContain(`link "${held}"`);
+    }
+    for (const held of ["Quick add", "Quick view", "Add to cart"]) expect((await click(read, "button", held)).failed).toBe(false);
+    expect(await ran("log.textContent", "Cards")).toBe(" quick peek added");
+    const refused = await click(read, "link", "#whole");
+    const inner = refIn(read, "button", "Cover all");
+    expect([refused.failed, refused.text]).toEqual([true, expect.stringContaining(`button "Cover all" [${inner}] inside it. Nothing was pressed. Use ${inner} `)]);
+    expect(await ran("location.hash", "Cards")).toBe("");
+    expect((await click(read, "link", "#vector")).failed).toBe(false);
+    expect(await ran("[location.hash, log.textContent].join()", "Cards")).toBe("#vector, quick peek added");
+  }, 120_000);
+
+  it("says where a link with no words goes, briefly, apart from its neighbours and with secrets masked", async () => {
+    const read = await open("/addresses");
+    const named = [...read.matchAll(/link "([^"]*)" \[e\d+\]/g)].map((found) => found[1]!);
+    expect(named).toEqual([
+      "/shop/blue-mug?size=2",
+      expect.stringMatching(/^localhost:\d+\/away$/),
+      "/reset?token=•••&step=2",
+      expect.stringMatching(/^\/catalogue\/outdoor-living\/garden-furniture-and-accessories…[a-z0-9]+$/),
+      expect.stringMatching(/^\/catalogue\/outdoor-living\/garden-furniture-and-accessories…[a-z0-9]+$/),
+      "#",
+      "javascript:",
+      "mailto:sam@example.test",
+      "/shop/banner",
+    ]);
+    expect(named[3]).not.toBe(named[4]);
+    expect(read).not.toContain("abc123def");
+    expect(read).not.toContain("script words");
+    expect(read).toMatch(/## link "\/shop\/banner" \[e\d+\]/);
+    const refused = await click(read, "link", "/shop/blue-mug?size=2");
+    expect([refused.failed, refused.text]).toEqual([false, expect.stringContaining("Clicked")]);
+    const again = await open("/addresses");
+    await ran("document.querySelector('[href=\"/shop/blue-mug?size=2\"]').href = '/danger', 1", "Addresses");
+    const moved = await click(again, "link", "/shop/blue-mug?size=2");
+    expect([moved.failed, moved.text]).toEqual([true, expect.stringContaining('is now link "/danger", not link "/shop/blue-mug?size=2"')]);
+  }, 90_000);
+
+  it("chooses in a list made invisible over its face, only when the press reaches it", async () => {
+    const read = await open("/faced");
+    for (const [label, option] of [["Country", "Spain"], ["Colour", "Blue"]] as const) {
+      const chosen = await call("page_select", { ref: refIn(read, "select", label), option });
+      expect([label, chosen.failed, chosen.text]).toEqual([label, false, expect.stringContaining(`Chose ${option}`)]);
+    }
+    for (const [label, option, why] of [["Size", "Large", "is covered at that point by"], ["Faded panel", "Two", "is not visible"]] as const) {
+      const refused = await call("page_select", { ref: refIn(read, "select", label), option });
+      expect([label, refused.failed, refused.text]).toEqual([label, true, expect.stringMatching(new RegExp(`${why}.*Nothing was chosen`))]);
+    }
+    expect(read).not.toContain("Unseen list");
+    expect(await ran("[country.value, colour.value, size.value, faded.value].join()", "Faced")).toBe("Spain,Blue,Small,One");
   }, 120_000);
 
   it("names a combobox by its label and shows what it holds, unless that is a secret", async () => {
@@ -647,13 +727,15 @@ esac
     expect((await call("page_click", { ref: country })).failed).toBe(false);
   }, 90_000);
 
-  it("leaves out what a page folds away or hides", async () => {
+  it("leaves out what a page folds away or hides, and keeps what it draws anyway", async () => {
     const read = await open("/folded");
     for (const reply of [read, (await call("page_text", { selector: "body" })).text]) {
-      for (const word of ["More", "Row one", "Open one", "Open words"]) expect([word, reply.includes(word)]).toEqual([word, true]);
+      for (const word of ["More", "Row one", "Open one", "Open words", "Always there", "Revealed bare words", "Revealed paragraph", "Revealed button", "Emptied", "Held shut", "Ghost line that shows"]) expect([word, reply.includes(word)]).toEqual([word, true]);
       for (const word of ["Tucked", "Skipped", "Unseen"]) expect([word, reply.includes(word)]).toEqual([word, false]);
     }
     for (const word of ["Shown again", "peeking"]) expect([word, read.includes(word)]).toEqual([word, true]);
+    expect((await click(read, "button", "Revealed button")).failed).toBe(false);
+    expect(await shown()).toMatch(/^Page: revealed pressed /);
   }, 90_000);
 
   it("leaves the open_url reply as it was while the page tools are off", async () => {

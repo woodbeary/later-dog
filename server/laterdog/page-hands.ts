@@ -1,7 +1,7 @@
 export const PAGE_HANDS_SOURCE = String.raw`
 const MAX_DEPTH = 5;
 const MAX_FRAMES = 20;
-const LOOK = "(" + pageLook.toString() + ")(" + SECRET_WORDS + ")";
+const LOOK = "((SECRET_WORDS, SECRET_PARAMETERS) => (" + pageLook.toString() + ")(SECRET_WORDS, " + maskUrl.toString() + "))(" + SECRET_WORDS + ", " + SECRET_PARAMETERS + ")";
 const PICKED_NOT_TYPED = ["date", "time", "datetime-local", "month", "week", "color", "range"];
 const NOT_TYPED = ["button", "submit", "reset", "image", "checkbox", "radio", "hidden"];
 const KEYS = { Enter: [13, "\r"], Tab: [9, ""], Escape: [27, ""], Backspace: [8, ""], Delete: [46, ""], Space: [32, " "], ArrowDown: [40, ""], ArrowUp: [38, ""], ArrowLeft: [37, ""], ArrowRight: [39, ""], PageDown: [34, ""], PageUp: [33, ""], Home: [36, ""], End: [35, ""] };
