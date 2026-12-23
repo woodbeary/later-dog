@@ -92,6 +92,7 @@ export async function runCloudComputerTool(
   ticket?: CommandTicket,
   inputs?: ScreenStep,
   look?: ScreenLook,
+  inRun?: boolean,
 ): Promise<CloudComputerResult> {
   const exec: RemoteExec = ownExec ?? ((command, abort) => runCommand(cfg, boxId, isolatedRemoteCommand(command), { signal: abort }));
   const fullSize = !ownExec && !servedByComputers(boxId);
@@ -108,7 +109,7 @@ export async function runCloudComputerTool(
       problem: cloudComputerCallProblem,
       run: (step, stepArgs) => {
         const act = (stepTicket?: CommandTicket, report?: (seen: ScreenSeen) => void) => runCloudComputerTool(cfg, boxId, step, stepArgs, signal, tabs, vault, ownExec, undefined, undefined, undefined, undefined, stepTicket,
-          undefined, step === "screenshot" && reading ? { ...reading, report } : undefined);
+          undefined, step === "screenshot" && reading ? { ...reading, report } : undefined, true);
         return inputs ? inputs(step, stepArgs, act) : act();
       },
       checkpoint,
@@ -126,7 +127,7 @@ export async function runCloudComputerTool(
       listed.tabs = { before: split.before, after: split.targets };
       return { ...raw, stdout: split.stdout };
     } : input.send;
-    const page = await runPageAgent(pageExec, name, args, signal, tracked && name === "page_open" ? choose(tracked) : undefined);
+    const page = await runPageAgent(pageExec, name, args, signal, tracked && name === "page_open" ? choose(tracked) : undefined, inRun);
     signal.throwIfAborted();
     if (tracked && listed.tabs) await keepTidy(tracked, listed.tabs, page.tab ? { id: page.tab, keep: args.keep_open === true } : null, exec, signal);
     return input.noted(page.result);

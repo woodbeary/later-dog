@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { CLOUD_COMPUTER_TOOLS, computerToolsFor, runCloudComputerTool } from "../cloud-computer-tools.ts";
 import type { AppConfig } from "../config.ts";
 import { computerPrompt } from "../system-prompt.ts";
-import { PAGE_TOOLS, pageAgentCommand, pageAgentInput, pageToolsEnabled, runPageAgent, runPageTool, type RemoteExec } from "./page-tools.ts";
+import { openUrlCommand, PAGE_TOOLS, pageAgentCommand, pageAgentInput, pageToolsEnabled, runPageAgent, runPageTool, type RemoteExec } from "./page-tools.ts";
 
 const off = {} as AppConfig;
 const on = { features: { pageTools: true } } as AppConfig;
@@ -52,6 +52,13 @@ describe("page tools on the cloud computer's own browser", () => {
     const silent = await runPageTool(async () => ({ ok: false, exitCode: 127, stdout: "", stderr: "node: not found" }), "page_read", {}, signal);
     expect(silent.isError).toBe(true);
     expect(silent.content[0]!.text).toContain("node: not found");
+  });
+
+  it("keep the command for open_url small and every page command within what a computer accepts", () => {
+    const go = openUrlCommand("https://shop.test/a?b=1").length;
+    const largest = pageAgentCommand(pageAgentInput("page_fill", { ref: "e1", text: "é".repeat(4_000) })).length;
+    expect(go).toBeLessThan(12_000);
+    expect(largest).toBeLessThan(100_000);
   });
 
   it("open a page in the dog's own tab, beside it only when asked, and say which tab they used", async () => {

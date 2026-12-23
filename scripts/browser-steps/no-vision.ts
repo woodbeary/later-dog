@@ -63,7 +63,7 @@ export const headlessBrowser = {
     const port = await freePort();
     const profile = mkdtempSync(join(tmpdir(), "laterdog-no-vision-"));
     const child: ChildProcess = spawn(binary, [
-      "--headless=new", "--no-sandbox", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
+      "--headless=new", "--no-sandbox", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--use-mock-keychain",
       `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`, "--window-size=1280,800", ...flags, "about:blank",
     ], { stdio: "ignore" });
     const deadline = Date.now() + 20_000;
@@ -78,7 +78,7 @@ export const headlessBrowser = {
       async stop() {
         child.kill("SIGTERM");
         await new Promise((settle) => setTimeout(settle, 300));
-        rmSync(profile, { recursive: true, force: true });
+        rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
       },
     };
   },

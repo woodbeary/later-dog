@@ -1,5 +1,5 @@
 import type { AppConfig } from "../config.ts";
-import { PAGE_AGENT_SOURCE, PAGE_CDP_PORT, PAGE_READ_MAX_CHARS, PAGE_TEXT_MAX_CHARS } from "./page-agent.ts";
+import { PAGE_AFTER_MAX_CHARS, PAGE_AGENT_SOURCE, PAGE_CDP_PORT, PAGE_GO_SOURCE, PAGE_READ_MAX_CHARS, PAGE_TEXT_MAX_CHARS } from "./page-agent.ts";
 import type { TabChoice } from "./cloud-tabs.ts";
 
 export type ExecResult = { ok: boolean; exitCode: number | null; stdout: string; stderr: string; refused?: boolean };
@@ -17,8 +17,8 @@ export const OPEN_OPTIONS = {
 
 export const PAGE_TOOLS = [
   tool("page_open", "Open a URL in your tab of the browser on the cloud computer, the one the screen shows, and get the page's structure.", { url: { type: "string", pattern: "^https?://", maxLength: 2000 }, ...OPEN_OPTIONS }, ["url"]),
-  tool("page_read", "Read the current page's structure: headings, text, tables, and links, buttons and fields with refs such as e12. selector narrows it to one part.", { selector: { type: "string", maxLength: 300 } }),
-  tool("page_click", "Click the link or button with this ref.", { ref }, ["ref"]),
+  tool("page_read", "Read the structure of the page on screen, frames included: headings, text, tables, and links, buttons and fields with refs such as e12. selector narrows it to one part.", { selector: { type: "string", maxLength: 300 } }),
+  tool("page_click", "Click the element with this ref. Nothing is pressed if it was renamed, hidden or covered.", { ref }, ["ref"]),
   tool("page_fill", "Replace the text in the field with this ref.", { ref, text: { type: "string", maxLength: 4000 } }, ["ref", "text"]),
   tool("page_select", "Choose an option, by its text or value, in the list with this ref.", { ref, option: { type: "string", maxLength: 300 } }, ["ref", "option"]),
   tool("page_press", "Press a key in the page, such as Enter, Tab or Escape.", { key: { type: "string", pattern: "^[A-Za-z0-9]{1,12}$" } }, ["key"]),
@@ -36,12 +36,14 @@ export function pageToolsEnabled(cfg: AppConfig): boolean {
 }
 
 const PAGE_AGENT_B64 = Buffer.from(PAGE_AGENT_SOURCE).toString("base64");
+const PAGE_GO_B64 = Buffer.from(PAGE_GO_SOURCE).toString("base64");
 const ACTIONS: Record<string, string> = {
   page_open: "open", page_read: "read", page_click: "click", page_fill: "fill", page_select: "select", page_press: "press", page_back: "back", page_text: "text",
 };
 
-export function pageAgentInput(name: string, args: Record<string, unknown>, choice?: TabChoice): Record<string, unknown> {
-  const input: Record<string, unknown> = { action: ACTIONS[name], port: PAGE_CDP_PORT, max: PAGE_READ_MAX_CHARS, textMax: PAGE_TEXT_MAX_CHARS };
+export function pageAgentInput(name: string, args: Record<string, unknown>, choice?: TabChoice, quiet?: boolean): Record<string, unknown> {
+  const input: Record<string, unknown> = { action: ACTIONS[name], port: PAGE_CDP_PORT, max: PAGE_READ_MAX_CHARS, afterMax: PAGE_AFTER_MAX_CHARS, textMax: PAGE_TEXT_MAX_CHARS };
+  if (quiet) input.quiet = true;
   if (typeof args.url === "string") input.url = args.url;
   if (name === "page_open") Object.assign(input, tabInput(choice, args.new_tab === true));
   if (typeof args.selector === "string") input.selector = args.selector;
@@ -54,7 +56,7 @@ export function pageAgentInput(name: string, args: Record<string, unknown>, choi
 
 export function pageAgentCommand(input: Record<string, unknown>): string {
   const payload = Buffer.from(JSON.stringify(input)).toString("base64");
-  return `node --input-type=module -e "$(printf %s '${PAGE_AGENT_B64}' | base64 -d)" '${payload}'`;
+  return `node --input-type=module -e "$(printf %s '${input.action === "go" ? PAGE_GO_B64 : PAGE_AGENT_B64}' | base64 -d)" '${payload}'`;
 }
 
 function tabInput(choice: TabChoice | undefined, fresh: boolean): Record<string, unknown> {
@@ -91,9 +93,9 @@ export function readAgentAnswer(stdout: string): AgentAnswer | null {
 const TAB_ID = /^[A-Za-z0-9]{8,64}$/;
 export const agentTab = (answer: AgentAnswer | null): string | undefined => (typeof answer?.tab === "string" && TAB_ID.test(answer.tab) ? answer.tab : undefined);
 
-export async function runPageAgent(exec: RemoteExec, name: string, args: Record<string, unknown>, signal: AbortSignal, choice?: TabChoice): Promise<{ result: PageToolResult; tab?: string }> {
+export async function runPageAgent(exec: RemoteExec, name: string, args: Record<string, unknown>, signal: AbortSignal, choice?: TabChoice, quiet?: boolean): Promise<{ result: PageToolResult; tab?: string }> {
   if (!PAGE_TOOL_NAMES.has(name)) return { result: { isError: true, content: [{ type: "text", text: "Unknown page tool." }] } };
-  const command = pageAgentCommand(pageAgentInput(name, args, choice));
+  const command = pageAgentCommand(pageAgentInput(name, args, choice, quiet));
   const raw = await exec(name === "page_open" ? `${pageOpenLaunch()}; ${command}` : command, signal);
   const answer = readAgentAnswer(raw.stdout);
   const tab = agentTab(answer);
