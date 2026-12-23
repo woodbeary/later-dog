@@ -164,6 +164,13 @@ part signs in with wrangler's own sign-in; `--no-cloud` skips it, and a part it 
   the home's log line for the chat (`log --contains <first 8 of the thread id>`) has the engine's last words.
 - `chat.send-landing`: only from app versions before December 9, 2026, which held a sent message under the header:
   how far off it ended or that its row never appeared, with the trace of the hold.
+- `stuck.check` (only with `features.stuckCheck`, off by default): a turn the person started ended on stuck wording,
+  and what came of it. `outcome` is `nudged` (the dog was told once, in that chat, to try another way), `not-confident`,
+  `persons-call` (the words are about an approval, a sign-in, a key or money, so nothing was asked), `no-service`
+  (no computers key to ask the decision model with), `refused` (that key has no plan for decisions, or today's are used
+  up), `timeout`, `failed`, `moved-on` or `not-sent`. `p` is the decision model's probability that the dog could
+  still carry on. No message text is kept. Asking sends the start of the person's request and the end of the reply, with
+  secrets masked, to the decision model on the computers service.
 - `timing.reply`: one reply, in seconds from the person's message. `promptSent` is when the engine took the prompt,
   `engineReady` when it began the turn, `modelAnswered` when the model's first output arrived, `firstThinking` and
   `firstWords` its first thinking and first text, and `firstShown` when the apps got the reply's first finished block:

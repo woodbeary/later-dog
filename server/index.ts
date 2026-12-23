@@ -267,6 +267,8 @@ import {
   captureQuietMs,
   tidyHour,
   sharedComputersEnabled,
+  answeredWithoutEnabled,
+  stuckCheckEnabled,
   builtInBrowserEnabled,
   llmThreadTitlesEnabled,
   browserProfileReplacementConflict,
@@ -972,7 +974,9 @@ import { assignedTask, openHandoffsFromRoom, ownLastAsk, personOwes, recordsText
 import { fileEngineSummaries } from "./laterdog/engine-summaries.ts";
 import { createEngineSummaryWindows } from "./laterdog/engine-summary-window.ts";
 import { recallsThisTurn } from "./laterdog/session-start-recall.ts";
-import { createPromiseNudges } from "./laterdog/promise-nudge.ts";
+import { createPromiseNudges, type PromiseNudgeHost } from "./laterdog/promise-nudge.ts";
+import { createStuckChecks, fileStuckLedger, includedDecide } from "./laterdog/stuck-check.ts";
+import { createAnsweredWithout } from "./laterdog/answered-without.ts";
 import { createStallWatch, handoffWorking, NO_PROGRESS_MS, STALL_LOOKBACK_MS, stallWatchMode, type StallFacts } from "./laterdog/stall-watch.ts";
 import { ownerHome } from "./laterdog/owner-home.ts";
 import { createInflightTurns, fileInflightLedger, pickUpAfterRestart as pickUpTurnsAfterRestart, type InflightLedger, type RestartPickupHost } from "./laterdog/restart-pickup.ts";
@@ -1012,7 +1016,7 @@ import { createCloudTrialRoutes } from "./routes/cloud-trial.ts";
 import { createIncludedUsageRoutes } from "./routes/included-usage.ts";
 import { autoStartTrial } from "./laterdog/cloud-trial.ts";
 import { newDogComputer } from "./laterdog/new-dog-computer.ts";
-import { homeCloudPlan, type HomeCloudReadiness } from "./laterdog/home-cloud-computer.ts";
+import { cloudComputerNotReady, homeCloudPlan, type HomeCloudReadiness } from "./laterdog/home-cloud-computer.ts";
 import { isStorageFailure, plainFailure, saidBy, tooBigMessage } from "./laterdog/plain-error.ts";
 import { retryUntilDone } from "./laterdog/retry-until.ts";
 import { guardTurnEnd } from "./laterdog/turn-end-guard.ts";
@@ -6746,7 +6750,7 @@ store.onChange((change) => {
 });
 const startContinuation = (botId: string, threadId: string, prompt: string, requestMessageId: string) =>
   startTurn(botId, prompt, { threadId, cardContinuation: true, carryingOn: true, requestMessageId });
-const promiseNudges = createPromiseNudges({
+const carryOnHost: PromiseNudgeHost = {
   path: (threadId) => store.activePath(threadId),
   request: (threadId) => {
     const owner = directRequestOwners.get(threadId);
@@ -6762,6 +6766,20 @@ const promiseNudges = createPromiseNudges({
   free: (botId, threadId) => !threadBusy(botId, threadId) && !hasQueuedSteeredMessages(botId, threadId) && !botAtThreadCapacity(botId) &&
     !activeGroupTurnForBot(botId) && !roomHandoffs.activeDirect(threadId) && !limitHold.holds(threadId),
   start: startContinuation,
+};
+const promiseNudges = createPromiseNudges(carryOnHost);
+const stuckChecks = createStuckChecks({
+  ...carryOnHost,
+  enabled: () => stuckCheckEnabled(cfg),
+  nudgedByPromise: (threadId) => promiseNudges.nudgedFor(threadId),
+  decider: () => includedDecide(cfg),
+  ledger: fileStuckLedger(join(DATA_DIR, "stuck-checks.json")),
+  note: (outcome, { threadId, botId, p }) => noteDiagnostic("stuck.check", { threadId, botId, fields: { outcome, ...(p === undefined ? {} : { p }) } }),
+});
+const answeredWithout = createAnsweredWithout({
+  enabled: () => answeredWithoutEnabled(cfg),
+  path: (threadId) => store.activePath(threadId),
+  post: (threadId, line) => { store.appendMessage(threadId, { role: "bot", kind: "activity", tool: { name: line, ok: true } }); },
 });
 const pickupStops = createPickupStops();
 const restartPickupHost: RestartPickupHost = {
@@ -8996,7 +9014,10 @@ bus.subscribe(guardTurnEnd((event: RuntimeEvent) => {
             drainSecretResumes();
             drainTakeoverResumes();
           }
-          if (event.ok && completedTurnId && !quiet && !routineRun && !carryingOn && !nextAccount) promiseNudges.settled(event.threadId, completedTurnId);
+          if (event.ok && completedTurnId && !quiet && !routineRun && !carryingOn && !nextAccount) {
+            promiseNudges.settled(event.threadId, completedTurnId);
+            void stuckChecks.settled(event.threadId, completedTurnId);
+          }
           settleTrackedRequest(event.threadId);
         };
         const tokens = event.usage ?? lastReported;
@@ -9253,6 +9274,9 @@ function directPrompt(text: string, replyTo: Message | undefined): string {
   return promptWithReply(text, replyTo, cfg.profile?.name?.trim() || "User");
 }
 
+bus.subscribe((event: RuntimeEvent) => {
+  if (!shouldIgnoreProviderEvent(event)) answeredWithout.observe(event);
+});
 const unreadSteers = new UnreadSteers();
 const turnReads = new TurnReads(store);
 bus.subscribe((event: RuntimeEvent) => {
@@ -10847,6 +10871,7 @@ async function startTurn(
       if (!markDirectTurnDispatching(bot.id, dispatchClaimId, threadId)) {
         throw new DirectTurnSetupCancelled("turn stopped before dispatch");
       }
+      answeredWithout.dispatching(threadId, cloudComputerNotReady(plan));
       const computerPromptKind = resolveComputerPromptKind(computerKind);
       const coordinationNode = opts?.coordination ? roomHandoffs.nodes.get(opts.coordination.id) : undefined;
       if (opts?.coordination && (!coordinationNode || coordinationNode.status !== "running" || roomHandoffProblem(coordinationNode,
@@ -12735,6 +12760,7 @@ async function runGroupMemberTurn(
     destination: readyBot.computer,
     browserOn: roomBrowserOn,
   }), { cloudHome: Boolean(CLOUD_HOME), forced: false, browserOn: roomBrowserOn, readiness: () => homeCloudReadiness(readyBot, instance) });
+  answeredWithout.dispatching(threadId, cloudComputerNotReady(roomPlan));
   const roomKind = roomPlan.computer === "local" ? "thisComputer" : readyBot.computer === "vm" ? "localVm"
     : roomPlan.computer === "cloud" ? (turnProvider(readyBot) === "vps" ? "vps" : "box") : undefined;
   const roomPlaceRefusal = roomKind && computerPlaceRefusal(roomKind);
