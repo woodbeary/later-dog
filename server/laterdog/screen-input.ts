@@ -14,9 +14,11 @@ export function screenInputKey(screen: string, name: string, args: Record<string
   return `\0screen\0${screen}\0${name}\0${JSON.stringify(Object.keys(args).sort().map((key) => [key, args[key]]))}`;
 }
 
-export type ScreenStep = <R extends { isError?: boolean }>(name: string, args: Record<string, unknown>, act: (ticket?: CommandTicket) => Promise<R>) => Promise<R | { isError: true; content: [{ type: "text"; text: string }] }>;
+export type ScreenSeen = "picture" | "words";
 
-export function screenInputs(commands: DogCommands | undefined, screen: string, wanted: () => boolean, used?: (tool: string, ok: boolean) => void) {
+export type ScreenStep = <R extends { isError?: boolean }>(name: string, args: Record<string, unknown>, act: (ticket?: CommandTicket, report?: (seen: ScreenSeen) => void) => Promise<R>) => Promise<R | { isError: true; content: [{ type: "text"; text: string }] }>;
+
+export function screenInputs(commands: DogCommands | undefined, screen: string, wanted: () => boolean, used?: (tool: string, ok: boolean, seen?: ScreenSeen) => void) {
   const sent: CommandTicket[] = [];
   let looked = false;
   const step: ScreenStep = async (name, args, act) => {
@@ -25,13 +27,15 @@ export function screenInputs(commands: DogCommands | undefined, screen: string, 
     if (opened && "refusal" in opened) return { isError: true, content: [{ type: "text", text: opened.refusal }] };
     if (opened) sent.push(opened.ticket);
     let ok = false;
+    let seen: ScreenSeen | undefined;
     try {
-      const result = await act(opened?.ticket);
+      const result = await act(opened?.ticket, (report) => { seen = report; });
       ok = !result.isError;
-      looked ||= LOOKS.has(name) && ok;
+      looked ||= seen === undefined ? LOOKS.has(name) && ok : seen === "picture" && ok;
       return result;
     } finally {
-      used?.(name, ok);
+      if (seen) used?.(name, ok, seen);
+      else used?.(name, ok);
     }
   };
   const settle = async (answered: boolean) => {

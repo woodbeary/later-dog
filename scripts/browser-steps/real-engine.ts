@@ -31,8 +31,10 @@ export function answered(task: TaskName, reply: string): boolean {
   return expected.every((value) => reply.includes(value));
 }
 
+const settled = (path: Path) => path === "screen-capped" && process.env.LATERDOG_BROWSER_STEPS_SETTLED === "1";
+
 export function systemText(path: Path, model: string): string {
-  return dogGuidance({ engine: "claude", agents: false, model }) + (path === "structured" ? BROWSER_PAGE_PROMPT : computerPrompt("box", { pageTools: path === "page" }));
+  return dogGuidance({ engine: "claude", agents: false, model }) + (path === "structured" ? BROWSER_PAGE_PROMPT : computerPrompt("box", { pageTools: path === "page", settledInputs: settled(path) }));
 }
 
 export interface StreamTotals {
@@ -138,6 +140,7 @@ export function serverSpec(path: Path, env: { engine: string; scratch: string; c
   return { name: "computer", spec: { command: process.execPath, args: ["--experimental-strip-types", join(HERE, "computer-tools-server.ts")], env: {
     ...shared, PATH: `${bin}:${process.env.PATH ?? ""}`, DISPLAY: process.env.DISPLAY ?? ":0", LATERDOG_PAGE_CDP_PORT: String(env.port),
     ...(path === "page" ? { LATERDOG_BROWSER_STEPS_PAGE_TOOLS: "1" } : {}),
+    ...(settled(path) ? { LATERDOG_BROWSER_STEPS_SETTLED: "1" } : {}),
   } } };
 }
 

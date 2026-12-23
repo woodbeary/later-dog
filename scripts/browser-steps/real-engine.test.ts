@@ -1,10 +1,11 @@
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { FIXTURE_ANSWERS } from "./fixture-site.ts";
 import { PAGE_FIRST_PROMPT } from "../../server/laterdog/page-tools.ts";
+import { SETTLED_INPUTS_PROMPT } from "../../server/system-prompt.ts";
 import { servedTools } from "./computer-tools-server.ts";
 import { answered, launchArgs, measure, readStream, serverSpec, systemText, taskPrompt } from "./real-engine.ts";
 import { todaysScreenTools } from "./screen-server.ts";
@@ -57,6 +58,13 @@ describe("the real-engine browser-steps runner", () => {
     expect(systemText("screen", "claude-opus-5-5")).not.toContain(PAGE_FIRST_PROMPT);
     expect(systemText("screen-capped", "claude-opus-5-5")).toBe(systemText("screen", "claude-opus-5-5"));
     expect(systemText("page", "claude-opus-5-5")).toContain(PAGE_FIRST_PROMPT);
+    vi.stubEnv("LATERDOG_BROWSER_STEPS_SETTLED", "1");
+    expect(systemText("screen-capped", "claude-opus-5-5").replace(SETTLED_INPUTS_PROMPT, "")).toBe(systemText("screen", "claude-opus-5-5"));
+    const watched = mkdtempSync(join(tmpdir(), "settled-spec-"));
+    const spec = serverSpec("screen-capped", { engine: "", scratch: watched, chromium: "/usr/bin/chromium", callLog: join(watched, "calls"), port: 9557 }).spec as { env: Record<string, string> };
+    expect(spec.env.LATERDOG_BROWSER_STEPS_SETTLED).toBe("1");
+    rmSync(watched, { recursive: true, force: true });
+    vi.unstubAllEnvs();
     const args = launchArgs({ prompt: "p", model: "m", mcpConfig: "/m.json", systemFile: "/s.txt", server: "computer" });
     expect(args.slice(0, 2)).toEqual(["-p", "p"]);
     expect(args).toContain("--strict-mcp-config");

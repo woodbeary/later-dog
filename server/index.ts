@@ -163,6 +163,7 @@ import { createDiskBreakdown } from "./laterdog/disk-breakdown.ts";
 import { bringBackRoom, ComputerRuns, ROOM_FOR_EVERYTHING } from "./laterdog/computer-runs.ts";
 import { openUnansweredCommands } from "./laterdog/unanswered-commands.ts";
 import { createScreenChecks } from "./laterdog/screen-checks.ts";
+import { controlEpoch, modelSight } from "./laterdog/settled-screen.ts";
 import { ComputerJobs, JOB_CHECK_MS } from "./laterdog/computer-jobs.ts";
 import { handoffWait, handoffWorkDone, olderWorkFields } from "./laterdog/chat-work.ts";
 import { createJobStop } from "./laterdog/stop-computer-jobs.ts";
@@ -292,6 +293,7 @@ import {
   liveSettingsFor,
   mergeOpenCodeProviderKeys,
   openCodeProviderKeys,
+  settledInputsEnabled,
 } from "./config.ts";
 import { sweepThreadEventLogs, type ThreadLogRetentionCandidate } from "./thread-retention.ts";
 import { ComputerControl } from "./computer-control.ts";
@@ -4883,7 +4885,7 @@ function previewSystemPrompt(bot: BotRecord, skillsText: string) {
       cloudHome: Boolean(CLOUD_HOME), agents: agentsMounted, vault: vaultStore.available, macsOnline: sharedComputers.list(CLOUD_HOME_LENDER).length,
     }) }),
     ...profileParts(cfg.profile),
-    { id: "computer", label: "Computer", text: computerPrompt(computerPromptKind, { pageTools: pageToolsEnabled(cfg) }) },
+    { id: "computer", label: "Computer", text: computerPrompt(computerPromptKind, { pageTools: pageToolsEnabled(cfg), settledInputs: watchesInputs(bot.id) }) },
     { id: "plan", label: "Surface", text: previewPlan.computer === undefined ? "" : surfacePrompt({
       computer: previewPlan.computer && previewPlan.computer !== "off" && computerPromptKind ? previewPlan.computer : null,
       browser: previewPlan.computer === undefined ? false : previewPlan.browser,
@@ -6549,7 +6551,8 @@ const TURN_STALL_MS = Math.max(60_000, Number(process.env.LATERDOG_TURN_STALL_MS
 const GROUP_MEMBER_WAIT_MAX_MS = Math.max(1_000, Number(process.env.LATERDOG_GROUP_WAIT_MAX_MS) || 30 * 60_000);
 const COMPUTER_WAIT_MAX_MS = Math.max(1_000, Number(process.env.LATERDOG_COMPUTER_WAIT_MAX_MS) || 30 * 60_000);
 const roomStallCompletions = new RoomTurnStallRegistry();
-const screenChecks = createScreenChecks(({ botId, inputs, unseen }) => noteDiagnostic("computer.turn-screen", { botId, fields: { inputs, unseen } }));
+const screenChecks = createScreenChecks(({ botId, ...fields }) => noteDiagnostic("computer.turn-screen", { botId, fields }));
+const watchesInputs = (botId: string) => settledInputsEnabled(cfg) && (computersSelected() || screenOnBox(botId));
 const helperBoard = new HelperBoard();
 const nativeRunStore = new NativeRunStore(nativeRunDatabase);
 nativeRunStore.recoverInterrupted();
@@ -8492,7 +8495,7 @@ bus.subscribe(guardTurnEnd((event: RuntimeEvent) => {
         turnTiming.shown(event.threadId);
         lastReply.set(event.threadId, text);
       } else if (event.itemType === "assistant_image") {
-        if (lookedAtImage(store.messagesFor(event.threadId), event.itemId)) break;
+        if (lookedAtImage(store.messagesFor(event.threadId), event.itemId, settledInputsEnabled(cfg))) break;
         try {
           postTurnImage(event.data, event.turnId, pushMessage);
         } catch (error) {
@@ -10871,7 +10874,7 @@ async function startTurn(
         ...profileParts(cfg.profile),
         { id: "owner-grant", label: "Owner's standing grant", text: ownerGrant ? ownerGrantPrompt(cfg.profile?.name) : "" },
         { id: "files", label: "File locations", text: worksInWorkspace ? workspaceLocationsPrompt(bot.id, cwd, liveBot?.cwd ?? bot.cwd) : "" },
-        { id: "computer", label: "Computer", text: computerPrompt(computerPromptKind, { pageTools: pageToolsEnabled(cfg) }) },
+        { id: "computer", label: "Computer", text: computerPrompt(computerPromptKind, { pageTools: pageToolsEnabled(cfg), settledInputs: watchesInputs(bot.id) }) },
         { id: "plan", label: "Surface", text: surfacePrompt({ computer: mountedComputer, browser: Boolean(integrations.browser) }, { note: plan.note, canSelect: computerSelectionTurns.has(threadId), cloudHome: Boolean(CLOUD_HOME) }) },
         { id: "cloud-home", label: "My Cloud", text: CLOUD_HOME ? cloudHomePrompt(Boolean(integrations.agents) && lendingEnabled(), guidanceEngine(instance.driverKind)) : "" },
         { id: "today", label: "Today", text: CLOUD_HOME ? todayPrompt() : "" },
@@ -12949,7 +12952,7 @@ async function runGroupMemberTurn(
     { id: "learn", label: "Learning", text: skillAuthoring ? `\n${LEARN_PROMPT.trim()}` : "" },
     { id: "files", label: "File locations", text: workspace ? workspaceLocationsPrompt(bot.id, cwd, readyBot.cwd, cloudGuestOpened(threadId) ? null : store.taskByThread(bot.id, readyBot.threadId)?.cwd) : "" },
     { id: "mcp", label: "MCP servers", text: customMcpPrompt(Object.keys(integrations.custom ?? {})) },
-    { id: "computer", label: "Computer", text: computerPrompt(roomComputerPromptKind, { pageTools: pageToolsEnabled(cfg) }) },
+    { id: "computer", label: "Computer", text: computerPrompt(roomComputerPromptKind, { pageTools: pageToolsEnabled(cfg), settledInputs: watchesInputs(readyBot.id) }) },
     { id: "plan", label: "Surface", text: surfacePrompt({ computer: roomVmTarget ? "vm" : surfaceOfComputerKind(roomComputerKind), browser: Boolean(integrations.browser) }, { note: roomPlan.note, cloudHome: Boolean(CLOUD_HOME) }) },
     { id: "cloud-home", label: "My Cloud", text: CLOUD_HOME ? cloudHomePrompt(Boolean(integrations.agents) && lendingEnabled(), guidanceEngine(instance.driverKind)) : "" },
     { id: "today", label: "Today", text: CLOUD_HOME ? todayPrompt() : "" },
@@ -16179,7 +16182,14 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise
           vault: vaultItemsFor(internalCapability),
           screen,
           commands: unansweredCommands.for(internalSender.id),
-          used: (tool, ok) => screenChecks.used(internalCapability.threadId, internalSender.id, tool, ok),
+          used: (tool, ok, seen) => screenChecks.used(internalCapability.threadId, internalSender.id, tool, ok, seen),
+          sight: () => {
+            const sent = executionEvidence.dispatched(internalCapability.threadId);
+            return modelSight(sent ? registry.get(sent.on)?.driverKind : undefined, sent?.model);
+          },
+          controlEpoch: (onScreen) => controlEpoch(computerControl, internalCapability.botId,
+            internalCapability.teamComputerId ? teamComputerOwner(internalCapability.teamComputerId) : internalCapability.botId,
+            onScreen ? boxDogScreens.presses(internalSender.id) : 0),
           screenCommands: workOnBox(internalSender.id),
           screenGate: async () => ({ held: botComputerControlSnapshot(internalCapability.botId, internalCapability.teamComputerId).held }),
           leftRunning: found => noteLeftRunning(found, { botId: internalSender.id, threadId: internalCapability.threadId }),

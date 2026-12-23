@@ -36,6 +36,7 @@ export class ComputerControl {
   private onChange: (botId: string, snapshot: ControlSnapshot, ended?: HeldSpan) => void;
   private now: () => number;
   private requestSequence = 0;
+  private handed = new Map<string, number>();
 
   constructor(
     onChange: (botId: string, snapshot: ControlSnapshot, ended?: HeldSpan) => void = () => {},
@@ -55,9 +56,14 @@ export class ComputerControl {
     };
   }
 
+  handovers(botId: string): number {
+    return this.handed.get(botId) ?? 0;
+  }
+
   take(botId: string): ControlSnapshot {
     const entry = this.entries.get(botId);
     if (entry?.heldSinceMs != null) return this.snapshot(botId);
+    this.handOver(botId);
     this.entries.set(botId, {
       heldSinceMs: this.now(),
       helpReason: entry?.helpReason ?? null,
@@ -76,6 +82,7 @@ export class ComputerControl {
         acquired: false,
       };
     }
+    this.handOver(botId);
     this.entries.set(botId, {
       heldSinceMs: this.now(),
       helpReason: entry?.helpReason ?? null,
@@ -99,6 +106,7 @@ export class ComputerControl {
     const entry = this.entries.get(botId);
     if (!entry) return NO_CONTROL;
     this.entries.delete(botId);
+    if (entry.heldSinceMs !== null) this.handOver(botId);
     return this.changed(botId, this.span(entry));
   }
 
@@ -107,6 +115,7 @@ export class ComputerControl {
     if (!entry || entry.heldSinceMs === null || entry.controlLeaseId !== controlLeaseId) {
       return { snapshot: this.snapshot(botId), released: false };
     }
+    this.handOver(botId);
     this.entries.delete(botId);
     return { snapshot: this.changed(botId, this.span(entry)), released: true };
   }
@@ -160,6 +169,10 @@ export class ComputerControl {
 
   forget(botId: string): void {
     if (this.entries.delete(botId)) this.onChange(botId, NO_CONTROL);
+  }
+
+  private handOver(botId: string): void {
+    this.handed.set(botId, this.handovers(botId) + 1);
   }
 
   private span(entry: Entry): HeldSpan | undefined {
