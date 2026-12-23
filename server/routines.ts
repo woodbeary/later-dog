@@ -258,6 +258,7 @@ export interface RoutineManagerOptions {
   turnBelongsToRun?: (run: RoutineRun) => boolean;
   objectOwned?: (botId: string) => boolean;
   beforeStart?: (run: RoutineRun) => Promise<boolean>;
+  automaticHeld?: () => boolean;
 }
 
 export interface ObjectOccurrence {
@@ -1171,7 +1172,8 @@ export class RoutineManager {
           await this.options.interruptTurn?.(run.botId, threadId, cloneRun(run)).catch(() => {});
         }
       }
-      const dueRoutines = this.routines.filter(
+      const held = this.options.automaticHeld?.() === true;
+      const dueRoutines = held ? [] : this.routines.filter(
         (routine) => routine.enabled && routine.nextRunAt != null && routine.nextRunAt <= now && !this.options.objectOwned?.(routine.botId),
       );
       const scheduledRuns: RoutineRun[] = [];
@@ -1196,6 +1198,7 @@ export class RoutineManager {
         const run = this.runs.find((candidate) => candidate.id === id);
         if (!run || run.status !== "queued") continue;
         const triggerSource = run.triggerSource ?? (run.manual ? "manual" : "schedule");
+        if (held && triggerSource !== "manual") continue;
         if (triggerSource === "schedule") {
           if (scheduledStarts >= ROUTINE_STARTS_PER_TICK) continue;
           if (dueTogether(run) > ROUTINE_STARTS_PER_TICK && now < run.scheduledFor + routineSpreadMs(run.id)) continue;

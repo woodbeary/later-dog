@@ -976,6 +976,7 @@ import { recallsThisTurn } from "./laterdog/session-start-recall.ts";
 import { createPromiseNudges } from "./laterdog/promise-nudge.ts";
 import { createStallWatch, handoffWorking, NO_PROGRESS_MS, STALL_LOOKBACK_MS, stallWatchMode, type StallFacts } from "./laterdog/stall-watch.ts";
 import { ownerHome } from "./laterdog/owner-home.ts";
+import { beginStart } from "./laterdog/safe-mode.ts";
 import { createInflightTurns, fileInflightLedger, pickUpAfterRestart as pickUpTurnsAfterRestart, type InflightLedger, type RestartPickupHost } from "./laterdog/restart-pickup.ts";
 import { createPickupStops, keepsNewerTurn, persistPickupStop } from "./laterdog/pickup-stops.ts";
 import { firstEngine, hasNoModel } from "./laterdog/first-engine.ts";
@@ -1217,6 +1218,7 @@ function releaseDataDirLeaseAtExit(): void {
   }
 }
 process.once("exit", releaseDataDirLeaseAtExit);
+const safeMode = beginStart(DATA_DIR);
 let workspaceRestore: WorkspaceRestoreResult = { restored: false };
 let restoredAtStart: string | undefined;
 if (existsSync(join(DATA_DIR, ".backups"))) {
@@ -3729,7 +3731,7 @@ const workFolders = !mountedFolderLayout && archiveBridge && logArchive
   }) : null;
 
 function parksBehindCoordination(botId: string, threadId: string): boolean {
-  if (!roomHandoffs.activeDirect(threadId)) return false;
+  if (safeMode.active || !roomHandoffs.activeDirect(threadId)) return false;
   return (store.projectBotForTask(botId, threadId) ?? store.bot(botId))?.parkDirectMessages === true;
 }
 
@@ -5586,6 +5588,7 @@ const roomHandoffs = new RoomHandoffs(join(DATA_DIR, "room-handoffs.json"), {
       (parent && sender && !node.approvalGranted && peerReviewRequired(sender, parent.threadId) ? "Sender now requires peer approval; submit a new approved request" : undefined);
   },
   busy: n => {
+    if (heldHandoffs.has(n.id)) return true;
     if (n.groupId) return Boolean(store.bot(n.botId)?.busy || (store.group(n.groupId) && groupIsWorking(store.group(n.groupId)!)));
     if (joiningPeers.has(n.id)) return true;
     const slot = threadBusy(n.botId, n.threadId) || botAtThreadCapacity(n.botId) || Boolean(activeGroupTurnForBot(n.botId)) ||
@@ -5747,6 +5750,7 @@ const roomHandoffs = new RoomHandoffs(join(DATA_DIR, "room-handoffs.json"), {
     return roomHandoffResult(result, bot.name);
   },
 }, Date.now, roomHandoffLimits(cfg));
+const heldHandoffs = new Set(safeMode.active ? roomHandoffs.nodes.keys() : []);
 function syncDelegatedNeedsYou(node: RoomHandoff): boolean {
   const path = roomHandoffs.path(node);
   if (node.status === "needs-you" && !chatsAtHand.ready([node.threadId, ...path.map((step) => step.threadId)])) return true;
@@ -11358,6 +11362,7 @@ routines = new RoutineManager({
     if (payload.kind === "routine.deleted") for (const bot of store.bots) objectRoutines.changed(bot.id);
   },
   objectOwned: routinesInObject,
+  automaticHeld: () => safeMode.active,
   beforeStart: async (run) => objectRoutines ? objectRoutines.beforeStart(run) : true,
   hasPendingDelegations: (threadId, runId) => roomHandoffs.outstandingDirect(threadId).some(node => roomHandoffs.root(node).routineRunId === runId),
   turnBelongsToRun: routineTurnBelongsToRun,
@@ -14423,7 +14428,7 @@ const workspaceBackupAccess = {
       store.bots.every((bot) => !botHasActiveTurn(bot.id) && !routines?.activeRunForBot(bot.id) && !botComputerControlSnapshot(bot.id).held) &&
       store.groups.every((group) => !groupIsWorking(group)),
     pause: () => { routines?.stop(); objectRoutines?.stop(); objectInbox?.stop(); calendarCalls?.stop(); watchdog.stop(); memoryUpkeep.pause(); },
-    resume: () => { routines?.start(); objectRoutines?.start(); objectInbox?.start(); calendarCalls?.start(); watchdog.start(); memoryUpkeep.resume(); },
+    resume: () => { routines?.start(); if (!safeMode.active) { objectRoutines?.start(); objectInbox?.start(); calendarCalls?.start(); } watchdog.start(); memoryUpkeep.resume(); },
     flush: async () => {
       if (assignedJobFolders) await checkpointAssignedFolders(process.env.LATERDOG_WORK_FOLDER_CHECKPOINT_SOCKET);
       await Promise.all([flushAllProfileHistory(), flushAllMemoryJournals(), flushUsageLedger(DATA_DIR), flushDecisionLog(DATA_DIR), flushAdminActivity(DATA_DIR)]);
@@ -14635,7 +14640,7 @@ function dogMadeFor(createId: string): { status: number; body: unknown } | null 
   if (!bot) return { status: 409, body: { error: "That dog was already made and has since been removed." } };
   return { status: 200, body: { bot: createdBotView(bot) } };
 }
-startWakeupPull({
+if (!safeMode.active) startWakeupPull({
   bots: () => store.bots.map((bot) => bot.id),
   send: (wakeup) => acceptDirectSend({ botId: wakeup.botId, threadId: wakeup.threadId, text: wakeup.text, sendId: wakeup.sendId, trigger: { kind: "owner" }, personPresent: false }),
 });
@@ -14890,7 +14895,7 @@ ROUTES.push(createHomeUpdateRoutes({
   update: () => (CLOUD_HOME ? homeUpdate : null),
   working: () => store.bots.filter((bot) => botHasActiveTurn(bot.id)).map((bot) => bot.name),
 }));
-const healthReader = createHealthReader({ dir: () => (CLOUD_HOME ? DATA_DIR : null), health: async () => ({ pid: process.pid, ...(CLOUD_HOME ? { cloudHomeBuild: await cloudHomeBuild } : {}) }) });
+const healthReader = createHealthReader({ dir: () => (CLOUD_HOME ? DATA_DIR : null), health: async () => ({ pid: process.pid, ...safeMode.health(), ...(CLOUD_HOME ? { cloudHomeBuild: await cloudHomeBuild } : {}) }) });
 ROUTES.push(createHealthReaderKeyRoutes({ dir: () => (CLOUD_HOME ? DATA_DIR : null) }));
 ROUTES.push(createPhonePerformanceRoutes(new PhonePerformance(join(DATA_DIR, "phone-perf.json"))));
 INTERNAL_ROUTES.push(createPhoneToolRoute({
@@ -21329,7 +21334,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise
     }
 
     if (method === "GET" && path === "/api/health") {
-      return json(res, 200, { app: "laterdog", pid: process.pid, static: Boolean(STATIC_DIR), ...(CLOUD_HOME ? { cloudHomeBuild: await cloudHomeBuild } : {}), capabilities: {
+      return json(res, 200, { app: "laterdog", pid: process.pid, ...safeMode.health(), static: Boolean(STATIC_DIR), ...(CLOUD_HOME ? { cloudHomeBuild: await cloudHomeBuild } : {}), capabilities: {
         guardedMessages: 1, rewindForgets: 1, guardedRequests: 1, guardedFullAccess: 1, guardedOnBehalfOf: 1, notNow: 1,
         ...(sharedWorkspaceFullAccessEnabled() ? { sharedWorkspaceFullAccess: 1 } : {}),
       } });
@@ -22958,7 +22963,7 @@ startPhases.mark("boot", "routines and turn handling");
 const server = createHomeServer(handleRequest);
 attachUpgrades(server, handleRequest, [desktopViewer.upgrades, macEgressTunnel.upgrades, computerScreens.upgrades, boxDogScreens.upgrades]);
 
-calendarCalls.start();
+if (!safeMode.active) calendarCalls.start();
 
 console.log(describeEdition(await loadEnterpriseLayer()));
 const startupLicenseWarning = licenseWarning(editionStatus());
@@ -23323,10 +23328,11 @@ server.listen(PORT, "127.0.0.1", async () => {
   companyRuntimeReady();
   void connectedRepositories.refresh();
   console.log(`later.dog server on http://127.0.0.1:${PORT}`);
+  safeMode.answering(`http://127.0.0.1:${PORT}/api/health`);
   if (CLOUD_HOME && process.platform === "linux") accountKeeper.start();
   await reconcileQueueObjects().catch((error) => console.warn(`[object queue] restore failed: ${(error as Error).message}`));
   if (companyShutdown) return;
-  const leftoverTurns = inflightTurns.takeLeftovers();
+  const leftoverTurns = safeMode.active ? [] : inflightTurns.takeLeftovers();
   for (const turn of leftoverTurns) if (queuesInObject(turn.botId)) awaitingPickup.add(turn.threadId);
   followupsReady = true;
   historyWriter?.setMode(coordinatorSetting.history);
@@ -23335,7 +23341,7 @@ server.listen(PORT, "127.0.0.1", async () => {
   applyHomeIndexMode();
   edgeArrivals?.refresh();
   sessions.onSessionsChanged(() => edgeArrivals?.refresh());
-  limitHold.restorePeople();
+  if (!safeMode.active) limitHold.restorePeople();
   drainQueuedSends();
   drainQueuedChannelSends();
   if (enginesRead) {
@@ -23343,10 +23349,13 @@ server.listen(PORT, "127.0.0.1", async () => {
     if (companyShutdown) return;
   }
   routines!.start();
-  objectRoutines?.start();
-  objectInbox?.start();
-  memoryUpkeep.start();
-  const waiting = limitHold.resume();
+  if (safeMode.active) await postSafeModeNotice();
+  else {
+    objectRoutines?.start();
+    objectInbox?.start();
+    memoryUpkeep.start();
+  }
+  const waiting = safeMode.active ? [] : limitHold.resume();
   if (waiting.length) console.log(`token battery: ${waiting.length} conversation(s) waiting on a usage limit from a previous run`);
   void pickUpTurnsAfterRestart(restartPickupHost, leftoverTurns).then((outcomes) => {
     if (outcomes.length) console.log(`restart pickup: ${outcomes.map((outcome) => `${outcome.threadId} ${outcome.kind}`).join(", ")}`);
@@ -23354,13 +23363,21 @@ server.listen(PORT, "127.0.0.1", async () => {
     pickingUpAfterRestart = false;
     awaitingPickup.clear();
     drainHeldWork();
-    finishRestartPickup();
+    if (!safeMode.active) finishRestartPickup();
   });
 });
+
+async function postSafeModeNotice(): Promise<void> {
+  const main = store.bot(store.mainBotId() ?? "");
+  if (!main) return;
+  await readChatHistory(main.threadId).catch(() => {});
+  store.appendMessage(main.threadId, { role: "bot", kind: "activity", tool: { name: `notice: ${safeMode.notice}`, ok: true } });
+}
 
 const gracefulShutdown = createGracefulShutdown({
   cleanup: [
     () => {
+      safeMode.stopped();
       store.flushBots();
       saveHeldFollowUps(heldFollowUpsFile, cardResumes.handOverFollowUps());
       followupsReady = false;
