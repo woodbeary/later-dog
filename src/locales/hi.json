@@ -1124,5 +1124,12 @@
   "sidebar.unreads.above": "ऊपर {count} अपठित चैट पर जाएँ",
   "sidebar.unreads.below": "नीचे {count} अपठित चैट पर जाएँ",
   "appLink.notFound.title": "नहीं मिला",
-  "appLink.notFound.body": "यह डॉग हटा दिया गया है या आपके साथ शेयर नहीं किया गया है।"
+  "appLink.notFound.body": "यह डॉग हटा दिया गया है या आपके साथ शेयर नहीं किया गया है।",
+  "billing.why.macOff": "later.dog Cloud आपका Mac बंद होने पर भी आपके डॉग्स को काम पर लगाए रखता है।",
+  "billing.why.phone": "आप उन तक अपने iPhone से पहुँच सकते हैं।",
+  "billing.why.computer": "वहाँ हर डॉग को एक क्लाउड कंप्यूटर मिलता है जो खाली रहने पर सो जाता है, साथ में रोज़ की सीमा के भीतर आवाज़, डिक्टेशन और शामिल AI।",
+  "vm.plan.renews": "{date} को नवीनीकरण",
+  "vm.plan.meter.time": "कंप्यूटर समय",
+  "vm.plan.meter.week": "इस सप्ताह",
+  "vm.plan.meter.storage": "स्टोरेज"
 }

@@ -1124,5 +1124,12 @@
   "sidebar.unreads.above": "Ir a {count} chats sin leer arriba",
   "sidebar.unreads.below": "Ir a {count} chats sin leer abajo",
   "appLink.notFound.title": "No encontrado",
-  "appLink.notFound.body": "Este perro se eliminó o no está compartido contigo."
+  "appLink.notFound.body": "Este perro se eliminó o no está compartido contigo.",
+  "billing.why.macOff": "later.dog Cloud mantiene a tus perros trabajando mientras tu Mac está apagado.",
+  "billing.why.phone": "Puedes acceder a ellos desde tu iPhone.",
+  "billing.why.computer": "Cada perro tiene allí un ordenador en la nube que se suspende cuando está inactivo, con voz, dictado e IA incluida dentro de una cuota diaria.",
+  "vm.plan.renews": "Se renueva el {date}",
+  "vm.plan.meter.time": "Tiempo de ordenador",
+  "vm.plan.meter.week": "Esta semana",
+  "vm.plan.meter.storage": "Almacenamiento"
 }

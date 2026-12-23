@@ -1403,5 +1403,12 @@
   "sidebar.unreads.above": "跳到上方 {count} 个未读聊天",
   "sidebar.unreads.below": "跳到下方 {count} 个未读聊天",
   "appLink.notFound.title": "未找到",
-  "appLink.notFound.body": "这只狗已被移除，或未与你共享。"
+  "appLink.notFound.body": "这只狗已被移除，或未与你共享。",
+  "billing.why.macOff": "使用 later.dog Cloud，即使 Mac 关机，你的狗狗也会继续工作。",
+  "billing.why.phone": "你可以在 iPhone 上联系它们。",
+  "billing.why.computer": "那里的每只狗狗都有一台闲置时自动休眠的云端电脑，并在每日额度内提供语音、听写和内置 AI。",
+  "vm.plan.renews": "{date}续订",
+  "vm.plan.meter.time": "电脑使用时间",
+  "vm.plan.meter.week": "本周",
+  "vm.plan.meter.storage": "存储空间"
 }

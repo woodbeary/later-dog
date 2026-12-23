@@ -1125,5 +1125,12 @@
   "sidebar.unreads.above": "Zu {count} ungelesenen Chats oben springen",
   "sidebar.unreads.below": "Zu {count} ungelesenen Chats unten springen",
   "appLink.notFound.title": "Nicht gefunden",
-  "appLink.notFound.body": "Dieser Hund wurde entfernt oder ist nicht mit dir geteilt."
+  "appLink.notFound.body": "Dieser Hund wurde entfernt oder ist nicht mit dir geteilt.",
+  "billing.why.macOff": "later.dog Cloud lässt deine Hunde weiterarbeiten, während dein Mac aus ist.",
+  "billing.why.phone": "Du erreichst sie von deinem iPhone.",
+  "billing.why.computer": "Jeder Hund dort bekommt einen Cloud-Computer, der bei Leerlauf schläft, mit Sprachausgabe, Diktat und inklusiver KI im Rahmen eines täglichen Kontingents.",
+  "vm.plan.renews": "Verlängert sich am {date}",
+  "vm.plan.meter.time": "Computerzeit",
+  "vm.plan.meter.week": "Diese Woche",
+  "vm.plan.meter.storage": "Speicher"
 }
