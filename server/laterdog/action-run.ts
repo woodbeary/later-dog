@@ -79,6 +79,9 @@ const describe = (step: Step) => {
   return `${step.action}${where === "" ? "" : ` ${String(where)}`}`;
 };
 
+const AFTER_HAND_BACK = "Wait for the person to hand control back, then take a screenshot before your next action.";
+const KEEP_WHAT_IS_DONE = `Do not repeat the steps listed as done. ${AFTER_HAND_BACK}`;
+
 const textOf = (content: Content) => content.filter((part) => part.type === "text").map((part) => (part as { text: string }).text).join(" ").trim();
 
 export async function runActions(input: {
@@ -108,7 +111,7 @@ export async function runActions(input: {
   const taken = async (before: string): Promise<StepResult | null> => {
     const reason = input.checkpoint ? await input.checkpoint() : null;
     if (!reason) return null;
-    return { isError: true, content: [{ type: "text", text: `A person has taken control of the cloud computer, so the run stopped ${before}. ${done.length ? `Done before it: ${done.join("; ")}.` : "Nothing ran."} ${reason}` }] };
+    return { isError: true, content: [{ type: "text", text: `A person has taken control of the cloud computer, so the run stopped ${before}. ${done.length ? `Done before it: ${done.join("; ")}. ${KEEP_WHAT_IS_DONE}` : `Nothing ran. ${reason}`}` }] };
   };
   for (const [index, { step, call }] of planned.entries()) {
     const stopped = await taken(`before step ${index + 1} of ${planned.length}`);
@@ -122,8 +125,8 @@ export async function runActions(input: {
     done.push(describe(step));
   }
   if (failure) {
-    const reason = input.checkpoint ? await input.checkpoint() : null;
-    if (reason) return { isError: true, content: [{ type: "text", text: `${failure} A person has taken control of the cloud computer, so there is no reading at the end. ${reason}` }] };
+    const held = input.checkpoint ? await input.checkpoint() : null;
+    if (held) return { isError: true, content: [{ type: "text", text: `${failure} A person has taken control of the cloud computer, so there is no reading at the end. ${done.length ? KEEP_WHAT_IS_DONE : AFTER_HAND_BACK}` }] };
   } else {
     const stopped = await taken("before the reading at the end");
     if (stopped) return stopped;

@@ -26,8 +26,10 @@ const changed: Verdict = { state: "changed", ms: 1650, box };
 const same: Verdict = { state: "same", ms: 1620 };
 const small: Verdict = { state: "small", ms: 410, box };
 const moving: Verdict = { state: "moving", ms: 4020 };
-const INPUT_UNSEEN = "The input ran. A person then took control, so the screen was not read. Do not repeat it; look after they hand it back.";
-const READING_UNSEEN = "A person then took control, so the screen was not read. Do not repeat what already ran; look after they hand it back.";
+const INPUT_HELD = "The input ran. A person then took control and has it now, so the screen was not read. Do not repeat it; wait for them to hand control back, then take a screenshot.";
+const READING_HELD = "A person then took control and has it now, so the screen was not read. Do not repeat what already ran; wait for them to hand control back, then take a screenshot.";
+const INPUT_USED = "The input ran. A person used the computer meanwhile and is not holding it now, so the screen was not read. Do not repeat it; take a screenshot now.";
+const READING_USED = "A person used the computer meanwhile and is not holding it now, so the screen was not read. Do not repeat what already ran; take a screenshot now.";
 
 const planOf = (command: string) => /watch\.py" "\$ld_w" (slow|quick) (changed|typed|always) ([01]) ([01]) /.exec(command)?.slice(1) ?? null;
 
@@ -206,7 +208,7 @@ describe("a person taking control while the screen is watched", () => {
     const { call, during, state } = computer();
     during.push(() => { state.held = true; });
     const result = await call("click", click);
-    expect(result).toEqual({ isError: false, content: [{ type: "text", text: JSON.stringify(ran()) }, { type: "text", text: INPUT_UNSEEN }] });
+    expect(result).toEqual({ isError: false, content: [{ type: "text", text: JSON.stringify(ran()) }, { type: "text", text: INPUT_HELD }] });
   });
 
   it.each([["the gate"], ["the gate of a dog's own screen"]])("never says an input that ran was not performed, whatever %s gives as its reason", async (which) => {
@@ -215,14 +217,14 @@ describe("a person taking control while the screen is watched", () => {
     const gate = async () => held.now ? { held: true, blockedReason: reason } : { held: false };
     const { call, during } = computer(which === "the gate" ? { gate } : { screenGate: gate });
     during.push(() => { held.now = true; });
-    expect(texts(await call("click", click))).toEqual([JSON.stringify(ran()), INPUT_UNSEEN]);
+    expect(texts(await call("click", click))).toEqual([JSON.stringify(ran()), INPUT_HELD]);
   });
 
   it("says an opened page ran before the person took control", async () => {
     const { call, during, state, replies } = computer();
     replies.push({ output: JSON.stringify({ ok: true, text: "Shop" }) });
     during.push(() => { state.held = true; });
-    expect(texts(await call("open_url", { url: "http://shop.example.test/" }))).toEqual(["Shop. Opened in your tab.", INPUT_UNSEEN]);
+    expect(texts(await call("open_url", { url: "http://shop.example.test/" }))).toEqual(["Shop. Opened in your tab.", INPUT_HELD]);
   });
 
   it("says the Enter of a secure fill went through before the person took control", async () => {
@@ -230,7 +232,7 @@ describe("a person taking control while the screen is watched", () => {
     replies.push({ output: "FIELD=held\n" });
     during.push(() => { state.held = true; });
     const result = await call("fill_secure_field", { form_id: "form-1", field_id: "password", x: 10, y: 200, submit: true });
-    expect(texts(result).at(-1)).toBe(INPUT_UNSEEN);
+    expect(texts(result).at(-1)).toBe(INPUT_HELD);
     expect(texts(result)).toHaveLength(2);
     expect(images(result)).toEqual([]);
   });
@@ -248,10 +250,25 @@ describe("a person taking control while the screen is watched", () => {
     during.push(() => { control.take(shared); control.release(shared); });
     const taken = await call("click", click);
     expect(control.snapshot(shared).held).toBe(false);
-    expect(texts(taken)[1]).toBe(INPUT_UNSEEN);
+    expect(texts(taken)[1]).toBe(INPUT_USED);
     expect(images(taken)).toEqual([]);
     expect(used).toEqual([["click", true, "words"]]);
     expect(images(await call("click", click))).toHaveLength(1);
+  });
+
+  it("says a person used the computer, not to wait for a hand back, when they only pressed on the dog's own screen", async () => {
+    const control = new ComputerControl();
+    let presses = 0;
+    const { call, during } = computer({ controlEpoch: () => controlEpoch(control, "dog-1", "dog-1", presses) });
+    during.push(() => { presses += 1; });
+    expect(texts(await call("click", click))).toEqual([JSON.stringify(ran()), INPUT_USED]);
+  });
+
+  it("says a person has the computer now when they took it during the watch and kept it", async () => {
+    const control = new ComputerControl();
+    const { call, during } = computer({ gate: async () => ({ held: control.snapshot("dog-1").held }), controlEpoch: () => controlEpoch(control, "dog-1", "dog-1") });
+    during.push(() => { control.take("dog-1"); });
+    expect(texts(await call("click", click))).toEqual([JSON.stringify(ran()), INPUT_HELD]);
   });
 
   it("counts a lease taken and released, and a person's press on a dog's own screen", () => {
@@ -314,7 +331,16 @@ describe("a run that ends with a screenshot", () => {
     during.push(() => {}, () => {}, () => { state.held = true; });
     const result = await call("run_actions", { steps, reading: "screenshot" });
     expect(images(result)).toEqual([]);
-    expect(texts(result)).toEqual(["Done, 2 steps: click 10,20; type 3 characters.", READING_UNSEEN]);
+    expect(texts(result)).toEqual(["Done, 2 steps: click 10,20; type 3 characters.", READING_HELD]);
+  });
+
+  it("asks for a screenshot now when a person used the computer during the reading and no longer holds it", async () => {
+    const control = new ComputerControl();
+    const { call, during } = computer({ controlEpoch: () => controlEpoch(control, "dog-1", "dog-1") });
+    during.push(() => {}, () => {}, () => { control.take("dog-1"); control.release("dog-1"); });
+    const result = await call("run_actions", { steps, reading: "screenshot" });
+    expect(images(result)).toEqual([]);
+    expect(texts(result)).toEqual(["Done, 2 steps: click 10,20; type 3 characters.", READING_USED]);
   });
 });
 

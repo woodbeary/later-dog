@@ -153,18 +153,28 @@ export function readWatched(stdout: string, mark: string): { stdout: string; wat
 }
 
 export const SCREEN_UNREAD = "The screen could not be read. Take a screenshot.";
-const TAKEN_AFTER_INPUT = "The input ran. A person then took control, so the screen was not read. Do not repeat it; look after they hand it back.";
-const TAKEN_BEFORE_READING = "A person then took control, so the screen was not read. Do not repeat what already ran; look after they hand it back.";
+export type Interruption = "held" | "used";
+
+const INTERRUPTIONS: Record<Interruption, { happened: string; next: string }> = {
+  held: { happened: "A person then took control and has it now", next: "wait for them to hand control back, then take a screenshot." },
+  used: { happened: "A person used the computer meanwhile and is not holding it now", next: "take a screenshot now." },
+};
+
+function unseenAfter(interruption: Interruption, reading: boolean): string {
+  const { happened, next } = INTERRUPTIONS[interruption];
+  return `${reading ? "" : "The input ran. "}${happened}, so the screen was not read. Do not repeat ${reading ? "what already ran" : "it"}; ${next}`;
+}
+
 const STILL_WORKING = " The page may still be working, so look again before you repeat this.";
 
 const words = (text: string): Content[number] => ({ type: "text", text });
 const image = (data: string): Content[number] => ({ type: "image", mimeType: "image/jpeg", data });
 const place = (box: ScreenBox) => `x=${box.x} y=${box.y} width=${box.width} height=${box.height}`;
 
-export function screenAnswer(watched: Watched | null, plan: WatchPlan, sight: Sight, taken: boolean): ScreenAnswer {
+export function screenAnswer(watched: Watched | null, plan: WatchPlan, sight: Sight, interruption: Interruption | null): ScreenAnswer {
   const only = (text: string): ScreenAnswer => ({ content: [words(text)], seen: "words" });
   const reading = plan.rule === "always";
-  if (taken) return only(reading ? TAKEN_BEFORE_READING : TAKEN_AFTER_INPUT);
+  if (interruption) return only(unseenAfter(interruption, reading));
   const unread: ScreenAnswer = { content: [words(SCREEN_UNREAD)], seen: "words", unread: true };
   const verdict = watched?.verdict;
   const picture = watched?.picture ?? null;
@@ -201,6 +211,7 @@ export async function sendWatched(send: RemoteExec, command: string, plan: Watch
   if (!raw.ok) return { raw, answer: null };
   const held = await look.held().catch(() => null);
   signal.throwIfAborted();
-  if (held === null) return { raw, answer: screenAnswer(null, plan, look.sight, false) };
-  return { raw, answer: screenAnswer(watched, plan, look.sight, held || look.epoch() !== before) };
+  if (held === null) return { raw, answer: screenAnswer(null, plan, look.sight, null) };
+  const interruption = held ? "held" : look.epoch() !== before ? "used" : null;
+  return { raw, answer: screenAnswer(watched, plan, look.sight, interruption) };
 }

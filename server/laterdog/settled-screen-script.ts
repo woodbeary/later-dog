@@ -3,7 +3,7 @@ import { PAGE_CDP_PORT } from "./page-agent.ts";
 export const SETTLE = {
   tile: 16,
   caretWide: 3,
-  caretHigh: 40,
+  caretHigh: 96,
   smallShare: 0.05,
   maskedShare: 0.5,
   firstLook: 0.15,
