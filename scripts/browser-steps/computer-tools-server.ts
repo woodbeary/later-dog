@@ -11,7 +11,7 @@ export function servedTools(cfg: AppConfig) {
 }
 
 if (import.meta.main) {
-  const cfg = (process.env.LATERDOG_BROWSER_STEPS_PAGE_TOOLS === "1" ? { features: { pageTools: true } } : {}) as AppConfig;
+  const cfg = { features: { pageTools: process.env.LATERDOG_BROWSER_STEPS_PAGE_TOOLS === "1" } } as AppConfig;
   const exec = localExec({});
   const look: ScreenLook | undefined = process.env.LATERDOG_BROWSER_STEPS_SETTLED === "1" ? { sight: "sees", epoch: () => "", held: async () => false } : undefined;
   serveStdio("computer", {

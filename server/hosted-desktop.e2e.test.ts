@@ -139,6 +139,7 @@ it("keeps the bot's own engine on the cloud computer, and a failed place never b
       expect((await client.request("tools/list")).result.tools.map((entry: { name: string }) => entry.name)).toEqual([
         "screenshot", "get_screen_size", "zoom", "click", "move", "drag", "type_text", "key_press", "scroll", "run_actions", "open_url", "exec",
         "request_secure_form", "fill_secure_field", "secure_form_result",
+        "page_open", "page_read", "page_click", "page_fill", "page_select", "page_press", "page_back", "page_text",
       ]);
       const shot = await client.request("tools/call", { name: "screenshot", arguments: {} });
       expect(shot.result.content[0]).toMatchObject({ type: "image", mimeType: "image/jpeg" });

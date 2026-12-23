@@ -295,6 +295,7 @@ import {
   openCodeProviderKeys,
   settledInputsEnabled,
   exactApprovalsEnabled,
+  clickWatchEnabled,
 } from "./config.ts";
 import { sweepThreadEventLogs, type ThreadLogRetentionCandidate } from "./thread-retention.ts";
 import { ComputerControl } from "./computer-control.ts";
@@ -8497,7 +8498,7 @@ bus.subscribe(guardTurnEnd((event: RuntimeEvent) => {
         turnTiming.shown(event.threadId);
         lastReply.set(event.threadId, text);
       } else if (event.itemType === "assistant_image") {
-        if (lookedAtImage(store.messagesFor(event.threadId), event.itemId, settledInputsEnabled(cfg))) break;
+        if (lookedAtImage(store.messagesFor(event.threadId), event.itemId, watchesInputs(bot?.id ?? speaker?.botId ?? ""))) break;
         try {
           postTurnImage(event.data, event.turnId, pushMessage);
         } catch (error) {
@@ -14083,6 +14084,9 @@ function configStatus() {
       showToolCalls: showToolCallsEnabled(cfg),
       browser: builtInBrowserEnabled(cfg),
       sharedComputers: sharedComputersEnabled(cfg),
+      pageTools: pageToolsEnabled(cfg),
+      settledInputs: settledInputsEnabled(cfg),
+      clickWatch: clickWatchEnabled(cfg),
       claudeUserMcp: claudeUserMcpEnabled(cfg),
       autoRecall: autoRecallEnabled(cfg),
       llmThreadTitles: llmThreadTitlesEnabled(cfg),
