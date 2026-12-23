@@ -1,7 +1,7 @@
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -87,16 +87,18 @@ window.codes = []; marks.addEventListener("keydown", (event) => { codes.push(eve
   "/danger": () => html("Danger", `<p>Danger</p>`),
   "/compose": () => html("Compose", `<form onsubmit="event.preventDefault(); sent.textContent = 'sent';"><input aria-label="Note" value="draft" autofocus><button>Send</button></form><p id="sent">unsent</p>`),
   "/busy": () => html("Busy", `<p>Busy page</p><script>setTimeout(() => { for (;;) {} }, 100);</script>`),
-  "/nested": () => html("Nested", `<style>.box{width:60px;height:30px;margin:0}.stack{position:relative;width:60px;height:30px}.stack button{position:absolute;inset:0}</style>
-<a href="#product" onclick="said('product')"><button class="box" aria-label="Delete item" onclick="event.preventDefault(); event.stopPropagation(); said('deleted')"></button></a>
-<div role="button" class="stack" onclick="said('row')"><button class="box" title="Remove row" onclick="event.stopPropagation(); said('removed')"></button></div>
-<div role="button" class="stack"><button class="box" aria-label="Keep" onclick="said('kept')"></button><button class="box" aria-label="Discard" onclick="said('discarded')"></button></div>
-<span id="bin-name" hidden>Empty the bin</span><a href="#bin" onclick="said('bin')"><button class="box" aria-labelledby="bin-name" onclick="event.preventDefault(); event.stopPropagation(); said('binned')"></button></a>
-<a href="#picture" title="See the picture" onclick="said('picture')"><button class="box" aria-label="Delete picture" onclick="event.preventDefault(); event.stopPropagation(); said('unpictured')"></button></a>
-<a href="#alt" onclick="said('alt')"><button class="box" onclick="event.preventDefault(); event.stopPropagation(); said('unphotoed')"><img alt="Remove photo" style="width:10px;height:10px"></button></a>
-<a href="#drawn" onclick="said('drawn')"><button class="box" onclick="event.preventDefault(); event.stopPropagation(); said('cleared')"><svg width="10" height="10"><title>Clear list</title></svg></button></a>
-<a href="#spanned" onclick="said('spanned')"><button class="box" onclick="event.preventDefault(); event.stopPropagation(); said('archived')"><span title="Archive all" style="display:inline-block;width:10px;height:10px"></span></button></a>
+  "/nested": () => html("Nested", `<style>.box{width:60px;height:30px;margin:0;padding:0}.flush{display:inline-block;padding:0;margin:4px;line-height:0;vertical-align:top}.stack{position:relative;width:60px;height:30px}.stack button{position:absolute;inset:0;margin:0}</style>
+<a href="#mug" onclick="said('mug')">Blue mug<button style="display:none" aria-label="Delete item"></button><span hidden>Delete forever</span><svg style="display:none"><title>Empty the bin</title></svg></a>
+<a href="#kettle" onclick="said('kettle')" style="display:block;position:relative;width:260px;height:60px">Red kettle<button style="position:absolute;top:0;right:0;margin:0" onclick="event.preventDefault(); event.stopPropagation(); said('saved')">Save to favorites</button></a>
+<a class="flush" href="#bare" onclick="said('bare')"><button class="box" onclick="event.preventDefault(); event.stopPropagation(); said('trashed')"><svg width="10" height="10"></svg></button></a>
+<div role="button" class="stack" onclick="said('row')"><button class="box" onclick="event.stopPropagation(); said('removed')"></button></div>
+<a class="flush" href="#spanned" onclick="said('spanned')"><span onclick="event.preventDefault(); event.stopPropagation(); said('wiped')" style="display:block;width:60px;height:30px"></span></a>
+<a href="#photo" aria-labelledby="inner" onclick="said('photo')"><button id="inner" onclick="event.preventDefault(); event.stopPropagation(); said('unphotoed')">Remove photo</button></a>
+<label>I agree to the <a href="#terms" onclick="said('terms')">terms</a> <input type="checkbox"></label>
+<p><button class="box"><img alt="Remove row" style="width:10px;height:10px"></button><button class="box"><svg width="10" height="10"><title>Clear list</title></svg></button><button class="box"><span title="Archive all" style="display:inline-block;width:10px;height:10px"></span></button></p>
 <p id="log"></p><script>function said(word) { log.textContent += " " + word; }</script>`),
+  "/wordy": () => html("Wordy", `<a href="#long" onclick="said('long')">${"word ".repeat(1500)}</a><p id="log"></p><script>function said(word) { log.textContent += " " + word; }</script>`),
+  "/keys": () => html("Keys", `<input aria-label="Code" id="code"><p id="seen">none</p><script>const list = []; addEventListener("keydown", (event) => { event.preventDefault(); list.push(event.key); seen.textContent = list.join(" "); });</script>`),
   "/emoji": () => html("Emoji", `<p>a${"\u{1F600}".repeat(600)}</p>`),
   "/toggles": () => html("Toggles", `<input type="checkbox" role="button" id="menu" aria-label="Main menu" style="position:absolute;opacity:0"><label for="menu">Open</label>
 <p><input type="checkbox" role="button" id="mute"><label for="mute">Mute sound</label></p>
@@ -325,7 +327,8 @@ esac
     const agreed = await call("page_click", { ref: refIn(back.text, "checkbox", "Agree") });
     expect(agreed.text).toContain('+ checkbox "Agree" checked');
     expect(agreed.text).not.toContain('- checkbox "Agree"');
-    const card = await call("page_click", { ref: refIn(back.text, "link", "Keep for later") });
+    expect(back.text).toMatch(/button "Keep for later" \[e\d+\]/);
+    const card = await call("page_click", { ref: refIn(back.text, "link", "") });
     expect(card.failed, card.text).toBeFalsy();
     expect(card.text).toContain("#card");
   }, 90_000);
@@ -406,14 +409,12 @@ esac
 
   it("presses ordinary controls: lifted on hover, nested in one another, or drawn only by what is inside", async () => {
     const read = await open("/shapes");
-    for (const [kind, label] of [["button", "Lift a little"], ["button", "Lift slowly"], ["link", "Checkout"], ["button", "Go on"], ["link", "Picture"], ["link", "Floating words"]] as const) {
+    for (const [kind, label] of [["button", "Lift a little"], ["button", "Lift slowly"], ["button", "Checkout"], ["link", "Go on"], ["link", "Picture"], ["link", "Floating words"], ["link", "Cart"]] as const) {
       const pressed = await click(read, kind, label);
       expect([label, pressed.failed, pressed.text]).toEqual([label, false, expect.any(String)]);
     }
-    expect(await ran("log.textContent", "Shapes")).toBe(" small slow checkout wrapped picture floating");
-    const other = await click(read, "link", "Cart");
-    expect([other.failed, other.text]).toEqual([true, expect.stringContaining('covered at that point by button "Empty the cart"')]);
-    expect(await ran("log.textContent", "Shapes")).not.toContain("emptied");
+    expect(await ran("log.textContent", "Shapes")).toBe(" small slow checkout wrapped picture floating cart");
+    expect(read).toMatch(/button "Empty the cart" \[e\d+\]/);
   }, 120_000);
 
   it("gives refs to links in headings, controls in tables and hidden choices behind their labels", async () => {
@@ -450,19 +451,54 @@ esac
   const moreBelow = /\[\d+ lines? below; page_read with from: (\d+)/;
   const readFrom = (reply: string) => Number(moreBelow.exec(reply)?.[1] ?? 0);
 
-  it("says what a nameless link or button holds, and presses no control the line does not name", async () => {
+  const refOn = async (selector: string, title: string) => String(await ran(`document.querySelector('${selector}').getAttribute('data-ld-ref')`, title));
+
+  it("gives every control its own ref and its own name, never a nested one's or a hidden one's", async () => {
     const read = await open("/nested");
-    for (const line of [/link "Delete item" \[e\d+\]/, /button "Remove row" \[e\d+\]/, /button "Keep, Discard" \[e\d+\]/, /link "Empty the bin" \[e\d+\]/, /link "See the picture" \[e\d+\]/, /link "Remove photo" \[e\d+\]/, /link "Clear list" \[e\d+\]/, /link "Archive all" \[e\d+\]/]) expect(read).toMatch(line);
-    const mixed = await click(read, "button", "Keep, Discard");
-    expect([mixed.failed, mixed.text]).toEqual([true, expect.stringContaining('covered at that point by button "Discard"')]);
-    const titled = await click(read, "link", "See the picture");
-    expect([titled.failed, titled.text]).toEqual([true, expect.stringContaining('covered at that point by button "Delete picture"')]);
-    expect(await ran("log.textContent", "Nested")).toBe("");
-    for (const [kind, label] of [["link", "Delete item"], ["button", "Remove row"], ["link", "Empty the bin"]] as const) {
-      const pressed = await click(read, kind, label);
-      expect([label, pressed.failed, pressed.text]).toEqual([label, false, expect.any(String)]);
+    for (const line of [/link "Blue mug" \[e\d+\]/, /link "Red kettle" \[e\d+\]/, /button "Save to favorites" \[e\d+\]/, /button "Remove photo" \[e\d+\]/, /link "terms" \[e\d+\]/, /checkbox "I agree to the" \[e\d+\]/, /button "Remove row" \[e\d+\]/, /button "Clear list" \[e\d+\]/, /button "Archive all" \[e\d+\]/]) expect(read).toMatch(line);
+    for (const word of ["Delete item", "Delete forever", "Empty the bin"]) expect([word, read.includes(word)]).toEqual([word, false]);
+    expect(read.match(/link "" \[e\d+\]/g)).toHaveLength(3);
+    for (const selector of ['[href="#bare"] button', ".stack button", '[href="#spanned"] span']) expect(read).toContain(`button "" [${await refOn(selector, "Nested")}]`);
+  }, 90_000);
+
+  it("presses only the element a ref names, and names the inner ref when nested controls cover it", async () => {
+    await open("/nested");
+    const nested = [['[href="#bare"]', '[href="#bare"] button'], [".stack", ".stack button"], ['[href="#spanned"]', '[href="#spanned"] span']] as const;
+    for (const [outer, inner] of nested) {
+      const refused = await call("page_click", { ref: await refOn(outer, "Nested") });
+      const named = await refOn(inner, "Nested");
+      expect([outer, refused.failed, refused.text]).toEqual([outer, true, expect.stringMatching(new RegExp(`\\[${named}\\].*Nothing was pressed\\. Use ${named} `))]);
     }
-    expect(await ran("log.textContent", "Nested")).toBe(" deleted removed binned");
+    expect(await ran("log.textContent", "Nested")).toBe("");
+    for (const [, inner] of nested) expect((await call("page_click", { ref: await refOn(inner, "Nested") })).failed).toBe(false);
+    for (const selector of ['[href="#mug"]', '[href="#kettle"]', '[href="#kettle"] button', '[href="#photo"]', '[href="#terms"]']) {
+      const pressed = await call("page_click", { ref: await refOn(selector, "Nested") });
+      expect([selector, pressed.failed, pressed.text]).toEqual([selector, false, expect.any(String)]);
+    }
+    expect(await ran("log.textContent", "Nested")).toBe(" trashed removed wiped mug kettle saved photo terms");
+  }, 120_000);
+
+  it("presses nothing by a ref it never printed", async () => {
+    const first = await open("/wordy");
+    const ref = await refOn('[href="#long"]', "Wordy");
+    expect(first).not.toContain(`[${ref}]`);
+    const refused = await call("page_click", { ref });
+    expect([refused.failed, refused.text]).toEqual([true, expect.stringContaining("was not in a reading")]);
+    let piece = first;
+    for (let rounds = 0; rounds < 4 && !piece.includes(`[${ref}]`); rounds += 1) piece = (await call("page_read", { from: readFrom(piece) })).text;
+    expect(piece).toContain(`[${ref}]`);
+    expect((await call("page_click", { ref })).failed).toBe(false);
+    expect(await ran("log.textContent", "Wordy")).toBe(" long");
+  }, 90_000);
+
+  it("presses the key a dog names by another of its names, and no key it does not know", async () => {
+    const read = await open("/keys");
+    await click(read, "textbox", "Code");
+    for (const key of ["Return", "Esc", "del", "Up", "pagedown", "f5", "a"]) expect([key, (await call("page_press", { key })).failed]).toEqual([key, false]);
+    expect(await ran("seen.textContent", "Keys")).toBe("Enter Escape Delete ArrowUp PageDown F5 a");
+    const unknown = await call("page_press", { key: "Nonsense" });
+    expect([unknown.failed, unknown.text]).toEqual([true, expect.stringMatching(/no key called Nonsense.*Nothing was pressed/)]);
+    expect(await ran("seen.textContent", "Keys")).toBe("Enter Escape Delete ArrowUp PageDown F5 a");
   }, 90_000);
 
   it("names a checkbox-style button by its label, not its value, and shows that it was switched", async () => {
@@ -702,25 +738,27 @@ describe.skipIf(!headlessBrowser.available())("page tools with a dialog up", () 
 });
 
 describe.skipIf(!headlessBrowser.available())("page tools on a computer whose browser is closed", () => {
-  it("start it by the browser's own command, where the desktop opener refuses a blank page", async () => {
+  it("start a dog's browser on a shared computer with its own profile and port", async () => {
     const server = createServer((_request, response) => {
       response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
       response.end(PAGES["/welcome"]!(""));
     });
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     const bin = mkdtempSync(join(tmpdir(), "page-hands-closed-"));
-    const profile = join(bin, "profile");
+    const home = join(bin, "scout", "home");
+    mkdirSync(home, { recursive: true });
     const port = await freePort();
-    const flags = `--headless=new --no-sandbox --disable-gpu --no-first-run --no-default-browser-check --use-mock-keychain --user-data-dir=${JSON.stringify(profile)} --remote-debugging-port=${port}`;
+    const flags = `--headless=new --no-sandbox --disable-gpu --no-first-run --no-default-browser-check --use-mock-keychain --user-data-dir=${JSON.stringify(join(bin, "elsewhere"))} --remote-debugging-port=${await freePort()}`;
     writeFileSync(join(bin, "chromium"), `#!/bin/sh\nexec ${JSON.stringify(chromiumPath())} ${flags} "$@"\n`);
     writeFileSync(join(bin, "xdg-open"), "#!/bin/sh\nexit 0\n");
     for (const name of ["chromium", "xdg-open"]) chmodSync(join(bin, name), 0o755);
-    const exec = localExec({ LATERDOG_PAGE_CDP_PORT: String(port), PATH: `${bin}:${process.env.PATH}` });
+    const exec = localExec({ HOME: home, LATERDOG_PAGE_CDP_PORT: String(port), PATH: `${bin}:${process.env.PATH}` });
     try {
       const opened = await runPageAgent(exec, "page_open", { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/welcome` }, signal);
       expect(opened.result).toEqual({ content: [{ type: "text", text: expect.stringContaining("Signed in") }] });
+      expect(existsSync(join(bin, "scout", "chromium", "Default"))).toBe(true);
     } finally {
-      spawnSync("pkill", ["-f", profile]);
+      spawnSync("pkill", ["-f", bin]);
       await new Promise((settle) => setTimeout(settle, 500));
       server.closeAllConnections();
       server.close();

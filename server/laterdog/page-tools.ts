@@ -1,5 +1,6 @@
 import { gzipSync } from "node:zlib";
 import type { AppConfig } from "../config.ts";
+import { DOG_BROWSER, DOG_PROFILE } from "./box-browser.ts";
 import { PAGE_AGENT_SOURCE, PAGE_CDP_PORT, PAGE_GO_SOURCE, PAGE_READ_MAX_CHARS, PAGE_TEXT_MAX_CHARS } from "./page-agent.ts";
 import type { TabChoice } from "./cloud-tabs.ts";
 
@@ -73,13 +74,18 @@ function tabInput(choice: TabChoice | undefined, fresh: boolean): Record<string,
 const DEVTOOLS_VERSION = `http://127.0.0.1:\${LATERDOG_PAGE_CDP_PORT:-${PAGE_CDP_PORT}}/json/version`;
 const shellQuote = (value: string) => "'" + value.replace(/'/g, "'\\''") + "'";
 
+const DOG_DESKTOP = `[ -n "$LATERDOG_PAGE_CDP_PORT" ]`;
+const detached = (command: string) => `nohup ${command} >/dev/null 2>&1 </dev/null &`;
+const dogBrowser = (page: string) => `${DOG_PROFILE}; ${detached(`${DOG_BROWSER} ${page}`)}`;
+
 export function pageOpenLaunch(): string {
-  return `curl -s -m 2 ${DEVTOOLS_VERSION} >/dev/null 2>&1 || (nohup "$(command -v chromium || echo xdg-open)" about:blank >/dev/null 2>&1 </dev/null &)`;
+  const start = `if ${DOG_DESKTOP}; then ${dogBrowser("about:blank")} else ${detached('"$(command -v chromium || echo xdg-open)" about:blank')} fi`;
+  return `curl -s -m 2 ${DEVTOOLS_VERSION} >/dev/null 2>&1 || (${start})`;
 }
 
 export function openUrlCommand(url: string, choice?: TabChoice, fresh = false, masked = false): string {
   const go = pageAgentCommand({ action: "go", port: PAGE_CDP_PORT, url, ...tabInput(choice, fresh), ...(masked ? { masked } : {}) });
-  return `if command -v node >/dev/null 2>&1 && curl -s -m 2 ${DEVTOOLS_VERSION} >/dev/null 2>&1; then ${go}; else nohup xdg-open ${shellQuote(url)} >/dev/null 2>&1 </dev/null & fi`;
+  return `if command -v node >/dev/null 2>&1 && curl -s -m 2 ${DEVTOOLS_VERSION} >/dev/null 2>&1; then ${go}; elif ${DOG_DESKTOP}; then ${dogBrowser(shellQuote(url))} else ${detached(`xdg-open ${shellQuote(url)}`)} fi`;
 }
 
 export interface AgentAnswer { ok?: boolean; text?: string; error?: string; tab?: string; opened?: boolean }

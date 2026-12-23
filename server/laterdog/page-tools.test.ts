@@ -21,6 +21,8 @@ const answering = (stdout: string, seen: string[] = []): RemoteExec => async (co
   return { ok: true, exitCode: 0, stdout, stderr: "" };
 };
 
+const written = (file: string) => `for turn in {1..200}; do [ -s '${file}' ] && break; /bin/sleep 0.05; done`;
+
 describe("page tools on the cloud computer's own browser", () => {
   it("are not offered and refuse a call while the browser switch is off", async () => {
     expect(computerToolsFor(off)).toBe(CLOUD_COMPUTER_TOOLS);
@@ -101,10 +103,27 @@ describe("page tools on the cloud computer's own browser", () => {
       shim("nohup", 'exec "$@"');
       shim("xdg-open", `echo "xdg-open $*" >> '${ran}'`);
       if (installed) shim("chromium", `echo "chromium $*" >> '${ran}'`);
-      spawnSync("/bin/bash", ["-c", `${pageOpenLaunch()}; /bin/sleep 1`], { env: { PATH: bin } });
+      spawnSync("/bin/bash", ["-c", `${pageOpenLaunch()}; ${written(ran)}`], { env: { PATH: bin } });
       expect([installed, existsSync(ran) ? readFileSync(ran, "utf8").trim() : "nothing"]).toEqual([installed, expected]);
       rmSync(bin, { recursive: true, force: true });
     }
+  });
+
+  it("start a dog's closed browser on a shared computer with its own profile and debugging port", () => {
+    const bin = mkdtempSync(join(tmpdir(), "page-launch-"));
+    const ran = join(bin, "ran");
+    for (const [name, body] of [["curl", "exit 7"], ["nohup", 'exec "$@"'], ["xdg-open", `echo "xdg-open $*" >> '${ran}'`], ["chromium", `echo "chromium $*" >> '${ran}'`]] as const) {
+      writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`);
+      chmodSync(join(bin, name), 0o755);
+    }
+    const env = { PATH: bin, HOME: join(bin, "scout", "home"), LATERDOG_PAGE_CDP_PORT: "9304" };
+    const flags = `chromium --user-data-dir=${join(bin, "scout", "chromium")} --start-maximized --remote-debugging-port=9304 --remote-debugging-address=127.0.0.1`;
+    for (const [command, page] of [[pageOpenLaunch(), "about:blank"], [openUrlCommand("https://shop.test/?a=1&b='2'"), "https://shop.test/?a=1&b='2'"]] as const) {
+      rmSync(ran, { force: true });
+      spawnSync("/bin/bash", ["-c", `${command}\n${written(ran)}`], { env });
+      expect(existsSync(ran) ? readFileSync(ran, "utf8").trim() : "nothing").toBe(`${flags} ${page}`);
+    }
+    rmSync(bin, { recursive: true, force: true });
   });
 
   it("take a line to read a long page on from", () => {

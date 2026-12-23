@@ -382,7 +382,7 @@ describe("cloud computer tools", () => {
       commands.push(command);
       return { ok: true, exitCode: 0, stdout: `[]\n<<laterdog-tabs-before>>\n${JSON.stringify(answer)}\n<<laterdog-tabs>>\n[{"id":"MINE0001","type":"page","url":"https://shop.test/"}]`, stderr: "" };
     };
-    const payload = (command: string) => JSON.parse(Buffer.from(/'([A-Za-z0-9+/=]+)'; else nohup xdg-open/.exec(command)![1]!, "base64").toString("utf8"));
+    const payload = (command: string) => JSON.parse(Buffer.from(/'([A-Za-z0-9+/=]+)'; elif /.exec(command)![1]!, "base64").toString("utf8"));
     const own = watching();
     const reused = await tools.runCloudComputerTool(cfg, "fixture", "open_url", { url: "https://shop.test/" }, new AbortController().signal, own.watch, undefined,
       agent({ ok: true, text: "Page: Shop (https://shop.test/)", tab: "MINE0001", opened: false }));

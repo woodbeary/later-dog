@@ -8,6 +8,12 @@ const KEYS = { Enter: [13, "\r"], Tab: [9, ""], Escape: [27, ""], Backspace: [8,
 
 const PUNCTUATION = [[";:", 186, "Semicolon"], ["=+", 187, "Equal"], [",<", 188, "Comma"], ["-_", 189, "Minus"], [".>", 190, "Period"], ["/?", 191, "Slash"], ["\x60~", 192, "Backquote"], ["[{", 219, "BracketLeft"], ["\\|", 220, "Backslash"], ["]}", 221, "BracketRight"], ["'\"", 222, "Quote"]];
 const SHIFTED_DIGITS = ")!@#$%^&*(";
+const OTHER_NAMES = { return: "Enter", esc: "Escape", del: "Delete", spacebar: "Space", up: "ArrowUp", down: "ArrowDown", left: "ArrowLeft", right: "ArrowRight" };
+const keyName = (key) => {
+  if (key.length === 1) return key;
+  const word = key.toLowerCase();
+  return OTHER_NAMES[word] || Object.keys(KEYS).find((name) => name.toLowerCase() === word) || (/^f([1-9]|1[0-2])$/.test(word) ? "F" + word.slice(1) : "");
+};
 let planned = "";
 let sent = "";
 const sending = () => { sent = planned; };
@@ -102,20 +108,21 @@ async function snapshot(cdp, selector) {
   return got;
 }
 
+const marksOf = (line) => line.marks || (line.r ? [line.r] : []);
+const onlyPrinted = (line, printed) => ({ ...line, r: undefined, marks: marksOf(line).filter((mark) => printed.includes("[" + mark + "]")) });
+
 function fit(lines, max) {
   let text = "";
   const kept = [];
   for (const line of lines) {
     const shown = hide(line.t);
     const longer = text ? text + "\n" + shown : shown;
+    kept.push(onlyPrinted(line, longer.slice(text.length, max)));
     if (longer.length > max) return { text: longer.slice(0, max), kept, cut: true };
     text = longer;
-    kept.push(line);
   }
   return { text, kept, cut: false };
 }
-
-const marksOf = (line) => line.marks || (line.r ? [line.r] : []);
 
 const PIECE = 400;
 
@@ -169,7 +176,9 @@ function screenful(lines, max, from, narrowed) {
     out.push(row.text);
   });
   gap(rows.length);
-  return { text: out.join("\n"), kept: [...new Set([...taken].map((index) => rows[index].line))] };
+  const printed = new Map();
+  for (const index of [...taken].sort((a, b) => a - b)) printed.set(rows[index].line, (printed.get(rows[index].line) || "") + rows[index].text);
+  return { text: out.join("\n"), kept: [...printed].map(([line, shown]) => onlyPrinted(line, shown)) };
 }
 
 const drawn = (node) => node.nodeType === 3 ? node.nodeValue.trim() !== "" : node.nodeType === 1 && !["STYLE", "SCRIPT", "LINK", "SLOT", "TEMPLATE"].includes(node.nodeName);
@@ -247,6 +256,10 @@ function cannot(mark, about) {
 
 function refused(mark, point) {
   const nothing = input.action === "fill" ? " Nothing was typed." : input.action === "select" ? " Nothing was chosen." : " Nothing was pressed.";
+  if (point.inner) {
+    const inner = briefly(point.inner, 60) + (point.mark ? " [" + point.mark + "]" : "");
+    return { error: mark + " cannot be pressed without pressing " + inner + " inside it." + nothing + (point.mark ? " Use " + point.mark + " if that is what you want." : " Take a screenshot to see it.") };
+  }
   const why = point.covered ? "is covered at that point by " + briefly(point.covered, 60)
     : point.unseen ? "is not visible"
     : point.gone ? "has left the page"
@@ -495,11 +508,13 @@ async function onRef(cdp, list) {
 }
 
 async function onKey(cdp, list) {
+  const key = keyName(input.key);
+  if (!key) return { ok: false, error: "There is no key called " + input.key + ". Nothing was pressed." };
   await sweep(cdp, await topFrame(cdp));
   const before = input.quiet ? null : await snapshot(cdp, "");
-  planned = "Pressed " + input.key + ".";
+  planned = "Pressed " + key + ".";
   return guarded(async () => {
-    const outcome = await watch(cdp, () => { sending(); return stroke(cdp, input.key); });
+    const outcome = await watch(cdp, () => { sending(); return stroke(cdp, key); });
     return answered(cdp, planned, outcome, before, list, "");
   });
 }

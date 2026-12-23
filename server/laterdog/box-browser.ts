@@ -1,7 +1,10 @@
 export const SHOW_BROWSER_MS = 25_000;
 
+export const DOG_PROFILE = 'profile="${HOME%/home}/chromium"';
+export const DOG_BROWSER = 'chromium --user-data-dir="$profile" --start-maximized --remote-debugging-port="$LATERDOG_PAGE_CDP_PORT" --remote-debugging-address=127.0.0.1';
+
 export const SHOW_BROWSER = [
-  'profile="${HOME%/home}/chromium"',
+  DOG_PROFILE,
   "started=",
   "windowless=0",
   "absent=0",
@@ -17,7 +20,7 @@ export const SHOW_BROWSER = [
   "  elif [ $absent -lt 2 ]; then",
   "    absent=$((absent + 1))",
   "  else",
-  '    nohup chromium --user-data-dir="$profile" --start-maximized --remote-debugging-port="$LATERDOG_PAGE_CDP_PORT" --remote-debugging-address=127.0.0.1 >/dev/null 2>&1 </dev/null &',
+  `    nohup ${DOG_BROWSER} >/dev/null 2>&1 </dev/null &`,
   "    started=$!",
   "    windowless=0",
   "    absent=0",
