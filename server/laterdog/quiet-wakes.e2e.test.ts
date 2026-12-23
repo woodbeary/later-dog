@@ -162,7 +162,7 @@ describe("quiet wakes", () => {
       const after = await messages(note.threadId);
       expect(after.at(-1)).toMatchObject({ role: "user", text: "Not now" });
       expect(after.find((message) => message.id === note.id).card).toMatchObject({ answered: "Not now", dismissed: true });
-      expect(readTapLabels(fixture.info.dataDir)).toMatchObject([{ answer: "not-now", threadId: note.threadId }]);
+      expect(readTapLabels(fixture.info.dataDir)).toMatchObject([{ answer: "not-now", kind: "morning-check", threadId: note.threadId }]);
     } finally {
       await fixture.close();
     }

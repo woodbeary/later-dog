@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import type { OptionCardData, WireMessage } from "../../shared/wire.ts";
 import { writeFileAtomic } from "../atomic.ts";
 import { cardNeed } from "./delegated-needs-you.ts";
-import { safeQuestion } from "./tap-labels.ts";
+import { MORNING_NOTE_TITLE, safeQuestion } from "./tap-labels.ts";
 
 export const MORNING_CHECK_TICK_MS = 10 * 60_000;
 export const QUIET_FROM_HOUR = 21;
@@ -11,7 +11,6 @@ export const QUIET_UNTIL_HOUR = 8;
 export const STALE_CARD_MS = 24 * 60 * 60_000;
 export const SILENCE_MS = 7 * 24 * 60 * 60_000;
 export const MORNING_NOTE_ANSWER = "Not now";
-export const MORNING_NOTE_TITLE = "Morning check";
 export const LOW_DISK_BYTES = 5 * 1024 ** 3;
 
 const LINES_SHOWN = 5;
@@ -79,7 +78,7 @@ export function quietHour(at: Date): boolean {
 const dayOf = (at: Date) => `${at.getFullYear()}-${at.getMonth() + 1}-${at.getDate()}`;
 
 export function morningCard(findings: readonly Finding[]): OptionCardData {
-  const shown = findings.slice(0, LINES_SHOWN).map((finding) => `${finding.line}.`);
+  const shown = findings.slice(0, LINES_SHOWN).map((finding) => (/[.?!…]$/.test(finding.line) ? finding.line : `${finding.line}.`));
   const more = findings.length - shown.length;
   return {
     title: MORNING_NOTE_TITLE,

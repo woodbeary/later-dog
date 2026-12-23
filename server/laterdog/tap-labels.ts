@@ -6,6 +6,7 @@ import { monthLedger, readMonthRows } from "./month-ledger.ts";
 
 export const TAP_LABELS_DIR = "tap-labels";
 export const TAP_QUESTION_LIMIT = 400;
+export const MORNING_NOTE_TITLE = "Morning check";
 
 export type TapAnswer = "approve" | "not-now";
 export type TapKind = "approval" | "secret" | "connector" | "secure-form" | "sign-in" | "takeover" | "morning-check";
@@ -38,6 +39,7 @@ export function tapQuestion(message: WireMessage): TapQuestion | null {
   if (!card) return null;
   if (card.deviceApproval) return asked("sign-in", `Approve ${card.deviceApproval.service} sign-in`);
   if (card.takeoverRequest) return asked("takeover", card.takeoverRequest.step);
+  if (!card.requestId && card.title === MORNING_NOTE_TITLE) return asked("morning-check", card.title, card.subtitle);
   return { ...asked("approval", card.title, card.subtitle), ...(card.tool ? { tool: card.tool } : {}) };
 }
 

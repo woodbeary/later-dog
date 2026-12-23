@@ -11504,7 +11504,8 @@ routines = new RoutineManager({
   startTurn: async (botId, threadId, prompt, runOn, triggerSource, onDispatchError, runId) => {
     const ownersRoutine = cloudRoutinePromptMark(activeRoutineRunForThread(threadId), botId, threadId);
     if (await routineWakeSkipped(botId, threadId, runId, triggerSource, prompt)) return;
-    await startTurn(botId, prompt, { threadId, runOn, automationSource: triggerSource, routineRunId: runId, onDispatchError, ...(ownersRoutine !== undefined ? { ownersRoutine } : {}) }).catch((error: unknown) => {
+    const failed = (message: string) => { wakeJournal.notStarted(threadId); onDispatchError(message); };
+    await startTurn(botId, prompt, { threadId, runOn, automationSource: triggerSource, routineRunId: runId, onDispatchError: failed, ...(ownersRoutine !== undefined ? { ownersRoutine } : {}) }).catch((error: unknown) => {
       wakeJournal.notStarted(threadId);
       throw error;
     });
