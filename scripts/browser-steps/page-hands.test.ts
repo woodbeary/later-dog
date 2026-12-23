@@ -1,5 +1,6 @@
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
+import { spawnSync } from "node:child_process";
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,7 +8,8 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { runCloudComputerTool } from "../../server/cloud-computer-tools.ts";
 import type { AppConfig } from "../../server/config.ts";
-import { headlessBrowser, localExec, refIn, type HeadlessBrowser } from "./no-vision.ts";
+import { runPageAgent } from "../../server/laterdog/page-tools.ts";
+import { chromiumPath, freePort, headlessBrowser, localExec, refIn, type HeadlessBrowser } from "./no-vision.ts";
 
 const cfg = { features: { pageTools: true } } as AppConfig;
 const signal = new AbortController().signal;
@@ -85,6 +87,31 @@ window.codes = []; marks.addEventListener("keydown", (event) => { codes.push(eve
   "/danger": () => html("Danger", `<p>Danger</p>`),
   "/compose": () => html("Compose", `<form onsubmit="event.preventDefault(); sent.textContent = 'sent';"><input aria-label="Note" value="draft" autofocus><button>Send</button></form><p id="sent">unsent</p>`),
   "/busy": () => html("Busy", `<p>Busy page</p><script>setTimeout(() => { for (;;) {} }, 100);</script>`),
+  "/nested": () => html("Nested", `<style>.box{width:60px;height:30px;margin:0}.stack{position:relative;width:60px;height:30px}.stack button{position:absolute;inset:0}</style>
+<a href="#product" onclick="said('product')"><button class="box" aria-label="Delete item" onclick="event.preventDefault(); event.stopPropagation(); said('deleted')"></button></a>
+<div role="button" class="stack" onclick="said('row')"><button class="box" title="Remove row" onclick="event.stopPropagation(); said('removed')"></button></div>
+<div role="button" class="stack"><button class="box" aria-label="Keep" onclick="said('kept')"></button><button class="box" aria-label="Discard" onclick="said('discarded')"></button></div>
+<span id="bin-name" hidden>Empty the bin</span><a href="#bin" onclick="said('bin')"><button class="box" aria-labelledby="bin-name" onclick="event.preventDefault(); event.stopPropagation(); said('binned')"></button></a>
+<a href="#picture" title="See the picture" onclick="said('picture')"><button class="box" aria-label="Delete picture" onclick="event.preventDefault(); event.stopPropagation(); said('unpictured')"></button></a>
+<a href="#alt" onclick="said('alt')"><button class="box" onclick="event.preventDefault(); event.stopPropagation(); said('unphotoed')"><img alt="Remove photo" style="width:10px;height:10px"></button></a>
+<a href="#drawn" onclick="said('drawn')"><button class="box" onclick="event.preventDefault(); event.stopPropagation(); said('cleared')"><svg width="10" height="10"><title>Clear list</title></svg></button></a>
+<a href="#spanned" onclick="said('spanned')"><button class="box" onclick="event.preventDefault(); event.stopPropagation(); said('archived')"><span title="Archive all" style="display:inline-block;width:10px;height:10px"></span></button></a>
+<p id="log"></p><script>function said(word) { log.textContent += " " + word; }</script>`),
+  "/emoji": () => html("Emoji", `<p>a${"\u{1F600}".repeat(600)}</p>`),
+  "/toggles": () => html("Toggles", `<input type="checkbox" role="button" id="menu" aria-label="Main menu" style="position:absolute;opacity:0"><label for="menu">Open</label>
+<p><input type="checkbox" role="button" id="mute"><label for="mute">Mute sound</label></p>
+<p><button type="button" role="checkbox" aria-checked="false" value="on" id="terms" style="width:24px;height:24px" onclick="this.setAttribute('aria-checked', 'true')"></button><label for="terms">Accept terms</label></p>
+<input type="submit" value="Send it" aria-label="Send the form"><button type="button" value="on" role="switch" style="width:24px;height:24px"></button>
+<label>Rating <button type="button" style="width:24px;height:24px"></button><button type="button" style="width:24px;height:24px"></button></label>`),
+  "/tall": () => html("Tall", `<nav style="position:fixed;top:0;left:0;right:0;background:#eee">Corner store <a href="#cart">Cart</a></nav><h1 style="margin-top:70px">Catalogue</h1>
+${Array.from({ length: 150 }, (_, index) => `<p id="p${index + 1}">Item ${index + 1}: a sturdy thing for the house <button onclick="said('${index + 1}')">Buy ${index + 1}</button></p>`).join("")}
+<p><a href="#skip" style="position:absolute;left:-9999px">Skip back</a></p><p>The last line of the page</p><p id="log"></p><script>function said(word) { log.textContent += " " + word; }</script>`),
+  "/closed": () => html("Closed", `<p>Open words</p><x-card></x-card><script>customElements.define("x-card", class extends HTMLElement { connectedCallback() { this.attachShadow({ mode: "closed" }).innerHTML = "<button>Closed action</button>"; } });</script>`),
+  "/sealed": () => html("Sealed", `<p>Open words</p><div id="host"></div><script>host.attachShadow({ mode: "closed" }).innerHTML = "<p>Sealed words</p>";</script>`),
+  "/bare-words": () => html("Bare words", `<p>Open words</p><div id="host"></div><script>host.attachShadow({ mode: "closed" }).textContent = "Only words";</script>`),
+  "/wrapped": () => html("Wrapped", `<x-wrap><p>Slotted words</p></x-wrap><div id="away" style="display:none"></div><div id="bare"></div><input type="range"><video controls></video>
+<script>customElements.define("x-wrap", class extends HTMLElement { connectedCallback() { this.attachShadow({ mode: "closed" }).innerHTML = "<style>:host{display:block}</style><slot></slot>"; } });
+away.attachShadow({ mode: "closed" }).innerHTML = "<p>Put away</p>"; bare.attachShadow({ mode: "closed" }).innerHTML = "<style>p{}</style>";</script>`),
   "/inner-same": () => INNER("same"),
   "/inner-cross": () => INNER("cross"),
 };
@@ -103,7 +130,7 @@ async function pageEval(port: number, title: string, expression: string): Promis
   return value;
 }
 
-async function dialogHeld(port: number, title: string): Promise<() => void> {
+async function dialogHeld(port: number, title: string): Promise<(answer?: boolean) => void> {
   const pages = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json() as Array<{ title: string; webSocketDebuggerUrl: string }>;
   const socket = new WebSocket(pages.find((page) => page.title === title)!.webSocketDebuggerUrl);
   await new Promise((ready, fail) => { socket.addEventListener("open", ready); socket.addEventListener("error", fail); });
@@ -113,7 +140,10 @@ async function dialogHeld(port: number, title: string): Promise<() => void> {
   socket.send(JSON.stringify({ id: 1, method: "Page.enable" }));
   socket.send(JSON.stringify({ id: 2, method: "Runtime.evaluate", params: { expression: "setTimeout(() => confirm('Delete everything?'), 10), 1" } }));
   await opened;
-  return () => socket.close();
+  return (answer) => {
+    if (answer) socket.send(JSON.stringify({ id: 3, method: "Page.handleJavaScriptDialog", params: { accept: true } }));
+    socket.close();
+  };
 }
 
 async function browserSend(port: number, method: string, params: Record<string, unknown>): Promise<Record<string, unknown>> {
@@ -277,7 +307,7 @@ esac
     const asked = await call("page_click", { ref: refIn(again, "button", "Ask me") });
     expect(asked.failed).toBe(false);
     expect(asked.text).toContain("Are you certain?");
-    expect(asked.text).toContain("dialog");
+    expect(asked.text).toContain("an alert dialog");
     const { id } = (await (await fetch(`http://127.0.0.1:${chrome.port}/json/list`)).json() as Array<{ id: string; title: string }>).find((page) => page.title === "Changes")!;
     await fetch(`http://127.0.0.1:${chrome.port}/json/close/${id}`);
   }, 90_000);
@@ -417,6 +447,106 @@ esac
     expect(stubborn.text).toContain("shows Red");
   }, 90_000);
 
+  const moreBelow = /\[\d+ lines? below; page_read with from: (\d+)/;
+  const readFrom = (reply: string) => Number(moreBelow.exec(reply)?.[1] ?? 0);
+
+  it("says what a nameless link or button holds, and presses no control the line does not name", async () => {
+    const read = await open("/nested");
+    for (const line of [/link "Delete item" \[e\d+\]/, /button "Remove row" \[e\d+\]/, /button "Keep, Discard" \[e\d+\]/, /link "Empty the bin" \[e\d+\]/, /link "See the picture" \[e\d+\]/, /link "Remove photo" \[e\d+\]/, /link "Clear list" \[e\d+\]/, /link "Archive all" \[e\d+\]/]) expect(read).toMatch(line);
+    const mixed = await click(read, "button", "Keep, Discard");
+    expect([mixed.failed, mixed.text]).toEqual([true, expect.stringContaining('covered at that point by button "Discard"')]);
+    const titled = await click(read, "link", "See the picture");
+    expect([titled.failed, titled.text]).toEqual([true, expect.stringContaining('covered at that point by button "Delete picture"')]);
+    expect(await ran("log.textContent", "Nested")).toBe("");
+    for (const [kind, label] of [["link", "Delete item"], ["button", "Remove row"], ["link", "Empty the bin"]] as const) {
+      const pressed = await click(read, kind, label);
+      expect([label, pressed.failed, pressed.text]).toEqual([label, false, expect.any(String)]);
+    }
+    expect(await ran("log.textContent", "Nested")).toBe(" deleted removed binned");
+  }, 90_000);
+
+  it("names a checkbox-style button by its label, not its value, and shows that it was switched", async () => {
+    const read = await open("/toggles");
+    for (const name of ["Main menu", "Mute sound", "Accept terms", "Send it"]) expect(read).toMatch(new RegExp(`button "${name}" \\[e\\d+\\]`));
+    expect(read).not.toContain('button "on"');
+    expect(read.match(/button "Rating"/g)).toHaveLength(1);
+    expect((await click(read, "button", "Accept terms")).text).toContain('+ button "Accept terms" checked');
+    expect((await click(read, "button", "Mute sound")).text).toContain('+ button "Mute sound" checked');
+    expect((await click(read, "button", "Main menu")).text).toContain('+ button "Main menu" checked');
+  }, 90_000);
+
+  it("reads a long page from what is on screen, says what is left out, and pages through the rest", async () => {
+    const first = await open("/tall");
+    expect(first.length).toBeLessThan(3_900);
+    expect(first).toContain("Corner store");
+    expect(first).toContain("Item 1:");
+    expect(first).not.toContain("The last line of the page");
+    expect(first).toMatch(moreBelow);
+    expect(first).not.toContain("above");
+    const firstBuy = refIn(first, "button", "Buy 1");
+
+    await ran("p80.scrollIntoView({ block: 'start' }), scrollBy(0, -60), 1", "Tall");
+    const middle = await shown();
+    expect(middle.length).toBeLessThan(3_900);
+    expect(middle).toContain("Corner store");
+    expect(middle).toContain("Item 80:");
+    expect(middle).not.toContain("Item 40:");
+    expect(middle).toMatch(/\[\d+ lines skipped; page_read with from: \d+\]/);
+    expect(middle.indexOf("Corner store")).toBeLessThan(middle.indexOf("skipped"));
+    expect(middle.indexOf("skipped")).toBeLessThan(middle.indexOf("Item 80:"));
+    expect((await call("page_click", { ref: refIn(middle, "button", "Buy 80") })).failed).toBe(false);
+    expect((await call("page_click", { ref: firstBuy })).failed).toBe(false);
+    expect(await ran("log.textContent", "Tall")).toBe(" 80 1");
+
+    await ran("scrollTo(0, document.body.scrollHeight), 1", "Tall");
+    const end = await shown();
+    expect(end).toContain("The last line of the page");
+    expect(end).not.toMatch(moreBelow);
+    expect(end.indexOf("skipped")).toBeGreaterThan(-1);
+    expect(end).toContain('link "Skip back"');
+    expect(end.match(/lines? skipped/g)).toHaveLength(1);
+
+    let piece = (await call("page_read", { from: 1 })).text;
+    const seen: string[] = [];
+    for (let rounds = 0; rounds < 12; rounds += 1) {
+      expect(piece.length).toBeLessThan(3_900);
+      seen.push(...[...piece.matchAll(/Item (\d+):/g)].map((found) => found[1]!));
+      const from = readFrom(piece);
+      if (!from) break;
+      piece = (await call("page_read", { from })).text;
+      expect(piece).toMatch(/\[\d+ lines above; page_read with from: 1\]/);
+    }
+    expect(seen).toEqual(Array.from({ length: 150 }, (_, index) => String(index + 1)));
+    expect(piece).toContain("The last line of the page");
+    const narrowed = (await call("page_read", { selector: "#p120" })).text;
+    expect(narrowed).toContain("Item 120:");
+    expect(narrowed).not.toMatch(/lines? (above|below|skipped)/);
+    expect((await call("page_read", { from: 100_000 })).text).toMatch(/\[\d+ lines above/);
+  }, 120_000);
+
+  it("reads a short page whole", async () => {
+    const read = await open("/shapes");
+    for (const line of ['button "Lift a little"', 'link "Floating words"', 'link "Cart"']) expect(read).toContain(line);
+    expect(read).not.toMatch(/lines? (above|below|skipped)/);
+  }, 60_000);
+
+  it("never cuts a character in half when it splits a long line", async () => {
+    const read = await open("/emoji");
+    expect(read.isWellFormed()).toBe(true);
+    expect(read).toContain("\u{1F600}\u{1F600}");
+  }, 60_000);
+
+  it("says when part of a page is sealed in a closed shadow root, and only then", async () => {
+    for (const path of ["/closed", "/sealed", "/bare-words"]) expect([path, await open(path)]).toEqual([path, expect.stringContaining("closed shadow root")]);
+    for (const path of ["/wrapped", "/frames", "/real"]) expect([path, (await open(path)).includes("closed shadow root")]).toEqual([path, false]);
+  }, 90_000);
+
+  it("leaves the open_url reply as it was while the page tools are off", async () => {
+    await open("/welcome");
+    const reply = await runCloudComputerTool({} as AppConfig, "fixture", "open_url", { url: `${origin}/welcome?access_token=abc123def&page=2` }, signal, undefined, undefined, chrome.exec);
+    expect(reply.content.map((part) => (part.type === "text" ? part.text : "")).join("")).toContain(`Page: Welcome (${origin}/welcome?access_token=abc123def&page=2)`);
+  }, 60_000);
+
   it("hides a secret before it cuts anything short", async () => {
     const leaked = (reply: { text: string }) => [reply.text.includes(SECRET.slice(0, 7)), reply.text];
     const clean = [false, expect.any(String)];
@@ -435,9 +565,15 @@ esac
     expect(leaked(shouted)).toEqual(clean);
     const pages = await (await fetch(`http://127.0.0.1:${chrome.port}/json/list`)).json() as Array<{ id: string; title: string }>;
     for (const page of pages.filter((each) => each.title === "Cuts")) await fetch(`http://127.0.0.1:${chrome.port}/json/close/${page.id}`);
-    const long = await open("/long");
-    expect(long).toContain("[cut at 8000 characters");
-    expect(leaked({ text: long })).toEqual(clean);
+    let long = await open("/long");
+    expect(long).toMatch(moreBelow);
+    for (let rounds = 0; rounds < 4; rounds += 1) {
+      expect(leaked({ text: long })).toEqual(clean);
+      const from = readFrom(long);
+      if (!from) break;
+      long = (await call("page_read", { from })).text;
+    }
+    expect(long).toContain("•••");
   }, 120_000);
 
   it("leaves a password sent in an address out of every printed address", async () => {
@@ -516,4 +652,79 @@ esac
     release();
     expect([above.failed, above.text]).toEqual([false, expect.stringMatching(/^Page: Compose /)]);
   }, 120_000);
+});
+
+describe.skipIf(!headlessBrowser.available())("page tools with a dialog up", () => {
+  let chrome: HeadlessBrowser;
+  let server: Server;
+  let origin = "";
+
+  beforeAll(async () => {
+    server = createServer((request, response) => {
+      const page = PAGES[new URL(request.url ?? "/", "http://fixture.test").pathname];
+      response.writeHead(page ? 200 : 404, { "content-type": "text/html; charset=utf-8" });
+      response.end(page ? page("") : "missing");
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    chrome = await headlessBrowser.start();
+  }, 60_000);
+  afterAll(async () => {
+    await chrome?.stop();
+    server?.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  });
+
+  it("says at once that a dialog is open instead of waiting on the page", async () => {
+    const call = async (name: string, args: Record<string, unknown> = {}) => {
+      const result = await runCloudComputerTool(cfg, "fixture", name, args, signal, undefined, undefined, chrome.exec);
+      return { failed: result.isError === true, text: result.content.map((part) => (part.type === "text" ? part.text : "")).join("\n") };
+    };
+    await call("page_open", { url: `${origin}/danger` });
+    const pages = await (await fetch(`http://127.0.0.1:${chrome.port}/json/list`)).json() as Array<{ id: string; title: string }>;
+    const target = pages.find((page) => page.title === "Danger")!.id;
+    const release = await dialogHeld(chrome.port, "Danger");
+    try {
+      for (const [name, args] of [["page_read", {}], ["page_press", { key: "Enter" }]] as const) {
+        const started = Date.now();
+        const refused = await call(name, args);
+        expect([name, refused.failed, refused.text]).toEqual([name, true, expect.stringContaining("A dialog is open on the page")]);
+        expect(Date.now() - started).toBeLessThan(10_000);
+      }
+      const reopened = await runPageAgent(chrome.exec, "page_open", { url: `${origin}/welcome` }, signal, { target, avoid: [] });
+      expect(reopened.result).toEqual({ isError: true, content: [{ type: "text", text: expect.stringContaining("A dialog is open on the page") }] });
+    } finally {
+      release(true);
+    }
+    await new Promise((settle) => setTimeout(settle, 500));
+    expect((await call("page_read")).text).toMatch(/^Page: Danger /);
+  }, 90_000);
+});
+
+describe.skipIf(!headlessBrowser.available())("page tools on a computer whose browser is closed", () => {
+  it("start it by the browser's own command, where the desktop opener refuses a blank page", async () => {
+    const server = createServer((_request, response) => {
+      response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+      response.end(PAGES["/welcome"]!(""));
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const bin = mkdtempSync(join(tmpdir(), "page-hands-closed-"));
+    const profile = join(bin, "profile");
+    const port = await freePort();
+    const flags = `--headless=new --no-sandbox --disable-gpu --no-first-run --no-default-browser-check --use-mock-keychain --user-data-dir=${JSON.stringify(profile)} --remote-debugging-port=${port}`;
+    writeFileSync(join(bin, "chromium"), `#!/bin/sh\nexec ${JSON.stringify(chromiumPath())} ${flags} "$@"\n`);
+    writeFileSync(join(bin, "xdg-open"), "#!/bin/sh\nexit 0\n");
+    for (const name of ["chromium", "xdg-open"]) chmodSync(join(bin, name), 0o755);
+    const exec = localExec({ LATERDOG_PAGE_CDP_PORT: String(port), PATH: `${bin}:${process.env.PATH}` });
+    try {
+      const opened = await runPageAgent(exec, "page_open", { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/welcome` }, signal);
+      expect(opened.result).toEqual({ content: [{ type: "text", text: expect.stringContaining("Signed in") }] });
+    } finally {
+      spawnSync("pkill", ["-f", profile]);
+      await new Promise((settle) => setTimeout(settle, 500));
+      server.closeAllConnections();
+      server.close();
+      rmSync(bin, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    }
+  }, 90_000);
 });

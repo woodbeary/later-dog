@@ -38,7 +38,7 @@ export function localExec(env: Record<string, string>): RemoteExec {
   });
 }
 
-async function freePort(): Promise<number> {
+export async function freePort(): Promise<number> {
   return new Promise((settle, reject) => {
     const server = createServer();
     server.once("error", reject);
@@ -49,7 +49,7 @@ async function freePort(): Promise<number> {
   });
 }
 
-function chromiumPath(): string | undefined {
+export function chromiumPath(): string | undefined {
   return CHROMIUM_CANDIDATES.find((candidate): candidate is string => Boolean(candidate && existsSync(candidate)));
 }
 

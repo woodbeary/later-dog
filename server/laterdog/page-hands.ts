@@ -86,10 +86,10 @@ async function gather(cdp, at, selector, budget) {
   for (const value of got.secrets) hush.add(value);
   const lines = [];
   for (const entry of got.lines) {
-    if (entry.f === undefined) { lines.push({ t: entry.t, r: entry.r, marks: entry.marks, v: entry.v, at }); continue; }
+    if (entry.f === undefined) { lines.push({ t: entry.t, r: entry.r, marks: entry.marks, v: entry.v, s: entry.s, at }); continue; }
     const child = await childFrame(cdp, at, entry.f, budget);
     const inside = child ? await gather(cdp, child, "", budget).catch(() => null) : null;
-    if (inside && inside.lines.length) lines.push({ t: "frame " + hostOf(inside.url) + ":" }, ...inside.lines.map((line) => ({ ...line, t: "  " + line.t })));
+    if (inside && inside.lines.length) lines.push({ t: "frame " + hostOf(inside.url) + ":", s: entry.s }, ...inside.lines.map((line) => ({ ...line, t: "  " + line.t, s: entry.s && line.s })));
   }
   return { title: got.title, url: got.url, lines };
 }
@@ -117,18 +117,94 @@ function fit(lines, max) {
 
 const marksOf = (line) => line.marks || (line.r ? [line.r] : []);
 
+const PIECE = 400;
+
+function pieces(text) {
+  const parts = [];
+  let rest = text;
+  while (rest.length > PIECE) {
+    const space = rest.lastIndexOf(" ", PIECE);
+    const end = space > PIECE / 2 ? space : rest.codePointAt(PIECE - 1) > 0xffff ? PIECE - 1 : PIECE;
+    parts.push(rest.slice(0, end));
+    rest = rest.slice(end).trimStart();
+  }
+  return [...parts, rest];
+}
+
+function screenFirst(rows) {
+  const all = [...rows.keys()];
+  const shown = [];
+  for (const index of all.filter((each) => rows[each].line.s)) {
+    const last = shown.length ? shown[shown.length - 1] : index;
+    if (index - last <= 3) shown.push(...all.slice(last + 1, index));
+    shown.push(index);
+  }
+  if (!shown.length) return all;
+  return [...shown, ...all.slice(shown[shown.length - 1] + 1), ...all.slice(0, shown[0]).reverse()];
+}
+
+function screenful(lines, max, from, narrowed) {
+  const rows = lines.flatMap((line) => pieces(hide(line.t)).map((text) => ({ text, line })));
+  const all = [...rows.keys()];
+  const whole = rows.reduce((size, row) => size + row.text.length + 1, 0) <= max;
+  const wanted = from ? all.slice(Math.min(from, rows.length) - 1) : whole ? all : screenFirst(rows);
+  const taken = new Set();
+  let room = max;
+  for (const index of wanted) {
+    if (taken.size && rows[index].text.length >= room) break;
+    taken.add(index);
+    room -= rows[index].text.length + 1;
+  }
+  const out = [];
+  let left = 0;
+  const gap = (end) => {
+    if (!left) return;
+    const where = end === rows.length ? "below" : end === left ? "above" : "skipped";
+    out.push("[" + left + (left === 1 ? " line " : " lines ") + where + "; page_read with from: " + (end - left + 1) + (narrowed ? " and the same selector" : "") + "]");
+    left = 0;
+  };
+  rows.forEach((row, index) => {
+    if (!taken.has(index)) { left += 1; return; }
+    gap(index);
+    out.push(row.text);
+  });
+  gap(rows.length);
+  return { text: out.join("\n"), kept: [...new Set([...taken].map((index) => rows[index].line))] };
+}
+
+const drawn = (node) => node.nodeType === 3 ? node.nodeValue.trim() !== "" : node.nodeType === 1 && !["STYLE", "SCRIPT", "LINK", "SLOT", "TEMPLATE"].includes(node.nodeName);
+
+async function sealed(cdp) {
+  const { root } = await cdp.send("DOM.getDocument", { depth: -1, pierce: true });
+  const waiting = [root];
+  while (waiting.length) {
+    const node = waiting.pop();
+    for (const shadow of node.shadowRoots || []) {
+      if (shadow.shadowRootType === "open") waiting.push(shadow);
+      if (shadow.shadowRootType !== "closed") continue;
+      for (const child of (shadow.children || []).filter(drawn)) {
+        if (await cdp.send("DOM.getBoxModel", { backendNodeId: child.backendNodeId }).then(() => true, () => false)) return true;
+      }
+    }
+    for (const child of node.children || []) waiting.push(child);
+    if (node.contentDocument) waiting.push(node.contentDocument);
+  }
+  return false;
+}
+
 async function record(cdp, lines) {
   const frames = new Map();
   for (const line of lines) if (marksOf(line).length) frames.set(line.at, [...(frames.get(line.at) || []), ...marksOf(line)]);
   for (const [at, marks] of frames) await look(cdp, at, "record", marks).catch(() => null);
 }
 
-async function reading(cdp, note, selector, max) {
+async function reading(cdp, note, selector) {
   const got = await snapshot(cdp, selector || "");
   if (!got) return { ok: false, error: "Nothing on this page matches " + selector + "." };
-  const page = fit(got.lines, max || input.max);
-  await record(cdp, page.kept);
-  return { ok: true, text: (note ? note + "\n" : "") + "Page: " + maskUrl(got.title) + " (" + maskUrl(got.url) + ")\n" + page.text + (page.cut ? "\n[cut at " + (max || input.max) + " characters; read one part with selector]" : "") };
+  const read = screenful(got.lines, input.max, input.from, Boolean(selector));
+  await record(cdp, read.kept);
+  const unlisted = await sealed(cdp).catch(() => false) ? "\n[part of this page is in a closed shadow root and is not listed; take a screenshot to see it]" : "";
+  return { ok: true, text: (note ? note + "\n" : "") + "Page: " + maskUrl(got.title) + " (" + maskUrl(got.url) + ")\n" + read.text + unlisted };
 }
 
 async function textAt(cdp, at, where, budget) {
@@ -348,12 +424,12 @@ async function changesSince(cdp, before, typed) {
   return seen();
 }
 
-const dialogSaid = (done, dialog) => ({ ok: true, text: done + " The page opened a " + dialog.type + " dialog saying \"" + hide(String(dialog.message).replace(/\s+/g, " ")).slice(0, 200) + "\". It waits for an answer on the screen." });
+const dialogSaid = (done, dialog) => ({ ok: true, text: done + " The page opened " + (dialog.type === "alert" ? "an " : "a ") + dialog.type + " dialog saying \"" + hide(String(dialog.message).replace(/\s+/g, " ")).slice(0, 200) + "\". It waits for an answer on the screen." });
 
 async function newPage(cdp, note) {
-  const page = await reading(cdp, note, "", input.afterMax);
-  if (!page.ok) throw new Error(page.error);
-  return page;
+  const next = await reading(cdp, note, "");
+  if (!next.ok) throw new Error(next.error);
+  return next;
 }
 
 async function answered(cdp, done, outcome, before, list, typed) {
@@ -444,6 +520,7 @@ async function act(list) {
   const tab = await onScreen(list);
   if (!tab) return finish({ ok: false, error: "A dialog or a busy page may be on the screen, so nothing was done. Take a screenshot and deal with that first." });
   const cdp = await connect(tab.webSocketDebuggerUrl);
+  if (!await answers(cdp)) return finish({ ok: false, error: DIALOG_UP });
   if (input.action === "read") { await settled(cdp); return finish(await reading(cdp, "", input.selector)); }
   if (input.action === "text") return finish(await fullText(cdp));
   if (input.action === "back") return finish(await backward(cdp));

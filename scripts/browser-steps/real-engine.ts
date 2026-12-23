@@ -135,8 +135,10 @@ export function serverSpec(path: Path, env: { engine: string; scratch: string; c
   }
   const bin = join(env.scratch, "bin");
   mkdirSync(bin, { recursive: true });
-  writeFileSync(join(bin, "xdg-open"), `#!/bin/sh\nexec ${JSON.stringify(env.chromium)} --user-data-dir=${JSON.stringify(join(env.scratch, "profile"))} --remote-debugging-port=${env.port} --no-first-run --no-default-browser-check --password-store=basic --window-position=0,0 --window-size=1280,800 "$@"\n`);
-  chmodSync(join(bin, "xdg-open"), 0o755);
+  for (const opener of ["xdg-open", "chromium"]) {
+    writeFileSync(join(bin, opener), `#!/bin/sh\nexec ${JSON.stringify(env.chromium)} --user-data-dir=${JSON.stringify(join(env.scratch, "profile"))} --remote-debugging-port=${env.port} --no-first-run --no-default-browser-check --password-store=basic --window-position=0,0 --window-size=1280,800 "$@"\n`);
+    chmodSync(join(bin, opener), 0o755);
+  }
   return { name: "computer", spec: { command: process.execPath, args: ["--experimental-strip-types", join(HERE, "computer-tools-server.ts")], env: {
     ...shared, PATH: `${bin}:${process.env.PATH ?? ""}`, DISPLAY: process.env.DISPLAY ?? ":0", LATERDOG_PAGE_CDP_PORT: String(env.port),
     ...(path === "page" ? { LATERDOG_BROWSER_STEPS_PAGE_TOOLS: "1" } : {}),

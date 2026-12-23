@@ -6,6 +6,10 @@ function pageLook(SECRET_WORDS) {
   const FIELDS = ["INPUT", "SELECT", "TEXTAREA"];
   const FRAMES = ["IFRAME", "FRAME"];
   const PRESSABLE = ["A", "BUTTON", "INPUT", "SELECT", "TEXTAREA"];
+  const PUSHED = ["submit", "button", "reset"];
+  const TOGGLES = ["checkbox", "radio", "switch"];
+  const HOLDS_CONTROLS = 'a[href],button,input,select,textarea,label,[role="button"],[contenteditable]';
+  const HOLDS_NAMES = HOLDS_CONTROLS + ",img[alt],svg>title,[aria-label],[title]";
   const clean = (text) => (text || "").replace(/\s+/g, " ").trim();
   const tagOf = (el) => el.tagName.toUpperCase();
   const kids = (node) => node.shadowRoot ? node.shadowRoot.childNodes : node.nodeName === "SLOT" && node.getRootNode().host ? node.assignedNodes({ flatten: true }) : node.childNodes;
@@ -50,11 +54,28 @@ function pageLook(SECRET_WORDS) {
     if (wrap) return said(wrap);
     return clean(el.getAttribute("placeholder") || el.getAttribute("name") || el.getAttribute("title") || "");
   };
+  const ariaName = (el) => {
+    const named = (el.getAttribute("aria-labelledby") || "").split(/\s+/).map((id) => { const found = id && el.getRootNode().getElementById(id); return found ? found.textContent : ""; }).join(" ");
+    return clean(named) || clean(el.getAttribute("aria-label"));
+  };
+  const heldName = (el) => {
+    if (el.localName === "title") return hidden(el.parentNode) ? "" : clean(el.textContent);
+    if (hidden(el)) return "";
+    const known = kind(el);
+    return (known && known[1]) || clean(el.getAttribute("alt") || el.getAttribute("aria-label") || el.getAttribute("title"));
+  };
+  const heldNames = (el) => [...new Set(Array.from(el.querySelectorAll(HOLDS_NAMES), heldName).filter(Boolean))].join(", ");
+  const labelled = (el) => clean(Array.from(el.labels || [], said).join(" "));
+  const unshown = (el) => ariaName(el) || clean(el.getAttribute("title") || el.getAttribute("alt")) || heldNames(el);
+  const buttonName = (el) => {
+    const pushed = tagOf(el) === "INPUT" && PUSHED.includes(el.type);
+    const toggle = TOGGLES.includes(el.type) || TOGGLES.includes(el.getAttribute("role"));
+    return shownText(el) || (pushed && clean(el.value)) || ariaName(el) || labelled(el) || unshown(el) || (toggle ? "" : clean(el.value));
+  };
   const kind = (el) => {
     const tag = tagOf(el);
-    const aria = () => clean(el.getAttribute("aria-label"));
-    if (tag === "A" && el.hasAttribute("href")) return ["link", shownText(el) || aria()];
-    if (tag === "BUTTON" || (tag === "INPUT" && ["submit", "button", "reset", "image"].includes(el.type)) || el.getAttribute("role") === "button") return ["button", shownText(el) || clean(el.value) || aria()];
+    if (tag === "A" && el.hasAttribute("href")) return ["link", shownText(el) || unshown(el)];
+    if (tag === "BUTTON" || (tag === "INPUT" && [...PUSHED, "image"].includes(el.type)) || el.getAttribute("role") === "button") return ["button", buttonName(el)];
     if (tag === "INPUT" && el.type === "hidden") return null;
     if (tag === "INPUT" && ["checkbox", "radio", "password"].includes(el.type)) return [el.type, labelOf(el)];
     if (tag === "INPUT" || tag === "TEXTAREA") return ["textbox", labelOf(el)];
@@ -108,7 +129,7 @@ function pageLook(SECRET_WORDS) {
     const tail = " [" + r + "]";
     const name = known[1];
     if (role === "link") return { r, name, t: head + tail };
-    if (role === "button") return { r, name, t: head + (el.disabled ? " disabled" : "") + tail };
+    if (role === "button") return { r, name, t: head + (el.checked || el.getAttribute("aria-checked") === "true" ? " checked" : "") + (el.disabled ? " disabled" : "") + tail };
     if (role === "checkbox" || role === "radio") return { r, t: head + (el.checked ? " checked" : "") + tail };
     if (role === "select") {
       const chosen = el.selectedIndex >= 0 ? clean(el.options[el.selectedIndex].text) : "";
@@ -128,14 +149,13 @@ function pageLook(SECRET_WORDS) {
     const hashes = "#".repeat(Number(tagOf(el)[1])) + " ";
     const text = shownText(el);
     if (controls.length === 1 && controls[0].name === text) out.push({ ...controls[0], t: hashes + controls[0].t });
-    else out.push({ t: hashes + text }, ...controls);
+    else out.push({ t: hashes + text, ...placed(el) }, ...controls);
   };
-  const HOLDS_CONTROLS = 'a[href],button,input,select,textarea,label,[role="button"],[contenteditable]';
   const cellLines = (cell) => {
     if (getComputedStyle(cell).display === "none") return [{ t: "" }];
     const known = kind(cell);
-    if (!known && !cell.querySelector(HOLDS_CONTROLS)) return [{ t: clean(cell.innerText) }];
-    const inner = known ? [lineFor(cell)] : [];
+    if (!known && !cell.querySelector(HOLDS_CONTROLS)) return [{ t: clean(cell.innerText), ...placed(cell) }];
+    const inner = known ? [{ ...lineFor(cell), ...placed(cell) }] : [];
     if (!known) walkInto(cell, inner);
     return inner;
   };
@@ -149,20 +169,25 @@ function pageLook(SECRET_WORDS) {
         continue;
       }
       const values = all.map((line) => line.v || "").join("");
-      out.push({ t: "| " + cells.map((lines) => lines.map((line) => line.t).join(" ")).join(" | ") + " |", marks: all.flatMap(marksOf), ...(values ? { v: values } : {}) });
+      out.push({ t: "| " + cells.map((lines) => lines.map((line) => line.t).join(" ")).join(" | ") + " |", marks: all.flatMap(marksOf), ...(values ? { v: values } : {}), ...placed(row) });
     }
   };
   const walkInto = (root, out) => {
     let line = "";
-    const flush = () => { const text = clean(line); if (text) out.push({ t: text }); line = ""; };
+    let here = false;
+    const flush = () => { const text = clean(line); if (text) out.push(here ? { t: text, s: 1 } : { t: text }); line = ""; here = false; };
     const control = (el) => {
       const found = lineFor(el);
-      if (found && found.t) { flush(); out.push(found); }
+      if (found && found.t) { flush(); out.push({ ...found, ...placed(surface(el) || el) }); }
       return Boolean(found);
     };
     const walk = (node) => {
       for (const child of kids(node)) {
-        if (child.nodeType === 3) { line += child.textContent; continue; }
+        if (child.nodeType === 3) {
+          line += child.textContent;
+          if (!here && child.textContent.trim()) here = textShows(child);
+          continue;
+        }
         if (child.nodeType !== 1) continue;
         const tag = tagOf(child);
         if (UNSEEN.includes(tag) || hidden(child)) continue;
@@ -175,7 +200,7 @@ function pageLook(SECRET_WORDS) {
             continue;
           }
         }
-        if (FRAMES.includes(tag)) { flush(); out.push({ f: frameIndex(child) }); continue; }
+        if (FRAMES.includes(tag)) { flush(); out.push({ f: frameIndex(child), ...placed(child) }); continue; }
         if (/^H[1-6]$/.test(tag) && !kind(child)) { flush(); heading(child, out); continue; }
         if (control(child)) continue;
         if (tag === "TABLE" && !holds(child)) {
@@ -203,9 +228,9 @@ function pageLook(SECRET_WORDS) {
     const lines = [];
     const titled = Boolean(selector) && /^H[1-6]$/.test(tagOf(root)) && !kind(root);
     const only = selector && !titled ? lineFor(root) : null;
-    if (selector && FRAMES.includes(tagOf(root))) lines.push({ f: frameIndex(root) });
+    if (selector && FRAMES.includes(tagOf(root))) lines.push({ f: frameIndex(root), ...placed(root) });
     else if (titled) heading(root, lines);
-    else if (only) { if (only.t) lines.push(only); }
+    else if (only) { if (only.t) lines.push({ ...only, ...placed(root) }); }
     else walkInto(root, lines);
     return { title: document.title, url: location.href, lines, next, secrets: secrets() };
   };
@@ -277,6 +302,12 @@ function pageLook(SECRET_WORDS) {
       .filter((rect) => rect.right - rect.left >= 1 && rect.bottom - rect.top >= 1)
       .sort((a, b) => area(b) - area(a));
   };
+  const placed = (el) => rects(el).length ? { s: 1 } : {};
+  const textShows = (node) => {
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    return Array.from(range.getClientRects()).some((rect) => rect.right > 0 && rect.bottom > 0 && rect.left < innerWidth && rect.top < innerHeight && rect.width >= 1 && rect.height >= 1);
+  };
   const visible = (el) => getComputedStyle(el).visibility === "visible" && !faint(el) && rects(el).length > 0;
   const surface = (el) => visible(el) ? el : el.type === "checkbox" || el.type === "radio" ? Array.from(el.labels || []).find(visible) || null : null;
 
@@ -293,7 +324,7 @@ function pageLook(SECRET_WORDS) {
     if (inner.hasAttribute(REF)) return false;
     const mine = kind(outer);
     const theirs = kind(inner);
-    return Boolean(mine && theirs && (!mine[1] || mine[1] === theirs[1]));
+    return Boolean(mine && theirs && mine[1] === theirs[1]);
   };
   const reaches = (el, hit, nested) => {
     for (let at = hit; at; at = up(at)) {

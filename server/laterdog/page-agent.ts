@@ -4,8 +4,7 @@ import { PAGE_SCREEN_TAB_SOURCE } from "./page-screen-tab.ts";
 import { PAGE_SECRETS_SOURCE } from "./page-secrets.ts";
 
 export const PAGE_CDP_PORT = 9339;
-export const PAGE_READ_MAX_CHARS = 8_000;
-export const PAGE_AFTER_MAX_CHARS = 4_000;
+export const PAGE_READ_MAX_CHARS = 3_500;
 export const PAGE_TEXT_MAX_CHARS = 4_000;
 
 const PAGE_AGENT_BASE_SOURCE = String.raw`
@@ -82,6 +81,8 @@ async function navigating(cdp, run) {
 }
 
 const BLANK = /^(about:blank|chrome:\/\/new-?tab(-page)?\/?)$/;
+const DIALOG_UP = "A dialog is open on the page, or the page is stuck, so nothing was done. Take a screenshot and answer the dialog first.";
+const answers = (cdp) => Promise.race([cdp.send("Runtime.evaluate", { expression: "1" }).then(() => true, () => true), sleep(3000).then(() => false)]);
 
 async function tabFor(list) {
   if (!input.fresh) {
@@ -106,12 +107,14 @@ async function arrive(list) {
   await fetch(base + "/json/activate/" + chosen.tab.id, { signal: AbortSignal.timeout(2000) }).catch(() => null);
   const tab = await connect(chosen.tab.webSocketDebuggerUrl);
   try {
+    if (input.action === "open" && !await answers(tab)) return finish({ ok: false, error: DIALOG_UP, ...where });
     const moved = await navigating(tab, () => tab.send("Page.navigate", { url: input.url }));
     if (moved.result && moved.result.errorText) return finish({ ok: false, error: "The page did not open: " + moved.result.errorText, ...where });
     await settled(tab);
     if (input.action === "go") {
       const shown = await evaluate(tab, "[document.title, location.href]").catch(() => ["", input.url]);
-      return finish({ ok: true, text: "Page: " + maskUrl(shown[0]) + " (" + maskUrl(shown[1]) + ")", ...where });
+      const printed = input.masked ? maskUrl : String;
+      return finish({ ok: true, text: "Page: " + printed(shown[0]) + " (" + printed(shown[1]) + ")", ...where });
     }
     return finish({ ...(await reading(tab, "")), ...where });
   } finally {

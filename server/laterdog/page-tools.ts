@@ -1,6 +1,6 @@
 import { gzipSync } from "node:zlib";
 import type { AppConfig } from "../config.ts";
-import { PAGE_AFTER_MAX_CHARS, PAGE_AGENT_SOURCE, PAGE_CDP_PORT, PAGE_GO_SOURCE, PAGE_READ_MAX_CHARS, PAGE_TEXT_MAX_CHARS } from "./page-agent.ts";
+import { PAGE_AGENT_SOURCE, PAGE_CDP_PORT, PAGE_GO_SOURCE, PAGE_READ_MAX_CHARS, PAGE_TEXT_MAX_CHARS } from "./page-agent.ts";
 import type { TabChoice } from "./cloud-tabs.ts";
 
 export type ExecResult = { ok: boolean; exitCode: number | null; stdout: string; stderr: string; refused?: boolean };
@@ -18,7 +18,7 @@ export const OPEN_OPTIONS = {
 
 export const PAGE_TOOLS = [
   tool("page_open", "Open a URL in your tab of the browser on the cloud computer, the one the screen shows, and get the page's structure.", { url: { type: "string", pattern: "^https?://", maxLength: 2000 }, ...OPEN_OPTIONS }, ["url"]),
-  tool("page_read", "Read the structure of the page on screen, frames included: headings, text, tables, and links, buttons and fields with refs such as e12. selector narrows it to one part.", { selector: { type: "string", maxLength: 300 } }),
+  tool("page_read", "Read the structure of the page on screen, frames included: headings, text, tables, and links, buttons and fields with refs such as e12. A long page is read from what shows; from reads on at a line. selector narrows it.", { selector: { type: "string", maxLength: 300 }, from: { type: "integer", minimum: 1 } }),
   tool("page_click", "Click the element with this ref. Nothing is pressed if it was renamed, hidden or covered.", { ref }, ["ref"]),
   tool("page_fill", "Replace the text in the field with this ref.", { ref, text: { type: "string", maxLength: 4000 } }, ["ref", "text"]),
   tool("page_select", "Choose an option, by its text or value, in the list with this ref.", { ref, option: { type: "string", maxLength: 300 } }, ["ref", "option"]),
@@ -44,12 +44,13 @@ const ACTIONS: Record<string, string> = {
 };
 
 export function pageAgentInput(name: string, args: Record<string, unknown>, choice?: TabChoice, quiet?: boolean): Record<string, unknown> {
-  const input: Record<string, unknown> = { action: ACTIONS[name], port: PAGE_CDP_PORT, max: PAGE_READ_MAX_CHARS, afterMax: PAGE_AFTER_MAX_CHARS, textMax: PAGE_TEXT_MAX_CHARS };
+  const input: Record<string, unknown> = { action: ACTIONS[name], port: PAGE_CDP_PORT, max: PAGE_READ_MAX_CHARS, textMax: PAGE_TEXT_MAX_CHARS };
   if (quiet) input.quiet = true;
   if (typeof args.url === "string") input.url = args.url;
   if (name === "page_open") Object.assign(input, tabInput(choice, args.new_tab === true));
   if (typeof args.selector === "string") input.selector = args.selector;
   if (typeof args.ref === "string") input.ref = args.ref;
+  if (typeof args.from === "number") input.from = args.from;
   if (typeof args.key === "string") input.key = args.key;
   if (typeof args.text === "string") input.value = args.text;
   if (typeof args.option === "string") input.value = args.option;
@@ -73,11 +74,11 @@ const DEVTOOLS_VERSION = `http://127.0.0.1:\${LATERDOG_PAGE_CDP_PORT:-${PAGE_CDP
 const shellQuote = (value: string) => "'" + value.replace(/'/g, "'\\''") + "'";
 
 export function pageOpenLaunch(): string {
-  return `curl -s -m 2 ${DEVTOOLS_VERSION} >/dev/null 2>&1 || (nohup xdg-open about:blank >/dev/null 2>&1 </dev/null &)`;
+  return `curl -s -m 2 ${DEVTOOLS_VERSION} >/dev/null 2>&1 || (nohup "$(command -v chromium || echo xdg-open)" about:blank >/dev/null 2>&1 </dev/null &)`;
 }
 
-export function openUrlCommand(url: string, choice?: TabChoice, fresh = false): string {
-  const go = pageAgentCommand({ action: "go", port: PAGE_CDP_PORT, url, ...tabInput(choice, fresh) });
+export function openUrlCommand(url: string, choice?: TabChoice, fresh = false, masked = false): string {
+  const go = pageAgentCommand({ action: "go", port: PAGE_CDP_PORT, url, ...tabInput(choice, fresh), ...(masked ? { masked } : {}) });
   return `if command -v node >/dev/null 2>&1 && curl -s -m 2 ${DEVTOOLS_VERSION} >/dev/null 2>&1; then ${go}; else nohup xdg-open ${shellQuote(url)} >/dev/null 2>&1 </dev/null & fi`;
 }
 

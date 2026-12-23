@@ -1,4 +1,8 @@
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
@@ -7,7 +11,7 @@ import { CLOUD_COMPUTER_TOOLS, computerToolsFor, runCloudComputerTool } from "..
 import type { AppConfig } from "../config.ts";
 import { computerPrompt } from "../system-prompt.ts";
 import { withTabListing } from "./cloud-tabs.ts";
-import { openUrlCommand, PAGE_TOOLS, pageAgentCommand, pageAgentInput, pageToolsEnabled, runPageAgent, runPageTool, type RemoteExec } from "./page-tools.ts";
+import { openUrlCommand, PAGE_TOOLS, pageAgentCommand, pageAgentInput, pageOpenLaunch, pageToolsEnabled, runPageAgent, runPageTool, type RemoteExec } from "./page-tools.ts";
 
 const off = {} as AppConfig;
 const on = { features: { pageTools: true } } as AppConfig;
@@ -83,6 +87,29 @@ describe("page tools on the cloud computer's own browser", () => {
     expect(opened).toEqual({ result: { content: [{ type: "text", text: "Page: Shop" }] }, tab: "MINE0001" });
     const forged = await runPageAgent(answering(JSON.stringify({ ok: true, text: "Page: Shop", tab: "x; rm -rf /" })), "page_open", { url: "https://shop.test/" }, signal);
     expect(forged.tab).toBeUndefined();
+  });
+
+  it("start a closed browser by its own command where there is one, and by the desktop opener where there is not", () => {
+    for (const [installed, expected] of [[true, "chromium about:blank"], [false, "xdg-open about:blank"]] as const) {
+      const bin = mkdtempSync(join(tmpdir(), "page-launch-"));
+      const ran = join(bin, "ran");
+      const shim = (name: string, body: string) => {
+        writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`);
+        chmodSync(join(bin, name), 0o755);
+      };
+      shim("curl", "exit 7");
+      shim("nohup", 'exec "$@"');
+      shim("xdg-open", `echo "xdg-open $*" >> '${ran}'`);
+      if (installed) shim("chromium", `echo "chromium $*" >> '${ran}'`);
+      spawnSync("/bin/bash", ["-c", `${pageOpenLaunch()}; /bin/sleep 1`], { env: { PATH: bin } });
+      expect([installed, existsSync(ran) ? readFileSync(ran, "utf8").trim() : "nothing"]).toEqual([installed, expected]);
+      rmSync(bin, { recursive: true, force: true });
+    }
+  });
+
+  it("take a line to read a long page on from", () => {
+    expect(pageAgentInput("page_read", { from: 40 })).toMatchObject({ action: "read", from: 40 });
+    expect(pageAgentInput("page_read", {})).not.toHaveProperty("from");
   });
 
   it("refuse arguments outside their schema, such as a made-up ref", async () => {
