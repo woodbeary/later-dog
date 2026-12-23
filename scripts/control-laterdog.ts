@@ -353,6 +353,7 @@ export function verificationServerEnvironment(parentEnv: NodeJS.ProcessEnv, data
     PATH: sealedFixtureBin(dataDir),
     LATERDOG_TEST_SEALED_PATH: "1",
     LATERDOG_TRIAL_API: parentEnv.LATERDOG_TRIAL_API || "off",
+    ...(parentEnv.LATERDOG_MORNING_CHECK_MS ? { LATERDOG_MORNING_CHECK_MS: parentEnv.LATERDOG_MORNING_CHECK_MS } : {}),
   });
   for (const [key, value] of Object.entries(parentEnv)) {
     if (key.startsWith("FAKE_CLAUDE_") && key !== "FAKE_CLAUDE_DUMP" && value) childEnv[key] = value;
