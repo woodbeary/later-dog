@@ -13,6 +13,7 @@ const cfg = { features: { pageTools: true } } as AppConfig;
 const signal = new AbortController().signal;
 const PASSWORD = "Hunter2-very-secret";
 const CARD = "4111111111111111";
+const SECRET = "Hunter2!secret-Zebra9";
 const FILLER = "Unchanged filler sentence about the shop.";
 
 const html = (title: string, body: string) =>
@@ -49,6 +50,41 @@ drop.onclick = () => { drop.textContent = "Really remove everything"; };</script
 <a href="#card"><div style="width:220px;padding:40px 0;text-align:center"><button onclick="event.preventDefault(); event.stopPropagation(); document.title = 'inner pressed';">Keep for later</button></div></a>
 <script>step.onclick = (event) => { event.preventDefault(); history.pushState({}, "", "/within#two"); view.textContent = "The second step is showing"; };
 addEventListener("popstate", () => { view.textContent = "The first step"; });</script>`),
+  "/chat": () => html("Chat", `<textarea aria-label="Message"></textarea><div contenteditable="true" aria-label="Reply" style="border:1px solid #999;min-height:40px"></div><p id="sent">sent nothing</p>
+<script>for (const box of document.querySelectorAll("textarea,[contenteditable]")) box.addEventListener("keydown", (event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); sent.textContent = "sent " + (box.value ?? box.innerText); } });</script>`),
+  "/typing": () => html("Typing", `<input aria-label="Amount" id="amount"><input aria-label="Price" id="price"><input type="range" aria-label="Volume" id="volume" min="0" max="100"><input aria-label="Full name" id="named"><input aria-label="Marks" id="marks">
+<script>amount.addEventListener("keydown", (event) => { const code = event.keyCode; if (!((code >= 48 && code <= 57) || code === 190 || code === 189)) event.preventDefault(); });
+price.addEventListener("input", () => { price.value = price.value.replace(/[.-]/g, ""); });
+named.addEventListener("input", () => { const fresh = named.cloneNode(); fresh.removeAttribute("data-ld-ref"); fresh.removeAttribute("id"); fresh.value = named.value; named.replaceWith(fresh); fresh.focus(); });
+window.codes = []; marks.addEventListener("keydown", (event) => { codes.push(event.keyCode); });</script>`),
+  "/after": () => html("After", `<button onclick="setTimeout(() => { done.textContent = 'Added to cart'; }, 900)">Add to cart</button><p id="done"></p>
+<label>Quantity <input id="qty" value="1" readonly></label><button onclick="qty.value = Number(qty.value) + 1">More</button><button>Does nothing</button>
+<button onclick="setTimeout(() => { location.href = '/real'; }, 600)">Leave soon</button><button onclick="setTimeout(() => confirm('Sure about this?'), 600)">Ask later</button><button onclick="document.documentElement.remove()">Wipe</button>`),
+  "/shapes": () => html("Shapes", `<style>.small:hover{transform:translateY(-2px)}.slow{transition:transform 150ms}.slow:hover{transform:translateY(-4px)}</style>
+<button class="small" onclick="said('small')">Lift a little</button><button class="slow" onclick="said('slow')">Lift slowly</button>
+<a href="#checkout" onclick="said('checkout')"><button>Checkout</button></a><button onclick="said('wrapped')"><a href="#on">Go on</a></button>
+<div style="overflow:auto"><a href="#picture" aria-label="Picture" onclick="said('picture')"><img alt="" style="float:left;width:80px;height:40px;background:#ccc"></a></div>
+<div style="position:relative;height:40px"><a href="#floating" onclick="said('floating')"><span style="position:absolute;left:0;top:0">Floating words</span></a></div>
+<a href="#cart" aria-label="Cart" onclick="said('cart')"><button aria-label="Empty the cart" onclick="event.stopPropagation(); event.preventDefault(); said('emptied')" style="width:60px;height:30px;margin:0"></button></a><p id="log"></p>
+<script>function said(word) { log.textContent += " " + word; }</script>`),
+  "/listing": () => html("Listing", `<h2><a href="#big" onclick="said('big')">Big news</a></h2><h3>Latest from <a href="#desk">the desk</a></h3>
+<table><tr><th>Name</th><th>Actions</th></tr><tr><td>Alice</td><td><a href="#view">View</a> <button onclick="said('delete')">Delete</button></td></tr><tr style="display:none"><td><button>Hidden row button</button></td></tr></table>
+<input type="radio" name="size" id="small" style="display:none"><label for="small">Small</label><input type="radio" name="size" id="large" style="display:none"><label for="large">Large</label><p id="log"></p>
+<script>function said(word) { log.textContent += " " + word; }</script>`),
+  "/codes": () => html("Codes", `<label>Dialing code <select id="code"><option value="+1">United States (+1)</option><option value="+1">Canada (+1)</option></select></label>
+<label>Step <select id="step"><option value="9">0</option><option value="2">1</option><option value="3">2</option></select></label>
+<label>Colour <select id="colour"><option>Red</option><option>Blue</option></select></label><script>colour.addEventListener("change", () => { colour.selectedIndex = 0; });</script>`),
+  "/cuts": () => html("Cuts", `<input type="password" id="pw" value="${SECRET}"><button onclick="alert('x'.repeat(190) + pw.value)">Shout</button>
+<button onclick="more.textContent = 'y'.repeat(890) + pw.value">Grow</button><p id="more"></p><button onclick="old.textContent = 'short'">Shrink</button><p id="old">${"z".repeat(290)}${SECRET}</p>
+<button id="renamed">Rename me</button><button id="below">Under the cover</button>
+<div id="cover" role="dialog" aria-label="${"w".repeat(52)}${SECRET}" style="position:fixed;inset:0;background:#fff;display:none"></div>`),
+  "/long": () => html("Long", `<p>${"a".repeat(7990)}${SECRET}</p><input type="password" value="${SECRET}">`),
+  "/signin": () => html("Sign in", `<form action="/welcome"><label>Password <input type="password" name="pw"></label><button>Sign in</button></form>
+<form action="/welcome"><label>Secret word <input type="password" name="q"></label><button>Search in</button></form>`),
+  "/welcome": () => html("Welcome", `<p>Signed in</p>`),
+  "/danger": () => html("Danger", `<p>Danger</p>`),
+  "/compose": () => html("Compose", `<form onsubmit="event.preventDefault(); sent.textContent = 'sent';"><input aria-label="Note" value="draft" autofocus><button>Send</button></form><p id="sent">unsent</p>`),
+  "/busy": () => html("Busy", `<p>Busy page</p><script>setTimeout(() => { for (;;) {} }, 100);</script>`),
   "/inner-same": () => INNER("same"),
   "/inner-cross": () => INNER("cross"),
 };
@@ -65,6 +101,19 @@ async function pageEval(port: number, title: string, expression: string): Promis
   const value = await answer;
   socket.close();
   return value;
+}
+
+async function dialogHeld(port: number, title: string): Promise<() => void> {
+  const pages = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json() as Array<{ title: string; webSocketDebuggerUrl: string }>;
+  const socket = new WebSocket(pages.find((page) => page.title === title)!.webSocketDebuggerUrl);
+  await new Promise((ready, fail) => { socket.addEventListener("open", ready); socket.addEventListener("error", fail); });
+  const opened = new Promise<void>((done) => socket.addEventListener("message", (event) => {
+    if (JSON.parse(String(event.data)).method === "Page.javascriptDialogOpening") done();
+  }));
+  socket.send(JSON.stringify({ id: 1, method: "Page.enable" }));
+  socket.send(JSON.stringify({ id: 2, method: "Runtime.evaluate", params: { expression: "setTimeout(() => confirm('Delete everything?'), 10), 1" } }));
+  await opened;
+  return () => socket.close();
 }
 
 async function browserSend(port: number, method: string, params: Record<string, unknown>): Promise<Record<string, unknown>> {
@@ -89,7 +138,7 @@ describe.skipIf(!headlessBrowser.available())("page tools pressing real pages", 
   beforeAll(async () => {
     server = createServer((request, response) => {
       const port = (server.address() as AddressInfo).port;
-      const page = PAGES[request.url ?? ""];
+      const page = PAGES[new URL(request.url ?? "/", "http://fixture.test").pathname];
       response.writeHead(page ? 200 : 404, { "content-type": "text/html; charset=utf-8" });
       response.end(page ? page(`http://localhost:${port}`) : "missing");
     });
@@ -217,7 +266,7 @@ esac
     expect(pressed.text).toMatch(/\+ button "Confirm choice" \[e\d+\]/);
     expect(pressed.text).not.toContain(FILLER);
     expect(pressed.text.length).toBeLessThan(400);
-    expect((await call("page_click", { ref: refIn(pressed.text, "button", "Confirm choice") })).text).toMatch(/Nothing readable changed/);
+    expect((await call("page_click", { ref: refIn(pressed.text, "button", "Confirm choice") })).text).toMatch(/No change seen yet/);
     const beside = await call("page_click", { ref: refIn(read, "link", "Open beside") });
     expect(beside.text).toContain("A new tab opened");
     expect(await shown()).toMatch(/^Page: Real input /);
@@ -273,4 +322,198 @@ esac
     expect(replies[3]!.text).not.toContain("chosen: 07");
     expect(await pageEval(chrome.port, "Pay", "[pw.value, card.value, month.value].join(' ')")).toBe(`${PASSWORD} ${CARD} 07`);
   }, 90_000);
+
+  const ran = async (expression: string, title: string) => pageEval(chrome.port, title, expression);
+  const click = async (read: string, kind: string, label: string) => call("page_click", { ref: refIn(read, kind, label) });
+  const fill = async (read: string, label: string, text: string) => call("page_fill", { ref: refIn(read, "textbox", label), text });
+
+  it("types a new line without pressing Enter, so a message is not sent part way", async () => {
+    const read = await open("/chat");
+    for (const [label, expression] of [["Message", "document.querySelector('textarea').value"], ["Reply", "document.querySelector('[contenteditable]').innerText"]] as const) {
+      const filled = await fill(read, label, "Hi Sam,\nplease do not send this yet");
+      expect([label, filled.failed, filled.text]).toEqual([label, false, expect.not.stringContaining("does not hold")]);
+      expect(await ran(expression, "Chat")).toMatch(/^Hi Sam,\n+please do not send this yet\n?$/);
+    }
+    expect(await ran("sent.textContent", "Chat")).toBe("sent nothing");
+  }, 90_000);
+
+  it("types punctuation with the keys a keyboard sends, and says when a field drops or changes what was typed", async () => {
+    const read = await open("/typing");
+    for (const value of ["12.50", "-5.25"]) {
+      const filled = await fill(read, "Amount", value);
+      expect([value, await ran("amount.value", "Typing")]).toEqual([value, value]);
+      expect(filled.text).not.toContain("does not hold");
+    }
+    await fill(read, "Marks", ";=,-./`[\\]'+_(");
+    expect(await ran("codes.join(' ')", "Typing")).toBe("186 187 188 189 190 191 192 219 220 221 222 187 189 57");
+    expect((await fill(read, "Price", "10.50")).text).toContain("does not hold exactly that text");
+    expect((await fill(read, "Volume", "150")).text).toMatch(/holds 100\b/);
+    expect((await fill(read, "Volume", "40")).text).not.toMatch(/holds|does not/);
+    const lost = await fill(read, "Full name", "Jonathan");
+    expect([lost.failed, lost.text]).toEqual([false, expect.stringContaining("could not be checked")]);
+  }, 120_000);
+
+  it("reports only what it saw after a press, and waits for a late change", async () => {
+    const read = await open("/after");
+    expect((await click(read, "button", "Add to cart")).text).toContain("+ Added to cart");
+    const more = await click(read, "button", "More");
+    expect(more.text).toMatch(/\+ textbox "Quantity" \(filled\) \[e\d+\] \(value changed\)/);
+    const idle = await click(read, "button", "Does nothing");
+    expect(idle.text).toContain("No change seen yet");
+    expect(idle.text).not.toContain("Nothing readable changed");
+    const started = Date.now();
+    const late = await click(read, "button", "Ask later");
+    expect([late.failed, late.text]).toEqual([false, expect.stringContaining('dialog saying "Sure about this?"')]);
+    expect(Date.now() - started).toBeLessThan(10_000);
+  }, 90_000);
+
+  it("never answers a press that happened as a failure", async () => {
+    const left = await click(await open("/after"), "button", "Leave soon");
+    expect([left.failed, left.text]).toEqual([false, expect.stringContaining("Clicked")]);
+    const wiped = await click(await open("/after"), "button", "Wipe");
+    expect([wiped.failed, wiped.text]).toEqual([false, expect.stringMatching(/Clicked e\d+\. .*page_read before/)]);
+  }, 90_000);
+
+  it("presses ordinary controls: lifted on hover, nested in one another, or drawn only by what is inside", async () => {
+    const read = await open("/shapes");
+    for (const [kind, label] of [["button", "Lift a little"], ["button", "Lift slowly"], ["link", "Checkout"], ["button", "Go on"], ["link", "Picture"], ["link", "Floating words"]] as const) {
+      const pressed = await click(read, kind, label);
+      expect([label, pressed.failed, pressed.text]).toEqual([label, false, expect.any(String)]);
+    }
+    expect(await ran("log.textContent", "Shapes")).toBe(" small slow checkout wrapped picture floating");
+    const other = await click(read, "link", "Cart");
+    expect([other.failed, other.text]).toEqual([true, expect.stringContaining('covered at that point by button "Empty the cart"')]);
+    expect(await ran("log.textContent", "Shapes")).not.toContain("emptied");
+  }, 120_000);
+
+  it("gives refs to links in headings, controls in tables and hidden choices behind their labels", async () => {
+    const read = await open("/listing");
+    expect(read).toMatch(/## link "Big news" \[e\d+\]/);
+    expect(read).toContain("### Latest from the desk");
+    expect(read).toMatch(/\| Alice \| link "View" \[e\d+\] button "Delete" \[e\d+\] \|/);
+    expect(read).toContain("| Name | Actions |");
+    expect(read).not.toContain("Hidden row button");
+    refIn(read, "link", "the desk");
+    for (const [kind, label] of [["link", "Big news"], ["button", "Delete"], ["radio", "Large"]] as const) {
+      const pressed = await click(read, kind, label);
+      expect([label, pressed.failed, pressed.text]).toEqual([label, false, expect.any(String)]);
+    }
+    expect(await ran("[log.textContent, large.checked].join()", "Listing")).toBe(" big delete,true");
+    expect(read).toMatch(/radio "Small" \[e\d+\]/);
+    expect((await call("page_read", { selector: "h2" })).text).toMatch(/## link "Big news" \[e\d+\]/);
+  }, 90_000);
+
+  it("chooses the option asked for, by its words first, and reports the one now shown", async () => {
+    const read = await open("/codes");
+    const canada = await call("page_select", { ref: refIn(read, "select", "Dialing code"), option: "Canada (+1)" });
+    expect(canada.text).toContain("Chose Canada (+1)");
+    expect(await ran("code.selectedIndex", "Codes")).toBe(1);
+    await call("page_select", { ref: refIn(read, "select", "Step"), option: "2" });
+    expect(await ran("step.value", "Codes")).toBe("3");
+    await call("page_select", { ref: refIn(read, "select", "Step"), option: "9" });
+    expect(await ran("step.value", "Codes")).toBe("9");
+    const stubborn = await call("page_select", { ref: refIn(read, "select", "Colour"), option: "Blue" });
+    expect(stubborn.text).not.toContain("Chose Blue");
+    expect(stubborn.text).toContain("shows Red");
+  }, 90_000);
+
+  it("hides a secret before it cuts anything short", async () => {
+    const leaked = (reply: { text: string }) => [reply.text.includes(SECRET.slice(0, 7)), reply.text];
+    const clean = [false, expect.any(String)];
+    const read = await open("/cuts");
+    expect(leaked(await click(read, "button", "Grow"))).toEqual(clean);
+    expect(leaked(await click(read, "button", "Shrink"))).toEqual(clean);
+    await ran(`renamed.textContent = 'w'.repeat(72) + pw.value`, "Cuts");
+    expect(leaked(await click(read, "button", "Rename me"))).toEqual(clean);
+    await ran("cover.style.display = 'block'", "Cuts");
+    const covered = await click(read, "button", "Under the cover");
+    expect(covered.text).toContain("covered at that point by dialog");
+    expect(leaked(covered)).toEqual(clean);
+    await ran("cover.style.display = 'none'", "Cuts");
+    const shouted = await click(read, "button", "Shout");
+    expect(shouted.text).toContain("dialog saying");
+    expect(leaked(shouted)).toEqual(clean);
+    const pages = await (await fetch(`http://127.0.0.1:${chrome.port}/json/list`)).json() as Array<{ id: string; title: string }>;
+    for (const page of pages.filter((each) => each.title === "Cuts")) await fetch(`http://127.0.0.1:${chrome.port}/json/close/${page.id}`);
+    const long = await open("/long");
+    expect(long).toContain("[cut at 8000 characters");
+    expect(leaked({ text: long })).toEqual(clean);
+  }, 120_000);
+
+  it("leaves a password sent in an address out of every printed address", async () => {
+    for (const [label, button, parameter] of [["Password", "Sign in", "pw"], ["Secret word", "Search in", "q"]] as const) {
+      const read = await open("/signin");
+      await call("page_fill", { ref: refIn(read, "password", label), text: SECRET });
+      const sent = await click(read, "button", button);
+      expect([parameter, sent.text.includes("Hunter2"), sent.text]).toEqual([parameter, false, expect.stringContaining(`${parameter}=•••`)]);
+      if (parameter === "pw") expect((await shown())).toContain("pw=•••");
+      expect((await shown())).not.toContain("Zebra9&");
+    }
+    const opened = await call("page_open", { url: `${origin}/welcome?access_token=abc123def&page=2` });
+    expect(opened.text).toContain("access_token=•••&page=2");
+    const screen = await call("open_url", { url: `${origin}/welcome?pwd=abc123def` });
+    expect(screen.text).not.toContain("abc123def&");
+    expect(screen.text).toContain("pwd=•••");
+  }, 120_000);
+});
+
+describe.skipIf(!headlessBrowser.available())("page tools with a window that does not answer", () => {
+  let chrome: HeadlessBrowser;
+  let server: Server;
+  let origin = "";
+
+  beforeAll(async () => {
+    server = createServer((request, response) => {
+      const page = PAGES[new URL(request.url ?? "/", "http://fixture.test").pathname];
+      response.writeHead(page ? 200 : 404, { "content-type": "text/html; charset=utf-8" });
+      response.end(page ? page("") : "missing");
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    chrome = await headlessBrowser.start();
+  }, 60_000);
+  afterAll(async () => {
+    await chrome?.stop();
+    server?.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  });
+
+  const call = async (name: string, args: Record<string, unknown> = {}, exec = chrome.exec) => {
+    const result = await runCloudComputerTool(cfg, "fixture", name, args, signal, undefined, undefined, exec);
+    return { failed: result.isError === true, text: result.content.map((part) => (part.type === "text" ? part.text : "")).join("\n") };
+  };
+
+  it("keeps working on the tab on screen when a tab behind it is busy", async () => {
+    await call("page_open", { url: `${origin}/compose` });
+    const { targetId } = await browserSend(chrome.port, "Target.createTarget", { url: `${origin.replace("127.0.0.1", "localhost")}/busy`, background: true }) as { targetId: string };
+    await new Promise((settle) => setTimeout(settle, 1500));
+    const read = await call("page_read");
+    await browserSend(chrome.port, "Target.closeTarget", { targetId });
+    expect([read.failed, read.text]).toEqual([false, expect.stringMatching(/^Page: Compose /)]);
+  }, 90_000);
+
+  it("does nothing in another window while a dialog waits, unless that window is the one on top", async () => {
+    await call("page_open", { url: `${origin}/danger` });
+    const release = await dialogHeld(chrome.port, "Danger");
+    await browserSend(chrome.port, "Target.createTarget", { url: `${origin}/compose`, newWindow: true });
+    await new Promise((settle) => setTimeout(settle, 700));
+    for (const [name, args] of [["page_press", { key: "Enter" }], ["page_read", {}], ["page_back", {}]] as const) {
+      const refused = await call(name, args);
+      expect([name, refused.failed, refused.text]).toEqual([name, true, expect.stringContaining("dialog or a busy page")]);
+    }
+    expect(await pageEval(chrome.port, "Compose", "sent.textContent")).toBe("unsent");
+    const bin = mkdtempSync(join(tmpdir(), "page-hands-xprop-"));
+    writeFileSync(join(bin, "xprop"), `#!/bin/sh
+case "$*" in
+  *_NET_CLIENT_LIST_STACKING*) echo '_NET_CLIENT_LIST_STACKING(WINDOW): window id # 0x1, 0x2' ;;
+  *0x2*) echo '_NET_WM_NAME(UTF8_STRING) = "Compose - Chromium"' ;;
+  *) echo '_NET_WM_NAME(UTF8_STRING) = "Danger - Chromium"' ;;
+esac
+`);
+    chmodSync(join(bin, "xprop"), 0o755);
+    const above = await call("page_read", {}, localExec({ LATERDOG_PAGE_CDP_PORT: String(chrome.port), PATH: `${bin}:${process.env.PATH}` }));
+    rmSync(bin, { recursive: true, force: true });
+    release();
+    expect([above.failed, above.text]).toEqual([false, expect.stringMatching(/^Page: Compose /)]);
+  }, 120_000);
 });

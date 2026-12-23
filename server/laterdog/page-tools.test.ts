@@ -2,9 +2,11 @@ import { createHash } from "node:crypto";
 
 import { describe, expect, it } from "vitest";
 
+import { isolatedRemoteCommand } from "../boat.ts";
 import { CLOUD_COMPUTER_TOOLS, computerToolsFor, runCloudComputerTool } from "../cloud-computer-tools.ts";
 import type { AppConfig } from "../config.ts";
 import { computerPrompt } from "../system-prompt.ts";
+import { withTabListing } from "./cloud-tabs.ts";
 import { openUrlCommand, PAGE_TOOLS, pageAgentCommand, pageAgentInput, pageToolsEnabled, runPageAgent, runPageTool, type RemoteExec } from "./page-tools.ts";
 
 const off = {} as AppConfig;
@@ -54,11 +56,21 @@ describe("page tools on the cloud computer's own browser", () => {
     expect(silent.content[0]!.text).toContain("node: not found");
   });
 
-  it("keep the command for open_url small and every page command within what a computer accepts", () => {
-    const go = openUrlCommand("https://shop.test/a?b=1").length;
-    const largest = pageAgentCommand(pageAgentInput("page_fill", { ref: "e1", text: "é".repeat(4_000) })).length;
-    expect(go).toBeLessThan(12_000);
-    expect(largest).toBeLessThan(100_000);
+  it("keep the command for open_url small and every page command within what a computer and a personal box accept", () => {
+    expect(openUrlCommand("https://shop.test/a?b=1").length).toBeLessThan(12_000);
+    const choice = { target: "A".repeat(32), avoid: Array.from({ length: 40 }, () => "B".repeat(32)) };
+    const longest: Array<[string, Record<string, unknown>]> = [
+      ["page_fill", { ref: "e999999", text: "é".repeat(4_000) }],
+      ["page_fill", { ref: "e999999", text: "\u0001".repeat(4_000) }],
+      ["page_fill", { ref: "e999999", text: "😀".repeat(4_000) }],
+      ["page_open", { url: `https://shop.test/${"é".repeat(1_980)}`, new_tab: true }],
+      ["page_read", { selector: "é".repeat(300) }],
+    ];
+    for (const [name, args] of longest) {
+      const command = withTabListing(pageAgentCommand(pageAgentInput(name, args, choice)));
+      expect([name, command.length < 64_000, command.length]).toEqual([name, true, expect.any(Number)]);
+      expect(isolatedRemoteCommand(command).length).toBeLessThan(100_000);
+    }
   });
 
   it("open a page in the dog's own tab, beside it only when asked, and say which tab they used", async () => {

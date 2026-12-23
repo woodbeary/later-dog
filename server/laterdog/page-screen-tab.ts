@@ -35,15 +35,35 @@ async function windowTitles() {
   }
 }
 
+async function elsewhere(silent, shown) {
+  let browser;
+  try {
+    const version = await (await fetch(base + "/json/version", { signal: AbortSignal.timeout(2000) })).json();
+    browser = await within(2000, connect(version.webSocketDebuggerUrl));
+    const windowOf = (each) => within(1500, browser.send("Browser.getWindowForTarget", { targetId: each.target.id })).then((found) => found.windowId, () => null);
+    const seen = new Set(await Promise.all(shown.map(windowOf)));
+    const theirs = await Promise.all(silent.map(windowOf));
+    return silent.filter((each, index) => theirs[index] === null || !seen.has(theirs[index]));
+  } catch {
+    return silent;
+  } finally {
+    if (browser) browser.close();
+  }
+}
+
 async function onScreen(list) {
   if (list.length < 2) return list[0];
   const answers = (await Promise.all(list.slice(0, 40).map(showing))).filter(Boolean);
   const shown = answers.filter((each) => !each.silent);
-  if (shown.length < 2) return shown.length ? shown[0].target : answers.length ? answers[0].target : list[0];
+  const silent = answers.filter((each) => each.silent);
+  const suspects = !silent.length ? [] : shown.length ? await elsewhere(silent, shown) : silent.length > 1 ? silent : [];
+  if (!suspects.length && shown.length < 2) return shown.length ? shown[0].target : silent.length ? silent[0].target : list[0];
   for (const title of await windowTitles()) {
-    const found = shown.find((each) => each.target.title && (title === each.target.title || title.startsWith(each.target.title + " - ")));
-    if (found) return found.target;
+    const found = [...shown, ...suspects].filter((each) => each.target.title && (title === each.target.title || title.startsWith(each.target.title + " - ")));
+    if (!found.length) continue;
+    if (!suspects.length) return found[0].target;
+    return found.length === 1 && !found[0].silent ? found[0].target : null;
   }
-  return (shown.find((each) => each.focused) || shown[0]).target;
+  return suspects.length ? null : (shown.find((each) => each.focused) || shown[0]).target;
 }
 `;

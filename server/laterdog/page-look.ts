@@ -1,12 +1,11 @@
 export const PAGE_LOOK_SOURCE = String.raw`
-function pageLook() {
+function pageLook(SECRET_WORDS) {
   const REF = "data-ld-ref";
   const WAS = "data-ld-was";
   const UNSEEN = ["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE", "SVG", "HEAD"];
   const FIELDS = ["INPUT", "SELECT", "TEXTAREA"];
   const FRAMES = ["IFRAME", "FRAME"];
   const PRESSABLE = ["A", "BUTTON", "INPUT", "SELECT", "TEXTAREA"];
-  const SECRET_WORDS = /\b(cc ?(num|number|csc|cvv|cvc)|card ?(num|number|no|code|cvv|cvc|verification|exp\w*)|cardnumber|cardnum|ccnum|cvv2?|cvc2?|cvn|csc|security code|expiry|expiration|exp ?(month|year|date|mm|yy)|passw\w*|passcode|pin code|iban|routing number|account number)\b/;
   const clean = (text) => (text || "").replace(/\s+/g, " ").trim();
   const tagOf = (el) => el.tagName.toUpperCase();
   const kids = (node) => node.shadowRoot ? node.shadowRoot.childNodes : node.nodeName === "SLOT" && node.getRootNode().host ? node.assignedNodes({ flatten: true }) : node.childNodes;
@@ -63,7 +62,7 @@ function pageLook() {
     if (tag === "SELECT") return ["select", labelOf(el)];
     return null;
   };
-  const phrase = (known) => known[0] + (known[1] ? ' "' + known[1].slice(0, 80) + '"' : "");
+  const phrase = (known) => known[0] + (known[1] ? ' "' + known[1] + '"' : "");
   const secret = (el) => {
     if (el.type === "password") return true;
     if (/(^|\s)(cc-\S+|current-password|new-password|one-time-code)(\s|$)/i.test(el.getAttribute("autocomplete") || "")) return true;
@@ -72,6 +71,11 @@ function pageLook() {
     return SECRET_WORDS.test(words.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/[_-]+/g, " ").toLowerCase());
   };
   const secrets = () => every("input,textarea").filter(secret).map((el) => el.value.trim()).filter((value) => value.length >= 3);
+  const digest = (text) => {
+    let hash = 2166136261;
+    for (let i = 0; i < text.length; i += 1) hash = Math.imul(hash ^ text.charCodeAt(i), 16777619) >>> 0;
+    return hash.toString(36);
+  };
 
   let next = 1;
   let taken = new Map();
@@ -102,8 +106,9 @@ function pageLook() {
     const r = refOf(el);
     const head = role + ' "' + known[1] + '"';
     const tail = " [" + r + "]";
-    if (role === "link") return { r, t: head + tail };
-    if (role === "button") return { r, t: head + (el.disabled ? " disabled" : "") + tail };
+    const name = known[1];
+    if (role === "link") return { r, name, t: head + tail };
+    if (role === "button") return { r, name, t: head + (el.disabled ? " disabled" : "") + tail };
     if (role === "checkbox" || role === "radio") return { r, t: head + (el.checked ? " checked" : "") + tail };
     if (role === "select") {
       const chosen = el.selectedIndex >= 0 ? clean(el.options[el.selectedIndex].text) : "";
@@ -111,10 +116,42 @@ function pageLook() {
       return { r, t: head + tail + ": " + options + (chosen ? (secret(el) ? " (chosen)" : " (chosen: " + chosen + ")") : "") };
     }
     const filled = el.isContentEditable ? clean(el.textContent) : el.value;
-    return { r, t: head + (filled ? " (filled)" : "") + tail };
+    return { r, t: head + (filled ? " (filled)" : "") + tail, ...(filled ? { v: digest(filled) } : {}) };
   };
 
   const holds = (table) => Boolean(table.querySelector("iframe,frame")) || Array.from(table.querySelectorAll("*")).some((el) => el.shadowRoot);
+  const marksOf = (line) => line.marks || (line.r ? [line.r] : []);
+  const heading = (el, out) => {
+    const inner = [];
+    walkInto(el, inner);
+    const controls = inner.filter((line) => marksOf(line).length || line.f !== undefined);
+    const hashes = "#".repeat(Number(tagOf(el)[1])) + " ";
+    const text = shownText(el);
+    if (controls.length === 1 && controls[0].name === text) out.push({ ...controls[0], t: hashes + controls[0].t });
+    else out.push({ t: hashes + text }, ...controls);
+  };
+  const HOLDS_CONTROLS = 'a[href],button,input,select,textarea,label,[role="button"],[contenteditable]';
+  const cellLines = (cell) => {
+    if (getComputedStyle(cell).display === "none") return [{ t: "" }];
+    const known = kind(cell);
+    if (!known && !cell.querySelector(HOLDS_CONTROLS)) return [{ t: clean(cell.innerText) }];
+    const inner = known ? [lineFor(cell)] : [];
+    if (!known) walkInto(cell, inner);
+    return inner;
+  };
+  const tableLines = (table, out) => {
+    for (const row of table.rows) {
+      if (!row.getClientRects().length && getComputedStyle(row).display !== "contents") continue;
+      const cells = Array.from(row.cells).map(cellLines);
+      const all = cells.flat();
+      if (cells.some((lines) => lines.length > 4) || all.reduce((sum, line) => sum + line.t.length, 0) > 600) {
+        out.push(...all);
+        continue;
+      }
+      const values = all.map((line) => line.v || "").join("");
+      out.push({ t: "| " + cells.map((lines) => lines.map((line) => line.t).join(" ")).join(" | ") + " |", marks: all.flatMap(marksOf), ...(values ? { v: values } : {}) });
+    }
+  };
   const walkInto = (root, out) => {
     let line = "";
     const flush = () => { const text = clean(line); if (text) out.push({ t: text }); line = ""; };
@@ -129,15 +166,21 @@ function pageLook() {
         if (child.nodeType !== 1) continue;
         const tag = tagOf(child);
         if (UNSEEN.includes(tag) || hidden(child)) continue;
-        if (tag === "LABEL" && ((child.htmlFor && child.getRootNode().getElementById(child.htmlFor)) || child.querySelector("input,select,textarea"))) {
-          for (const each of child.querySelectorAll("input,select,textarea")) control(each);
-          continue;
+        if (tag === "LABEL") {
+          const target = child.htmlFor ? child.getRootNode().getElementById(child.htmlFor) : null;
+          if (target && !child.contains(target) && ["checkbox", "radio"].includes(target.type) && hidden(target)) { control(target); continue; }
+          const nested = child.querySelectorAll("input,select,textarea");
+          if (target || nested.length) {
+            for (const each of nested) control(each);
+            continue;
+          }
         }
         if (FRAMES.includes(tag)) { flush(); out.push({ f: frameIndex(child) }); continue; }
+        if (/^H[1-6]$/.test(tag) && !kind(child)) { flush(); heading(child, out); continue; }
         if (control(child)) continue;
         if (tag === "TABLE" && !holds(child)) {
           flush();
-          for (const row of child.rows) out.push({ t: "| " + Array.from(row.cells).map((cell) => clean(cell.innerText)).join(" | ") + " |" });
+          tableLines(child, out);
           continue;
         }
         if (inline(child)) { walk(child); continue; }
@@ -158,8 +201,10 @@ function pageLook() {
     const root = selector ? every(selector)[0] : document.body || document.documentElement;
     if (!root) return { missing: true, next };
     const lines = [];
-    const only = selector ? lineFor(root) : null;
+    const titled = Boolean(selector) && /^H[1-6]$/.test(tagOf(root)) && !kind(root);
+    const only = selector && !titled ? lineFor(root) : null;
     if (selector && FRAMES.includes(tagOf(root))) lines.push({ f: frameIndex(root) });
+    else if (titled) heading(root, lines);
     else if (only) { if (only.t) lines.push(only); }
     else walkInto(root, lines);
     return { title: document.title, url: location.href, lines, next, secrets: secrets() };
@@ -215,6 +260,9 @@ function pageLook() {
     }
   };
 
+  const faint = (el) => { let seen = 1; for (let at = el; at; at = elementUp(at)) seen *= Number(getComputedStyle(at).opacity); return seen < 0.05; };
+  const sized = (list) => Array.from(list).filter((rect) => rect.width >= 1 && rect.height >= 1);
+  const drawnInside = (el) => Array.from(el.querySelectorAll("*")).filter((each) => sized(each.getClientRects()).length && getComputedStyle(each).visibility === "visible" && !faint(each));
   const rects = (el) => {
     let found = el.getClientRects();
     if (!found.length && getComputedStyle(el).display === "contents") {
@@ -222,13 +270,13 @@ function pageLook() {
       range.selectNodeContents(el);
       found = range.getClientRects();
     }
+    if (!sized(found).length) found = drawnInside(el).flatMap((each) => sized(each.getClientRects()));
     const area = (rect) => (rect.right - rect.left) * (rect.bottom - rect.top);
     return Array.from(found)
       .map((rect) => ({ left: Math.max(rect.left, 0), top: Math.max(rect.top, 0), right: Math.min(rect.right, innerWidth), bottom: Math.min(rect.bottom, innerHeight) }))
       .filter((rect) => rect.right - rect.left >= 1 && rect.bottom - rect.top >= 1)
       .sort((a, b) => area(b) - area(a));
   };
-  const faint = (el) => { let seen = 1; for (let at = el; at; at = elementUp(at)) seen *= Number(getComputedStyle(at).opacity); return seen < 0.05; };
   const visible = (el) => getComputedStyle(el).visibility === "visible" && !faint(el) && rects(el).length > 0;
   const surface = (el) => visible(el) ? el : el.type === "checkbox" || el.type === "radio" ? Array.from(el.labels || []).find(visible) || null : null;
 
@@ -241,12 +289,18 @@ function pageLook() {
     }
     return hit;
   };
-  const reaches = (el, hit) => {
+  const sameControl = (outer, inner) => {
+    if (inner.hasAttribute(REF)) return false;
+    const mine = kind(outer);
+    const theirs = kind(inner);
+    return Boolean(mine && theirs && (!mine[1] || mine[1] === theirs[1]));
+  };
+  const reaches = (el, hit, nested) => {
     for (let at = hit; at; at = up(at)) {
       if (at === el) return true;
       if (at.nodeType !== 1) continue;
       if (tagOf(at) === "LABEL") return at.control === el;
-      if (PRESSABLE.includes(tagOf(at)) || at.getAttribute("role") === "button") return false;
+      if ((PRESSABLE.includes(tagOf(at)) || at.getAttribute("role") === "button") && !(nested && sameControl(el, at))) return false;
     }
     return false;
   };
@@ -260,12 +314,15 @@ function pageLook() {
     const role = known ? known[0] : found.getAttribute("role") || found.tagName.toLowerCase();
     const name = known ? known[1] : clean(found.getAttribute("aria-label")) || said(found);
     const mark = found.getAttribute(REF);
-    return phrase([role, name.slice(0, 60)]) + (mark ? " [" + mark + "]" : "");
+    return phrase([role, name]) + (mark ? " [" + mark + "]" : "");
   };
 
   const reveal = (mark) => {
     const el = marked(mark)[0];
-    if (el) (surface(el) || el).scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
+    if (!el) return;
+    const face = surface(el) || el;
+    const drawn = sized(face.getClientRects()).length ? face : drawnInside(face)[0] || face;
+    drawn.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
   };
   const spot = (mark) => {
     const el = marked(mark)[0];
@@ -280,7 +337,8 @@ function pageLook() {
     };
     const middle = at(0.5, 0.5);
     const own = middle.hit && within(el, middle.hit);
-    const found = [middle, ...(own ? [at(0.5, 0.15), at(0.5, 0.85), at(0.15, 0.5), at(0.85, 0.5)] : [])].find((point) => reaches(el, point.hit));
+    const points = [middle, ...(own ? [at(0.5, 0.15), at(0.5, 0.85), at(0.15, 0.5), at(0.85, 0.5)] : [])];
+    const found = points.find((point) => reaches(el, point.hit)) || points.find((point) => reaches(el, point.hit, true));
     return found ? { x: found.x, y: found.y } : { covered: what(middle.hit) };
   };
   const through = (index, x, y) => {
@@ -308,7 +366,7 @@ function pageLook() {
     for (const type of ["pointermove", "mousemove"]) removeEventListener(type, hear, true);
     const el = marked(mark)[0];
     if (!landed) return { missed: true };
-    return el && reaches(el, landed) ? { ok: true } : { covered: what(landed) };
+    return el && reaches(el, landed, true) ? { ok: true } : { covered: what(landed) };
   };
 
   const focused = (mark) => {
@@ -327,9 +385,15 @@ function pageLook() {
   };
   const kept = (mark, value) => {
     const el = marked(mark)[0];
-    if (!el) return true;
-    const plain = (each) => String(each).replace(/[^\p{L}\p{N}]/gu, "").toLowerCase();
-    return plain(el.isContentEditable ? el.innerText : el.value) === plain(value);
+    if (!el) return null;
+    const flat = (each) => String(each).replace(/\s+/g, " ").trim().toLowerCase();
+    const want = Array.from(flat(value));
+    const has = flat(el.isContentEditable ? el.innerText : el.value);
+    if (!want.length) return !has;
+    let at = 0;
+    for (const char of has) if (char === want[at]) at += 1;
+    const bare = (each) => each.replace(/[^\p{L}\p{N}.]/gu, "");
+    return at === want.length && bare(has) === bare(want.join(""));
   };
   const changed = (el) => {
     el.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
@@ -340,23 +404,34 @@ function pageLook() {
     el.focus();
     el.value = value;
     changed(el);
-    return el.value !== "" || value === "";
+    const plain = (each) => String(each).trim().toLowerCase().replace(" ", "t").replace(/(\d\d:\d\d):00(\.0+)?$/, "$1");
+    const held = plain(el.value) === plain(value) || (el.type === "range" && String(value).trim() !== "" && Number(el.value) === Number(value));
+    return el.isConnected ? { held, now: el.value } : { lost: true };
   };
   const choose = (mark, wanted) => {
     const el = marked(mark)[0];
-    const want = String(wanted).trim().toLowerCase();
+    const want = clean(String(wanted)).toLowerCase();
     const options = Array.from(el.options);
-    const option = options.find((each) => each.text.trim().toLowerCase() === want || each.value.toLowerCase() === want);
+    const option = options.find((each) => clean(each.text).toLowerCase() === want) || options.find((each) => each.value.toLowerCase() === want);
     const private_ = secret(el);
     if (!option) return { error: "No option " + (private_ ? "like that" : wanted) + " in " + mark + "; its options are " + options.map((each) => each.text.trim()).join(", ") + "." };
     el.focus();
-    el.value = option.value;
+    el.selectedIndex = option.index;
     changed(el);
-    return { chose: private_ ? "an option" : option.text.trim() };
+    const now = el.options[el.selectedIndex];
+    return { chose: private_ ? (now === option ? "an option" : "something else") : now ? clean(now.text) : "nothing", other: now !== option };
   };
+  const quiet = (still, most) => new Promise((done) => {
+    let timer = 0;
+    const observer = new MutationObserver(() => { clearTimeout(timer); timer = setTimeout(end, still); });
+    const cap = setTimeout(() => end(), most);
+    const end = () => { observer.disconnect(); clearTimeout(timer); clearTimeout(cap); done(true); };
+    observer.observe(document, { subtree: true, childList: true, characterData: true, attributes: true });
+    timer = setTimeout(end, still);
+  });
 
   return {
-    outline, text, secrets, check, record, reveal, spot, through, arm, reached, focused, selectAll, kept, put, choose,
+    outline, text, secrets, check, record, reveal, spot, through, arm, reached, focused, selectAll, kept, put, choose, quiet,
     count: (mark) => marked(mark).length,
     inner: () => every("iframe,frame").map(frameIndex),
     frame: (index) => frames[index] || null,

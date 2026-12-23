@@ -1,6 +1,7 @@
 import { PAGE_HANDS_SOURCE } from "./page-hands.ts";
 import { PAGE_LOOK_SOURCE } from "./page-look.ts";
 import { PAGE_SCREEN_TAB_SOURCE } from "./page-screen-tab.ts";
+import { PAGE_SECRETS_SOURCE } from "./page-secrets.ts";
 
 export const PAGE_CDP_PORT = 9339;
 export const PAGE_READ_MAX_CHARS = 8_000;
@@ -110,7 +111,7 @@ async function arrive(list) {
     await settled(tab);
     if (input.action === "go") {
       const shown = await evaluate(tab, "[document.title, location.href]").catch(() => ["", input.url]);
-      return finish({ ok: true, text: "Page: " + shown[0] + " (" + shown[1] + ")", ...where });
+      return finish({ ok: true, text: "Page: " + maskUrl(shown[0]) + " (" + maskUrl(shown[1]) + ")", ...where });
     }
     return finish({ ...(await reading(tab, "")), ...where });
   } finally {
@@ -131,5 +132,5 @@ const PAGE_AGENT_RUN = String.raw`
 main().catch((error) => finish({ ok: false, error: "The page tool failed: " + (error && error.message ? error.message : String(error)) }));
 `;
 
-export const PAGE_GO_SOURCE = PAGE_AGENT_BASE_SOURCE + PAGE_AGENT_RUN;
-export const PAGE_AGENT_SOURCE = PAGE_AGENT_BASE_SOURCE + PAGE_LOOK_SOURCE + PAGE_SCREEN_TAB_SOURCE + PAGE_HANDS_SOURCE + PAGE_AGENT_RUN;
+export const PAGE_GO_SOURCE = PAGE_AGENT_BASE_SOURCE + PAGE_SECRETS_SOURCE + PAGE_AGENT_RUN;
+export const PAGE_AGENT_SOURCE = PAGE_AGENT_BASE_SOURCE + PAGE_SECRETS_SOURCE + PAGE_LOOK_SOURCE + PAGE_SCREEN_TAB_SOURCE + PAGE_HANDS_SOURCE + PAGE_AGENT_RUN;

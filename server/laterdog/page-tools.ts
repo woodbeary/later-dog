@@ -1,3 +1,4 @@
+import { gzipSync } from "node:zlib";
 import type { AppConfig } from "../config.ts";
 import { PAGE_AFTER_MAX_CHARS, PAGE_AGENT_SOURCE, PAGE_CDP_PORT, PAGE_GO_SOURCE, PAGE_READ_MAX_CHARS, PAGE_TEXT_MAX_CHARS } from "./page-agent.ts";
 import type { TabChoice } from "./cloud-tabs.ts";
@@ -35,8 +36,9 @@ export function pageToolsEnabled(cfg: AppConfig): boolean {
   return cfg.features?.pageTools === true;
 }
 
-const PAGE_AGENT_B64 = Buffer.from(PAGE_AGENT_SOURCE).toString("base64");
-const PAGE_GO_B64 = Buffer.from(PAGE_GO_SOURCE).toString("base64");
+const packed = (source: string) => gzipSync(source, { level: 9 }).toString("base64");
+const PAGE_AGENT_PACKED = packed(PAGE_AGENT_SOURCE);
+const PAGE_GO_PACKED = packed(PAGE_GO_SOURCE);
 const ACTIONS: Record<string, string> = {
   page_open: "open", page_read: "read", page_click: "click", page_fill: "fill", page_select: "select", page_press: "press", page_back: "back", page_text: "text",
 };
@@ -56,7 +58,7 @@ export function pageAgentInput(name: string, args: Record<string, unknown>, choi
 
 export function pageAgentCommand(input: Record<string, unknown>): string {
   const payload = Buffer.from(JSON.stringify(input)).toString("base64");
-  return `node --input-type=module -e "$(printf %s '${input.action === "go" ? PAGE_GO_B64 : PAGE_AGENT_B64}' | base64 -d)" '${payload}'`;
+  return `node --input-type=module -e "$(printf %s '${input.action === "go" ? PAGE_GO_PACKED : PAGE_AGENT_PACKED}' | base64 -d | gzip -d)" '${payload}'`;
 }
 
 function tabInput(choice: TabChoice | undefined, fresh: boolean): Record<string, unknown> {
