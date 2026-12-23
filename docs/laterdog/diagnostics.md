@@ -149,14 +149,14 @@ part signs in with wrangler's own sign-in; `--no-cloud` skips it, and a part it 
   `error`. The home sends them only with an Apple push key in `LATERDOG_APNS_KEY`, `LATERDOG_APNS_KEY_ID` and
   `LATERDOG_APNS_TEAM_ID` (a Cloud home gets them from the home Worker's `APNS_KEY`, `APNS_KEY_ID` and `APNS_TEAM_ID`
   secrets, and only for the accounts in `APNS_ACCOUNTS`); without one it says so once in its log and sends nothing.
-- `computer.click-target` (only with `features.clickWatch`, off by default): one line for each pixel click that ran on
-  a cloud computer or a dog's screen. It compares a 64 by 32 patch at the target with the raw screen kept when the dog
-  was last sent a full picture, one file for the dog in the computer's `/tmp`. `verdict` is `same`; `caret` (only a thin
-  bar differs); `restless` (only what was already moving at that picture differs); `changed`; or `no-look` (no picture
-  to compare with, a person has used the computer since, or the check did not answer). `share` is the part of the patch
-  that differs, `shiftY` how far up (negative) or down the old patch was found, up to 200 screen pixels, `ageS` the age
-  of the picture, `inputs` what was sent since it and `ms` what the check added. Nothing is refused or reworded, and no
-  pixels leave the computer.
+- `computer.click-target` (on by default; `features.clickWatch: false` turns it off): one line for each pixel click that
+  ran on a cloud computer or a dog's screen. It compares a 64 by 32 patch at the target with the raw screen kept when
+  the dog was last sent a full picture, one file for the dog in the computer's `/tmp`. `verdict` is `same`; `caret`
+  (only a thin bar differs); `restless` (only what was already moving at that picture differs); `changed`; or `no-look`
+  (no picture to compare with, a person has used the computer since, or the check did not answer). `share` is the part
+  of the patch that differs, `shiftY` how far up (negative) or down the old patch was found, up to 200 screen pixels,
+  `ageS` the age of the picture, `inputs` what was sent since it and `ms` what the check added. Nothing is refused or
+  reworded, and no pixels leave the computer.
 - `nudge`: the person sent a short ask for news ("well?", "any update?") or to carry on ("continue", "keep going").
   `ask` is `status` or `continue`, `words` what they typed, `quietMs` how long the dog had said nothing,
   `sinceAskMs` how long since their previous message, `dogAsked` whether the dog had just asked them a question,

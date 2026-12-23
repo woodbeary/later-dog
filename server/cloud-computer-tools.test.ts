@@ -290,13 +290,26 @@ describe("a dog's commands while its web traffic may leave through the Mac", () 
 });
 
 describe("cloud computer tools", () => {
-  it("lists the same fifteen tools for every engine", async () => {
-    const listed = await rpc({ method: "tools/list", params: {} }).done as { tools: Array<{ name: string }> };
-    expect(listed.tools.map(tool => tool.name)).toEqual([
+  it("lists the same tools for every engine, the page tools included until their switch is set to false", async () => {
+    const screenTools = [
       "screenshot", "get_screen_size", "zoom", "click", "move", "drag", "type_text", "key_press", "scroll", "run_actions", "open_url", "exec",
       "request_secure_form", "fill_secure_field", "secure_form_result",
-    ]);
+    ];
+    const listed = await rpc({ method: "tools/list", params: {} }).done as { tools: Array<{ name: string }> };
+    expect(listed.tools.map(tool => tool.name)).toEqual([...screenTools, "page_open", "page_read", "page_click", "page_fill", "page_select", "page_press", "page_back", "page_text"]);
+    expect(tools.computerToolsFor({ ...cfg, features: { pageTools: false } }).map(tool => tool.name)).toEqual(screenTools);
     expect(calls).toEqual([]);
+  });
+
+  it("sends a click on another service's computer as it was, with no switch saved", async () => {
+    await tools.cloudComputerRpc({ method: "tools/call", params: { name: "click", arguments: { x: 10, y: 20 } } }, {
+      cfg, boxId: () => "bx_23456789", signal: new AbortController().signal, gate: async () => ({ held: false }), assertActive: () => {},
+      chat: { threadId: "thread-1", botId: "dog-1" },
+    });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.body.command).toContain("xdotool click");
+    expect(calls[0]!.body.command).not.toContain("laterdog-screen");
+    expect(calls[0]!.body.command).not.toContain("python3");
   });
 
   it("takes a command long enough to write a whole file, and names the rule and the size of one past the limit", () => {
