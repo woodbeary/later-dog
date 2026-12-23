@@ -144,6 +144,11 @@ part signs in with wrangler's own sign-in; `--no-cloud` skips it, and a part it 
   sleeps after its idle minutes (10, or 5 on a trial); `via` is `run` when a run finished and left them behind. With
   `computer`, `count`, the process `names`, the start of the `command` and, for a run, its `runId`. When a link a dog
   shared from such a command stops answering, check first whether that computer has slept since.
+- `live.push` (only with `features.liveStatus`, off by default): one line for each batch of lock screen status pushes.
+  `event` is `start`, `update` or `end`, with `phones`, how many Apple accepted (`sent`), the `priority` and any
+  `error`. The home sends them only with an Apple push key in `LATERDOG_APNS_KEY`, `LATERDOG_APNS_KEY_ID` and
+  `LATERDOG_APNS_TEAM_ID` (a Cloud home gets them from the home Worker's `APNS_KEY`, `APNS_KEY_ID` and `APNS_TEAM_ID`
+  secrets, and only for the accounts in `APNS_ACCOUNTS`); without one it says so once in its log and sends nothing.
 - `computer.click-target` (only with `features.clickWatch`, off by default): one line for each pixel click that ran on
   a cloud computer or a dog's screen. It compares a 64 by 32 patch at the target with the raw screen kept when the dog
   was last sent a full picture, one file for the dog in the computer's `/tmp`. `verdict` is `same`; `caret` (only a thin
