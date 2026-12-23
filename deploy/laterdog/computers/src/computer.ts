@@ -1404,7 +1404,7 @@ export class DogComputer extends DurableObject<Env> {
     const common = {
       enableInternet: true,
       instance,
-      env: { LATERDOG_COMPUTER_ID: record.id },
+      env: { LATERDOG_COMPUTER_ID: record.id, ...(this.env.DESKTOP_TREE === "true" ? { LATERDOG_DESKTOP_TREE: "true" } : {}) },
       labels: { computer: record.id, generation: String(record.generation) },
     };
     const pending = record.snapshot ? undefined : record.environment?.pending;
