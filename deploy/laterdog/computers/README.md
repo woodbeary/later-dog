@@ -593,6 +593,24 @@ undone:
 The dogs' tools do not depend on any of it: `exec` runs `bash -lc` as `dog` and talks to the X server directly (`xdotool`,
 `scrot`, `xclip`), and the readiness and screenshot commands need only the panel, the desktop and Xvfb.
 
+### Reading desktop apps
+
+Off unless the Worker variable `DESKTOP_TREE` is exactly `true`. A computer started with it on runs the desktop's
+accessibility bus, leaves `NO_AT_BRIDGE` unset for desktop apps, and lets `container/desktop-tree.py` list the controls
+of the app in front: role, name, state and position, at most 200, never what a password field holds. The server side is
+`server/laterdog/desktop-tree.ts` (the `desktop_read` tool), which no conversation offers yet. Without the variable the
+reader answers `off` and no accessibility process runs.
+
+- A computer gets the reader with the image: a new computer, or `POST /computers/:id/update` for an existing one. The
+  variable is read at every start. Apps already open in a restored snapshot are not a concern, since wake starts the
+  desktop fresh.
+- Only computers of their own are covered. On the personal box, the box agent starts each dog's screen itself, sets
+  `NO_AT_BRIDGE=1` and starts no accessibility bus, so the reader answers `off` there.
+- Not listed: web pages (the page tools read those), what an app draws itself, such as the files in the file manager's
+  icon and compact views (its list view names them), and apps that do not speak AT-SPI.
+- `node scripts/prove-desktop-tree.mjs` builds the image with Docker, reads a file manager, a terminal and a password
+  field in it, clicks reported points, and checks that nothing runs with the switch off.
+
 ## The task image
 
 `node scripts/task-image.mjs --to registry.cloudflare.com/<account>/<repository>:<tag>` builds the image short-lived
