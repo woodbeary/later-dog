@@ -22,6 +22,7 @@ export interface PackTableStore {
   taskByThread(botId: string, threadId: string): { openedBy?: TaskOpenedBy } | undefined;
   appendMessage(threadId: string, message: { role: "bot"; kind: "activity"; tool: { name: string; ok: boolean }; from?: { botId: string; name: string; color: string } }): { id: string };
   patchMessage(threadId: string, messageId: string, patch: { tool: { name: string; ok: boolean } }): unknown;
+  activePath(threadId: string): readonly { id: string }[];
   onChange(listener: (change: { type: string; threadId?: string; botId?: string }) => void): () => void;
 }
 
@@ -49,10 +50,12 @@ export function installPackTable(deps: PackTableDeps) {
 
   const showRow = (table: PackTable) => {
     const line = progressLine(table);
-    if (table.row?.line === line) return;
+    if (table.outcome && table.row?.line === line) return;
     if (!deps.store.botByThread(table.threadId) && !deps.store.groupByThread(table.threadId)) return;
+    const shown = deps.store.activePath(table.threadId).some((message) => message.id === table.row?.messageId);
+    if (shown && table.row?.line === line) return;
     const tool = { name: `notice: ${line}`, ok: true };
-    if (table.row && deps.store.patchMessage(table.threadId, table.row.messageId, { tool })) {
+    if (shown && table.row && deps.store.patchMessage(table.threadId, table.row.messageId, { tool })) {
       book.posted(table.id, { messageId: table.row.messageId, line });
       return;
     }
@@ -101,7 +104,7 @@ export function installPackTable(deps: PackTableDeps) {
           if (resolved.id !== sender.id && !(helper && canReachPeer(sender, helper))) return bad(`You cannot work with that dog, so it cannot be a helper. ${PEER_ACCESS_HELP}`, 403);
           helpers.push(resolved.id);
         }
-        return book.create(caller, parsed.data, helpers);
+        return book.create(caller, parsed.data, helpers, guest);
       }
       case "table_claim": {
         const parsed = tableClaimInput.safeParse(input);

@@ -11,7 +11,7 @@ import type { json } from "../harness/http.ts";
 import type { BotRecord } from "../store.ts";
 import { removeTempDir } from "../testing/cleanup.ts";
 import {
-  CODE_MAP_GUEST, CODE_MAP_OFF, CODE_MAP_OUTSIDE, CODE_MAP_PATH, installCodeMap, type CodeMapDeps,
+  CODE_MAP_GUEST, CODE_MAP_OFF, CODE_MAP_OUTSIDE, CODE_MAP_PATH, installCodeMap, NOTHING_LOOKED_UP, type CodeMapDeps,
 } from "./code-map-tools.ts";
 import { indexRepository, NO_INDEX, STALE_WARNING } from "./code-map.ts";
 
@@ -122,6 +122,27 @@ describe("the code map tools on a fixture repository", () => {
 
     const file = await text("dog", "cg_symbol", { file: "src/kennel.ts" });
     expect(file).toContain("Imports: src/bark.ts");
+  });
+
+  it("does not call a change safe when none of what was named is in the index", async () => {
+    const { text } = server({ dog: [root] });
+    const impact = await text("dog", "cg_impact", { symbols: ["growl"] });
+    expect(impact).toContain("Not in the index: growl");
+    expect(impact).toContain(NOTHING_LOOKED_UP);
+    expect(impact).not.toContain("Nothing else in the index depends on them.");
+  });
+
+  it("says how many a cut list holds", async () => {
+    const many = Array.from({ length: 30 }, (_, index) => index);
+    const wide = repository({
+      "src/bone.ts": "export const bone = 1;\n",
+      ...Object.fromEntries(many.map((index) => [`src/dig${index}.ts`, 'import { bone } from "./bone";\nexport const dug = bone;\n'])),
+    });
+    const { text } = server({ dog: [wide] });
+    expect(await text("dog", "cg_symbol", { file: "src/bone.ts" })).toContain("Imported by (25 of 30): ");
+    const gone = await text("dog", "cg_impact", { files: many.map((index) => `src/gone${index}.ts`) });
+    expect(gone).toContain("Not in the index (25 of 30): ");
+    expect(await text("dog", "cg_impact", { files: many.map((index) => `src/dig${index}.ts`) })).toContain("Changed (25 of 30): ");
   });
 
   it("says to use normal search where there is no repository to index", async () => {

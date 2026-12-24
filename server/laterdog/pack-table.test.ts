@@ -155,7 +155,7 @@ describe("the final check", () => {
       book.finish(PEPPER, anyone, report(claimIdOf(again)));
     }
     expect(table(book).outcome).toBe("failed");
-    expect(progressLine(table(book))).toBe("Task table, Tidy the yard: not finished, 2 of 2 done. The final check sent work back 3 times.");
+    expect(progressLine(table(book))).toBe("Task table, Tidy the yard: not finished, 2 of 2 done. The final check did not pass 3 times.");
   });
 
   it("is taken only by the conversation that made the table", () => {
@@ -340,6 +340,7 @@ function fakeHome(extra: Array<Partial<BotRecord>> = []) {
   const chats = new Map<string, Row[]>(bots.map((dog) => [`${dog.id}-chat`, []]));
   const children = new Map<string, string>();
   const groups = new Set<string>();
+  const branchStarts = new Map<string, number>();
   const openers = new Map<string, string>();
   const listeners = new Set<(change: { type: string; threadId?: string; botId?: string }) => void>();
   const emit = (change: { type: string; threadId?: string; botId?: string }) => { for (const listener of listeners) listener(change); };
@@ -359,6 +360,7 @@ function fakeHome(extra: Array<Partial<BotRecord>> = []) {
       chats.get(threadId)!.push(row);
       return row;
     },
+    activePath: (threadId) => (chats.get(threadId) ?? []).slice(branchStarts.get(threadId) ?? 0),
     patchMessage: (threadId, messageId, patch) => {
       const row = chats.get(threadId)?.find((entry) => entry.id === messageId);
       if (!row) return null;
@@ -367,7 +369,7 @@ function fakeHome(extra: Array<Partial<BotRecord>> = []) {
       return row;
     },
   };
-  return { store, chats, children, groups, openers, emit, listeners, patches, bots };
+  return { store, chats, children, groups, branchStarts, openers, emit, listeners, patches, bots };
 }
 
 function server(home: ReturnType<typeof fakeHome>, options: { enabled?: () => boolean; active?: () => boolean; guestDriven?: (threadId: string) => boolean; sweepMs?: number } = {}) {
@@ -463,6 +465,38 @@ describe("ten helpers on one table", () => {
     home.chats.get("lead-chat")!.length = 0;
     await call("helper-0", "table_claim");
     expect(home.chats.get("lead-chat")).toHaveLength(1);
+    stop();
+  });
+
+  it("posts the row on the branch the chat moved to, and leaves a finished table's row alone", async () => {
+    const home = fakeHome();
+    const { call, sweep, stop } = server(home);
+    await call("lead", "table_create", { goal: "Branch", tasks: [{ title: "a" }], helpers: ["helper-0"] });
+    const rows = home.chats.get("lead-chat")!;
+    home.branchStarts.set("lead-chat", rows.length);
+    sweep();
+    expect(rows).toHaveLength(2);
+    expect(rows[1]!.tool.name).toBe("notice: Task table, Branch: 0 of 1 done.");
+    await call("helper-0", "table_claim");
+    expect(rows).toHaveLength(2);
+    expect(rows[1]!.tool.name).toContain("1 being worked on");
+    clock += TABLE_IDLE_MS;
+    sweep();
+    sweep();
+    const shown = rows.length;
+    home.branchStarts.set("lead-chat", shown);
+    sweep();
+    expect(rows).toHaveLength(shown);
+    stop();
+  });
+
+  it("does not ask a guest's conversation to start dogs that would be refused", async () => {
+    const home = fakeHome();
+    const { call, book, stop } = server(home, { guestDriven: () => true });
+    const create = await call("lead", "table_create", { goal: "Guests", tasks: [{ title: "a" }], helpers: ["helper-0"] });
+    expect(create.body.text).toContain("so the helpers you named were not added");
+    expect(create.body.text).not.toContain("coordinate_bots");
+    expect(book.list()[0]!.helpers).toEqual([]);
     stop();
   });
 

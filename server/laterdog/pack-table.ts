@@ -257,7 +257,7 @@ export class PackTableBook {
     for (const step of steps(table)) delete step.lease;
   }
 
-  create(lead: Claimant, input: TableCreate, helpers: string[]): TableAnswer {
+  create(lead: Claimant, input: TableCreate, helpers: string[], guestLed = false): TableAnswer {
     const tables = this.load();
     const open = tables.filter((table) => !table.outcome && table.botId === lead.botId && table.threadId === lead.threadId);
     if (open.length >= OPEN_TABLES_PER_CHAT) {
@@ -270,7 +270,7 @@ export class PackTableBook {
       botId: lead.botId,
       threadId: lead.threadId,
       goal: clean(input.goal),
-      helpers: [...new Set(helpers)].filter((helper) => helper !== lead.botId),
+      helpers: guestLed ? [] : [...new Set(helpers)].filter((helper) => helper !== lead.botId),
       tasks: input.tasks.map((task, index) => ({
         id: `t${index + 1}`, title: clean(task.title), ...(task.detail ? { detail: clean(task.detail) } : {}), state: "open", lapses: 0,
       })),
@@ -284,7 +284,9 @@ export class PackTableBook {
     this.save();
     return say(
       `Made table ${table.id} with ${table.tasks.length} tasks (t1${table.tasks.length > 1 ? ` to t${table.tasks.length}` : ""}) and a final check. ` +
-      `Now start your helpers and give them the table id: coordinate_bots for a dog you listed in helpers, or start_tasks or your own helpers. ` +
+      (guestLed
+        ? `Other dogs cannot work on a table made in this conversation${helpers.length ? ", so the helpers you named were not added" : ""}. Start your helpers with start_tasks or your own helpers and give them the table id. `
+        : `Now start your helpers and give them the table id: coordinate_bots for a dog you listed in helpers, or start_tasks or your own helpers. `) +
       `Each calls table_claim, does the task, then table_finish. The table is finished only after the final check, which you take with table_claim once every task is in.`,
     );
   }
@@ -378,7 +380,7 @@ export class PackTableBook {
     }
     table.rounds += 1;
     if (!reopen.length || table.rounds >= MAX_CHECK_ROUNDS) {
-      this.close(table, "failed", reopen.length ? `The final check sent work back ${MAX_CHECK_ROUNDS} times.` : "The final check did not pass.");
+      this.close(table, "failed", reopen.length ? `The final check did not pass ${MAX_CHECK_ROUNDS} times.` : "The final check did not pass.");
       return say(`Table ${table.id} is closed as not finished. ${table.reason}`);
     }
     table.sentBack = table.check.result;

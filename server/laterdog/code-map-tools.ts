@@ -15,6 +15,8 @@ export const CODE_MAP_PATH = "/api/internal/code-map";
 export const CODE_MAP_OFF = "The code map is turned off in this workspace.";
 export const CODE_MAP_GUEST = "The code map is not available in this conversation: use normal search.";
 export const CODE_MAP_OUTSIDE = "There is no folder there that you can read. The code map only reads repositories in your own folders.";
+export const NOTHING_LOOKED_UP = "Nothing was looked up, so this does not say what depends on them: use normal search.";
+export const PARTIAL_INDEX = "Partial: the index does not hold all of this repository, so some callers or dependents may be missing.";
 export const FIRST_INDEX_WAIT_MS = 25_000;
 
 const path = z.string().min(1).max(1_000);
@@ -106,8 +108,8 @@ function exportLine(entries: readonly string[], total: number): string {
 function symbolLines(answer: SymbolAnswer): string[] {
   return [
     ...answer.matches.map(hitLine),
-    list("Imports", answer.imports ?? []),
-    list("Imported by", answer.importedBy ?? []),
+    list("Imports", answer.imports ?? [], answer.totalImports),
+    list("Imported by", answer.importedBy ?? [], answer.totalImportedBy),
     answer.more ? `Page ${answer.page}; ${answer.total} matches in all. Ask for page ${answer.page + 1} for more.` : "",
   ];
 }
@@ -115,7 +117,7 @@ function symbolLines(answer: SymbolAnswer): string[] {
 function callerLines(answer: CallersAnswer): string[] {
   return [
     ...answer.definitions.map((hit) => `Defined: ${hitLine(hit)}`),
-    answer.definitions.length === 0 ? "" : answer.total === 0 ? "No callers found in the index." : `Callers (${answer.total}):`,
+    answer.totalDefinitions === 0 ? "" : answer.total === 0 ? "No callers found in the index." : `Callers (${answer.total}):`,
     ...answer.callers.map((caller) => `${caller.file}:${caller.line} ${caller.symbol} [depth ${caller.depth}, ${caller.confidence}]`),
     answer.capped ? "The caller list is cut short." : "",
     answer.more ? `Page ${answer.page}. Ask for page ${answer.page + 1} for more.` : "",
@@ -124,13 +126,13 @@ function callerLines(answer: CallersAnswer): string[] {
 
 function impactLines(answer: ImpactAnswer): string[] {
   return [
-    list("Changed", answer.changed),
-    list("Not in the index", answer.unknown),
+    list("Changed", answer.changed, answer.totalChanged),
+    list("Not in the index", answer.unknown, answer.totalUnknown),
     list("Files that depend on them (distance)", answer.files.map((entry) => `${entry.file} (${entry.distance})`), answer.totalFiles),
     exportLine(answer.exports, answer.totalExports),
     list("Tests to run", answer.tests, answer.totalTests),
-    answer.totalFiles === 0 && answer.totalTests === 0 ? "Nothing else in the index depends on them." : "",
-    answer.capped ? "The dependency list is cut short." : "",
+    answer.totalChanged === 0 ? NOTHING_LOOKED_UP
+      : answer.totalFiles === 0 && answer.totalTests === 0 && !answer.capped ? "Nothing else in the index depends on them." : "",
     answer.more ? `Page ${answer.page}. Ask for page ${answer.page + 1} for more.` : "",
   ];
 }
@@ -140,7 +142,7 @@ function rendered(repository: string, answer: Indexed, warnings: string[], body:
   const text = [
     `Code map of ${repository} at ${at}${answer.dirty ? " with uncommitted changes" : ""}. Paths are from that folder.`,
     ...warnings.map((warning) => `Warning: ${warning}.`),
-    answer.partial ? "Partial: the repository is larger than the index holds." : "",
+    answer.partial ? PARTIAL_INDEX : "",
     answer.note ?? "",
     ...body,
   ].filter(Boolean).join("\n");
