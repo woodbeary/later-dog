@@ -85,10 +85,10 @@ interface Found {
 type Content = Array<{ type: "text"; text: string } | { type: "image"; mimeType: string; data: string }>;
 
 export class InputRefused extends Error {
-  readonly reply: { isError: true; content: Content };
-  constructor(content: Content) {
+  readonly show: () => { isError: true; content: Content };
+  constructor(show: () => { isError: true; content: Content }) {
     super("the input was not sent");
-    this.reply = { isError: true, content };
+    this.show = show;
   }
 }
 
@@ -146,7 +146,7 @@ interface Reply {
 }
 
 export function clickWatch(chat: ClickChat, computer: string, epoch: () => string, switches: WatchSwitches = { watch: true, guard: false, keys: false }) {
-  const key = `${chat.threadId}\0${computer}`;
+  const key = `${chat.botId}\0${chat.threadId}\0${computer}`;
   const keeping: Keeping = switches.guard ? "guard" : switches.keys ? "front" : "";
   const guardingKeys = switches.guard && switches.watch;
   return (name: string, args: Record<string, unknown>, inRun = false) => {
@@ -188,8 +188,10 @@ export function clickWatch(chat: ClickChat, computer: string, epoch: () => strin
       if (refused) {
         if (look) look.inputs -= 1;
         hold(refusals, key, { count: inARow + 1, epoch: now });
-        if (refused.picture && !inRun) hold(looks, key, { picture: following, at: Date.now(), epoch: now, inputs: 0 });
-        throw new InputRefused(refusalContent(name, seen.window === true, refused.picture, inRun));
+        throw new InputRefused(() => {
+          if (refused.picture && !inRun) hold(looks, key, { picture: following, at: Date.now(), epoch: now, inputs: 0 });
+          return { isError: true, content: refusalContent(name, seen.window === true, refused.picture, inRun) };
+        });
       }
       if (raw.ok) refusals.delete(key);
       return { ...raw, stdout };

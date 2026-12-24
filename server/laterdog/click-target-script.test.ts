@@ -11,6 +11,37 @@ const run = promisify(execFile);
 const python = (spawnSync("python3", ["-c", "import sys; print(sys.executable)"], { encoding: "utf8" }).stdout ?? "").trim();
 const JPEG = Buffer.concat([Buffer.from([0xff, 0xd8]), Buffer.alloc(118)]).toString("base64");
 
+const CLOSED_WINDOW = String.raw`
+import ctypes, importlib.util, os, sys
+
+spec = importlib.util.spec_from_file_location("click", sys.argv[1])
+click = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(click)
+handlers = [None]
+
+class Call:
+    def __init__(self, run):
+        self.run = run
+    def __call__(self, *arguments):
+        return self.run(*arguments)
+
+def refused_by_the_server(*arguments):
+    if handlers[-1] is None:
+        os._exit(1)
+    return 0
+
+class Library:
+    def __init__(self):
+        for name in ("XOpenDisplay", "XDefaultScreen", "XRootWindow"):
+            setattr(self, name, Call(lambda *arguments: 1))
+        self.XSetErrorHandler = Call(handlers.append)
+        self.XTranslateCoordinates = Call(refused_by_the_server)
+        self.XGetGeometry = Call(refused_by_the_server)
+
+ctypes.CDLL = lambda name: Library()
+print(click.covers(7, 10, 10), handlers[-1])
+`;
+
 const SCENARIOS = String.raw`
 import importlib.util, json, os, sys, time
 
@@ -288,6 +319,7 @@ describe.skipIf(!python)("how a click's target is judged against the kept pictur
     mkdirSync(join(root, "shm"));
     writeFileSync(join(root, "click.py"), CLICK_TARGET_SCRIPT);
     writeFileSync(join(root, "cases.py"), SCENARIOS);
+    writeFileSync(join(root, "closed.py"), CLOSED_WINDOW);
     writeFileSync(join(root, "hangs.py"), HANGS);
     writeFileSync(join(root, "hangs-guarded.py"), HANGS_GUARDED);
     cases = JSON.parse((await run(python, ["-I", join(root, "cases.py"), join(root, "click.py"), join(root, "shm")], { timeout: 60_000 })).stdout);
@@ -387,6 +419,10 @@ describe.skipIf(!python)("how a click's target is judged against the kept pictur
     expect(cases["window: the same one as before"]).toEqual({ verdict: "same", share: 0, shiftY: null, asked: [] });
     expect(cases["window: cannot be asked about"]).toMatchObject({ verdict: "changed", shiftY: null });
     expect(cases["window: cannot be asked about"]).not.toHaveProperty("window");
+  });
+
+  it("survives the window in front closing while it is being placed", async () => {
+    expect(await run(python, ["-I", join(root, "closed.py"), join(root, "click.py")])).toEqual({ stdout: "False None\n", stderr: "" });
   });
 
   it("lets the input through when it cannot judge", () => {

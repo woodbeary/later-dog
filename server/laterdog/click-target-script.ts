@@ -91,11 +91,15 @@ def covers(window, across, down):
     display = x11.XOpenDisplay(None)
     if not display:
         raise OSError("no display")
+    ignore = ctypes.CFUNCTYPE(number, pointer, pointer)(lambda where, failed: 0)
+    x11.XSetErrorHandler.argtypes = [pointer]
+    x11.XSetErrorHandler(ctypes.cast(ignore, pointer))
     root = x11.XRootWindow(display, x11.XDefaultScreen(display))
     left, top, child = number(), number(), handle()
     x11.XTranslateCoordinates(display, root, window, across, down, ctypes.byref(left), ctypes.byref(top), ctypes.byref(child))
     found, x, y, wide, high, border, depth = handle(), number(), number(), count(), count(), count(), count()
     x11.XGetGeometry(display, window, *[ctypes.byref(part) for part in (found, x, y, wide, high, border, depth)])
+    x11.XSetErrorHandler(None)
     return 0 <= left.value < wide.value and 0 <= top.value < high.value
 
 

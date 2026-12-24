@@ -6,6 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { isolatedRemoteCommand } from "../boat.ts";
 import { cloudComputerRpc, type CloudComputerResult } from "../cloud-computer-tools.ts";
 import type { AppConfig } from "../config.ts";
+import { CONTROL_REFUSAL_PLAIN } from "../control-client.ts";
 import { CLICK_TARGET_KIND, KEY_TARGET_KIND } from "./click-target.ts";
 import { bindDiagnostics, flushDiagnostics, readDiagnostics } from "./diagnostics-journal.ts";
 import type { ExecResult } from "./page-tools.ts";
@@ -113,8 +114,8 @@ describe.skipIf(!python || !base64)("an input sent after the screen changed", ()
     rmSync(root, { recursive: true, force: true });
   });
 
-  function computer(features: AppConfig["features"] = { clickGuard: true, settledInputs: false }, shared?: string) {
-    const threadId = `guard-${++threads}`;
+  function computer(features: AppConfig["features"] = { clickGuard: true, settledInputs: false }, shared?: string, chat: { threadId?: string; botId?: string } = {}) {
+    const { threadId = `guard-${++threads}`, botId = "dog-1" } = chat;
     const state = shared ?? join(root, threadId);
     mkdirSync(state, { recursive: true });
     writeFileSync(join(state, "harness.py"), HARNESS);
@@ -143,7 +144,7 @@ describe.skipIf(!python || !base64)("an input sent after the screen changed", ()
       assertActive: () => {},
       screen,
       controlEpoch: () => person.epoch,
-      chat: { threadId, botId: "dog-1" },
+      chat: { threadId, botId },
     }) as CloudComputerResult;
 
     const sent = () => read("xdotool.log").split("\n").filter((line) => /^(click|mousemove|mousedown|mouseup|key|type)\b/.test(line));
@@ -363,6 +364,28 @@ describe.skipIf(!python || !base64)("an input sent after the screen changed", ()
     expect((await on.call("click", at)).isError).toBe(false);
     expect(on.sent()).toContain("click --repeat 1 --delay 100 1");
     expect(await on.lines()).toEqual([expect.objectContaining({ verdict: "no-look", guard: "passed" })]);
+  });
+
+  it("shows no screen while a person has the controls, and does not count it as seen", async () => {
+    const on = computer();
+    await on.call("screenshot");
+    on.show(COVERED);
+    on.person.takesOverDuringNext = true;
+    expect(await on.call("click", at)).toEqual({ isError: true, content: [{ type: "text", text: CONTROL_REFUSAL_PLAIN }] });
+    Object.assign(on.person, { held: false, epoch: "1" });
+    expect(words(await on.call("click", at))).toEqual([expect.stringContaining("so the click was not made"), "<image>"]);
+    expect(on.sent()).toEqual([]);
+  });
+
+  it("keeps each dog's picture apart when two in one chat use a computer of the same name", async () => {
+    const chat = { threadId: "two-dogs" };
+    const first = computer(undefined, undefined, { ...chat, botId: "dog-1" });
+    const second = computer(undefined, join(root, "second-screen"), { ...chat, botId: "dog-2" });
+    await first.call("screenshot");
+    await second.call("screenshot");
+    first.show(COVERED);
+    expect((await first.call("click", at)).isError).toBe(true);
+    expect(first.sent()).toEqual([]);
   });
 
   it("stops a run at the refused step", async () => {
