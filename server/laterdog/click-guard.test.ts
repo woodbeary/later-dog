@@ -158,6 +158,21 @@ describe.skipIf(!python || !base64)("an input sent after the screen changed", ()
 
   const words = (result: CloudComputerResult) => result.content.map((part) => part.type === "text" ? part.text : `<${part.type}>`);
 
+  it.each<[string, string, Record<string, unknown>]>([
+    ["4000 letters typed", "type_text", { text: "a".repeat(4000) }],
+    ["4000 wide characters typed", "type_text", { text: "\u6f22".repeat(4000) }],
+    ["4000 emoji typed", "type_text", { text: "\u{1f436}".repeat(4000) }],
+    ["a click", "click", at],
+  ])("checks %s with the screen settling and stays inside what the box takes, with room to spare", async (_name, tool, args) => {
+    const route = readFileSync(new URL("../../deploy/laterdog/computers/container/box-agent.mjs", import.meta.url), "utf8");
+    const boxTakes = Number(/body\.command\.length > ([0-9_]+)/.exec(route)![1]!.replaceAll("_", ""));
+    const on = computer({ clickGuard: true });
+    await on.call("screenshot");
+    expect((await on.call(tool, args)).isError).toBeFalsy();
+    expect(Math.max(...on.commands.map((command) => command.length))).toBeLessThan(boxTakes - 4_000);
+    expect(await on.lines()).toEqual([expect.objectContaining({ verdict: "same", guard: "passed" })]);
+  });
+
   it("sends no input at all when what is under the click changed, and answers with the screen as it is now", async () => {
     const on = computer();
     expect((await on.call("screenshot")).isError).toBeFalsy();

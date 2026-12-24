@@ -1,3 +1,4 @@
+import { gzipSync } from "node:zlib";
 import { CLICK_TARGET, CLICK_TARGET_SCRIPT } from "./click-target-script.ts";
 import { DESKTOP_NO_STRUCTURE } from "./desktop-tree.ts";
 import { noteDiagnostic } from "./diagnostics-journal.ts";
@@ -16,8 +17,8 @@ const CLICK_VERDICTS: ReadonlySet<string> = new Set(["same", "caret", "restless"
 const KEY_VERDICTS: ReadonlySet<string> = new Set(["same", "caret", "restless", "small", "changed", "no-look"]);
 const NOT_DONE: Readonly<Record<string, string>> = { click: "the click was not made", type_text: "nothing was typed", key_press: "the key was not pressed" };
 
-const SCRIPT = Buffer.from(CLICK_TARGET_SCRIPT).toString("base64");
-const python = (words: string) => `printf %s '${SCRIPT}' | base64 -d 2>/dev/null | python3 -I - ${words}`;
+const SCRIPT = gzipSync(CLICK_TARGET_SCRIPT).toString("base64");
+const python = (words: string) => `printf %s '${SCRIPT}' | base64 -d 2>/dev/null | gzip -dc 2>/dev/null | python3 -I - ${words}`;
 const BEGAN = "ld_t=$(date +%s%N 2>/dev/null)";
 
 export const clickCheck = (picture: string, x: number, y: number, mark: string): string =>
