@@ -15,6 +15,11 @@ export interface SkillRequestCardData {
   warnings: string[];
   createdAt: number;
   previous?: { preview: string; source: string };
+  suggested?: boolean;
+}
+
+export function isSuggestedSkillCard(card: { skillRequest?: unknown } | null | undefined): boolean {
+  return (card?.skillRequest as { suggested?: unknown } | undefined)?.suggested === true;
 }
 
 export function reviewedSkillSha256(request: SkillRequestCardData): string | undefined {

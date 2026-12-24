@@ -269,6 +269,12 @@ export class VaultStore {
     return value;
   }
 
+  savedValues(): string[] {
+    const key = this.key;
+    if (!this.available || !key) return [];
+    return this.stored.map((login) => this.passwordOf(key, login)).filter((value): value is string => Boolean(value));
+  }
+
   secrets(): VaultLogin[] {
     return this.logins().filter((login) => login.kind === "secret");
   }

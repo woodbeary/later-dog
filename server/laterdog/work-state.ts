@@ -1,3 +1,4 @@
+import { isSuggestedSkillCard } from "../../shared/skill-request.ts";
 import type { WireWaitingOn } from "../../shared/wire.ts";
 import type { AccountHold, WorkStopCause, WorkStopDetail, WorkState } from "../../shared/work-state.ts";
 
@@ -63,7 +64,7 @@ export function workState(facts: WorkFacts): WorkState {
 
 interface AskMessage {
   role: string;
-  card?: { title?: string; subtitle?: string; answered?: string; dismissed?: boolean; expired?: boolean };
+  card?: { title?: string; subtitle?: string; answered?: string; dismissed?: boolean; expired?: boolean; skillRequest?: unknown };
   needsYou?: { label: string; status: string };
 }
 
@@ -72,7 +73,7 @@ export function openAsk(messages: readonly AskMessage[]): string | undefined {
     const message = messages[index]!;
     if (message.needsYou?.status === "waiting") return said(message.needsYou.label);
     const card = message.card;
-    if (message.role === "bot" && card && !card.answered && !card.dismissed && !card.expired) return said(card.title) ?? said(card.subtitle);
+    if (message.role === "bot" && card && !card.answered && !card.dismissed && !card.expired && !isSuggestedSkillCard(card)) return said(card.title) ?? said(card.subtitle);
   }
   return undefined;
 }
