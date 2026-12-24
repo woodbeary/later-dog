@@ -28,7 +28,7 @@ it.skipIf(process.platform === "win32")("costs no turn on no news, one turn on n
     `read -r mode < "$HOME/check-mode"`,
     `case "$mode" in`,
     `  quiet) echo looked; echo '{"wakeAgent":false}' ;;`,
-    `  news) echo two new items; /usr/bin/env > "$HOME/check-env"; pwd -P > "$HOME/check-cwd"; /usr/bin/id -u > "$HOME/check-uid" ;;`,
+    `  news) echo looked at the feed: two new items; /usr/bin/env > "$HOME/check-env"; pwd -P > "$HOME/check-cwd"; /usr/bin/id -u > "$HOME/check-uid" ;;`,
     `  fail) echo the feed is down >&2; exit 3 ;;`,
     `  hang) /bin/sleep 90 ;;`,
     `esac`,
@@ -81,7 +81,7 @@ it.skipIf(process.platform === "win32")("costs no turn on no news, one turn on n
     const news = await run("news", "completed");
     expect(news.quiet).toBeUndefined();
     expect(turns()).toHaveLength(before.turns + 1);
-    expect(turns().at(-1)!.prompt).toContain("two new items");
+    expect(JSON.stringify(turns().at(-1)!.prompt)).toContain("<check-output>\\nlooked at the feed: two new items\\n</check-output>");
     expect((await messages()).filter((message) => message.routineRun?.runId === news.id)).toHaveLength(1);
 
     const engine = JSON.parse(readFileSync(fixture.fixtureDumpPath, "utf8"));
@@ -105,7 +105,8 @@ it.skipIf(process.platform === "win32")("costs no turn on no news, one turn on n
     await api("PATCH", "/api/config", { features: { routineChecks: false } });
     await run("fail", "completed");
     expect(turns()).toHaveLength(failedTurns + 1);
-    expect(turns().at(-1)!.prompt).not.toContain("check-output");
+    expect(JSON.stringify(turns().at(-1)!.prompt)).toContain("Report what is new.");
+    expect(JSON.stringify(turns().at(-1)!.prompt)).not.toContain("check-output");
     evidence.push({ runs: (await api("GET", "/api/routines")).runs, messages: await messages() });
   } finally {
     const evidencePath = `${fixture.info.logPath}.routine-check.json`;
