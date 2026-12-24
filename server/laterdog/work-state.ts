@@ -1,4 +1,4 @@
-import { isSuggestedSkillCard } from "../../shared/skill-request.ts";
+import { isQuietCard } from "../../shared/quiet-card.ts";
 import type { WireWaitingOn } from "../../shared/wire.ts";
 import type { AccountHold, WorkStopCause, WorkStopDetail, WorkState } from "../../shared/work-state.ts";
 
@@ -73,7 +73,7 @@ export function openAsk(messages: readonly AskMessage[]): string | undefined {
     const message = messages[index]!;
     if (message.needsYou?.status === "waiting") return said(message.needsYou.label);
     const card = message.card;
-    if (message.role === "bot" && card && !card.answered && !card.dismissed && !card.expired && !isSuggestedSkillCard(card)) return said(card.title) ?? said(card.subtitle);
+    if (message.role === "bot" && card && !card.answered && !card.dismissed && !card.expired && !isQuietCard(card)) return said(card.title) ?? said(card.subtitle);
   }
   return undefined;
 }

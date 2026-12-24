@@ -1,7 +1,7 @@
 import { chmodSync, closeSync, mkdirSync, openSync, renameSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
-import { isSuggestedSkillCard } from "../../shared/skill-request.ts";
+import { isQuietCard } from "../../shared/quiet-card.ts";
 import { requestNeedsInput } from "../guarded-requests.ts";
 
 export const CHAT_INDEX_MODES = ["off", "compare", "on"] as const;
@@ -91,7 +91,7 @@ export function ownerLine(message: IndexedMessage, json: string): string | null 
 export function openForWork(message: IndexedMessage): boolean {
   const card = message.card as { answered?: unknown; dismissed?: unknown; expired?: unknown } | null | undefined;
   return requestNeedsInput(message as never) || message.needsYou?.status === "waiting" ||
-    Boolean(message.kind === "options" && card && !card.answered && !card.dismissed && !card.expired && !isSuggestedSkillCard(message.card as { skillRequest?: unknown }));
+    Boolean(message.kind === "options" && card && !card.answered && !card.dismissed && !card.expired && !isQuietCard(message.card as { requestId?: string; skillRequest?: unknown }));
 }
 
 function openCard(message: IndexedMessage): boolean {
