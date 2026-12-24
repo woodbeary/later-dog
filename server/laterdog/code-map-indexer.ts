@@ -101,6 +101,8 @@ const SKIPPED_FOLDERS = new Set([
   "node_modules", ".git", "dist", "out", "coverage", ".next", ".turbo", ".cache", ".wrangler", "vendor", "third_party",
 ]);
 const SECRET_FOLDERS = new Set(["secrets", ".secrets", ".ssh", ".aws", ".gnupg"]);
+const CONFIG = /^(?:package|[jt]sconfig(?:\.[\w-]+)*)\.json$/i;
+const PROJECT = /^[jt]sconfig\.json$/i;
 const GENERATED_NAME = /(?:\.(?:min|bundle|generated|gen)\.[^.]+|_pb\.[cm]?[jt]s)$/i;
 const SECRET_NAME = /^(?:\.env[\w-]*|env\.local|secrets?|credentials?|service[-_]?account[\w-]*|private[-_]?keys?)(?:\.[\w-]+)*\.(?:[cm]?[jt]s|[jt]sx)$/i;
 const SECRET_SUFFIX = /\.(?:secrets?|private)\.[^.]+$/i;
@@ -224,7 +226,20 @@ function headBlobs(root: string): Map<string, string> {
   return blobs;
 }
 
-const indexable = (path: string) => SOURCE.test(path) || posix.basename(path) === "tsconfig.json";
+const indexable = (path: string) => SOURCE.test(path) || CONFIG.test(posix.basename(path));
+
+const record = (value: unknown): Record<string, unknown> =>
+  value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+const strings = (value: unknown): string[] => [value].flat().filter((item) => typeof item === "string");
+const parsedConfig = (config: Source) => record(ts.parseConfigFileTextToJson(config.path, config.text).config);
+
+function extendedBy(config: Source, listed: Set<string>): string[] {
+  return strings(parsedConfig(config).extends).filter((item) => item.startsWith(".")).flatMap((item) => {
+    const base = posix.join(posix.dirname(config.path), item);
+    const found = [base, `${base}.json`].find((path) => listed.has(path));
+    return found ? [found] : [];
+  });
+}
 
 export function collectRepository(folder: string, limits: IndexLimits = INDEX_LIMITS): Collected {
   const root = realpathSync(folder);
@@ -248,40 +263,46 @@ export function collectRepository(folder: string, limits: IndexLimits = INDEX_LI
   const skipped: Record<string, number> = {};
   const skip = (why: string) => { skipped[why] = (skipped[why] ?? 0) + 1; };
   let total = 0;
-  for (const path of paths) {
-    if (path.split("/").includes("..") || posix.isAbsolute(path)) continue;
+  const taken = new Set<string>();
+  const take = (path: string) => {
+    if (taken.has(path) || path.split("/").includes("..") || posix.isAbsolute(path)) return;
+    taken.add(path);
     const config = !SOURCE.test(path);
     const byPath = skippedByPath(path);
     if (byPath) {
       if (!config) skip(byPath);
-      continue;
+      return;
     }
     if (!config && sources.length >= limits.files) {
       truncated.add("files");
-      continue;
+      return;
     }
     const bytes = readInside(root, path, limits.fileBytes);
     if (bytes === null) {
       skip("unreadable");
-      continue;
+      return;
     }
     if (bytes === "large") {
       skip("large");
-      continue;
+      if (!config) truncated.add("large");
+      return;
     }
     if (total + bytes.length > limits.totalBytes) {
       truncated.add("bytes");
-      continue;
+      return;
     }
     const text = bytes.toString("utf8");
     const byContent = skippedByContent(text);
     if (byContent) {
       skip(byContent);
-      continue;
+      return;
     }
     total += bytes.length;
     (config ? configs : sources).push({ path, blob: blobId(bytes, algorithm), text });
-  }
+  };
+  paths.forEach(take);
+  const everything = new Set(listed.found);
+  for (let at = 0; at < configs.length; at += 1) extendedBy(configs[at]!, everything).forEach(take);
   const read = [...sources, ...configs];
   const tree = createHash("sha256").update(read.map((source) => `${source.path}\0${source.blob}\n`).sort().join("")).digest("hex");
   let dirty = true;
@@ -302,12 +323,35 @@ const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0
 const tidy = (text: string) =>
   clip(
     text
-      .replace(/(["'`])(?:\\.|(?!\1)[^\\\n]){25,}\1/g, "$1…$1")
       .replace(/\s+/g, " ")
       .replace(/\s*(?:\{|;|=)\s*$/, "")
       .trim(),
     INDEX_LIMITS.signature,
   );
+
+const MASKED_FROM = 25;
+
+function written(file: ts.SourceFile, node: ts.Node, end: number): string {
+  let out = "";
+  let last = node.getStart(file);
+  const read = (part: ts.Node) => {
+    const start = part.getStart(file);
+    if (start >= end) return;
+    const literal = ts.isStringLiteralLike(part) || ts.isTemplateExpression(part) || ts.isTemplateLiteralTypeNode(part);
+    const parts = literal ? [] : part.getChildren(file);
+    if (parts.length > 0) {
+      parts.forEach(read);
+      return;
+    }
+    const token = file.text.slice(start, part.getEnd());
+    if (!token) return;
+    if (start > last) out += " ";
+    out += literal && token.length - 2 >= MASKED_FROM ? `${token[0]}…${token[0]}` : token;
+    last = part.getEnd();
+  };
+  read(node);
+  return out;
+}
 
 const scriptKind = (path: string) => {
   const extension = posix.extname(path).toLowerCase();
@@ -349,7 +393,7 @@ export function parseSource(path: string, text: string): Omit<CodeFile, "blob"> 
   let partial = false;
 
   const lineOf = (position: number) => file.getLineAndCharacterOfPosition(position).line + 1;
-  const head = (node: ts.Node, end: number) => tidy(text.slice(node.getStart(file), end));
+  const head = (node: ts.Node, end: number) => tidy(written(file, node, end));
   const add = (node: ts.Node, symbol: Omit<CodeSymbol, "line" | "endLine">) => {
     if (symbols.length >= INDEX_LIMITS.fileSymbols || symbol.name.length > INDEX_LIMITS.name || (symbol.container?.length ?? 0) > INDEX_LIMITS.name) {
       partial = true;
@@ -472,10 +516,10 @@ export function parseSource(path: string, text: string): Omit<CodeFile, "blob"> 
           if (!ts.isIdentifier(declaration.name)) continue;
           const name = declaration.name.text;
           const value = functionValue(declaration.initializer);
-          const written = value
-            ? text.slice(declaration.getStart(file), value.body.getStart(file))
-            : declaration.type ? text.slice(declaration.getStart(file), declaration.type.getEnd()) : name;
-          add(declaration, { name, ...within, kind: value ? "function" : "variable", signature: tidy(`${word} ${written}`), exported });
+          const shown = value
+            ? written(file, declaration, value.body.getStart(file))
+            : declaration.type ? written(file, declaration, declaration.type.getEnd()) : name;
+          add(declaration, { name, ...within, kind: value ? "function" : "variable", signature: tidy(`${word} ${shown}`), exported });
           const content = declaration.initializer ? unwrap(declaration.initializer) : null;
           if (content && ts.isObjectLiteralExpression(content)) members(name, content, exported);
           if (content && ts.isClassExpression(content)) members(name, content, exported);
@@ -549,23 +593,6 @@ export function parseSource(path: string, text: string): Omit<CodeFile, "blob"> 
   return { symbols, imports, exports, calls, ...(partial ? { partial: true as const } : {}) };
 }
 
-interface Alias {
-  folder: string;
-  base: string;
-  paths: [string, string[]][];
-}
-
-function aliasesIn(configs: Source[]): Alias[] {
-  return configs.flatMap((config) => {
-    const options = ts.parseConfigFileTextToJson(config.path, config.text).config?.compilerOptions;
-    if (!options?.paths || typeof options.paths !== "object") return [];
-    const folder = posix.dirname(config.path);
-    const paths = Object.entries(options.paths as Record<string, unknown>)
-      .flatMap(([pattern, targets]): [string, string[]][] => Array.isArray(targets) ? [[pattern, targets.filter((target) => typeof target === "string")]] : []);
-    return [{ folder: folder === "." ? "" : folder, base: typeof options.baseUrl === "string" ? options.baseUrl : ".", paths }];
-  }).sort((a, b) => b.folder.length - a.folder.length);
-}
-
 const EXTENSIONS = [".ts", ".tsx", ".d.ts", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"];
 const WRITTEN_AS: Record<string, string[]> = { ".js": [".ts", ".tsx", ".d.ts"], ".jsx": [".tsx"], ".mjs": [".mts"], ".cjs": [".cts"] };
 
@@ -581,24 +608,115 @@ function fileAt(base: string, files: Set<string>): string | null {
   return null;
 }
 
-function resolveSpec(from: string, spec: string, files: Set<string>, aliases: Alias[]): string | null {
+interface CompilerPaths {
+  baseUrl?: string;
+  paths?: [string, string[]][];
+  pathsFrom?: string;
+}
+
+interface Project extends CompilerPaths {
+  folder: string;
+}
+
+interface Package {
+  name: string;
+  folder: string;
+  exports: [string, string[]][] | null;
+  entries: string[];
+}
+
+interface Resolver {
+  projects: Project[];
+  packages: Package[];
+}
+
+const folderOf = (path: string) => (posix.dirname(path) === "." ? "" : posix.dirname(path));
+
+function compilerPaths(path: string, configs: Map<string, Source>, seen: Set<string>): CompilerPaths {
+  const config = configs.get(path);
+  if (!config || seen.has(path)) return {};
+  seen.add(path);
+  const merged: CompilerPaths = {};
+  for (const base of extendedBy(config, new Set(configs.keys()))) Object.assign(merged, compilerPaths(base, configs, seen));
+  const options = record(parsedConfig(config).compilerOptions);
+  if (typeof options.baseUrl === "string") merged.baseUrl = posix.join(posix.dirname(path), options.baseUrl);
+  if (options.paths) {
+    merged.paths = Object.entries(record(options.paths)).map(([pattern, targets]): [string, string[]] => [pattern, strings(targets)]);
+    merged.pathsFrom = posix.dirname(path);
+  }
+  return merged;
+}
+
+const targetsIn = (value: unknown): string[] =>
+  typeof value === "string" ? [value] : value && typeof value === "object" ? Object.values(value).flatMap(targetsIn) : [];
+
+function packageIn(config: Source): Package[] {
+  const manifest = parsedConfig(config);
+  if (typeof manifest.name !== "string" || !manifest.name) return [];
+  const listed = manifest.exports;
+  const bySubpath = Object.keys(record(listed)).some((key) => key.startsWith("."));
+  const exports = !listed ? null : bySubpath
+    ? Object.entries(record(listed)).map(([key, value]): [string, string[]] => [key, targetsIn(value)])
+    : [[".", targetsIn(listed)] as [string, string[]]];
+  return [{ name: manifest.name, folder: folderOf(config.path), exports, entries: [manifest.types, manifest.module, manifest.main].flatMap(strings) }];
+}
+
+function resolverFor(configs: Source[]): Resolver {
+  const byPath = new Map(configs.map((config) => [config.path, config]));
+  const projects = configs.filter((config) => PROJECT.test(posix.basename(config.path)))
+    .map((config) => ({ folder: folderOf(config.path), ...compilerPaths(config.path, byPath, new Set()) }))
+    .filter((project) => project.paths || project.baseUrl !== undefined)
+    .sort((a, b) => b.folder.length - a.folder.length);
+  const packages = configs.filter((config) => posix.basename(config.path) === "package.json").flatMap(packageIn)
+    .sort((a, b) => b.name.length - a.name.length || a.folder.length - b.folder.length);
+  return { projects, packages };
+}
+
+function matched(pattern: string, spec: string): string | null {
+  const star = pattern.indexOf("*");
+  if (star < 0) return spec === pattern ? "" : null;
+  const before = pattern.slice(0, star);
+  const after = pattern.slice(star + 1);
+  const fits = spec.startsWith(before) && spec.endsWith(after) && spec.length >= before.length + after.length;
+  return fits ? spec.slice(before.length, spec.length - after.length) : null;
+}
+
+function packageFile(spec: string, files: Set<string>, packages: Package[]): string | null {
+  const found = packages.find((entry) => spec === entry.name || spec.startsWith(`${entry.name}/`));
+  if (!found) return null;
+  const subpath = `.${spec.slice(found.name.length)}`;
+  const candidates = (found.exports ?? []).flatMap(([key, targets]) => {
+    const middle = matched(key, subpath);
+    return middle === null ? [] : targets.map((target) => target.replaceAll("*", middle));
+  });
+  if (subpath === ".") candidates.push(...found.entries, "src/index", "index");
+  else if (!found.exports) candidates.push(subpath, posix.join("src", subpath));
+  for (const candidate of candidates) {
+    const source = candidate.replace(/\.d\.[cm]?ts$/, "");
+    for (const path of [source, source.replace(/^(?:\.\/)?(?:dist|build|lib)\//, "src/")]) {
+      const file = fileAt(posix.join(found.folder || ".", path), files);
+      if (file) return file;
+    }
+  }
+  return null;
+}
+
+function resolveSpec(from: string, spec: string, files: Set<string>, resolver: Resolver): string | null {
   if (spec.startsWith(".")) {
     const base = posix.join(posix.dirname(from), spec);
     return base === ".." || base.startsWith("../") ? null : fileAt(base, files);
   }
-  const alias = aliases.find((entry) => entry.folder === "" || from.startsWith(`${entry.folder}/`));
-  for (const [pattern, targets] of alias?.paths ?? []) {
-    const star = pattern.indexOf("*");
-    const before = star < 0 ? pattern : pattern.slice(0, star);
-    const after = star < 0 ? "" : pattern.slice(star + 1);
-    if (star < 0 ? spec !== pattern : !(spec.startsWith(before) && spec.endsWith(after) && spec.length >= before.length + after.length)) continue;
-    const middle = star < 0 ? "" : spec.slice(before.length, spec.length - after.length);
+  const project = resolver.projects.find((entry) => entry.folder === "" || from.startsWith(`${entry.folder}/`));
+  for (const [pattern, targets] of project?.paths ?? []) {
+    const middle = matched(pattern, spec);
+    if (middle === null) continue;
     for (const target of targets) {
-      const found = fileAt(posix.join(alias!.folder || ".", alias!.base, target.replace("*", middle)), files);
+      const found = fileAt(posix.join(project!.baseUrl ?? project!.pathsFrom!, target.replace("*", middle)), files);
       if (found) return found;
     }
   }
-  return null;
+  const based = project?.baseUrl === undefined ? null : fileAt(posix.join(project.baseUrl, spec), files);
+  return based ?? packageFile(spec, files, resolver.packages);
 }
 
 export function buildCodeMap(folder: string, options: { previous?: CodeMap | null; limits?: IndexLimits } = {}): { map: CodeMap; stats: IndexStats } {
@@ -638,9 +756,9 @@ export function buildCodeMap(folder: string, options: { previous?: CodeMap | nul
     files[source.path] = entry;
   }
   const paths = new Set(Object.keys(files));
-  const aliases = aliasesIn(configs);
+  const resolver = resolverFor(configs);
   for (const [path, entry] of Object.entries(files)) {
-    for (const item of entry.imports) item.to = resolveSpec(path, item.spec, paths, aliases);
+    for (const item of entry.imports) item.to = resolveSpec(path, item.spec, paths, resolver);
   }
   const map: CodeMap = { version: CODE_MAP_VERSION, ...state, files, truncated: [...truncated].sort() };
   return { map, stats: { files: paths.size, symbols, calls, parsed, reused, skipped } };
