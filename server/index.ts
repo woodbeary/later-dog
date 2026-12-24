@@ -861,7 +861,7 @@ import {
 import { guardBody, json, onJsonBody, parsedBodyOf, readBody } from "./harness/http.ts";
 import { LOCAL_TOOLS_TOKEN_PATTERN, localToolsBodyRefusal, signsItselfOut, typedMessageAuthority } from "./laterdog/local-tools-scope.ts";
 import { EDIT_REFUSAL } from "./laterdog/local-tool-message.ts";
-import { claudeReviewerGrant, ownerAuthority, ownerAutoAnswers, ownerCoordinationAuthority, ownerCoordinationRequestNote, ownerGrantApplies, ownerGrantPrompt, ownerSendsWithoutAsking, reviewerMissingNotice, type OwnerAutoScope } from "./laterdog/owner-auto.ts";
+import { ownerAuthority, ownerAutoAnswers, ownerCoordinationAuthority, ownerCoordinationRequestNote, ownerGrantApplies, ownerGrantPrompt, ownerSendsWithoutAsking, reviewerMissingNotice, type OwnerAutoScope, turnReviewerGrant, waitsForTheOwner } from "./laterdog/owner-auto.ts";
 import { autoReviewOn, ownerTurnMode } from "./laterdog/auto-review.ts";
 import { settleOwnerAutoPermission } from "./laterdog/owner-auto-request.ts";
 import { DELETE_OUTSIDE_WORKSPACE_ALLOW_KEY, ownerGuardRequest, ownerWorkspaceRoots, type OwnerGuardContext, type OwnerGuardRefusal } from "./laterdog/owner-guard.ts";
@@ -2127,7 +2127,7 @@ async function approveMac(capability: InternalCapability, target: SharedComputer
     bot, threadId: capability.threadId, computer: target.name, computerId: target.id, operation, active: () => active() && !gone(),
     ...(requestMessageId ? { requestMessageId } : {}),
     ...(personSaidYes ? { personSaidYes } : {}),
-    ownerSends: ownerSendsWithoutAsking(sourceApprovalMode(bot.id, capability.threadId), ownerAutoScope(capability.threadId)),
+    ownerSends: ownerSendsWithoutAsking(sourceApprovalMode(bot.id, capability.threadId), ownerAutoScope(capability.threadId), isUnattended(bot.id, capability.threadId)),
     neverAsk: neverAskFor(bot.id, capability.threadId),
   });
   if (!verdict.ok) throw Object.assign(new Error(verdict.error), { status: verdict.status });
@@ -8901,7 +8901,7 @@ bus.subscribe(guardTurnEnd((event: RuntimeEvent) => {
         });
       }
       const questionWait = !permission && asker ? questionWaitMs({ fullAccess: effectiveApprovalMode === "full", asker: { createdAt: asker.createdAt, threadId: store.bot(asker.id)?.threadId ?? asker.threadId }, threadId: event.threadId, personStarted: !isInternalTurn(event.threadId), now: Date.now(), waitMs: QUESTION_AUTOPICK_MS }) : QUESTION_AUTOPICK_MS;
-      const showCard = (ownerHold?: string, ownerAllowKey?: string, alwaysRule?: string) => {
+      const showCard = (ownerHold?: string, ownerAllowKey?: string, alwaysRule?: string, onceOnly = false) => {
         const heldContext = { source: ownerHold === undefined ? verdict?.source : undefined, permission };
         const questions = event.questions?.length ? event.questions : undefined;
         const message = pushMessage({
@@ -8925,7 +8925,7 @@ bus.subscribe(guardTurnEnd((event: RuntimeEvent) => {
               ? { version: 1, questions, ...(event.origin === "output" ? { origin: "output" as const } : {}) }
               : undefined,
             ...(permission && asker && lastingBase
-              ? { lasting: lastingOffer(lastingVerdict({ ...lastingBase, alwaysAsks: Boolean(always) || alwaysRule !== undefined, ownerOnly: turnReachedOnlyByOwner(event.threadId, asker.id), group: isGroupChat(store.groupByThread(event.threadId)) }), lastingReach(asker.name)) }
+              ? { lasting: lastingOffer(lastingVerdict({ ...lastingBase, alwaysAsks: onceOnly || Boolean(always) || alwaysRule !== undefined, ownerOnly: turnReachedOnlyByOwner(event.threadId, asker.id), group: isGroupChat(store.groupByThread(event.threadId)) }), lastingReach(asker.name)) }
               : {}),
             held: approvalHeldReason(heldContext),
             heldCode: approvalHeldNote(heldContext),
@@ -8992,6 +8992,9 @@ bus.subscribe(guardTurnEnd((event: RuntimeEvent) => {
           },
           hold: unattended ? undefined : (question) => showCard(question),
           holdAlways: unattended ? undefined : (hit) => showCard(hit.ask, undefined, hit.id),
+          holdForOwner: waitsForTheOwner({ unattended, requiresExplicitApproval: event.requiresExplicitApproval })
+            ? () => showCard(undefined, undefined, undefined, true)
+            : undefined,
           refusedAlways: (hit) => {
             pushMessage({ role: "bot", kind: "activity", tool: { name: hit.refusal, ok: false } });
             appendDecision(DATA_DIR, {
@@ -11272,7 +11275,7 @@ async function startTurn(
         text: withRecalled(recalled, opensWithLine ? withOnItNote(dispatchContext.turnText, guidanceEngine(instance.driverKind)) : dispatchContext.turnText),
         images: turnImages,
         approvalMode: approvalModeForTurn(bot, commsDepth > 0, threadId),
-        ...(ownerGrant ? { reviewerGrant: claudeReviewerGrant(cfg.profile?.name, cfg.profile?.askFirst) } : {}),
+        ...(ownerGrant ? { reviewerGrant: turnReviewerGrant(cfg.profile?.name, cfg.profile?.askFirst, isUnattended(bot.id, threadId)) } : {}),
         ...(ownerAnswers ? { ownerAnswers: true } : {}),
         toolScope,
         ...(guestConfined ? { guestConfined: true, confinedWhy: confinedWhy(threadId) } : {}),
@@ -13440,7 +13443,7 @@ async function runGroupMemberTurn(
         text: withRecalled(roomRecalled, text),
         images: turnImages,
         approvalMode: roomTurnApprovalMode(readyBot, threadId, orchestration),
-        ...(roomOwnerGrant ? { reviewerGrant: claudeReviewerGrant(cfg.profile?.name, cfg.profile?.askFirst) } : {}),
+        ...(roomOwnerGrant ? { reviewerGrant: turnReviewerGrant(cfg.profile?.name, cfg.profile?.askFirst, isUnattended(readyBot.id, threadId)) } : {}),
         ...(roomOwnerAnswers ? { ownerAnswers: true } : {}),
         toolScope: toolScopeForTurn(readyBot.id),
         ...(roomGuestConfined ? { guestConfined: true, confinedWhy: confinedWhy(threadId) } : {}),
@@ -17712,7 +17715,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise
           calls: outboundCalls,
           connected: serviceSlugs,
           alwaysAllow: botForThread(sender.id, internalCapability.threadId)?.alwaysAllow,
-          ownerSends: neverAsk || ownerSendsWithoutAsking(sourceApprovalMode(sender.id, internalCapability.threadId), ownerAutoScope(internalCapability.threadId)),
+          ownerSends: neverAsk || ownerSendsWithoutAsking(sourceApprovalMode(sender.id, internalCapability.threadId), ownerAutoScope(internalCapability.threadId), isUnattended(sender.id, internalCapability.threadId)),
           alwaysAsks: !neverAsk && connectorAlwaysAsks(outboundCalls) !== null,
           skipped: (toolkit) => connectorSkips.has(internalCapability.threadId, internalCapability.generation, toolkit),
           allowedThisTurn: (toolkit) => connectorAllows.has(internalCapability.threadId, internalCapability.generation, toolkit),

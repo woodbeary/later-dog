@@ -189,7 +189,7 @@ function reachesLines(facts: OverviewFacts): string[] {
 function wontLines(facts: OverviewFacts): string[] {
   const lines: string[] = [];
   const mode = approvalModeFor(facts.bot);
-  if (mode === "ask") lines.push("Command approvals use Heel, so it checks with you before commands and file changes; saved permissions and provider rules still apply.");
+  if (mode === "ask" && facts.sharedWorkspace) lines.push("Command approvals use Heel, so it checks with you before commands and file changes; saved permissions and provider rules still apply.");
   if (mode === "custom") lines.push("Command approvals follow the provider's custom configuration.");
   if (facts.bot.peers?.length === 0) lines.push("Cannot initiate contact with other dogs.");
   else if (facts.sharedWorkspace && mode !== "full" && facts.bot.approvePeerComms) lines.push("Asks before contacting other dogs.");

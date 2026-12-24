@@ -8,7 +8,7 @@ own dogs works. There is no per-dog Heel or Off-leash picker any more.
 | Auto-review | What your dogs do |
 | --- | --- |
 | **On** | The engine's own AI reviewer checks each step (Codex `auto_review`, Claude `auto`, Cursor `--auto-review`, Grok `auto`). You see a card only for what the reviewer leaves for you. Engines without a reviewer (the free Kimi and Grok models, OpenAI-compatible chat engines) card each request, and the chat says so once; the chat engines still use the dog's own cloud computer and browser with no card, and a computer the person has taken over refuses the dog's call. |
-| **Off** | No asks. Claude Code starts without its reviewer, in Manual, and Codex starts with `user` as its approvals reviewer in place of `auto_review`, so each of their requests comes to later.dog, which answers it at once with no card. A turn a webhook started, and work it hands to other dogs, still starts with the reviewer. Other engines still start with their reviewer, and later.dog answers whatever it leaves for you at once, with no card. The decision log records each one with source `owner-auto`. |
+| **Off** | No asks. Claude Code starts without its reviewer, in Manual, and Codex starts with `user` as its approvals reviewer in place of `auto_review`, so each of their requests comes to later.dog, which answers it at once with no card. A request to leave the sandbox or get more access is the exception: it waits for you on a card. A turn a webhook started, and work it hands to other dogs, still starts with the reviewer, gets no standing grant, and what the reviewer leaves waits for you on a card. Other engines still start with their reviewer, and later.dog answers whatever it leaves for you at once, with no card, with the same two exceptions. The decision log records each request it answers with source `owner-auto`. |
 
 The switch is saved in the config as `features.autoReview` and changed with
 `PATCH /api/config`. It is off unless you turn it on: the first start that has
@@ -33,10 +33,13 @@ With either setting:
   once with an Undo on its receipt. There is no limit on how many routines a
   dog keeps, and no Confirm card. later.dog's own tools are pre-allowed on
   every engine, so the engine's reviewer does not see them.
-- Sends through a connected app (an email, a message, a post) go out with no
-  card in a Cloud home while Auto-review is off, and always for a Full access
-  dog. While it is on, a send shows one "Allow Gmail?" card (Allow once, Skip,
-  Always allow); Always allow is remembered for that dog and app.
+- An email, a message or a post sent as you through a connected app shows a
+  card with either setting (Allow once, Skip), and only a Full access dog sends
+  it without one. Other outbound calls, such as a comment through a code host's
+  app, go out with no card in a Cloud home while Auto-review is off, unless a
+  webhook started the work. While it is on they show one "Allow GitHub?" card
+  (Allow once, Skip, Always allow), and Always allow is remembered for that dog
+  and app.
 
 A dog is **yours** when it works in your own workspace (not a hosted or
 shared-sign-in workspace), in a conversation no guest drives. Messages from a
@@ -57,7 +60,10 @@ is still its own decision; later.dog cannot overrule a reviewer that denies
 outright. With Auto-review off, Claude Code and Codex run without their
 reviewers, so only the guard above refuses anything. A turn a webhook started, and work it hands to
 other dogs, keeps the reviewer either way, because what a webhook sends comes
-from outside.
+from outside. It gets no standing grant, and what would be answered for you
+waits on a card instead. A Full access dog stays on Full access in those turns.
+In a Cloud home the container is Codex's sandbox, so Codex runs without its own
+there and asks for nothing, webhook turns included.
 
 Guests, the conversations they drive, and hosted or shared workspaces keep each
 dog's saved level, and a guest-driven turn always runs as Heel. In a shared
@@ -127,10 +133,11 @@ driver repeats your answer for that exact operation until the native session
 ends. later.dog keeps no standing grant for a provider's tool. It is not
 offered for computer control or for a sandbox change.
 
-Auto-accept edits and Ask card whatever the provider asks about. Approve for
-me cards whatever the provider's reviewer leaves for you, with the note "The
-provider requires your approval for this action." A sandbox widening is held
-in every level but Full.
+For guests and shared workspaces, Auto-accept edits and Ask card whatever the
+provider asks about. Approve for me cards whatever the provider's reviewer
+leaves for you, with the note "This always asks you first." Your own dogs work
+as Auto-review says above when they are saved on one of these three. A sandbox
+widening is held in every level but Full.
 
 ### When the native reviewer never starts
 

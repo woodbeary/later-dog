@@ -229,6 +229,55 @@ it("with Auto-review off, an owner dog's Claude Code starts without its own revi
   await turn.stop();
 }, 90_000);
 
+it("with Auto-review off, leaving the sandbox waits on a card for an owner dog, and an ordinary step does not", async () => {
+  await autoReview(false);
+  const dog = await newDog("Climber", "auto");
+  const turn = await startTurn(dog, "Read the system hosts file.");
+  const widen = turn.ask("Bash", { command: "cat /etc/hosts", dangerouslyDisableSandbox: true });
+  await expect.poll(() => turn.card(widen), { timeout: 10_000 }).toMatchObject({ requestType: "permission", heldCode: "approval.held.sandbox" });
+  const plain = turn.ask("Bash", { command: "git status" });
+  await expect.poll(() => turn.answers.get(plain)?.behavior, { timeout: 10_000 }).toBe("allow");
+  expect(turn.answers.has(widen)).toBe(false);
+  await api("POST", `/api/threads/${turn.threadId}/respond`, { requestId: (await turn.card(widen)).requestId, behavior: "allow" });
+  await expect.poll(() => turn.answers.get(widen)?.behavior, { timeout: 10_000 }).toBe("allow");
+  await turn.stop();
+}, 90_000);
+
+it("work a webhook started gets no standing grant, and what would be answered for the owner waits on a card", async () => {
+  await autoReview(false);
+  const dog = await newDog("Listener", "auto");
+  const hook = await api("POST", "/api/webhooks", { name: "Incoming", prompt: "Handle the incoming event", botId: dog.id, runOn: "dog" });
+  expect(hook.status, JSON.stringify(hook.body)).toBe(201);
+  rmSync(dump(), { force: true });
+  expect((await api("POST", `/api/webhooks/${hook.body.webhook.id}/test`, { payload: { note: "outside content" } })).status).toBeLessThan(300);
+  let threadId = "";
+  await expect.poll(async () => {
+    threadId = (((await api("GET", "/api/routines")).body.runs ?? []) as any[]).find((run) => run.botId === dog.id && run.triggerSource === "webhook")?.threadId ?? "";
+    return threadId;
+  }, { timeout: 20_000 }).toBeTruthy();
+  const turn = await attach(dog, threadId);
+  expect(turn.launch.argv[turn.launch.argv.indexOf("--permission-mode") + 1]).toBe("auto");
+  expect(turn.launch.settings?.autoMode).toBeUndefined();
+
+  const push = turn.ask("Bash", { command: "git push origin main" });
+  await expect.poll(() => turn.card(push), { timeout: 10_000 }).toMatchObject({ requestType: "permission" });
+  expect((await turn.card(push)).lasting?.offered).not.toBe(true);
+  const force = turn.ask("Bash", { command: "git push --force origin main" });
+  await expect.poll(() => turn.answers.get(force)?.behavior, { timeout: 10_000 }).toBe("deny");
+  expect(turn.answers.has(push)).toBe(false);
+
+  const before = relayed.length;
+  const comment = relay(await mintConnectors(dog.id, threadId), "GITHUB_CREATE_AN_ISSUE_COMMENT", { owner: "o", repo: "r", issue_number: 1, body: "Seen." });
+  await expect.poll(async () => (await sendCards(threadId)).length, { timeout: 10_000 }).toBe(1);
+  expect(relayed).toHaveLength(before);
+  await api("POST", `/api/threads/${threadId}/respond`, { requestId: (await sendCards(threadId))[0].card.requestId, behavior: "deny" });
+  expect((await comment).body.result.isError).toBe(true);
+
+  await api("POST", `/api/threads/${threadId}/respond`, { requestId: (await turn.card(push)).requestId, behavior: "allow" });
+  await expect.poll(() => turn.answers.get(push)?.behavior, { timeout: 10_000 }).toBe("allow");
+  await turn.stop();
+}, 120_000);
+
 it("a delete outside the workspace asks every time, even after the old Always allow was stored", async () => {
   await autoReview(false);
   const dog = await newDog("Cleaner", "auto");
