@@ -5,7 +5,7 @@ import { MINUTE } from "./idle";
 import { type UsageKind, utcDay } from "./decide";
 import type { Tier } from "./gateway";
 import { ownerKeys } from "./owner";
-import { paidThrough, squareConfigured, subscription } from "./square";
+import { type Checkout, type Claimed, findPurchase, paidThrough, planStatus, squareConfigured, subscription } from "./square";
 import { type TrialRecord, trialListing } from "./trial";
 import { PROVIDERS, type Provider, type Service, type Spend, isSpend } from "./usage-cost";
 import { placedObject, reportPlacement } from "../../../../shared/placement";
@@ -124,6 +124,7 @@ export class TrialRegistry extends DurableObject<Env> {
       checked_at INTEGER,
       created_at INTEGER NOT NULL
     )`);
+    ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS plan_checkouts (ref TEXT PRIMARY KEY, key_sha256 TEXT NOT NULL, order_id TEXT NOT NULL, link_id TEXT NOT NULL, created_at INTEGER NOT NULL, returned_at INTEGER)");
     ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS usage (key_sha256 TEXT NOT NULL, day TEXT NOT NULL, kind TEXT NOT NULL, used INTEGER NOT NULL, PRIMARY KEY (key_sha256, day, kind))");
     ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS homes (key_sha256 TEXT PRIMARY KEY)");
     if (!ctx.storage.sql.exec<{ name: string }>("PRAGMA table_info(homes)").toArray().some((column) => column.name === "name")) ctx.storage.sql.exec("ALTER TABLE homes ADD COLUMN name TEXT");
@@ -266,13 +267,45 @@ export class TrialRegistry extends DurableObject<Env> {
     this.ctx.storage.sql.exec(
       `INSERT INTO plans (key_sha256, ref, link_id, order_id, status, created_at) VALUES (?, ?, ?, ?, 'pending', ?)
        ON CONFLICT (key_sha256) DO UPDATE SET ref = excluded.ref, link_id = excluded.link_id, order_id = excluded.order_id,
+         customer_id = CASE WHEN plans.status = 'active' THEN plans.customer_id END,
+         subscription_id = CASE WHEN plans.status = 'active' THEN plans.subscription_id END,
          status = CASE WHEN plans.status = 'active' THEN plans.status ELSE 'pending' END`,
       input.keySha256, input.ref, input.linkId, input.orderId, now,
     );
+    this.ctx.storage.sql.exec("INSERT OR REPLACE INTO plan_checkouts (ref, key_sha256, order_id, link_id, created_at) VALUES (?, ?, ?, ?, ?)", input.ref, input.keySha256, input.orderId, input.linkId, now);
   }
 
   planByRef(ref: string): PlanRow | null {
+    const checkout = this.ctx.storage.sql.exec<{ key_sha256: string }>("SELECT key_sha256 FROM plan_checkouts WHERE ref = ?", ref).toArray()[0];
+    if (checkout) return this.planFor(checkout.key_sha256);
     return this.ctx.storage.sql.exec<PlanRow>("SELECT * FROM plans WHERE ref = ?", ref).toArray()[0] ?? null;
+  }
+
+  checkoutsFor(keySha256: string): Checkout[] {
+    const checkouts = this.ctx.storage.sql.exec<{ order_id: string; link_id: string; created_at: number; returned_at: number | null }>(
+      "SELECT order_id, link_id, created_at, returned_at FROM plan_checkouts WHERE key_sha256 = ? ORDER BY created_at DESC, rowid DESC LIMIT 5", keySha256,
+    ).toArray().map((row) => ({ orderId: row.order_id, linkId: row.link_id, createdAt: row.created_at, returnedAt: row.returned_at }));
+    const plan = this.planFor(keySha256);
+    if (plan && !checkouts.some((checkout) => checkout.orderId === plan.order_id)) checkouts.push({ orderId: plan.order_id, linkId: plan.link_id, createdAt: plan.created_at, returnedAt: null });
+    return checkouts;
+  }
+
+  noteReturned(ref: string): void {
+    this.ctx.storage.sql.exec("UPDATE plan_checkouts SET returned_at = ? WHERE ref = ? AND returned_at IS NULL", Date.now(), ref);
+  }
+
+  checkedPlan(keySha256: string): void {
+    this.ctx.storage.sql.exec("UPDATE plans SET checked_at = ? WHERE key_sha256 = ?", Date.now(), keySha256);
+  }
+
+  claimedByOthers(exceptKeySha256: string): Claimed {
+    const sql = this.ctx.storage.sql;
+    return {
+      subscriptionIds: sql.exec<{ subscription_id: string }>("SELECT subscription_id FROM plans WHERE subscription_id IS NOT NULL AND key_sha256 <> ?", exceptKeySha256)
+        .toArray().map((row) => row.subscription_id),
+      orderIds: sql.exec<{ order_id: string }>("SELECT order_id FROM plan_checkouts WHERE key_sha256 <> ? UNION SELECT order_id FROM plans WHERE key_sha256 <> ?", exceptKeySha256, exceptKeySha256)
+        .toArray().map((row) => row.order_id),
+    };
   }
 
   planFor(keySha256: string): PlanRow | null {
@@ -283,7 +316,11 @@ export class TrialRegistry extends DurableObject<Env> {
     const sql = this.ctx.storage.sql;
     const now = Date.now();
     const plan = this.planFor(input.keySha256);
-    const newPeriod = !plan?.period_end || input.periodEnd > plan.period_end;
+    if (plan?.subscription_id !== input.subscriptionId
+      && sql.exec("SELECT 1 FROM plans WHERE subscription_id = ? AND key_sha256 <> ?", input.subscriptionId, input.keySha256).toArray().length > 0) {
+      throw new Error(`subscription ${input.subscriptionId} already backs another plan`);
+    }
+    const newPeriod = !plan?.period_end || input.periodEnd > plan.period_end + 7 * DAY_MS;
     sql.exec(
       "UPDATE plans SET customer_id = ?, subscription_id = ?, status = ?, period_end = ?, checked_at = ? WHERE key_sha256 = ?",
       input.customerId, input.subscriptionId, input.status, input.periodEnd, now, input.keySha256,
@@ -573,7 +610,9 @@ export class TrialRegistry extends DurableObject<Env> {
 
   private async renewedPlan(keySha256: string): Promise<boolean> {
     const plan = this.planFor(keySha256);
-    if (!plan?.subscription_id || !plan.customer_id || plan.status === "ended" || !squareConfigured(this.env)) return false;
+    if (!plan || plan.status === "ended" || !squareConfigured(this.env)) return false;
+    if (plan.status === "pending") return await this.linkedBeforeEnding(plan);
+    if (!plan.subscription_id) return false;
     const current = await subscription(this.env, plan.subscription_id);
     const until = current ? paidThrough(current, Date.now()) : null;
     if (!current || until === null || until <= Date.now()) {
@@ -581,10 +620,28 @@ export class TrialRegistry extends DurableObject<Env> {
       return false;
     }
     await this.applyPlan({
-      keySha256, customerId: plan.customer_id, subscriptionId: plan.subscription_id,
-      status: current.status === "CANCELED" ? "canceled" : "active", periodEnd: until,
+      keySha256, customerId: plan.customer_id ?? current.customerId ?? "", subscriptionId: plan.subscription_id,
+      status: planStatus(current), periodEnd: until,
       limitMs: planPolicy(this.env).limitMs, graceMs: planPolicy(this.env).graceMs,
     });
+    return true;
+  }
+
+  private async linkedBeforeEnding(plan: PlanRow): Promise<boolean> {
+    const now = Date.now();
+    const purchase = await findPurchase(this.env, this.checkoutsFor(plan.key_sha256), this.claimedByOthers(plan.key_sha256), now);
+    const until = purchase.sub ? paidThrough(purchase.sub, now) : null;
+    if (purchase.sub && until !== null) {
+      await this.applyPlan({
+        keySha256: plan.key_sha256, customerId: purchase.sub.customerId ?? "", subscriptionId: purchase.sub.id,
+        status: planStatus(purchase.sub), periodEnd: until,
+        limitMs: planPolicy(this.env).limitMs, graceMs: planPolicy(this.env).graceMs,
+      });
+      return true;
+    }
+    if (purchase.paidAt === null || now - purchase.paidAt > 31 * DAY_MS) return false;
+    this.ctx.storage.sql.exec("UPDATE trials SET expires_at = MAX(expires_at, ?) WHERE key_sha256 = ?", now + DAY_MS, plan.key_sha256);
+    console.warn("laterdog computers: a paid checkout is not linked yet, so its computer stays another day");
     return true;
   }
 
