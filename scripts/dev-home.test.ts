@@ -1,6 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { list } from "tar";
@@ -208,6 +209,12 @@ describe("packing the server bundle a home unpacks and starts as its service use
     return { root, dist };
   }
 
+  function archiveOf(root: string, { bytes }: { bytes: Buffer }) {
+    const archive = join(root, "packed.tgz");
+    writeFileSync(archive, bytes);
+    return archive;
+  }
+
   async function modes(archive: string) {
     const seen: Record<string, number> = {};
     await list({ file: archive, onReadEntry: (entry) => { seen[entry.path] = entry.mode & 0o7777; } });
@@ -218,13 +225,14 @@ describe("packing the server bundle a home unpacks and starts as its service use
     const { root } = builtServer(["cloud-home-start.js", "index.js", "laterdog/main.js", "._index.js"]);
     try {
       const packed = await packServer(root, { id: "rel-test", label: "test", commit: "a".repeat(40) });
-      const seen = await modes(packed.archive);
+      const archive = archiveOf(root, packed);
+      const seen = await modes(archive);
       expect(seen["./"]).toBe(0o755);
       expect(seen["./laterdog/"]).toBe(0o755);
       expect(seen["./index.js"]).toBe(0o644);
       expect(seen["./release.json"]).toBe(0o644);
       expect(Object.keys(seen)).not.toContain("./._index.js");
-      expect(await archiveProblems(packed.archive)).toEqual([]);
+      expect(await archiveProblems(archive)).toEqual([]);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -235,8 +243,8 @@ describe("packing the server bundle a home unpacks and starts as its service use
     const owned = builtServer(files);
     const usual = builtServer(files, { file: 0o644, folder: 0o755, script: 0o755 });
     try {
-      const fromOwned = await modes((await packServer(owned.root, undefined)).archive);
-      const fromUsual = await modes((await packServer(usual.root, undefined)).archive);
+      const fromOwned = await modes(archiveOf(owned.root, await packServer(owned.root, undefined)));
+      const fromUsual = await modes(archiveOf(usual.root, await packServer(usual.root, undefined)));
       expect(fromOwned).toEqual(fromUsual);
       expect(fromOwned["./mcp-server.js"]).toBe(0o755);
       expect(fromOwned["./laterdog/main.js"]).toBe(0o644);
@@ -267,11 +275,28 @@ describe("packing the server bundle a home unpacks and starts as its service use
     }
   });
 
+  it("leaves nothing in the temporary folder, whether it packs the bundle or refuses it", async () => {
+    const whole = builtServer(["cloud-home-start.js", "index.js"]);
+    const partial = builtServer(["cloud-home-start.js"]);
+    const scratch = mkdtempSync(join(tmpdir(), "laterdog-pack-tmp-"));
+    vi.stubEnv("TMPDIR", scratch);
+    try {
+      expect(tmpdir()).toBe(scratch);
+      const packed = await packServer(whole.root, undefined);
+      expect(createHash("sha256").update(packed.bytes).digest("hex")).toBe(packed.hash);
+      await expect(packServer(partial.root, undefined)).rejects.toThrow("index.js is missing");
+      expect(readdirSync(scratch)).toEqual([]);
+    } finally {
+      vi.unstubAllEnvs();
+      for (const folder of [whole.root, partial.root, scratch]) rmSync(folder, { recursive: true, force: true });
+    }
+  });
+
   it("ships a release's window beside its server, readable by the service user", async () => {
     const { root } = builtServer(["cloud-home-start.js", "index.js", "window/index.html", "window/assets/app.js"]);
     try {
       const packed = await packServer(root, { id: "rel-test", label: "test", commit: "a".repeat(40) }, { window: true });
-      const seen = await modes(packed.archive);
+      const seen = await modes(archiveOf(root, packed));
       expect(seen["./window/"]).toBe(0o755);
       expect(seen["./window/index.html"]).toBe(0o644);
       expect(seen["./window/assets/app.js"]).toBe(0o644);
@@ -283,7 +308,7 @@ describe("packing the server bundle a home unpacks and starts as its service use
   it("leaves a window folder out of a bundle that is not a release, so a save from a checkout never ships a stale window", async () => {
     const { root } = builtServer(["cloud-home-start.js", "index.js", "window/index.html", "window/assets/app.js", "windows-notes.js"]);
     try {
-      const seen = await modes((await packServer(root, undefined)).archive);
+      const seen = await modes(archiveOf(root, await packServer(root, undefined)));
       expect(Object.keys(seen).filter((name) => name.startsWith("./window/"))).toEqual([]);
       expect(seen["./windows-notes.js"]).toBe(0o644);
     } finally {
