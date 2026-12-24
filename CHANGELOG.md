@@ -3,7 +3,10 @@
 ## 0.3.52 — 2026-12-23
 
 - **Ctrl and Command with letters work on your Mac's screen from your phone.** Each shortcut presses the key your Mac's own keyboard layout uses for that letter.
-- **Fixes and library updates** from across later.dog.
+- **A dog asks before it leaves its sandbox, and in work a webhook started.** Both now wait on a card, and the approval settings say what happens in each mode. A Codex dog with Auto-review off asks more often than before.
+- **Replies start sooner.** Starting a turn no longer holds up everything else.
+- **Dogs work web pages by their parts.** They read the controls on a page and wait for the screen to settle before the next step.
+- **Security updates** for included libraries.
 
 ## 0.3.51 — 2026-12-23
 
