@@ -8,6 +8,11 @@ checklist at the end as the first real test.
 
 ## Turning it on
 
+The feature is behind a switch. Without `"features": { "screenMemory": true }` in later.dog's
+`config.json` there is no menu, nothing is read and dogs get no search tool. Set it, then restart
+later.dog. Taking it out stops reading within one round, and leaves only **Clear History** if there is
+history.
+
 1. Choose **later.dog → Screen Memory → Turn On…** in the menu bar.
 2. If macOS has not allowed later.dog under Accessibility, choose **Ask macOS**, allow it, then choose
    **Turn On…** again. Nothing else in this feature asks for a permission.
@@ -43,7 +48,14 @@ Left out, even if listed:
 - web browsers whose private windows cannot be recognised. The Memory icon says so when one is in front;
 - password and other secure fields, and fields labelled as passwords, codes or card numbers, with
   everything inside them;
-- windows whose title mentions a password or a bank, or names a password manager.
+- windows whose title mentions a password or a bank, or names a password manager or one of a list of
+  money services;
+- browser pages whose address names a bank, a password manager or one of those services, and pages that
+  belong to a browser extension;
+- a window whose title changes while it is being read, that time.
+
+Banking and money websites are only recognised by those names. A bank whose page title and address name
+neither the word bank nor a listed service is remembered like any other page.
 
 These rules work from names, labels and titles. They do not find a secret typed into ordinary text.
 

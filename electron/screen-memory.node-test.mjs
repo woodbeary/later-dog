@@ -16,6 +16,7 @@ import {
   createScreenMemoryFeature,
   createScreenMemoryMenu,
   screenMemoryFiles,
+  screenMemorySwitchedOn,
   turnOnDetail,
 } from "./screen-memory.mjs";
 import { READER_SCRIPT, createScreenMemoryReader, readFrontWindow } from "./screen-memory-reader.mjs";
@@ -68,7 +69,7 @@ function fakeReader() {
   return reader;
 }
 
-function harness(t, { allow = [], permitted = true, limits, on = true } = {}) {
+function harness(t, { allow = [], permitted = true, limits, on = true, switched = { on: true } } = {}) {
   const logged = [];
   const changes = [];
   const root = folder(t);
@@ -82,6 +83,7 @@ function harness(t, { allow = [], permitted = true, limits, on = true } = {}) {
     reader,
     limits,
     permitted: () => access.granted,
+    available: () => switched.on,
     connection: { executable: "/usr/bin/true", script: "/opt/screen-memory-tools.mjs" },
     now: () => (clock += 1000),
     setTimer: timers.setTimer,
@@ -199,6 +201,10 @@ const LEFT_OUT = [
   { bundleId: "com.example.money", name: "Northern Bank" },
   { bundleId: "com.example.ledger", name: "Accounts", category: "public.app-category.finance" },
   { bundleId: "dog.later.app", name: "later.dog" },
+  { bundleId: "com.example.a", name: "Codebook" },
+  { bundleId: "com.example.b", name: "AuthPass" },
+  { bundleId: "com.example.c", name: "QtPass" },
+  { bundleId: "com.example.d", name: "Raivo" },
   { bundleId: "com.apple.Safari", name: "Safari" },
   { bundleId: "company.thebrowser.Browser", name: "Arc" },
   { bundleId: "com.example.browser", name: "Other Browser", browser: true },
@@ -231,6 +237,13 @@ test("password managers, finance apps, private windows and unreadable browsers a
     "My Vault | NordPass",
     "Keeper Vault",
     "Proton Pass",
+    "Wells Fargo - Accounts - Google Chrome",
+    "Fidelity Investments - Google Chrome",
+    "Coinbase - Portfolio - Google Chrome",
+    "Chase.com - Google Chrome",
+    "Charles Schwab | Summary - Google Chrome",
+    "Venmo - Google Chrome",
+    "Raivo backup - Google Chrome",
   ]) {
     reader.next = windowOf(CHROME, `text behind ${window}`, { window });
     await memory.tick();
@@ -254,6 +267,11 @@ test("those apps cannot be added to the allow list", (t) => {
   assert.deepEqual(h.memory.state().allowed, [CHROME]);
 });
 
+const SECRET_LABELS = [
+  "Recovery phrase", "Seed phrase", "Private key", "Account number", "Routing number", "SSN", "Authentication code",
+  "Backup codes", "Access key", "Enter 6-digit code", "Passwort", "Contraseña",
+];
+
 test("secure fields and fields labelled as secrets are dropped before anything is written", async (t) => {
   const h = harness(t, { allow: [NOTES] });
   await h.see({
@@ -267,13 +285,14 @@ test("secure fields and fields labelled as secrets are dropped before anything i
       { role: "AXTextField", subrole: "", label: "Verification code", text: ["981234"] },
       { role: "AXTextField", subrole: "", label: "Card number", text: ["4111 1111 1111 1111"] },
       { role: "AXStaticText", subrole: "", label: "", text: ["••••••••"] },
+      ...SECRET_LABELS.map((label, index) => ({ role: "AXTextField", subrole: "", label, text: [`labelled-secret-${index}`] })),
       { role: "AXTextField", subrole: "", label: "Search", text: ["recipes"] },
     ],
   });
 
   assert.deepEqual(contents(h.files), ["Welcome back\nrecipes"]);
   const written = onDisk(h.files);
-  for (const secret of ["hunter2-secure-value", "hunter3-secure-value", "hunter4-shown-value", "981234", "4111 1111"]) {
+  for (const secret of ["labelled-secret-", "hunter2-secure-value", "hunter3-secure-value", "hunter4-shown-value", "981234", "4111 1111"]) {
     assert.equal(written.includes(secret), false, secret);
   }
 });
@@ -590,6 +609,8 @@ function featureElectron(t) {
   const electron = fakeElectron();
   const events = {};
   const userData = folder(t);
+  const configFile = path.join(folder(t), "config.json");
+  fs.writeFileSync(configFile, '{"features":{"screenMemory":true}}');
   return {
     ...electron,
     electron,
@@ -605,6 +626,7 @@ function featureElectron(t) {
       systemPreferences: { isTrustedAccessibilityClient: (prompt) => (electron.prompts.push(prompt), true) },
       iconPath: "/icon.png",
       requestAccessibility: electron.requestAccessibility,
+      configFile,
       changed: () => {},
       log: () => {},
     },
@@ -669,6 +691,7 @@ test("the desktop app creates the feature, shows its menu and closes it at quit"
   assert.match(main, /requestAccessibility: \(\) => requestPermission\("accessibility", macPermissionHost\(\)\)/);
   assert.match(main, /sessionItems: \[\.\.\.\(screenMemory\?\.menuItems\(\) \?\? \[\]\)/);
   assert.match(main, /screenMemory\?\.close\(\);/);
+  assert.match(main, /configFile: path\.join\(desktopDataDir\(\), "config\.json"\)/);
 });
 
 test("remembering and searching make no network connection", async (t) => {
@@ -778,6 +801,7 @@ function fakeMac({ app, window, browsers = [], menus = ENGLISH_MENUS, trusted = 
       return node[name];
     },
     visibleText: (node) => node.visible,
+    address: (node) => node.AXURL ?? "",
     window: () => {
       reads.push("window");
       return window;
@@ -908,11 +932,92 @@ test("the reader skips a browser window whose controls it could not finish check
   assert.equal(readFrontWindow(fakeMac({ app: CHROME, window: deep }), shallow).skipped, "unchecked");
 });
 
+test("a window whose title changes while it is read is dropped", () => {
+  const window = element("AXWindow", { AXTitle: "Recipes" }, [element("AXStaticText", { AXValue: "Reset your password words" })]);
+  const mac = fakeMac({ app: NOTES, window });
+  const children = mac.children;
+  mac.children = (node) => {
+    window.AXTitle = "Reset your password - My Bank";
+    return children(node);
+  };
+
+  const seen = readFrontWindow(mac, policyFor(NOTES));
+
+  assert.equal(seen.skipped, "changed");
+  assert.equal(seen.nodes, undefined);
+});
+
+test("a browser page at a money or password address is skipped, and extension pages are not read", () => {
+  const read = (address) => {
+    const page = element("AXWebArea", { AXURL: address }, [element("AXStaticText", { AXValue: "page words" })]);
+    const toolbar = element("AXStaticText", { AXValue: "toolbar words" });
+    return readFrontWindow(fakeMac({ app: CHROME, window: element("AXWindow", { AXTitle: "Account summary" }, [toolbar, page]) }), policyFor(CHROME));
+  };
+
+  for (const address of ["https://secure.chase.com/web/auth", "https://www.bankofamerica.com/", "https://www.wellsfargo.com/a", "https://user@vault.bitwarden.com/#/vault", "http://onlinebanking.example:8443/"]) {
+    const seen = read(address);
+    assert.equal(seen.skipped, "sensitive", address);
+    assert.equal(seen.nodes, undefined, address);
+  }
+  const popup = JSON.stringify(read("chrome-extension://abcdef/popup.html").nodes);
+  assert.match(popup, /toolbar words/);
+  assert.doesNotMatch(popup, /page words/);
+  for (const address of ["https://example.com/bank-holiday", "https://purchase.example/", ""]) {
+    assert.match(JSON.stringify(read(address).nodes), /page words/, address);
+  }
+});
+
+test("without features.screenMemory nothing is offered, read or searched, and old history can still be cleared", async (t) => {
+  const switched = { on: true };
+  const h = menuHarness(t, { switched });
+  h.memory.turnOn();
+  h.memory.allow(NOTES);
+  await h.see(windowOf(NOTES, "from before the switch"));
+  h.menu.sync();
+
+  switched.on = false;
+  await h.see(windowOf(NOTES, "after the switch"));
+  h.menu.sync();
+
+  assert.equal(h.reader.reads.length, 1);
+  assert.equal(h.electron.trays[0].destroyed, true);
+  assert.equal(await h.memory.frontApp(), null);
+  assert.equal(h.memory.turnOn(), false);
+  assert.equal(fs.existsSync(h.files.connection), false);
+  assert.equal(searchScreenMemory(h.files.directory), "Screen memory is turned off on this Mac.");
+  assert.deepEqual(labels(h.submenu()), ["Off", "Clear History"]);
+  item(h.submenu(), "Clear History").click();
+  assert.deepEqual(h.menu.menuItems(), []);
+
+  switched.on = true;
+  await h.see(windowOf(NOTES, "switched back"));
+  assert.deepEqual(contents(h.files), ["switched back"]);
+  assert.equal(fs.existsSync(h.files.connection), true);
+});
+
+test("only features.screenMemory set to true switches the desktop feature on", (t) => {
+  const file = path.join(folder(t), "config.json");
+  assert.equal(screenMemorySwitchedOn(file), false);
+  for (const config of ["{", "null", "{}", '{"features":{}}', '{"features":{"screenMemory":"true"}}', '{"features":{"screenMemory":false}}']) {
+    fs.writeFileSync(file, config);
+    assert.equal(screenMemorySwitchedOn(file), false, config);
+    const mac = featureElectron(t);
+    const reader = fakeReader();
+    const feature = createScreenMemoryFeature({ ...mac.options, configFile: file, platform: "darwin", reader });
+    assert.deepEqual(feature.menuItems(), [], config);
+    assert.equal(feature.memory.turnOn(), false, config);
+    feature.close();
+  }
+  fs.writeFileSync(file, '{"features":{"screenMemory":true}}');
+  assert.equal(screenMemorySwitchedOn(file), true);
+});
+
 test("the script handed to macOS runs on its own and reads only through read calls", () => {
   const asked = [];
   const string = (value) => ({ js: value, isKindOfClass: (kind) => kind === "NSString" });
   const array = (values) => ({ count: values.length, objectAtIndex: (index) => values[index], isKindOfClass: (kind) => kind === "NSArray" });
   const node = (attributes) => ({ attributes });
+  const link = { isKindOfClass: (kind) => kind === "NSURL" || kind?.URLWithString !== undefined, absoluteString: { js: "https://www.wellsfargo.com/" } };
   const window = node({
     AXRole: string("AXWindow"),
     AXTitle: string("Shopping"),
@@ -954,6 +1059,9 @@ test("the script handed to macOS runs on its own and reads only through read cal
   assert.equal(seen.window, "Shopping");
   assert.deepEqual(seen.nodes.map((entry) => entry.text), [["Shopping"], ["oat milk"], ["the part in view"]]);
   assert.ok(asked.includes("AXStringForRange"));
+
+  window.attributes.AXChildren = array([node({ AXRole: string("AXWebArea"), AXURL: link })]);
+  assert.equal(JSON.parse(run([JSON.stringify(policyFor(NOTES))])).skipped, "sensitive");
   assert.doesNotMatch(READER_SCRIPT, /PerformAction|SetAttributeValue|CGEvent|AXTrustedCheckOptionPrompt|IsProcessTrustedWithOptions/);
 });
 

@@ -37,7 +37,7 @@ function snippet(content, terms) {
 export function searchScreenMemory(directory, { query, app, since_minutes: sinceMinutes, limit } = {}, now = Date.now()) {
   const files = screenMemoryFiles(directory);
   const settings = readScreenMemorySettings(files.settings);
-  if (!settings.enabled) return "Screen memory is turned off on this Mac.";
+  if (!settings.enabled || !fs.existsSync(files.connection)) return "Screen memory is turned off on this Mac.";
   const allowed = new Set(settings.allowed
     .filter((entry) => !excludedApp(entry) && !unreadableBrowser(entry))
     .map((entry) => entry.bundleId));

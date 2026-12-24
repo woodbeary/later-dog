@@ -56,6 +56,15 @@ export function macBridge() {
     },
     element: attribute,
     string,
+    address: (element) => {
+      try {
+        const url = attribute(element, "AXURL");
+        if (!url) return "";
+        return url.isKindOfClass($.NSURL) ? url.absoluteString.js : text(url);
+      } catch {
+        return "";
+      }
+    },
     visibleText: (element) => {
       try {
         const range = attribute(element, "AXVisibleCharacterRange");
@@ -137,9 +146,16 @@ export function readFrontWindow(mac, policy) {
 
   const nodes = [];
   let characters = 0;
+  let sensitivePage = false;
   const head = (value) => value.slice(0, policy.limits.value);
   const tail = (value) => value.slice(-policy.limits.value);
   walk(true, (element, role, subrole) => {
+    if (role === "AXWebArea") {
+      const address = mac.address(element);
+      if (test(policy.extensionAddress, address)) return "prune";
+      sensitivePage = test(policy.sensitiveAddress, /^https?:\/\/(?:[^/?#@]*@)?([^/?#:]+)/i.exec(address)?.[1] ?? "");
+      if (sensitivePage) return false;
+    }
     const input = /^AX(TextField|TextArea|ComboBox|SearchField)$/.test(role);
     const titled = head(mac.string(element, "AXTitle"));
     const described = head(mac.string(element, "AXDescription"));
@@ -163,6 +179,8 @@ export function readFrontWindow(mac, policy) {
     characters += text.join("").length;
     return characters < policy.limits.chars;
   });
+  if (sensitivePage) return { ...seen, skipped: "sensitive" };
+  if (mac.string(window, "AXTitle") !== title) return { ...seen, skipped: "changed" };
   return { ...seen, window: title, nodes };
 }
 

@@ -23,14 +23,17 @@ const UNMARKED_BROWSERS = Object.freeze([
   "org.torproject.torbrowser", "com.duckduckgo.macos.browser",
 ]);
 
-const PASSWORD_KEEPERS = "1password|agilebits|bitwarden|lastpass|dashlane|keepass|keychain|enpass|nordpass|roboform|strongbox|proton\\W?pass|passkey|authenticator|authy|outercorner|elpass|2fas|step\\W?two|ente\\W?auth|padloc|buttercup|safeincloud|msecure|macpass|keeweb";
+const PASSWORD_KEEPERS = "1password|agilebits|bitwarden|lastpass|dashlane|keepass|keychain|enpass|nordpass|roboform|strongbox|proton\\W?pass|passkey|authenticator|authy|outercorner|elpass|2fas|step\\W?two|ente\\W?auth|padloc|buttercup|safeincloud|msecure|macpass|keeweb|codebook|authpass|qtpass|raivo|gopass|passbolt|lesspass|psono|passwork";
+const MONEY_NAMES = "paypal|venmo|revolut|brokerage|coinbase|schwab|fidelity|vanguard|robinhood|wells\\W{0,3}fargo|capital\\W{0,3}one|american\\W{0,3}express|ameritrade|binance|kraken|merrill|credit\\W{0,3}union";
 
 export const SCREEN_RULES = Object.freeze({
   excluded: `^dog\\.later\\.|^com\\.github\\.electron$|${PASSWORD_KEEPERS}|keeper|password|wallet|bank|credit\\W?union|paypal|venmo|revolut|brokerage|quicken|moneymoney|ledger|coinbase|schwab|fidelity|vanguard|robinhood|wells\\W?fargo|capital\\W?one|\\bsecrets\\b|\\botp\\b`,
   privateWindow: "\\bincognito\\b|\\binprivate\\b|private browsing|private window|[([](private|guest)\\b[^)\\]]*[)\\]]|(^|[-\\u2013\\u2014|:]\\s*)private\\s*$",
-  sensitiveTitle: `\\bpassword|\\bpasscode\\b|\\bbank(ing)?\\b|credit union|\\bpaypal\\b|\\bkeeper\\b|${PASSWORD_KEEPERS}`,
+  sensitiveTitle: `\\bpassword|\\bpasscode\\b|\\bbank(ing)?\\b|\\bkeeper\\b|\\bchase\\b|\\bamex\\b|\\bciti\\b|\\be\\W?trade\\b|\\bsofi\\b|\\busaa\\b|${MONEY_NAMES}|${PASSWORD_KEEPERS}`,
+  sensitiveAddress: `bank|password|keeper|^pass\\.proton\\.|(^|\\.)(chase|citi|sofi|usaa|etrade|navyfederal|discover)\\.|${MONEY_NAMES}|${PASSWORD_KEEPERS}`,
+  extensionAddress: "^[a-z-]*extension:",
   secure: "secure|password",
-  sensitiveLabel: "password|passcode|passphrase|one.?time|verification code|security code|card number|\\bcvv\\b|\\bcvc\\b|\\bpin\\b|social security|secret|api.?key|\\btoken\\b",
+  sensitiveLabel: "password|passcode|passphrase|one.?time|verification code|security code|card number|\\bcvv\\b|\\bcvc\\b|\\bpin\\b|social security|\\bssn\\b|secret|api.?key|access.?key|private.?key|\\btoken\\b|recovery|seed phrase|mnemonic|account.?(number|no\\b)|routing|\\biban\\b|auth(entication)? code|back.?up.?codes?|\\d.?digit|\\b2fa\\b|\\bmfa\\b|two.?factor|passwort|kennwort|contrase|mot de passe|\\bsenha\\b|wachtwoord",
   englishMenus: Object.freeze(["File", "Edit", "History"]),
   markedBrowsers: MARKED_BROWSERS,
   knownBrowsers: Object.freeze([...MARKED_BROWSERS, ...UNMARKED_BROWSERS]),
@@ -59,6 +62,14 @@ export function screenText(nodes, limit = SCREEN_MEMORY_LIMITS.entryChars) {
     }
   }
   return [...lines].join("\n").slice(0, limit);
+}
+
+export function screenMemorySwitchedOn(file) {
+  try {
+    return JSON.parse(fs.readFileSync(file, "utf8")).features?.screenMemory === true;
+  } catch {
+    return false;
+  }
 }
 
 export function screenMemoryFiles(directory) {
@@ -172,6 +183,7 @@ export function createScreenMemory({
   reader,
   permitted,
   connection,
+  available = () => true,
   limits = SCREEN_MEMORY_LIMITS,
   everyMs = READ_EVERY_MS,
   now = Date.now,
@@ -223,7 +235,7 @@ export function createScreenMemory({
     if (failure && failure !== failing) log(`screen memory read failed: ${failure}`);
     failing = failure;
     skipped = skip;
-    const status = JSON.stringify([Boolean(failing), skipped, permitted()]);
+    const status = JSON.stringify([Boolean(failing), skipped, permitted(), available()]);
     if (status === shown) return;
     shown = status;
     changed();
@@ -251,10 +263,15 @@ export function createScreenMemory({
     const abort = new AbortController();
     reading = abort;
     try {
+      if (!available()) {
+        unpublish();
+        return report(null, null);
+      }
+      if (!fs.existsSync(files.connection)) publish();
       if (!permitted()) return report(null, null);
       if (!settings.allowed.length) return report(null, null);
       const seen = await reader.read(policy(), abort.signal);
-      if (turn === generation && recording()) remember(seen);
+      if (turn === generation && recording() && available()) remember(seen);
     } catch (error) {
       if (turn === generation) report(String(error?.code ?? error?.name ?? "error"), null);
     } finally {
@@ -266,6 +283,7 @@ export function createScreenMemory({
   return {
     tick,
     state: () => ({
+      available: available(),
       enabled: settings.enabled,
       paused: settings.paused,
       permitted: permitted(),
@@ -276,11 +294,12 @@ export function createScreenMemory({
     }),
     start() {
       if (!settings.enabled) return unpublish();
-      publish();
+      if (available()) publish();
+      else unpublish();
       schedule();
     },
     turnOn() {
-      if (!permitted()) return false;
+      if (!available() || !permitted()) return false;
       Object.assign(settings, { enabled: true, paused: false });
       save();
       publish();
@@ -314,7 +333,7 @@ export function createScreenMemory({
       else if (!reading) schedule();
     },
     async frontApp() {
-      if (!settings.enabled) return null;
+      if (!settings.enabled || !available()) return null;
       const seen = await reader.frontApp(policy());
       if (seen?.failed) report(String(seen.failed), skipped);
       if (!seen?.bundleId) return null;
@@ -368,7 +387,7 @@ const SKIPPED_BECAUSE = Object.freeze({
 const TURN_ON_TERMS = [
   "About every 15 seconds, later.dog reads the text of the front window, only in apps you allow. That can include text scrolled out of view. It is kept in a small database on this Mac, which is never synced or uploaded. The newest text stays there, up to 2,000 windows or 6 MB, until you clear it.",
   "A dog on this Mac can search it in any of its turns, including one started by someone else's message, a webhook or a routine. What it finds leaves this Mac: it is sent to that dog's AI model with its request, and stays in that conversation, which goes wherever your conversations go.",
-  "Password managers, finance apps, private browser windows and password fields are left out. Private windows are recognised by the words an English-language browser puts on them. Some web browsers are not remembered at all. Other secrets in ordinary text are not detected.",
+  "Password managers, finance apps, private browser windows and password fields are left out. A banking or money website is left out only when its title or address names a bank or a service later.dog knows. Others are remembered. Private windows are recognised by the words an English-language browser puts on them. Some web browsers are not remembered at all. Other secrets in ordinary text are not detected.",
 ];
 
 export function turnOnDetail({ allowed, history }) {
@@ -420,6 +439,7 @@ export function createScreenMemoryMenu({ memory, Tray, Menu, nativeImage, dialog
   const items = (front) => {
     const state = memory.state();
     const clear = { label: "Clear History", click: () => memory.clear() };
+    if (!state.available) return state.history ? [note("Off"), clear] : [];
     if (!state.enabled) return [note("Off"), { label: "Turn On…", click: () => void turnOn() }, ...(state.history ? [clear] : [])];
     return [
       note(!state.permitted ? "Waiting for the Accessibility permission" : state.paused ? "Paused" : state.failed ? "Reading failed, nothing is being remembered" : "On, kept on this Mac only"),
@@ -446,7 +466,7 @@ export function createScreenMemoryMenu({ memory, Tray, Menu, nativeImage, dialog
 
   const sync = () => {
     const state = memory.state();
-    if (!state.enabled) {
+    if (!state.enabled || !state.available) {
       tray?.destroy();
       tray = null;
       return;
@@ -462,7 +482,10 @@ export function createScreenMemoryMenu({ memory, Tray, Menu, nativeImage, dialog
   };
 
   return {
-    menuItems: () => [{ label: "Screen Memory", submenu: items(undefined) }],
+    menuItems() {
+      const submenu = items(undefined);
+      return submenu.length ? [{ label: "Screen Memory", submenu }] : [];
+    },
     refresh() {
       sync();
       changed();
@@ -485,6 +508,7 @@ export function createScreenMemoryFeature({
   systemPreferences,
   iconPath,
   requestAccessibility,
+  configFile,
   changed,
   log,
   platform = process.platform,
@@ -496,6 +520,7 @@ export function createScreenMemoryFeature({
     files: screenMemoryFiles(path.join(app.getPath("userData"), "screen-memory")),
     reader,
     permitted: () => accessibilityStatus(systemPreferences) === "granted",
+    available: () => screenMemorySwitchedOn(configFile),
     connection: { executable: process.execPath, script: fileURLToPath(new URL("./screen-memory-tools.mjs", import.meta.url)) },
     changed: () => menu.refresh(),
     log,

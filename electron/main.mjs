@@ -3148,6 +3148,7 @@ app.whenReady().then(async () => {
   startUpdater();
   screenMemory = createScreenMemoryFeature({
     app, Tray, Menu, nativeImage, dialog, powerMonitor, systemPreferences, iconPath: APP_ICON, changed: refreshApplicationMenu, log: slog,
+    configFile: path.join(desktopDataDir(), "config.json"),
     requestAccessibility: () => requestPermission("accessibility", macPermissionHost()),
   });
   refreshApplicationMenu();

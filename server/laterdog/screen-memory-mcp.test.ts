@@ -65,7 +65,7 @@ describe("screen memory's search tool for dogs", () => {
 
   it("is mounted by the server next to a dog's other tool servers", () => {
     const server = readFileSync(new URL("../index.ts", import.meta.url), "utf8");
-    expect(server).toContain("screenMemoryServers({ dog: bot, dataDir: DATA_DIR, cloudHome: Boolean(CLOUD_HOME) })");
+    expect(server).toContain("screenMemoryEnabled(cfg) ? screenMemoryServers({ dog: bot, dataDir: DATA_DIR, cloudHome: Boolean(CLOUD_HOME) }) : {}");
     expect(server).toContain("managedPolicy.filterMcp({ ...screen, ...customMcpServers(cfg, bot.mcpServers) })");
   });
 
