@@ -601,6 +601,9 @@ of the app in front: role, name, state and position, at most 200, never what a p
 `server/laterdog/desktop-tree.ts` (the `desktop_read` tool), which conversations offer only when `features.desktopTools`
 is exactly `true`. Without the variable the reader answers `off` and no accessibility process runs.
 
+A control gets no point and is marked `covered` when the X window on top at its centre is not its own window: under a
+dialog, behind another app, or in a minimised window. Its own open menu does not count as covering it.
+
 - A computer gets the reader with the image: a new computer, or `POST /computers/:id/update` for an existing one. The
   variable is read at every start.
 - Only computers of their own are covered. On the personal box, the box agent starts each dog's screen itself, sets

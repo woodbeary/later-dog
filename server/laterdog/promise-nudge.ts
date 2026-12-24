@@ -57,11 +57,11 @@ const FORWARD = [
 const ACK = /^(?:ok(?:ay)?|alright|all right|got it|sure(?: thing)?|right|great|good|perfect|understood|will do|sounds good|on it|thanks|thank you|cool|yes|yep|yeah|absolutely|of course|no problem|happy to help|makes sense|(?:good|great) (?:idea|call|catch|point|question))\b[^.!]{0,30}$/;
 
 const DONE = /\b(?:done|finished|complete|completed|all set|fixed|merged|shipped|deployed|pass|passed|passes|passing|works|resolved|succeeded|ready|booked|sent|saved|scheduled|posted|published|here's|here is|here are|that's it|that's all|nothing (?:else|more|to do)|no (?:changes|issues|problems))\b/;
-const BLOCKED = /\b(?:blocked|stuck|can't|cannot|can not|couldn't|could not|unable|won't|will not|not able|need (?:you|your)|needs (?:you|your)|wait(?:ing)? (?:for|on) (?:you|your)|let me know|your call|up to you|if you|when you|once you|after you|you'll need|you will need|you need|you can|you could|you should|you might|you may|please|approve|approval|permission|go-ahead|your go ahead|sign in|log in|password)\b/;
+export const BLOCKED = /\b(?:blocked|stuck|can't|cannot|can not|couldn't|could not|unable|won't|will not|not able|need (?:you|your)|needs (?:you|your)|wait(?:ing)? (?:for|on) (?:you|your)|let me know|your call|up to you|if you|when you|once you|after you|you'll need|you will need|you need|you can|you could|you should|you might|you may|please|approve|approval|permission|go-ahead|your go ahead|sign in|log in|password)\b/;
 const DEFERRED = /\b(?:stop here|stop there|pause here|pause there|leave it|leave that|hold off|for now|later|tomorrow|tonight|next (?:week|month|time|session)|this (?:evening|afternoon|weekend)|in the morning|from now on|going forward|in (?:the )?future|remember|keep (?:that |this |it )?in mind|make a note|noted|be here|be around|if needed|when needed|whenever)\b/;
 const LIST_LINE = /^\s*(?:[-*•]|\d+[.)])\s/m;
 
-function plain(text: string): string {
+export function plain(text: string): string {
   return text.replace(/[‘’ʼ]/g, "'").replace(/[*_`]+/g, "").replace(/[ \t]+/g, " ").trim().toLowerCase();
 }
 
@@ -111,15 +111,19 @@ function asksOrHandsOff(message: Message): boolean {
   return message.kind === "activity" && Boolean(tool.itemId) && WAITS_ON_OTHERS.test(tool.name);
 }
 
-export function promiseReply(path: readonly Message[], turnId: string, requestMessageId: string): Message | null {
+export function settledReply(path: readonly Message[], turnId: string, requestMessageId: string): Message | null {
   const at = path.findIndex((message) => message.id === requestMessageId);
   if (at === -1 || path[at]!.role !== "user") return null;
   const after = path.slice(at + 1);
   if (after.some((message) => message.role === "user" && !message.steered)) return null;
   const reply = after.findLast((message) => message.role === "bot" && message.kind === "text");
   if (!reply || reply.turnId !== turnId || reply.attachments?.length) return null;
-  if (after.some(asksOrHandsOff)) return null;
-  return endsOnPromise(reply.text) ? reply : null;
+  return after.some(asksOrHandsOff) ? null : reply;
+}
+
+export function promiseReply(path: readonly Message[], turnId: string, requestMessageId: string): Message | null {
+  const reply = settledReply(path, turnId, requestMessageId);
+  return reply && endsOnPromise(reply.text) ? reply : null;
 }
 
 export interface PromiseNudgeHost {

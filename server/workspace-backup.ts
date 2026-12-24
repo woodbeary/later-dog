@@ -44,7 +44,7 @@ const EXCLUDED = new Set([
   ".laterdog-server-child", "environment-id", "sessions.json", "tunnel-account.json",
   "team-computers.json",
   "laterdog-server.lease", "box-create-requests.lock", "messages.db-wal", "messages.db-shm", "home-state.db-wal", "home-state.db-shm",
-  "decider-log",
+  "decider-log", "code-map",
   "cloud-owner.json", "cloud-hold.json", "computers-trial-key", "computers-trial.json", "computers.json", "computers-key",
   "turns-running.json",
   "unanswered-commands.json", "held-follow-ups.json",

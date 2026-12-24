@@ -11,11 +11,23 @@ export interface TurnResultLink {
   url: string;
 }
 
+export interface TurnScreenRecord {
+  sites?: string[];
+  moreSites?: number;
+  controls?: string[];
+  moreControls?: number;
+  clicks?: number;
+  keys?: number;
+  typing?: number;
+  secureFills?: number;
+}
+
 export interface TurnResults {
   files?: TurnResultFile[];
   moreFiles?: number;
   links?: TurnResultLink[];
   commands?: number;
+  screen?: TurnScreenRecord;
 }
 
 export interface ToolTouch {

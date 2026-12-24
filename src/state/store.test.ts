@@ -893,6 +893,14 @@ describe("onboarding quiz", () => {
     expect(next.bots[0]?.messages.find((message) => message.id === "q")?.card?.dismissed).toBe(true);
   });
 
+  it("leaves the morning note open when the person writes about it", () => {
+    const note = { title: "Morning check", subtitle: "The routine “Digest” failed last time.", options: ["Not now"], morningNote: true as const };
+    const noted: Bot = { ...bot, messages: [{ id: "n", role: "bot", kind: "options", card: note, at: 2 }], activeLeafId: "n" };
+    const state = { ...initialState, bots: [noted], selectedId: bot.id };
+    const next = reducer(state, { type: "send", botId: bot.id, text: "why did it fail?" });
+    expect(next.bots[0]?.messages.find((message) => message.id === "n")?.card?.dismissed).toBeUndefined();
+  });
+
   it("hides the quiz when they pick an option", () => {
     const state = { ...initialState, bots: [bot], selectedId: bot.id };
     const next = reducer(state, { type: "answerCard", botId: bot.id, messageId: "q", answer: "Work & projects" });

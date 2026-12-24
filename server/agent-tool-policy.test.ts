@@ -16,6 +16,7 @@ describe("built-in agent tool read policy", () => {
       "tool_result_read",
       "list_routines",
       "skills_list",
+      "table_show", "cg_symbol", "cg_callers", "cg_impact",
     ]);
     for (const name of READ_ONLY_AGENT_TOOL_NAMES) {
       expect(isReadOnlyAgentTool(name)).toBe(true);

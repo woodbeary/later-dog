@@ -1,5 +1,5 @@
 import { CodexHelpers } from "./codex-helpers.ts";
-import { CodexNativeActivity, type CodexActorTarget } from "../laterdog/codex-native-activity.ts";
+import { CodexNativeActivity, type CodexActorTarget, type CodexToolServerFailure } from "../laterdog/codex-native-activity.ts";
 import { enginePlans } from "../laterdog/dog-plan.ts";
 import { codexToolSurfaceArgs } from "./codex-tool-surface.ts";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { homedir } from "node:os";
 import { codexConfigMcpServerNames, mountedMcpServerName } from "./codex-mcp-names.ts";
 
-import { DATA_DIR, DEFAULT_MCP_CALL_TIMEOUT_MINUTES, stripWorkspaceCredentialEnv } from "../config.ts";
+import { codexIdleCompactionEnabled, DATA_DIR, DEFAULT_MCP_CALL_TIMEOUT_MINUTES, loadConfig, stripWorkspaceCredentialEnv } from "../config.ts";
 import { hostedWorkspaceConfigured } from "../enterprise.ts";
 import { cloudHomeConfigured } from "../cloud-home.ts";
 import { serverVersion } from "../environment.ts";
@@ -75,6 +75,8 @@ import { engineIdleLimit, warmEngines } from "../laterdog/warm-engines.ts";
 import { sessionIdlePolicy } from "./session-idle.ts";
 import { codexToolTouch } from "../laterdog/tool-touches.ts";
 import { codexCompactionEvent } from "../laterdog/native-compaction.ts";
+import { startCodexIdleCompaction, type CodexIdleRun } from "../laterdog/codex-idle-compaction.ts";
+import type { IdleCompaction } from "../laterdog/idle-compaction.ts";
 import { helpersStoppedEvent } from "../laterdog/helpers-stopped.ts";
 import { createTurnPhases } from "../laterdog/turn-head-start.ts";
 import { replyTiming } from "../laterdog/turn-timing.ts";
@@ -771,6 +773,8 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
       session: string;
       unfit: () => string | null;
       adopt: (next: WarmTurn) => void;
+      compact: (signal: AbortSignal) => Promise<IdleCompaction>;
+      stopCompacting?: (why: string) => Promise<void>;
       close: (why: string) => Promise<void>;
     }
     const parked = new Map<string, ParkedEngine>();
@@ -868,6 +872,8 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
       const warmKey = codexWarmKey(turn, launchEnv(), turn.botId ? remoteEngineChoice(DATA_DIR, turn.botId) : undefined);
       const warmable = !turn.images?.length && !turn.fork && !turn.sessionReset && !turn.startupRecovery && typeof turn.resumeCursor === "string";
       startPhases.mark(threadId, "setup");
+      const stopCompacting = parked.get(threadId)?.stopCompacting;
+      if (stopCompacting) await stopCompacting("a new message arrived");
       const resting = parked.get(threadId);
       if (resting) {
         const unfit = warmable && resting.key === warmKey && resting.session === turn.resumeCursor ? resting.unfit() : "its settings changed";
@@ -905,6 +911,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
           ...(turn.guestConfined ? GUEST_CONFINED_CODEX_ARGS : [])];
         const baseEnv = new Map(Object.entries(env).filter(([, value]) => value !== undefined));
         const mountedNames = new Set<string>();
+        const mcpNames = new Map<string, string>();
         const selectedMcp = new Map<string, McpServerSpec>();
         const selectedApprovals = new Map<string, boolean>();
         const directoryMounts = new Set<string>();
@@ -930,6 +937,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
           return { command: proxy.command, args: proxy.args ?? [], env: shared };
         };
         const mountSelected = (name: string, mountName: string, server: McpServerSpec, preApproved = true) => {
+          mcpNames.set(mountName, name);
           const scoped = scopedServer(name, mountName, server);
           const selected = remote && scoped ? remote.proxy(mountName, scoped) : scoped;
           if (selected) {
@@ -1016,6 +1024,9 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
       let engineVersion: string | undefined;
       let warmEngine = false;
       let parkedAs: ParkedEngine | undefined;
+      let compaction: CodexIdleRun | undefined;
+      let lastContextTokens: number | undefined;
+      const failedToolServers = new Map<string, CodexToolServerFailure>();
       let toolsReachHome = false;
       let developerInstructions = "";
       let approvalParams: CodexApprovalParams = undefined as unknown as CodexApprovalParams;
@@ -1411,8 +1422,21 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         state.lastErrorSetup ||= setup;
         emit({ ...base(threadId, turnId), type: "runtime.error", message, ...(setup ? { setup: true } : {}) });
       };
+      const noteToolServer = (p: any) => {
+        if (typeof p.name !== "string" || (codexThreadId && typeof p.threadId === "string" && p.threadId !== codexThreadId)) return;
+        const name = mcpNames.get(p.name) ?? p.name;
+        if (p.status === "ready") failedToolServers.delete(name);
+        if (p.status !== "failed") return;
+        const failure: CodexToolServerFailure = { name, status: p.failureReason === "reauthenticationRequired" ? "needs-auth" : "failed", detail: toolDetailPreview(p.error ?? undefined) };
+        failedToolServers.set(name, failure);
+        if (!state.settled) nativeActivity.toolServerFailed(failure);
+      };
       const handleNotification = (msg: any, observe = true) => {
         const p = msg.params ?? {};
+        if (msg.method === "mcpServer/startupStatus/updated") {
+          noteToolServer(p);
+          return;
+        }
         if (observe) nativeActivity.receive(msg);
         if (msg.method === "serverRequest/resolved") {
           const pending = nativeRequests.get(JSON.stringify(p.requestId));
@@ -1570,6 +1594,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
               const b = state.usageBaseline ?? { input: 0, output: 0, cachedInput: 0 };
               const now = shape(t);
               lastTotal = now;
+              if (typeof last?.inputTokens === "number") lastContextTokens = last.inputTokens;
               state.usage = {
                 input: Math.max(0, now.input - b.input),
                 output: Math.max(0, now.output - b.output),
@@ -1629,10 +1654,14 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
       let buf = "";
       child.stdout.setEncoding("utf8");
       child.stdout.on("data", (chunk) => {
-        if (abandoned || state.settled) return;
+        if (abandoned) return;
+        if (state.settled && !parkedAs) {
+          buf = "";
+          return;
+        }
         buf += chunk;
         let nl;
-        while (!state.settled && (nl = buf.indexOf("\n")) !== -1) {
+        while ((!state.settled || parkedAs) && (nl = buf.indexOf("\n")) !== -1) {
           const line = buf.slice(0, nl);
           buf = buf.slice(nl + 1);
           if (!line.trim()) continue;
@@ -1643,6 +1672,10 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
             continue;
           }
           stderrSinceOutput = "";
+          if (state.settled && !compaction) {
+            if (msg.method === "mcpServer/startupStatus/updated") noteToolServer(msg.params ?? {});
+            continue;
+          }
           if (externalAuth?.receive(msg)) continue;
           const loggedMessage = codexNativeIncomingLogMessage(msg, sensitiveResponseIds);
           appendNative(threadId, { dir: "in", source: "codex.app-server", msg: loggedMessage });
@@ -1654,9 +1687,12 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
               else pend.resolve(msg.result);
             }
           } else if (msg.id !== undefined && msg.method) {
-            handleServerRequest(msg);
+            if (!state.settled) handleServerRequest(msg);
+            else send({ jsonrpc: "2.0", id: msg.id, error: { code: -32601, message: `Unsupported server request while resting: ${msg.method}` } });
           } else if (msg.method) {
-            handleNotification(msg);
+            if (!state.settled) handleNotification(msg);
+            else if (msg.method === "mcpServer/startupStatus/updated") noteToolServer(msg.params ?? {});
+            else compaction?.receive(msg);
           }
         }
       });
@@ -1681,6 +1717,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
           if (parkedAs && parked.get(threadId) === parkedAs) parked.delete(threadId);
           if (parkedAs) warmEngines.forget(parkedAs);
           parkedAs = undefined;
+          compaction?.engineClosed();
           void stop();
           return;
         }
@@ -1808,6 +1845,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
           session: codexThreadId,
           unfit: () => remote?.staysWarm() ?? null,
           adopt,
+          compact: (signal) => compactResting(engine, signal),
           close: async (why) => {
             if (parkedAs !== engine) return;
             parkedAs = undefined;
@@ -1815,19 +1853,65 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
             warmEngines.forget(engine);
             notePlacement(DATA_DIR, `[engine] Codex for ${threadId.slice(0, 8)} closes: ${why}`);
             abandoned = true;
+            compaction?.engineClosed();
             await terminate();
           },
         };
         parkedAs = engine;
         parked.set(threadId, engine);
-        warmEngines.rest(engine, {
-          pid: child.pid,
-          onHome: !remote,
-          idleMs: remote ? keepWarm.idleMs(threadId, sessionIdlePolicy("CODEX").idleMs) : engineIdleLimit("CODEX"),
-          close: (why) => { void engine.close(why); },
-        });
+        rest(engine);
         void complete();
         return true;
+      };
+      const rest = (engine: ParkedEngine) => warmEngines.rest(engine, {
+        pid: child.pid,
+        onHome: !remote,
+        idleMs: remote ? keepWarm.idleMs(threadId, sessionIdlePolicy("CODEX").idleMs) : engineIdleLimit("CODEX"),
+        close: (why) => { void engine.close(why); },
+      });
+
+      const saveCompacted = async (session: string, nativeTurn: string | undefined) => {
+        try {
+          if (remote) {
+            if (!nativePath || !nativeTurn) return;
+            await placedChild?.savedCheckpoint();
+            await remote.publish(session, nativePath, nativeTurn);
+          } else if (binding && nativePath) {
+            await binding.rememberHome(session, nativePath);
+          }
+        } catch {
+          notePlacement(DATA_DIR, `[engine] Codex for ${threadId.slice(0, 8)} could not save its checkpoint after an idle summary.`);
+        }
+      };
+      const compactResting = (engine: ParkedEngine, signal: AbortSignal): Promise<IdleCompaction> => {
+        if (engine.stopCompacting || parkedAs !== engine) return Promise.resolve({ kind: "skipped", why: "the engine is busy" });
+        signal.throwIfAborted();
+        warmEngines.wake(engine);
+        const eventTurn = newId();
+        const run = startCodexIdleCompaction({
+          session: engine.session,
+          total: lastTotal,
+          contextTokens: lastContextTokens,
+          request,
+          refused: (error) => error instanceof CodexRpcError,
+          report: (event) => emit({ ...base(threadId, eventTurn), ...event }),
+        }, signal);
+        compaction = run;
+        const finished = run.done.then(async (result) => {
+          lastTotal = result.total ?? lastTotal;
+          lastContextTokens = result.contextTokens ?? lastContextTokens;
+          if (result.outcome.kind === "compacted") forgetDeliveredContext(threadId, engine.session);
+          if (!result.engineFree) await (parkedAs === engine ? engine.close("its idle summary did not stop") : terminate());
+          if (result.engineFree || !remote) await saveCompacted(engine.session, result.nativeTurnId);
+          compaction = undefined;
+          if (parkedAs === engine) rest(engine);
+          return result.outcome;
+        }).finally(() => { engine.stopCompacting = undefined; });
+        engine.stopCompacting = async (why) => {
+          run.stop(why);
+          await finished;
+        };
+        return finished;
       };
 
       const adopt = (next: WarmTurn) => {
@@ -1858,12 +1942,13 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         reviewWarning = false;
         timedOutReview = false;
         stderrSinceOutput = "";
-        buf = "";
+        buf = buf.slice(buf.lastIndexOf("\n") + 1);
         Object.assign(state, { settled: false, lastError: "", lastErrorSetup: false, retryError: "", authRecovery: false, usageLimited: false,
           lastText: "", sawStreamDelta: false, usage: undefined, usageBaseline: lastTotal });
         helpers = newHelpers();
         nativeActivity = newNativeActivity();
         steerReads = new SteerReads();
+        for (const failure of failedToolServers.values()) nativeActivity.toolServerFailed(failure);
         active.set(threadId, { stop, stopNativeActor, turnId, asks, steer: steerActiveTurn });
         notePlacement(DATA_DIR, `[engine] Codex for ${threadId.slice(0, 8)} reuses its warm engine`);
         setImmediate(() => {
@@ -2179,6 +2264,15 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
     };
   };
 
+  const compactIdle = async (threadId: string, signal: AbortSignal): Promise<IdleCompaction> => {
+    if (active.has(threadId)) return { kind: "skipped", why: "the engine is busy" };
+    const engine = parked.get(threadId);
+    if (!engine || disposed || planSigningOut) return { kind: "skipped", why: "the chat has no warm engine" };
+    const unfit = engine.unfit();
+    if (unfit) return { kind: "skipped", why: unfit };
+    return engine.compact(signal);
+  };
+
   return {
     instanceId,
     driverKind: DRIVER_KIND,
@@ -2255,7 +2349,9 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
       },
       steer: async (threadId, text, images, onRead) => {
         const turn = active.get(threadId);
-        return turn?.steer ? await turn.steer(text, images, onRead) : "refused";
+        if (turn?.steer) return await turn.steer(text, images, onRead);
+        void parked.get(threadId)?.stopCompacting?.("a new message arrived").catch(() => {});
+        return "refused";
       },
       respondToRequest: async (threadId, requestId, decision) => {
         const turn = active.get(threadId);
@@ -2266,6 +2362,9 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
       },
       hasSession: (threadId) => active.has(threadId),
       compactionSigns: async () => ({ managed: Boolean(config.managed), switchedOff: false }),
+      get compactIdle() {
+        return codexIdleCompactionEnabled(loadConfig()) ? compactIdle : undefined;
+      },
       forksAtPoint: async () => true,
       stopAll: async () => {
         await Promise.all([...active.values()].map(({ stop }) => stop()));

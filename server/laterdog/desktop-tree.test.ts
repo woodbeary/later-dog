@@ -5,7 +5,7 @@ import { cloudComputerRpc, type CloudComputerResult } from "../cloud-computer-to
 import type { AppConfig } from "../config.ts";
 import { computerPrompt } from "../system-prompt.ts";
 import {
-  DESKTOP_FIRST_PROMPT, DESKTOP_NO_STRUCTURE, DESKTOP_TOOLS, DESKTOP_TREE_MAX_CHARS, DESKTOP_TREE_MAX_NODES, DESKTOP_TREE_READER, desktopPoint, desktopTreeCommand,
+  DESKTOP_COVERED_NOTE, DESKTOP_FIRST_PROMPT, DESKTOP_NO_STRUCTURE, DESKTOP_TOOLS, DESKTOP_TREE_MAX_CHARS, DESKTOP_TREE_MAX_NODES, DESKTOP_TREE_READER, desktopPoint, desktopTreeCommand,
   formatDesktopTree, parseDesktopTree, runDesktopTool, type DesktopNode, type DesktopObservation,
 } from "./desktop-tree.ts";
 import type { ExecResult, RemoteExec } from "./page-tools.ts";
@@ -81,6 +81,17 @@ describe("saying it to a model", () => {
     ].join("\n"));
   });
 
+  it("gives no point for a control another window covers, and says why", () => {
+    const read = parseDesktopTree(wire({ nodes: [
+      node({ depth: 0, role: "frame", name: "Files", bounds: [0, 0, 640, 480] }), node({ covered: true }), node({ name: "Up", bounds: [200, 50, 40, 20] }),
+    ] })).observation!;
+    const lines = formatDesktopTree(read).split("\n");
+    expect(lines).toContain('  push button "Home" [covered]');
+    expect(lines).toContain('  push button "Up" 176,48');
+    expect(lines).toContain(DESKTOP_COVERED_NOTE);
+    expect(formatDesktopTree(observed())).not.toContain("covered");
+  });
+
   it("says to take a screenshot when there is only a window, or nothing", () => {
     expect(formatDesktopTree(observed({ nodes: [], app: null, others: [] }))).toBe(DESKTOP_NO_STRUCTURE);
     expect(formatDesktopTree(observed({ nodes: [node({ depth: 0, role: "frame" })] }))).toContain(DESKTOP_NO_STRUCTURE);
@@ -100,12 +111,15 @@ describe("the desktop_read tool", () => {
     expect(await textOf(exec, { app: "Thunar'; rm -rf /" })).toContain('push button "Home" 96,48');
     expect(commands[0]).toContain(DESKTOP_TREE_READER);
     expect(commands[0]).not.toContain("rm -rf");
+    expect(commands[0]).toContain('then /usr/bin/python3 -I "$f"');
     const passed = /python3 -I "\$f" '([A-Za-z0-9+/=]+)'/.exec(commands[0]!)![1]!;
     expect(JSON.parse(Buffer.from(passed, "base64").toString())).toEqual({ app: "Thunar'; rm -rf /" });
   });
 
   it("falls back to a screenshot on an old image, a failed run or nothing to read", async () => {
-    const old = spawnSync("bash", ["-c", desktopTreeCommand()], { encoding: "utf8" });
+    const command = desktopTreeCommand().replace(DESKTOP_TREE_READER, "/nonexistent/laterdog/desktop-tree.py");
+    expect(command).not.toContain(DESKTOP_TREE_READER);
+    const old = spawnSync("bash", ["-c", command], { encoding: "utf8" });
     expect(parseDesktopTree(old.stdout).unavailable).toContain("no desktop reader");
     expect(await textOf(replying({ stdout: old.stdout }).exec)).toBe(`${DESKTOP_NO_STRUCTURE} (this computer's image has no desktop reader)`);
     expect(await textOf(replying({ ok: false, exitCode: 1, stderr: "The computer is asleep." }).exec)).toBe(`${DESKTOP_NO_STRUCTURE} (The computer is asleep.)`);
@@ -189,6 +203,7 @@ const python = (spawnSync("python3", ["-c", "import sys; print(sys.executable)"]
 
 const FAKES = String.raw`
 import importlib.util, json, sys, time, types
+sys.dont_write_bytecode = True
 
 spec = importlib.util.spec_from_file_location("tree", sys.argv[1])
 tree = importlib.util.module_from_spec(spec)
@@ -220,8 +235,52 @@ def atspi(*apps):
 def window(name, *children, **over):
     return Node("frame", name, children, **dict({"states": ON + ("ACTIVE",)}, **over))
 
-def read(*apps, wanted=None, pid=None):
-    return tree.observe(atspi(*apps), wanted, pid, [1280, 800], time.monotonic() + 30)
+def shown(pid, bounds, title="", popup=False):
+    return {"pid": pid, "title": title, "popup": popup, "frame": list(bounds), "client": list(bounds)}
+
+def all_shown(apps):
+    return [shown(app.pid, part.bounds, part.name) for app in apps for part in app.kids if part.bounds]
+
+def read(*apps, wanted=None, pid=None, stack=None):
+    return tree.observe(atspi(*apps), wanted, pid, [1280, 800], time.monotonic() + 30, all_shown(apps) if stack is None else stack)
+
+def covered(answer):
+    return {node["name"]: node.get("covered", False) for node in answer["nodes"]}
+
+def button(name, bounds, **over):
+    return Node("push button", name, bounds=bounds, **over)
+
+whole, small = (0, 0, 1280, 800), (300, 250, 400, 200)
+files = window("Files", button("Empty Trash", (400, 300, 96, 48)), button("Back", (20, 20, 40, 20)), states=ON, bounds=whole)
+confirm = window("Confirm", button("Delete", (400, 300, 96, 48)), bounds=small)
+manager_app = Node("application", "Thunar", [files, confirm], pid=5)
+dialog = read(manager_app, pid=5, stack=[shown(5, whole, "Files"), shown(5, small, "Confirm")])
+
+def thunar(*parts):
+    return Node("application", "Thunar", [window("Home", button("Up", (400, 300, 96, 48)), *parts, states=ON, bounds=(100, 100, 700, 500))], pid=5)
+
+terminal_app = Node("application", "xfce4-terminal", [window("Terminal", bounds=whole)], pid=9)
+behind = read(thunar(), terminal_app, wanted="thunar", stack=[shown(5, (100, 100, 700, 500), "Home"), shown(9, whole, "Terminal")])
+minimised = read(thunar(), wanted="thunar", stack=[shown(5, (900, 100, 300, 200), "Another of its windows")])
+decorated = read(thunar(), pid=5, stack=[{"pid": 5, "title": "Home", "popup": False, "frame": [95, 74, 710, 531], "client": [100, 100, 700, 500]}])
+
+opened = Node("menu", "View", [Node("menu item", "Reload", bounds=(120, 130, 200, 24))], bounds=(110, 104, 50, 20))
+popup = read(thunar(opened, button("Under the menu", (150, 160, 40, 20))), pid=5,
+             stack=[shown(5, (100, 100, 700, 500), "Home"), shown(5, (110, 124, 250, 120), popup=True)])
+foreign = read(thunar(opened), pid=5, stack=[shown(5, (100, 100, 700, 500), "Home"), shown(8, (110, 124, 250, 120), popup=True)])
+
+def twin(states):
+    return window("Twin", button("In front" if "ACTIVE" in states else "At the back", (400, 300, 96, 48)), states=states, bounds=whole)
+
+twins = read(Node("application", "Twins", [twin(ON), twin(ON + ("ACTIVE",))], pid=5), pid=5,
+             stack=[shown(5, whole, "Twin"), shown(5, whole, "Twin")])
+
+def maximised(title, control, states):
+    return window(title, button(control, (400, 300, 96, 48)), states=states, bounds=whole)
+
+def away(title):
+    apps = Node("application", "Twins", [maximised("Notes", "Shown", ON + ("ACTIVE",)), maximised(title, "Minimised", ON)], pid=5)
+    return covered(read(apps, pid=5, stack=[shown(5, whole, "Notes")]))
 
 secret = "hunter2-do-not-read"
 form = Node("application", "Login", [window("Sign in",
@@ -257,6 +316,15 @@ print(json.dumps({
     "managerAlone": read(manager)["app"],
     "same": read(form, other)["hash"] == read(form, other)["hash"],
     "differs": read(form, other)["hash"] != read(other)["hash"],
+    "dialog": covered(dialog),
+    "behind": covered(behind),
+    "minimised": covered(minimised),
+    "decorated": covered(decorated),
+    "popup": covered(popup),
+    "foreign": covered(foreign),
+    "twins": covered(twins),
+    "otherTitle": away("Letters"),
+    "sameTitle": away("Notes"),
     "byPath": stable("/org/a11y/atspi/accessible/42"),
     "byPlace": stable(None),
 }))
@@ -292,6 +360,30 @@ describe.runIf(python)("the reader in the image", () => {
     expect(unregistered.app).toBeNull();
     expect(unregistered.nodes).toEqual([]);
     expect(parseDesktopTree(JSON.stringify(form)).observation).toBeTruthy();
+  });
+
+  it("marks what a dialog of the same app covers", () => {
+    expect(answers().dialog).toEqual({ Confirm: false, Delete: false, Files: true, "Empty Trash": true, Back: false });
+  });
+
+  it("marks everything of an app that is behind another window or not on screen", () => {
+    const { behind, minimised, decorated } = answers();
+    expect(behind).toEqual({ Home: true, Up: true });
+    expect(minimised).toEqual({ Home: true, Up: true });
+    expect(decorated).toEqual({ Home: false, Up: false });
+  });
+
+  it("does not take a window on screen for a minimised one of the same size", () => {
+    const { otherTitle, sameTitle } = answers();
+    expect(otherTitle).toEqual({ Notes: false, Shown: false, Letters: true, Minimised: true });
+    expect(sameTitle).toMatchObject({ Shown: false, Minimised: true });
+  });
+
+  it("keeps an open menu's own items and marks what lies under it", () => {
+    const { popup, foreign, twins } = answers();
+    expect(popup).toMatchObject({ View: false, Reload: false, Up: false, "Under the menu": true });
+    expect(foreign).toMatchObject({ Reload: true });
+    expect(twins).toEqual({ Twin: true, "In front": false, "At the back": true });
   });
 
   it("stays bounded on a huge or very deep window", () => {

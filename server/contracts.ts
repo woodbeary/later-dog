@@ -162,6 +162,7 @@ export interface ProviderAdapter {
     guestTurns?: "confined";
   };
   sendTurn(input: SendTurnInput): Promise<TurnStartResult>;
+  commandEnvironment?(cwd: string): Promise<{ env: NodeJS.ProcessEnv } | { refusal: string }>;
   warm?(threadId: ThreadId): Promise<EngineWarmOutcome>;
   interruptTurn(threadId: ThreadId, turnId?: TurnId): Promise<void>;
   stopNativeActor?(threadId: ThreadId, actor: { id: string; nativeThreadId?: string; nativeTurnId?: string; generation?: string }): Promise<void>;

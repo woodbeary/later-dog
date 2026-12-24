@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
@@ -9,7 +9,7 @@ import { installTaskReturns, TASK_QUIET_MS, TASK_RETURN_SETTLE_MS, type ChatMess
 const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
 
-function home(start = 1_000) {
+function home(start = 1_000, held?: (startedAt: number) => boolean) {
   const dir = mkdtempSync(join(tmpdir(), "ldtask-returns-"));
   dirs.push(dir);
   let clock = start;
@@ -23,6 +23,7 @@ function home(start = 1_000) {
     messages: (threadId: string) => chats.get(threadId) ?? [],
     busy: (_botId: string, threadId: string) => busy.has(threadId),
     dogExists: (botId: string) => botId !== "gone",
+    ...(held ? { held } : {}),
     resume: async (botId: string, parentThreadId: string, text: string, line: string, settled: () => void) => { resumed.push({ botId, parentThreadId, text, line, settled }); },
     now: () => clock,
     every: (run: () => void) => { watchers.push(run); return { stop: () => {} }; },
@@ -45,6 +46,29 @@ function home(start = 1_000) {
 }
 
 const dog = { id: "dog-olive", name: "Olive" };
+
+it("leaves tasks from before a safe-mode start as they were, still returns a new one, and returns the old ones after a normal start", async () => {
+  const h = home(10_000, (startedAt) => startedAt < 10_000);
+  const left = (threadId: string, fields: object) => ({ botId: dog.id, parentThreadId: "before", threadId, title: threadId, startedAt: 1_000, state: "running", ...fields });
+  const saved = [left("done-before", { state: "done", reply: "Found two." }), left("cut-off", {})];
+  writeFileSync(h.deps.file, JSON.stringify(saved));
+  for (let pass = 0; pass < 3; pass += 1) { h.watch(); h.tick(TASK_QUIET_MS + 1); }
+  h.returns.settled("cut-off");
+  h.drain();
+  expect(h.resumed).toEqual([]);
+  expect(h.returns.list()).toEqual(saved);
+
+  await startTasks(h.starter, dog, "lead", startTasksInput.parse({ tasks: [{ title: "flights", instruction: "Find flights." }] }), h.deps.now(), h.returns);
+  h.finish("task-flights", "Friday.");
+  expect(h.resumed.map((turn) => turn.parentThreadId)).toEqual(["lead"]);
+
+  const next = installTaskReturns({ ...h.deps, held: () => false, every: () => ({ stop: () => {} }) });
+  next.watch();
+  h.tick(TASK_QUIET_MS + 1);
+  next.watch();
+  expect(h.resumed.map((turn) => turn.parentThreadId)).toEqual(["lead", "before", "before"]);
+  expect(Object.fromEntries(next.list().map((record) => [record.threadId, record.state]))).toMatchObject({ "done-before": "done", "cut-off": "failed" });
+});
 
 it("passes each task's result back into the chat that started it, as soon as that chat is free, the way a swarm gathers its parts", async () => {
   const h = home();

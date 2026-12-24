@@ -4,7 +4,7 @@ import { parseOptionsCardInput, WATCHER_OPTIONS_CARD_BOT_ID } from "../../shared
 import { normalizeCronSchedule } from "../../shared/routine-schedule.ts";
 
 import { peerName } from "../peer-roster.ts";
-import { catalogProfileFromEnv, MAC_MESSAGE_TOOL_NAMES, SHARED_COMPUTER_TOOL_NAMES, WEEKDAYS } from "./agents-catalog.ts";
+import { catalogProfileFromEnv, CODE_MAP_TOOL_NAMES, MAC_MESSAGE_TOOL_NAMES, PACK_TABLE_TOOL_NAMES, SHARED_COMPUTER_TOOL_NAMES, WEEKDAYS } from "./agents-catalog.ts";
 import { harnessClientFromEnv } from "./agents-client.ts";
 import type { HarnessClient, Json } from "./agents-client.ts";
 import { boundedAgentResult } from "./agents-result.ts";
@@ -232,7 +232,7 @@ type RoutineAction = "update" | "pause" | "resume" | "run_now" | "delete";
 
 export const capResult = (text: string, context: ToolCallContext) => boundedAgentResult(text, (retained, truncated) => {
   return context.client.api("/api/internal/tool-result", { method: "POST", signal: AbortSignal.timeout(3_000),
-    body: JSON.stringify({ text: retained, truncated }) });
+    body: JSON.stringify({ text: retained, truncated, chars: text.length }) });
 });
 
 function jsonRecord(value: unknown): value is Json {
@@ -279,6 +279,9 @@ function routineFields(args: Json): { fields: Json; error?: string } {
   else if (timeoutMinutes != null) fields.timeoutMinutes = timeoutMinutes;
   if (typeof args.continuity === "boolean") fields.continuity = args.continuity;
   if (args.overlap !== undefined) fields.overlap = args.overlap;
+  if (args.clear_check === true && args.check !== undefined) return { fields, error: "Choose check or clear_check, not both." };
+  if (args.clear_check === true) fields.check = null;
+  else if (args.check !== undefined) fields.check = args.check;
   return { fields };
 }
 
@@ -376,6 +379,16 @@ export async function callTool(name: string, args: Json, context: ToolCallContex
       : await apiResponse("/api/internal/computer-run", { method: "POST", body: JSON.stringify(args) });
     if (!ok) return { text: String(body.error ?? "The command could not run on your computer."), isError: true };
     return { text: String(body.text ?? ""), isError: body.failed === true };
+  }
+  if (CODE_MAP_TOOL_NAMES.has(name)) {
+    const { ok, body } = await apiResponse("/api/internal/code-map", { method: "POST", body: JSON.stringify({ action: name, input: args }) });
+    if (!ok) return { text: String(body.error ?? "The code map could not answer: use normal search."), isError: true };
+    return { text: String(body.text ?? "") };
+  }
+  if (PACK_TABLE_TOOL_NAMES.has(name)) {
+    const { ok, body } = await apiResponse("/api/internal/pack-table", { method: "POST", body: JSON.stringify({ action: name, input: args }) });
+    if (!ok) return { text: String(body.error ?? "The task table could not do that."), isError: true };
+    return { text: String(body.text ?? "") };
   }
   if (name === "folder") {
     const { ok, body } = await apiResponse("/api/internal/dog-folder", { method: "POST", body: JSON.stringify(args) });

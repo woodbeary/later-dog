@@ -2,7 +2,7 @@ import { useSteadyFacts } from "@/hooks/use-steady";
 import { cloudWakeupOf, wakeupLine } from "@/lib/cloud-tasks";
 import { OrganizationIdentity } from "./OrganizationIdentity";
 import { approvalAction, approvalCardOutcome } from "./ApprovalCard";
-import { pendingApprovals } from "./PendingApproval";
+import { isSuggestion, pendingApprovals } from "./PendingApproval";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type Dispatch } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -118,7 +118,7 @@ function sectionLabel(id: string): string {
 export function waitingLine(visible: Message[]): string {
   const proxy = visible.findLast((message) => message.needsYou?.status === "waiting")?.needsYou;
   if (proxy) return t("chat.needsYou.proxy", { name: proxy.botName, label: proxy.label });
-  const open = pendingApprovals(visible).at(-1)?.message.card;
+  const open = pendingApprovals(visible).findLast((pending) => !isSuggestion(pending))?.message.card;
   if (open) return t("sidebar.preview.waitingFor", { action: approvalAction(open) });
   const asked = visible.findLast((message) => message.kind === "options" && message.card && !message.card.answered && !message.card.dismissed && !message.card.expired && isPersistentQuestionCard(message.card))?.card;
   const question = asked?.questionRequest?.questions[0]?.question.trim() || asked?.title.trim();

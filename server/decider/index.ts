@@ -128,7 +128,7 @@ export function createDecider(deps: DeciderDeps): Decider {
     if (seam === "keyCheck") return null;
     if (!deciderConfigured(cfg)) return cfg.decider?.enabled === true ? "no_key" : "disabled";
     if (!deciderEnabled(cfg)) return "disabled";
-    if (!deciderJobOn(cfg, seam)) return "job_off";
+    if (seam !== "wakeGate" && !deciderJobOn(cfg, seam)) return "job_off";
     if (!deciderAccount(cfg, seam)) return "no_key";
     return null;
   }

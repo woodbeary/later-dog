@@ -128,6 +128,23 @@ describe("stopping a command on the dog's computer", () => {
     expect(jobs.unannounced()).toEqual([]);
   });
 
+  it("does not call a job stopped when which computer holds it could not be read", async () => {
+    const jobs = new ComputerJobs(null);
+    jobs.started({ id: "abcd1234", botId: "b1", threadId: "t1", command: "pnpm test", startedAt: 1, computerId: "cmp_own" });
+    let asked = 0;
+    const said: string[] = [];
+    const result = await stopComputerJobs(jobs, "t1", {
+      computer: async () => ({ state: "running", unplaced: true, box: { computerId: "cmp_shared" } as RunBox }),
+      stop: async () => { asked += 1; return "gone"; },
+      couldNotStop: () => said.push(couldNotStopTool("Scout").name),
+      partlyStopped: () => {},
+    });
+    expect(result).toEqual({ stopped: [], partly: [], left: ["abcd1234"] });
+    expect(asked).toBe(0);
+    expect(said).toEqual(["error: Scout's command on its computer could not be stopped and may still be running. Press Stop again to try once more."]);
+    expect(jobs.count("t1")).toBe(1);
+  });
+
   it("removes a job only once its end is confirmed, says when part of it may still run, keeps it with a line when it could not be stopped, and leaves a sleeping computer's job to the watch", async () => {
     const jobs = new ComputerJobs(null);
     const job = (id: string, botId: string): ComputerJob => ({ id, botId, threadId: "t1", command: "pnpm dev", startedAt: 1 });
@@ -149,7 +166,7 @@ describe("stopping a command on the dog's computer", () => {
   });
 
   it("writes the two Stop lines as failures in their own words, which both apps show", () => {
-    expect(couldNotStopTool("Scout")).toEqual({ name: "error: Scout's command on its computer could not be stopped, so it is still running. Press Stop again to try once more.", ok: false, pickup: "computer" });
+    expect(couldNotStopTool("Scout")).toEqual({ name: "error: Scout's command on its computer could not be stopped and may still be running. Press Stop again to try once more.", ok: false, pickup: "computer" });
     expect(partlyStoppedTool("Scout")).toEqual({ name: "error: Scout's command on its computer was stopped, but part of it may still be running.", ok: false, pickup: "computer" });
   });
 
@@ -169,7 +186,7 @@ describe("stopping a command on the dog's computer", () => {
     });
     await stop("t1");
     expect(rows).toEqual([
-      ["t1", "error: Scout's command on its computer could not be stopped, so it is still running. Press Stop again to try once more."],
+      ["t1", "error: Scout's command on its computer could not be stopped and may still be running. Press Stop again to try once more."],
       ["t1", "error: Scout's command on its computer was stopped, but part of it may still be running."],
     ]);
     expect(logged).toEqual(["stop t1: stopped aaaa0001, partly aaaa0003, left aaaa0002"]);

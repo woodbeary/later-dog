@@ -3,7 +3,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { WireExchange } from "../../shared/room-exchange";
-import { TurnResultsBlock } from "./TurnResultsBlock";
+import { TurnResultsBlock, hasTurnResults } from "./TurnResultsBlock";
 import { ExchangeDetails } from "./QuietLines";
 
 const PR = "https://github.com/example/repo/pull/7";
@@ -40,6 +40,26 @@ it("lists changed files, the pull request and the command count", async () => {
   expect(link?.getAttribute("href")).toBe(PR);
   expect(link?.getAttribute("target")).toBe("_blank");
   expect(link?.getAttribute("rel")).toBe("noopener noreferrer");
+});
+
+it("shows what was done on screen, on its own and under the changed files", async () => {
+  await draw({ screen: { sites: ["shop.example", "docs.example"], moreSites: 2, controls: ["Sign in", "Add to cart"], moreControls: 1, clicks: 3, keys: 1, typing: 2, secureFills: 1 } });
+  const block = host.querySelector("[data-turn-results-screen]")!;
+  expect(block.querySelector("div")?.textContent).toBe("On screen");
+  expect([...block.querySelectorAll("li")].map((row) => row.textContent)).toEqual([
+    "Opened shop.example, docs.example +2 more",
+    "Pressed “Sign in”, “Add to cart” +1 more",
+    "3 clicks · 1 key press · Typed 2 times · 1 secure fill",
+  ]);
+  expect(host.querySelector("[data-turn-results-files]")).toBeNull();
+  await draw({ files: [{ path: "a.ts", change: "edited" }], screen: { clicks: 1, keys: 4, typing: 1, secureFills: 2 } });
+  expect([...host.querySelectorAll("[data-turn-results-screen] li")].map((row) => row.textContent)).toEqual(["1 click · 4 key presses · Typed once · 2 secure fills"]);
+  expect(host.querySelector("[data-turn-results]")!.textContent).toBe("Changed 1 filea.tseditedOn screen1 click · 4 key presses · Typed once · 2 secure fills");
+});
+
+it("counts a screen record as results, so the message offers to show it", () => {
+  expect(hasTurnResults({ screen: { clicks: 1 } })).toBe(true);
+  expect(hasTurnResults({})).toBe(false);
 });
 
 it("opens the link through the app when it runs in the desktop app", async () => {

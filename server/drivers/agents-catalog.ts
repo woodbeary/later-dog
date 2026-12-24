@@ -19,6 +19,9 @@ export interface CatalogProfile {
   insideTask?: boolean;
   swarm?: boolean;
   poolFolder?: boolean;
+  routineChecks?: boolean;
+  taskTable?: boolean;
+  codeMap?: boolean;
   botId: string;
 }
 
@@ -33,6 +36,9 @@ export function catalogProfileFromEnv(env: NodeJS.ProcessEnv): CatalogProfile {
     insideTask: env.LATERDOG_IN_TASK === "1",
     swarm: env.LATERDOG_SWARM === "1",
     poolFolder: env.LATERDOG_POOL_FOLDER === "1",
+    routineChecks: env.LATERDOG_ROUTINE_CHECKS === "1",
+    taskTable: env.LATERDOG_TASK_TABLE === "1",
+    codeMap: env.LATERDOG_CODE_MAP === "1",
     memoryEnabled: env.LATERDOG_MEMORY_ENABLED !== "0",
     botId: env.LATERDOG_BOT_ID ?? "",
   };
@@ -157,6 +163,31 @@ const ROUTINE_FIELDS_SCHEMA = {
   },
 } as const;
 
+const ROUTINE_CHECK_FIELDS_SCHEMA = {
+  check: {
+    type: "object",
+    additionalProperties: false,
+    required: ["command"],
+    properties: { command: { type: "string", minLength: 1, maxLength: 2_000 } },
+    description:
+      "Optional. A shell command run before each run, in the dog's own folder, with no model. Use it when most runs would find nothing new: print {\"wakeAgent\":false} as the last line then, and the run ends at no cost. Any other output is added to the run's instructions. A failure or more than 60 seconds fails the run. The person approves the exact command on a card.",
+  },
+  clear_check: {
+    type: "boolean",
+    description: "Only for updates: set true to remove the check command. Do not combine with check.",
+  },
+} as const;
+
+function withRoutineChecks<T extends CatalogTool>(tool: T): T {
+  const properties = tool.inputSchema.properties;
+  if (tool.name === "propose_routine") {
+    return { ...tool, inputSchema: { ...tool.inputSchema, properties: { ...properties, check: ROUTINE_CHECK_FIELDS_SCHEMA.check } } };
+  }
+  if (tool.name !== "propose_routine_action") return tool;
+  const changes = properties.changes as { properties: Record<string, unknown> };
+  return { ...tool, inputSchema: { ...tool.inputSchema, properties: { ...properties, changes: { ...changes, properties: { ...changes.properties, ...ROUTINE_CHECK_FIELDS_SCHEMA } } } } };
+}
+
 const SELF_CHANGE_OUTCOME = " Read the result: a change to your own routines, skills, profile or model applies at once with an Undo, and on Full access so does a change for another dog; otherwise that may wait for the person. If applied, carry on without asking again; if pending, end the turn. Never claim success without an applied result.";
 
 const TOOL_DEFINITIONS = [
@@ -188,7 +219,7 @@ const TOOL_DEFINITIONS = [
   },
   {
     name: "tool_result_read",
-    description: "Read a missing portion of an oversized agents-tool result using the saved id and next offset from its notice. Returns at most 16,000 characters, only from this bot in this conversation. Use only when the preview is insufficient; do not load every page by default. Results expire after one hour, on app restart, or under cache pressure. This never reruns the original action.",
+    description: "Read a missing portion of an oversized agents-tool result using the saved id and next offset from its notice. Returns at most 16,000 characters, only from this bot in this conversation. Use only when the preview is insufficient; do not load every page by default. Results expire after one hour or under cache pressure. This never reruns the original action.",
     inputSchema: {
       type: "object", additionalProperties: false,
       properties: {
@@ -1004,6 +1035,88 @@ const TOOL_DEFINITIONS = [
       required: ["name"],
     },
   },
+  {
+    name: "table_create",
+    description:
+      "Make a shared task table for work you lead, when it is split between several dogs or helpers; for your own checklist use set_plan. Helpers claim its tasks one at a time and the person sees one progress row in this chat. Name in helpers the other dogs that may work on it, as list_bots prints them; your own helpers and tasks started from this chat need not be named. Then start them with coordinate_bots, start_tasks or your own helpers and give them the table id. The table is finished only after its final check, which you take yourself.",
+    inputSchema: { type: "object", additionalProperties: false, required: ["goal", "tasks"], properties: {
+      goal: { type: "string", minLength: 1, maxLength: 400 },
+      tasks: { type: "array", minItems: 1, maxItems: 100, items: { type: "object", additionalProperties: false, required: ["title"], properties: {
+        title: { type: "string", minLength: 1, maxLength: 80 },
+        detail: { type: "string", maxLength: 4000, description: "Everything a helper needs: it sees only this." },
+      } } },
+      check: { type: "string", minLength: 1, maxLength: 2000, description: "What the final check must verify before the table is finished." },
+      helpers: { type: "array", maxItems: 20, items: { type: "string", minLength: 1, maxLength: 200 } },
+      lease_minutes: { type: "integer", minimum: 1, maximum: 120, description: "How long a claim lasts before the task reopens; default 15." },
+    } },
+  },
+  {
+    name: "table_claim",
+    description:
+      "Take a task from a shared table before working on it. It is yours until the lease ends, and no one else can hold it meanwhile. With no arguments, takes the next open task on a table you may work on; once every task is in, the conversation that made the table gets the final check. To keep a task longer, call it again with your claim_id before the lease ends.",
+    inputSchema: { type: "object", additionalProperties: false, properties: {
+      table_id: { type: "string" },
+      task_id: { type: "string", description: "A certain task, such as t3, or check. Needs table_id when you can work on more than one table." },
+      claim_id: { type: "string", description: "Only to keep a task you already hold." },
+    } },
+  },
+  {
+    name: "table_finish",
+    description:
+      "Report a task you claimed: what came of it, and the evidence that shows it (command output, file, link or line you checked). A claim whose lease has ended is refused and nothing is written. For the final check also give passed; with passed false, reopen lists tasks to be done again.",
+    inputSchema: { type: "object", additionalProperties: false, required: ["claim_id", "result", "evidence"], properties: {
+      claim_id: { type: "string" },
+      result: { type: "string", minLength: 1, maxLength: 4000 },
+      evidence: { type: "string", minLength: 1, maxLength: 4000 },
+      passed: { type: "boolean", description: "Final check only." },
+      reopen: { type: "array", maxItems: 100, items: { type: "string" }, description: "Final check only, with passed false." },
+    } },
+  },
+  {
+    name: "table_show",
+    description: "Read a shared table: every task, who holds it and what was reported. Without table_id, lists the tables you may work on.",
+    inputSchema: { type: "object", additionalProperties: false, properties: { table_id: { type: "string" } } },
+  },
+  {
+    name: "cg_symbol",
+    description: "Where a function, class, method or type is defined in a repository in your folders, from its code map: name it for its definitions, or give a file for what that file defines, imports and is imported by. The map is built on first use. When it says no index, use normal search.",
+    inputSchema: {
+      type: "object", additionalProperties: false,
+      properties: {
+        name: { type: "string", description: "Symbol name, or Class.method." },
+        file: { type: "string", description: "Path from the repository root, or absolute." },
+        folder: { type: "string", description: "Repository folder. Default: your working folder." },
+        page: { type: "integer", minimum: 1 },
+      },
+    },
+  },
+  {
+    name: "cg_callers",
+    description: "Who calls a symbol, from the code map of a repository in your folders. Calls are matched by name and imports, so check the ones marked possible.",
+    inputSchema: {
+      type: "object", additionalProperties: false, required: ["symbol"],
+      properties: {
+        symbol: { type: "string", description: "Symbol name, Class.method, or an id like src/a.ts#name." },
+        file: { type: "string", description: "The file that defines it, to tell same names apart." },
+        depth: { type: "integer", minimum: 1, maximum: 4, description: "Also follow callers of callers. Default 1." },
+        folder: { type: "string", description: "Repository folder. Default: your working folder." },
+        page: { type: "integer", minimum: 1 },
+      },
+    },
+  },
+  {
+    name: "cg_impact",
+    description: "What a change reaches, from the code map of a repository in your folders: give changed files or symbols for the files that depend on them, the exports touched and the tests to run.",
+    inputSchema: {
+      type: "object", additionalProperties: false,
+      properties: {
+        files: { type: "array", items: { type: "string" }, maxItems: 100 },
+        symbols: { type: "array", items: { type: "string" }, maxItems: 100 },
+        folder: { type: "string", description: "Repository folder. Default: your working folder." },
+        page: { type: "integer", minimum: 1 },
+      },
+    },
+  },
 ].map((tool) => {
   const annotations = agentToolAnnotations(tool.name);
   return annotations ? { ...tool, annotations } : tool;
@@ -1016,6 +1129,8 @@ const EMAIL_TOOL_NAMES = new Set(["email_me"]);
 const PHONE_TOOL_NAMES = new Set(["read_phone", "add_to_phone", "change_on_phone", "nearby_places"]);
 const VOICE_TOOL_NAMES = new Set(["send_voice_note"]);
 const WATCHER_TOOL_NAMES = new Set(["create_options_card"]);
+export const PACK_TABLE_TOOL_NAMES: ReadonlySet<string> = new Set(["table_create", "table_claim", "table_finish", "table_show"]);
+export const CODE_MAP_TOOL_NAMES: ReadonlySet<string> = new Set(["cg_symbol", "cg_callers", "cg_impact"]);
 
 const CLOUD_HOME_SURFACE = {
   type: "string", enum: ["auto", "cloud", "mac"],
@@ -1057,7 +1172,7 @@ function withMacCommands<T extends CatalogTool>(tool: T): T {
 }
 
 export function availableTools(profile: CatalogProfile) {
-  const tools = catalogTools(profile);
+  const tools = profile.routineChecks ? catalogTools(profile).map(withRoutineChecks) : catalogTools(profile);
   if (!profile.cloudHome) return tools;
   return tools.map((tool) => tool.name === "select_computer"
     ? { ...tool, description: `${COMPUTER_RULE} Call with no arguments to inspect the choices. The Mac needs no switch: use run_on_computer with computer "mac" for its commands and shared_computer for its files and apps. A pending result means end this turn at once; later.dog resumes the request on that computer, so don't use the old tools or claim the action is done.`, inputSchema: { ...tool.inputSchema, properties: { surface: CLOUD_HOME_SURFACE, needs: CLOUD_HOME_NEEDS } } }
@@ -1070,7 +1185,9 @@ function catalogTools(profile: CatalogProfile) {
     (profile.memoryEnabled !== false || (tool.name !== "memory_update" && tool.name !== "memory_log")) &&
     (profile.insideTask !== true || tool.name !== "start_tasks") &&
     (profile.swarm === true || tool.name !== "start_swarm") &&
-    (profile.poolFolder === true || tool.name !== "folder"));
+    (profile.poolFolder === true || tool.name !== "folder") &&
+    (profile.taskTable === true || !PACK_TABLE_TOOL_NAMES.has(tool.name)) &&
+    (profile.codeMap === true || !CODE_MAP_TOOL_NAMES.has(tool.name)));
   const AUTHORING_TOOLS = profile.skillAuthoring
     ? BOT_SCOPED_TOOLS
     : BOT_SCOPED_TOOLS.filter((tool) => !SKILL_TOOL_NAMES.has(tool.name));

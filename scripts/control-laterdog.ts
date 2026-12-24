@@ -353,9 +353,11 @@ export function verificationServerEnvironment(parentEnv: NodeJS.ProcessEnv, data
     PATH: sealedFixtureBin(dataDir),
     LATERDOG_TEST_SEALED_PATH: "1",
     LATERDOG_TRIAL_API: parentEnv.LATERDOG_TRIAL_API || "off",
+    ...(parentEnv.LATERDOG_MORNING_CHECK_MS ? { LATERDOG_MORNING_CHECK_MS: parentEnv.LATERDOG_MORNING_CHECK_MS } : {}),
   });
   for (const [key, value] of Object.entries(parentEnv)) {
     if (key.startsWith("FAKE_CLAUDE_") && key !== "FAKE_CLAUDE_DUMP" && value) childEnv[key] = value;
+    if ((key.startsWith("FAKE_CODEX_") || key === "LATERDOG_CODEX_IDLE_COMPACT_LIMIT_MS") && value) childEnv[key] = value;
     if (/^LATERDOG_IDLE_COMPACT(?:ION|_AFTER_MS|_FULL|_TICK_MS)$/.test(key) && value) childEnv[key] = value;
   }
   if (parentEnv.LATERDOG_TEST_STATIC_DIR && existsSync(join(parentEnv.LATERDOG_TEST_STATIC_DIR, "index.html"))) childEnv.LATERDOG_STATIC_DIR = parentEnv.LATERDOG_TEST_STATIC_DIR;

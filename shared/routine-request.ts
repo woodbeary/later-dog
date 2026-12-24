@@ -2,6 +2,10 @@ import type { RoutineCronSchedule } from "./routine-schedule.ts";
 
 export type RoutineRequestRunOn = "dog" | "cloud";
 
+export interface RoutineCheck {
+  command: string;
+}
+
 export interface RoutineRequestIntervalWindow {
   start: string;
   end: string;
@@ -40,13 +44,15 @@ export interface RoutineRequestDefinition {
   timeoutMinutes?: number;
   continuity?: boolean;
   overlap?: "skip" | "queue";
+  check?: RoutineCheck;
 }
 
 export type RoutineRequestChanges =
-  & Omit<Partial<RoutineRequestDefinition>, "schedule" | "timeoutMinutes">
+  & Omit<Partial<RoutineRequestDefinition>, "schedule" | "timeoutMinutes" | "check">
   & {
     schedule?: RoutineRequestScheduleChanges;
     timeoutMinutes?: number | null;
+    check?: RoutineCheck | null;
   };
 
 export interface RoutineRequestTargetBot {
@@ -87,4 +93,9 @@ export interface RoutineRequestCardData {
   appliedAt?: number;
   resultId?: string;
   undo?: RoutineRequestUndo;
+}
+
+export function routineRequestCheck(operation: RoutineRequestOperation): RoutineCheck | undefined {
+  if (operation.action === "create") return operation.routine.check;
+  return operation.action === "update" ? operation.changes.check ?? undefined : undefined;
 }
