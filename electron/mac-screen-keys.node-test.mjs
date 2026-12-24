@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createMacKeys, createMacPointer, keysymText, MAC_FLAG, placeKey, RFB_BUTTON, SCROLL_STEP } from "./mac-screen-keys.mjs";
+import { createMacKeys, createMacPointer, keysymText, MAC_FLAG, placeKey, RFB_BUTTON, SCROLL_STEP, usKeyFor } from "./mac-screen-keys.mjs";
 
 const KEYSYM = Object.freeze({ shift: 0xffe1, control: 0xffe3, commandFromMac: 0xffe9, optionFromMac: 0xff7e, returnKey: 0xff0d, left: 0xff51, f5: 0xffc2 });
 
@@ -125,12 +125,48 @@ test("a shortcut's letter is pressed where the Mac's own layout has it", () => {
   assert.deepEqual(placeKey(russian, -1, "\u0441", COMMAND), { code: 8, shift: false });
 });
 
-test("Control alone follows the Control layer, and Command decides whenever it is held", () => {
+test("Control alone goes to the key that types the letter, and by the Control layer only when no key does", () => {
   const split = layout({ [CONTROL]: { 34: "\x03" }, [COMMAND]: { 8: "c" } });
-  assert.deepEqual(placeKey(split, 8, "c", CONTROL), { code: 34, shift: false });
+  assert.deepEqual(placeKey(split, 8, "c", CONTROL), { code: 8, shift: false });
   assert.deepEqual(placeKey(split, 8, "c", COMMAND), { code: 8, shift: false });
   assert.deepEqual(placeKey(split, 8, "c", COMMAND | CONTROL), { code: 8, shift: false });
+  const unprinted = layout({ [PLAIN]: { 34: "\u00e7" }, [CONTROL]: { 34: "\x03" }, [COMMAND]: { 34: "\u00e7" } });
+  assert.deepEqual(placeKey(unprinted, 8, "c", CONTROL), { code: 34, shift: false });
+  assert.equal(placeKey(unprinted, 8, "c", COMMAND), null);
 });
+
+const CROSSED_CONTROL_TABLES = {
+  "Italian Pro": {
+    letters: { 6: "z", 13: "w", 41: "\u00f2", 46: "m" },
+    control: { 6: "\x17", 13: "\x1a", 41: "\r", 46: "?" },
+    wanted: { z: 6, w: 13, m: 46 },
+  },
+  "Czech QWERTY": {
+    letters: { 6: "z", 16: "y", 50: "\\" },
+    control: { 6: "\x19", 16: "\x1c", 50: "\x1a" },
+    wanted: { z: 6, y: 16 },
+  },
+  "Slovak QWERTY": {
+    letters: { 6: "z", 16: "y" },
+    control: { 6: "\x19", 16: "\x1a" },
+    wanted: { z: 6, y: 16 },
+  },
+  "Hebrew PC": {
+    plain: { 0: "\u05e9", 1: "\u05d3" },
+    letters: { 0: "a", 1: "s" },
+    control: { 0: "\x13", 1: "\x01" },
+    wanted: { a: 0, s: 1 },
+  },
+};
+
+for (const [name, { letters, plain = letters, control, wanted }] of Object.entries(CROSSED_CONTROL_TABLES)) {
+  test(`Control and a letter press that letter's own key on ${name}, whose Control table gives another key its code`, () => {
+    const mac = layout({ [PLAIN]: plain, [CONTROL]: control, [COMMAND]: letters });
+    for (const [letter, code] of Object.entries(wanted)) {
+      assert.deepEqual(placeKey(mac, usKeyFor(letter).code, letter, CONTROL), { code, shift: false }, letter);
+    }
+  });
+}
 
 test("an uppercase letter or a shifted mark adds Shift, and a digit no key gives with Command keeps its position", () => {
   assert.deepEqual(placeKey(US, 8, "C", COMMAND), { code: 8, shift: true });

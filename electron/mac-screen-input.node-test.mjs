@@ -89,7 +89,10 @@ test("the Mac's program presses a shortcut's key by its current layout, and lets
   const z = down => inputLine({ kind: "key", code: 6, down, flags: down ? MAC_FLAG.control : 0, place: "z" });
   const { posted, said, pumps } = programOnFakeMac([
     z(true),
-    () => { layers[MAC_FLAG.control] = { 34: "\x1a" }; },
+    () => {
+      layers[MAC_FLAG.control] = { 34: "\x1a" };
+      layers[MAC_FLAG.command] = { 34: "z", 24: "=" };
+    },
     z(false),
     z(true),
     z(false),
@@ -109,7 +112,7 @@ test("the Mac's program presses a shortcut's key by its current layout, and lets
 });
 
 test("a held shortcut is placed once, so letting Control go first still releases the key it pressed", () => {
-  const layers = { [MAC_FLAG.control]: { 50: "\x1a" }, [MAC_FLAG.command]: { 6: "z" } };
+  const layers = { 0: { 50: "z" }, [MAC_FLAG.control]: { 50: "\x1a" }, [MAC_FLAG.command]: { 6: "z" } };
   const z = (down, flags) => inputLine({ kind: "key", code: 6, down, flags, place: "z" });
   const { posted } = programOnFakeMac([z(true, MAC_FLAG.control), z(true, 0), z(false, 0)], layers);
   assert.deepEqual(posted, [

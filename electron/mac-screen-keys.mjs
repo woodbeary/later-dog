@@ -71,7 +71,8 @@ export function placeKey(typed, usCode, char, flags) {
   if (controlOnly && /^[a-z]$/.test(lower)) {
     const control = String.fromCharCode(lower.charCodeAt(0) & 31);
     const printed = code => typed(code, 0) === lower || typed(code, 0x100000) === lower;
-    tries.unshift([0x40000, control, shifted, printed], [0x40000, control, shifted]);
+    tries.unshift([0x40000, control, shifted, printed]);
+    tries.push([0x40000, control, shifted]);
   }
   const caseless = lower === char.toUpperCase();
   const commandShift = shift => (flags & 0x100000) !== 0 && (shift || (flags & 0x20000) !== 0);

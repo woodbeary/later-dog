@@ -778,15 +778,16 @@ later.dog streams the screen itself (`server/laterdog/computer-screens.ts`,
   drags, right-clicks, scrolling, typed text in any language as the text
   itself, and Command and Control shortcuts as the keys that type those
   characters on the Mac's current keyboard layout (a digit that no key gives
-  with Command keeps its place on the number row; a character the layout has
-  no key for, or only one that Command reads as another letter, presses
-  nothing, and so does a mark or a letter without capitals that could only go
-  as a screenshot shortcut, Command and Shift on a 3, 4 or 5 key that is not
-  its own on a US keyboard). The stream names itself `later.dog layout-keys`,
-  which tells the viewer it may send those shortcuts. Text copied on either
-  side reaches the other. The display stays awake while a screen is open.
-  later.dog Dev runs the capture in its own Electron helper and passes on why
-  a screen stopped.
+  with Command keeps its place on the number row; Control with a letter that no
+  key types alone or with Command takes the key the layout's Control table
+  gives it; otherwise a character the layout has no key for, or only one that
+  Command reads as another letter, presses nothing, and so does a mark or a
+  letter without capitals that could only go as a screenshot shortcut, Command
+  and Shift on a 3, 4 or 5 key that is not its own on a US keyboard). The
+  stream names itself `later.dog layout-keys`, which tells the viewer it may
+  send those shortcuts. Text copied on either side reaches the other. The
+  display stays awake while a screen is open. later.dog Dev runs the capture
+  in its own Electron helper and passes on why a screen stopped.
 - **Who can open it.** `POST /api/computer-screens/<id>/join` answers only a
   session of the owner's own devices (admin scope, same origin), never a
   guest, a dog or a process on the home. It returns a link
