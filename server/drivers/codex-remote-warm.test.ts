@@ -8,7 +8,7 @@ import { CodexDriver } from "./codex.ts";
 import * as placement from "../laterdog/engine-placement.ts";
 import { CODEX_UUID } from "../laterdog/codex-rollout.ts";
 import { setEngineOpener, type PlacedEnginePlan } from "../laterdog/engine-placement.ts";
-import { commandLink } from "../laterdog/engine-remote.ts";
+import { commandLink, EngineProcess } from "../laterdog/engine-remote.ts";
 import { codexExternalAccount } from "../laterdog/codex-external-auth.ts";
 import { CODEX_MODEL_LIST_TRIES, codexModelUnlisted } from "../laterdog/codex-model-catalog.ts";
 
@@ -138,19 +138,21 @@ it("summarizes a resting computer engine and saves the summary's checkpoint", as
   expect(dog.opened).toHaveLength(1);
 }, 60_000);
 
-it("saves no checkpoint for a stopped summary on a computer, which has no completed turn to save", async () => {
+it("waits for the computer's save after a stopped summary and publishes no checkpoint for it", async () => {
   onTestFinished(() => rmSync(join(DATA_DIR, "config.json"), { force: true }));
   const dog = await computerDog(() => null, { FAKE_CODEX_IDLE_COMPACT: "hang" });
   writeFileSync(join(DATA_DIR, "config.json"), JSON.stringify({ features: { codexIdleCompaction: true } }));
   const first = await dog.send("One");
   expect(first.completed).toMatchObject({ ok: true });
 
+  const saves = vi.spyOn(EngineProcess.prototype, "savedCheckpoint");
   const abort = new AbortController();
   const running = dog.instance.adapter.compactIdle!("computer-chat", abort.signal);
   await dog.recorder.until((event) => event.type === "session.compacting", 30_000);
   abort.abort();
   await expect(running).resolves.toEqual({ kind: "failed", why: "stopped" });
 
+  expect(saves).toHaveBeenCalledTimes(1);
   expect(computer.planned[0]!.publish).toHaveBeenCalledTimes(1);
   const second = await dog.send("Two", "codex-thread-1");
   expect(second.completed).toMatchObject({ ok: true });

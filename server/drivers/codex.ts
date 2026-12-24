@@ -1876,12 +1876,12 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         close: (why) => { void engine.close(why); },
       });
 
-      const saveCompacted = async (session: string, nativeTurn: string | undefined) => {
+      const saveCompacted = async (session: string, nativeTurn: string | undefined, compacted: boolean) => {
         try {
           if (remote) {
             if (!nativePath || !nativeTurn) return;
             await placedChild?.savedCheckpoint();
-            await remote.publish(session, nativePath, nativeTurn);
+            if (compacted) await remote.publish(session, nativePath, nativeTurn);
           } else if (binding && nativePath) {
             await binding.rememberHome(session, nativePath);
           }
@@ -1908,7 +1908,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
           lastContextTokens = result.contextTokens ?? lastContextTokens;
           if (result.outcome.kind === "compacted") forgetDeliveredContext(threadId, engine.session);
           if (!result.engineFree) await (parkedAs === engine ? engine.close("its idle summary did not stop") : terminate());
-          if (!remote || (result.engineFree && result.outcome.kind === "compacted")) await saveCompacted(engine.session, result.nativeTurnId);
+          if (result.engineFree || !remote) await saveCompacted(engine.session, result.nativeTurnId, result.outcome.kind === "compacted");
           compaction = undefined;
           if (parkedAs === engine) rest(engine);
           return result.outcome;
