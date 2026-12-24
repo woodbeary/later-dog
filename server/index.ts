@@ -317,6 +317,7 @@ import {
   pointerBriefsEnabled,
   liveStatusEnabled,
   screenRecordEnabled,
+  screenMemoryEnabled,
   taskTableEnabled,
   codeMapEnabled,
 } from "./config.ts";
@@ -1124,6 +1125,7 @@ import { findAntigravityLeftovers, removeAntigravityLeftovers } from "./drivers/
 import { createLiveRoutes } from "./routes/live.ts";
 import { withScopeHint } from "./connector-scope-hint.ts";
 import { engineOpener, notePlacement, remoteEngineChoice, remoteEngineDefault, setRemoteEngineDefault, setEngineOpener, setRemoteEngineBot } from "./laterdog/engine-placement.ts";
+import { screenMemoryServers } from "./laterdog/screen-memory-mcp.ts";
 import { newChatFoldersPublished, turnFoldersBeforeEngine } from "./laterdog/chat-folder-on-computer.ts";
 import { preToolGuardDecision } from "./laterdog/placed-threads.ts";
 import { carryClaudeSession, CarryRefused, carryRefusedNotice, carryRoom, type CarriedSession } from "./laterdog/session-carry.ts";
@@ -14518,7 +14520,8 @@ function mcpServerBody(body: unknown): Record<string, unknown> {
 }
 
 function engineMcpServers(bot: BotRecord, repositories: readonly string[]) {
-  const configured = withoutPendingSignIn(managedPolicy.filterMcp(customMcpServers(cfg, bot.mcpServers)), mcpOAuth);
+  const screen = screenMemoryEnabled(cfg) ? screenMemoryServers({ dog: bot, dataDir: DATA_DIR, cloudHome: Boolean(CLOUD_HOME) }) : {};
+  const configured = withoutPendingSignIn(managedPolicy.filterMcp({ ...screen, ...customMcpServers(cfg, bot.mcpServers) }), mcpOAuth);
   const builtIn = cfg.mcpServers?.laterdog;
   if (!repositories.length) return configured;
   if ((builtIn && typeof builtIn === "object" && "enabled" in builtIn && builtIn.enabled === false) || (bot.mcpServers && !bot.mcpServers.includes("laterdog"))) return configured;
