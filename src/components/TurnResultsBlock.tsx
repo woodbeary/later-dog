@@ -1,4 +1,4 @@
-import type { TurnResults } from "../../shared/turn-results";
+import type { TurnResults, TurnScreenRecord } from "../../shared/turn-results";
 import { openExternalLink } from "@/lib/app-links";
 import { t } from "@/lib/i18n";
 
@@ -8,8 +8,35 @@ const CHANGE_WORDS = {
   deleted: "chat.results.deleted",
 } as const;
 
+const COUNT_WORDS = [
+  ["clicks", "chat.results.clicksOne", "chat.results.clicks"],
+  ["keys", "chat.results.keysOne", "chat.results.keys"],
+  ["typing", "chat.results.typingOne", "chat.results.typing"],
+  ["secureFills", "chat.results.secureFillsOne", "chat.results.secureFills"],
+] as const;
+
 export function hasTurnResults(results: TurnResults | undefined): results is TurnResults {
-  return Boolean(results?.files?.length || results?.links?.length || results?.commands);
+  return Boolean(results?.files?.length || results?.links?.length || results?.commands || results?.screen);
+}
+
+function ScreenRecord({ screen }: { screen: TurnScreenRecord }) {
+  const sites = screen.sites ?? [];
+  const controls = screen.controls ?? [];
+  const more = (count: number | undefined) => (count ? ` ${t("approval.outbound.more", { count })}` : "");
+  const counts = COUNT_WORDS.flatMap(([field, one, several]) => {
+    const count = screen[field];
+    return count ? [count === 1 ? t(one) : t(several, { count })] : [];
+  });
+  return (
+    <div data-turn-results-screen="">
+      <div>{t("chat.results.screen")}</div>
+      <ul className="mt-0.5 space-y-0.5 break-words">
+        {sites.length > 0 && <li data-turn-results-sites="">{t("chat.results.sites", { sites: sites.join(", ") })}{more(screen.moreSites)}</li>}
+        {controls.length > 0 && <li data-turn-results-controls="">{t("chat.results.controls", { controls: controls.map((name) => `“${name}”`).join(", ") })}{more(screen.moreControls)}</li>}
+        {counts.length > 0 && <li data-turn-results-counts="">{counts.join(" · ")}</li>}
+      </ul>
+    </div>
+  );
 }
 
 export function TurnResultsBlock({ results }: { results: TurnResults | undefined }) {
@@ -44,6 +71,7 @@ export function TurnResultsBlock({ results }: { results: TurnResults | undefined
       {results.commands ? (
         <div data-turn-results-commands="">{results.commands === 1 ? t("chat.results.commandsOne") : t("chat.results.commands", { count: results.commands })}</div>
       ) : null}
+      {results.screen && <ScreenRecord screen={results.screen} />}
     </div>
   );
 }

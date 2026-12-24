@@ -1124,5 +1124,16 @@
   "sidebar.unreads.above": "ऊपर {count} अपठित चैट पर जाएँ",
   "sidebar.unreads.below": "नीचे {count} अपठित चैट पर जाएँ",
   "appLink.notFound.title": "नहीं मिला",
-  "appLink.notFound.body": "यह डॉग हटा दिया गया है या आपके साथ शेयर नहीं किया गया है।"
+  "appLink.notFound.body": "यह डॉग हटा दिया गया है या आपके साथ शेयर नहीं किया गया है।",
+  "chat.results.screen": "स्क्रीन पर",
+  "chat.results.sites": "खोला गया: {sites}",
+  "chat.results.controls": "दबाया गया: {controls}",
+  "chat.results.clicks": "{count} क्लिक",
+  "chat.results.clicksOne": "1 क्लिक",
+  "chat.results.keys": "{count} बार कुंजी दबाई",
+  "chat.results.keysOne": "1 बार कुंजी दबाई",
+  "chat.results.typing": "{count} बार टाइप किया",
+  "chat.results.typingOne": "1 बार टाइप किया",
+  "chat.results.secureFills": "{count} सुरक्षित भराव",
+  "chat.results.secureFillsOne": "1 सुरक्षित भराव"
 }

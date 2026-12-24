@@ -1284,5 +1284,16 @@
   "sidebar.unreads.above": "Перейти до {count} непрочитаних чатів вище",
   "sidebar.unreads.below": "Перейти до {count} непрочитаних чатів нижче",
   "appLink.notFound.title": "Не знайдено",
-  "appLink.notFound.body": "Цього пса видалено або ним з вами не поділилися."
+  "appLink.notFound.body": "Цього пса видалено або ним з вами не поділилися.",
+  "chat.results.screen": "На екрані",
+  "chat.results.sites": "Відкрито: {sites}",
+  "chat.results.controls": "Натиснуто: {controls}",
+  "chat.results.clicks": "Кліків: {count}",
+  "chat.results.clicksOne": "1 клік",
+  "chat.results.keys": "Натискань клавіш: {count}",
+  "chat.results.keysOne": "1 натискання клавіші",
+  "chat.results.typing": "Введень тексту: {count}",
+  "chat.results.typingOne": "1 введення тексту",
+  "chat.results.secureFills": "Захищених заповнень: {count}",
+  "chat.results.secureFillsOne": "1 захищене заповнення"
 }

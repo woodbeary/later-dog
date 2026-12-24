@@ -1128,7 +1128,18 @@
       "sidebar.unreads.above": "ff4a2eaade660de2f6cfd6dc22f6429655783711e47cda093b4e16eb461ab89a",
       "sidebar.unreads.below": "60713b080b74733dff63f9d010cbb92a2eed6f70a4d6853027d976d1b79e1aa2",
       "appLink.notFound.title": "e3ebaa16dd9d9b9fc107c42183fb6cf9d22927e1af03dbbdfa0ccc38e4e4ac31",
-      "appLink.notFound.body": "9f1637c2112ecffd5e75736753e9a8417d6737bdfcae207f294ebb691b108a57"
+      "appLink.notFound.body": "9f1637c2112ecffd5e75736753e9a8417d6737bdfcae207f294ebb691b108a57",
+      "chat.results.screen": "385f21d92263727aacf32738e7ce33a1e82361ef7b4196633412aa78f04fed33",
+      "chat.results.sites": "eaa34cc9930bb2912a55ff2c8de2df8e7eb88bbd55d2cfae94dc94ffd53a3e1c",
+      "chat.results.controls": "57f16d36152bc0206dbcb2f9e7973ce3a766f8c7bddf9af20614d02e68a33296",
+      "chat.results.clicks": "4e5b5bcbd742da4608a0886f3d16dc2eba9115ce844c052a2ae4a3849aeabb84",
+      "chat.results.clicksOne": "8910f512a285cc702c1119b471d2c8361e87c0fd51f9f5826401fce433538ff2",
+      "chat.results.keys": "8ace9407c7d17c4e23495a89712718aea33875f583ddcfbd540cedefff924959",
+      "chat.results.keysOne": "808869b909be85247ae549b22b028f05c53442c59f6242495a34022064c789e9",
+      "chat.results.typing": "d6f8cd66195180e2a4a964f86b4fe47fa3efbe103f11558b6d9e9e63efcff248",
+      "chat.results.typingOne": "f77d1e1d49b00fdbb5d0f192e42f2e9c854b7984a35bf30b99c6ab003df356d8",
+      "chat.results.secureFills": "ae66183ea1388430eac3ff42383ff35891067b6799dba9fefb364f2cd69ac003",
+      "chat.results.secureFillsOne": "1d4619c6e4bb921163a6451c0cefb83366d5011645dea893e91d98fecd4c5f74"
     },
     "es": {
       "voice.fish.modelHint": "1a9019dcecefaa0ce95f00963b08ee59d6dfcdb451f45b6427ac96b05a753ed9",
@@ -2256,7 +2267,18 @@
       "sidebar.unreads.above": "ff4a2eaade660de2f6cfd6dc22f6429655783711e47cda093b4e16eb461ab89a",
       "sidebar.unreads.below": "60713b080b74733dff63f9d010cbb92a2eed6f70a4d6853027d976d1b79e1aa2",
       "appLink.notFound.title": "e3ebaa16dd9d9b9fc107c42183fb6cf9d22927e1af03dbbdfa0ccc38e4e4ac31",
-      "appLink.notFound.body": "9f1637c2112ecffd5e75736753e9a8417d6737bdfcae207f294ebb691b108a57"
+      "appLink.notFound.body": "9f1637c2112ecffd5e75736753e9a8417d6737bdfcae207f294ebb691b108a57",
+      "chat.results.screen": "385f21d92263727aacf32738e7ce33a1e82361ef7b4196633412aa78f04fed33",
+      "chat.results.sites": "eaa34cc9930bb2912a55ff2c8de2df8e7eb88bbd55d2cfae94dc94ffd53a3e1c",
+      "chat.results.controls": "57f16d36152bc0206dbcb2f9e7973ce3a766f8c7bddf9af20614d02e68a33296",
+      "chat.results.clicks": "4e5b5bcbd742da4608a0886f3d16dc2eba9115ce844c052a2ae4a3849aeabb84",
+      "chat.results.clicksOne": "8910f512a285cc702c1119b471d2c8361e87c0fd51f9f5826401fce433538ff2",
+      "chat.results.keys": "8ace9407c7d17c4e23495a89712718aea33875f583ddcfbd540cedefff924959",
+      "chat.results.keysOne": "808869b909be85247ae549b22b028f05c53442c59f6242495a34022064c789e9",
+      "chat.results.typing": "d6f8cd66195180e2a4a964f86b4fe47fa3efbe103f11558b6d9e9e63efcff248",
+      "chat.results.typingOne": "f77d1e1d49b00fdbb5d0f192e42f2e9c854b7984a35bf30b99c6ab003df356d8",
+      "chat.results.secureFills": "ae66183ea1388430eac3ff42383ff35891067b6799dba9fefb364f2cd69ac003",
+      "chat.results.secureFillsOne": "1d4619c6e4bb921163a6451c0cefb83366d5011645dea893e91d98fecd4c5f74"
     },
     "fr": {
       "voice.fish.modelHint": "1a9019dcecefaa0ce95f00963b08ee59d6dfcdb451f45b6427ac96b05a753ed9",
@@ -3384,7 +3406,18 @@
       "sidebar.unreads.above": "ff4a2eaade660de2f6cfd6dc22f6429655783711e47cda093b4e16eb461ab89a",
       "sidebar.unreads.below": "60713b080b74733dff63f9d010cbb92a2eed6f70a4d6853027d976d1b79e1aa2",
       "appLink.notFound.title": "e3ebaa16dd9d9b9fc107c42183fb6cf9d22927e1af03dbbdfa0ccc38e4e4ac31",
-      "appLink.notFound.body": "9f1637c2112ecffd5e75736753e9a8417d6737bdfcae207f294ebb691b108a57"
+      "appLink.notFound.body": "9f1637c2112ecffd5e75736753e9a8417d6737bdfcae207f294ebb691b108a57",
+      "chat.results.screen": "385f21d92263727aacf32738e7ce33a1e82361ef7b4196633412aa78f04fed33",
+      "chat.results.sites": "eaa34cc9930bb2912a55ff2c8de2df8e7eb88bbd55d2cfae94dc94ffd53a3e1c",
+      "chat.results.controls": "57f16d36152bc0206dbcb2f9e7973ce3a766f8c7bddf9af20614d02e68a33296",
+      "chat.results.clicks": "4e5b5bcbd742da4608a0886f3d16dc2eba9115ce844c052a2ae4a3849aeabb84",
+      "chat.results.clicksOne": "8910f512a285cc702c1119b471d2c8361e87c0fd51f9f5826401fce433538ff2",
+      "chat.results.keys": "8ace9407c7d17c4e23495a89712718aea33875f583ddcfbd540cedefff924959",
+      "chat.results.keysOne": "808869b909be85247ae549b22b028f05c53442c59f6242495a34022064c789e9",
+      "chat.results.typing": "d6f8cd66195180e2a4a964f86b4fe47fa3efbe103f11558b6d9e9e63efcff248",
+      "chat.results.typingOne": "f77d1e1d49b00fdbb5d0f192e42f2e9c854b7984a35bf30b99c6ab003df356d8",
+      "chat.results.secureFills": "ae66183ea1388430eac3ff42383ff35891067b6799dba9fefb364f2cd69ac003",
+      "chat.results.secureFillsOne": "1d4619c6e4bb921163a6451c0cefb83366d5011645dea893e91d98fecd4c5f74"
     },
     "hi": {
       "voice.fish.modelHint": "1a9019dcecefaa0ce95f00963b08ee59d6dfcdb451f45b6427ac96b05a753ed9",
@@ -4512,7 +4545,18 @@
       "sidebar.unreads.above": "ff4a2eaade660de2f6cfd6dc22f6429655783711e47cda093b4e16eb461ab89a",
       "sidebar.unreads.below": "60713b080b74733dff63f9d010cbb92a2eed6f70a4d6853027d976d1b79e1aa2",
       "appLink.notFound.title": "e3ebaa16dd9d9b9fc107c42183fb6cf9d22927e1af03dbbdfa0ccc38e4e4ac31",
-      "appLink.notFound.body": "9f1637c2112ecffd5e75736753e9a8417d6737bdfcae207f294ebb691b108a57"
+      "appLink.notFound.body": "9f1637c2112ecffd5e75736753e9a8417d6737bdfcae207f294ebb691b108a57",
+      "chat.results.screen": "385f21d92263727aacf32738e7ce33a1e82361ef7b4196633412aa78f04fed33",
+      "chat.results.sites": "eaa34cc9930bb2912a55ff2c8de2df8e7eb88bbd55d2cfae94dc94ffd53a3e1c",
+      "chat.results.controls": "57f16d36152bc0206dbcb2f9e7973ce3a766f8c7bddf9af20614d02e68a33296",
+      "chat.results.clicks": "4e5b5bcbd742da4608a0886f3d16dc2eba9115ce844c052a2ae4a3849aeabb84",
+      "chat.results.clicksOne": "8910f512a285cc702c1119b471d2c8361e87c0fd51f9f5826401fce433538ff2",
+      "chat.results.keys": "8ace9407c7d17c4e23495a89712718aea33875f583ddcfbd540cedefff924959",
+      "chat.results.keysOne": "808869b909be85247ae549b22b028f05c53442c59f6242495a34022064c789e9",
+      "chat.results.typing": "d6f8cd66195180e2a4a964f86b4fe47fa3efbe103f11558b6d9e9e63efcff248",
+      "chat.results.typingOne": "f77d1e1d49b00fdbb5d0f192e42f2e9c854b7984a35bf30b99c6ab003df356d8",
+      "chat.results.secureFills": "ae66183ea1388430eac3ff42383ff35891067b6799dba9fefb364f2cd69ac003",
+      "chat.results.secureFillsOne": "1d4619c6e4bb921163a6451c0cefb83366d5011645dea893e91d98fecd4c5f74"
     },
     "ja": {
       "voice.fish.modelHint": "1a9019dcecefaa0ce95f00963b08ee59d6dfcdb451f45b6427ac96b05a753ed9",
@@ -5642,7 +5686,18 @@
       "sidebar.unreads.above": "ff4a2eaade660de2f6cfd6dc22f6429655783711e47cda093b4e16eb461ab89a",
       "sidebar.unreads.below": "60713b080b74733dff63f9d010cbb92a2eed6f70a4d6853027d976d1b79e1aa2",
       "appLink.notFound.title": "e3ebaa16dd9d9b9fc107c42183fb6cf9d22927e1af03dbbdfa0ccc38e4e4ac31",
-      "appLink.notFound.body": "9f1637c2112ecffd5e75736753e9a8417d6737bdfcae207f294ebb691b108a57"
+      "appLink.notFound.body": "9f1637c2112ecffd5e75736753e9a8417d6737bdfcae207f294ebb691b108a57",
+      "chat.results.screen": "385f21d92263727aacf32738e7ce33a1e82361ef7b4196633412aa78f04fed33",
+      "chat.results.sites": "eaa34cc9930bb2912a55ff2c8de2df8e7eb88bbd55d2cfae94dc94ffd53a3e1c",
+      "chat.results.controls": "57f16d36152bc0206dbcb2f9e7973ce3a766f8c7bddf9af20614d02e68a33296",
+      "chat.results.clicks": "4e5b5bcbd742da4608a0886f3d16dc2eba9115ce844c052a2ae4a3849aeabb84",
+      "chat.results.clicksOne": "8910f512a285cc702c1119b471d2c8361e87c0fd51f9f5826401fce433538ff2",
+      "chat.results.keys": "8ace9407c7d17c4e23495a89712718aea33875f583ddcfbd540cedefff924959",
+      "chat.results.keysOne": "808869b909be85247ae549b22b028f05c53442c59f6242495a34022064c789e9",
+      "chat.results.typing": "d6f8cd66195180e2a4a964f86b4fe47fa3efbe103f11558b6d9e9e63efcff248",
+      "chat.results.typingOne": "f77d1e1d49b00fdbb5d0f192e42f2e9c854b7984a35bf30b99c6ab003df356d8",
+      "chat.results.secureFills": "ae66183ea1388430eac3ff42383ff35891067b6799dba9fefb364f2cd69ac003",
+      "chat.results.secureFillsOne": "1d4619c6e4bb921163a6451c0cefb83366d5011645dea893e91d98fecd4c5f74"
     },
     "pt-br": {
       "voice.fish.modelHint": "1a9019dcecefaa0ce95f00963b08ee59d6dfcdb451f45b6427ac96b05a753ed9",
@@ -6776,7 +6831,18 @@
       "sidebar.unreads.above": "ff4a2eaade660de2f6cfd6dc22f6429655783711e47cda093b4e16eb461ab89a",
       "sidebar.unreads.below": "60713b080b74733dff63f9d010cbb92a2eed6f70a4d6853027d976d1b79e1aa2",
       "appLink.notFound.title": "e3ebaa16dd9d9b9fc107c42183fb6cf9d22927e1af03dbbdfa0ccc38e4e4ac31",
-      "appLink.notFound.body": "9f1637c2112ecffd5e75736753e9a8417d6737bdfcae207f294ebb691b108a57"
+      "appLink.notFound.body": "9f1637c2112ecffd5e75736753e9a8417d6737bdfcae207f294ebb691b108a57",
+      "chat.results.screen": "385f21d92263727aacf32738e7ce33a1e82361ef7b4196633412aa78f04fed33",
+      "chat.results.sites": "eaa34cc9930bb2912a55ff2c8de2df8e7eb88bbd55d2cfae94dc94ffd53a3e1c",
+      "chat.results.controls": "57f16d36152bc0206dbcb2f9e7973ce3a766f8c7bddf9af20614d02e68a33296",
+      "chat.results.clicks": "4e5b5bcbd742da4608a0886f3d16dc2eba9115ce844c052a2ae4a3849aeabb84",
+      "chat.results.clicksOne": "8910f512a285cc702c1119b471d2c8361e87c0fd51f9f5826401fce433538ff2",
+      "chat.results.keys": "8ace9407c7d17c4e23495a89712718aea33875f583ddcfbd540cedefff924959",
+      "chat.results.keysOne": "808869b909be85247ae549b22b028f05c53442c59f6242495a34022064c789e9",
+      "chat.results.typing": "d6f8cd66195180e2a4a964f86b4fe47fa3efbe103f11558b6d9e9e63efcff248",
+      "chat.results.typingOne": "f77d1e1d49b00fdbb5d0f192e42f2e9c854b7984a35bf30b99c6ab003df356d8",
+      "chat.results.secureFills": "ae66183ea1388430eac3ff42383ff35891067b6799dba9fefb364f2cd69ac003",
+      "chat.results.secureFillsOne": "1d4619c6e4bb921163a6451c0cefb83366d5011645dea893e91d98fecd4c5f74"
     },
     "zh": {
       "voice.grok.label": "ca5329e36d2316e0f517ceb661524f87a79c7a5bd73a6dfa130837b3f52d8f3f",
@@ -8183,7 +8249,18 @@
       "sidebar.unreads.above": "ff4a2eaade660de2f6cfd6dc22f6429655783711e47cda093b4e16eb461ab89a",
       "sidebar.unreads.below": "60713b080b74733dff63f9d010cbb92a2eed6f70a4d6853027d976d1b79e1aa2",
       "appLink.notFound.title": "e3ebaa16dd9d9b9fc107c42183fb6cf9d22927e1af03dbbdfa0ccc38e4e4ac31",
-      "appLink.notFound.body": "9f1637c2112ecffd5e75736753e9a8417d6737bdfcae207f294ebb691b108a57"
+      "appLink.notFound.body": "9f1637c2112ecffd5e75736753e9a8417d6737bdfcae207f294ebb691b108a57",
+      "chat.results.screen": "385f21d92263727aacf32738e7ce33a1e82361ef7b4196633412aa78f04fed33",
+      "chat.results.sites": "eaa34cc9930bb2912a55ff2c8de2df8e7eb88bbd55d2cfae94dc94ffd53a3e1c",
+      "chat.results.controls": "57f16d36152bc0206dbcb2f9e7973ce3a766f8c7bddf9af20614d02e68a33296",
+      "chat.results.clicks": "4e5b5bcbd742da4608a0886f3d16dc2eba9115ce844c052a2ae4a3849aeabb84",
+      "chat.results.clicksOne": "8910f512a285cc702c1119b471d2c8361e87c0fd51f9f5826401fce433538ff2",
+      "chat.results.keys": "8ace9407c7d17c4e23495a89712718aea33875f583ddcfbd540cedefff924959",
+      "chat.results.keysOne": "808869b909be85247ae549b22b028f05c53442c59f6242495a34022064c789e9",
+      "chat.results.typing": "d6f8cd66195180e2a4a964f86b4fe47fa3efbe103f11558b6d9e9e63efcff248",
+      "chat.results.typingOne": "f77d1e1d49b00fdbb5d0f192e42f2e9c854b7984a35bf30b99c6ab003df356d8",
+      "chat.results.secureFills": "ae66183ea1388430eac3ff42383ff35891067b6799dba9fefb364f2cd69ac003",
+      "chat.results.secureFillsOne": "1d4619c6e4bb921163a6451c0cefb83366d5011645dea893e91d98fecd4c5f74"
     },
     "zh-tw": {
       "voice.grok.label": "ca5329e36d2316e0f517ceb661524f87a79c7a5bd73a6dfa130837b3f52d8f3f",
@@ -9590,7 +9667,18 @@
       "sidebar.unreads.above": "ff4a2eaade660de2f6cfd6dc22f6429655783711e47cda093b4e16eb461ab89a",
       "sidebar.unreads.below": "60713b080b74733dff63f9d010cbb92a2eed6f70a4d6853027d976d1b79e1aa2",
       "appLink.notFound.title": "e3ebaa16dd9d9b9fc107c42183fb6cf9d22927e1af03dbbdfa0ccc38e4e4ac31",
-      "appLink.notFound.body": "9f1637c2112ecffd5e75736753e9a8417d6737bdfcae207f294ebb691b108a57"
+      "appLink.notFound.body": "9f1637c2112ecffd5e75736753e9a8417d6737bdfcae207f294ebb691b108a57",
+      "chat.results.screen": "385f21d92263727aacf32738e7ce33a1e82361ef7b4196633412aa78f04fed33",
+      "chat.results.sites": "eaa34cc9930bb2912a55ff2c8de2df8e7eb88bbd55d2cfae94dc94ffd53a3e1c",
+      "chat.results.controls": "57f16d36152bc0206dbcb2f9e7973ce3a766f8c7bddf9af20614d02e68a33296",
+      "chat.results.clicks": "4e5b5bcbd742da4608a0886f3d16dc2eba9115ce844c052a2ae4a3849aeabb84",
+      "chat.results.clicksOne": "8910f512a285cc702c1119b471d2c8361e87c0fd51f9f5826401fce433538ff2",
+      "chat.results.keys": "8ace9407c7d17c4e23495a89712718aea33875f583ddcfbd540cedefff924959",
+      "chat.results.keysOne": "808869b909be85247ae549b22b028f05c53442c59f6242495a34022064c789e9",
+      "chat.results.typing": "d6f8cd66195180e2a4a964f86b4fe47fa3efbe103f11558b6d9e9e63efcff248",
+      "chat.results.typingOne": "f77d1e1d49b00fdbb5d0f192e42f2e9c854b7984a35bf30b99c6ab003df356d8",
+      "chat.results.secureFills": "ae66183ea1388430eac3ff42383ff35891067b6799dba9fefb364f2cd69ac003",
+      "chat.results.secureFillsOne": "1d4619c6e4bb921163a6451c0cefb83366d5011645dea893e91d98fecd4c5f74"
     },
     "uk": {
       "voice.fish.modelHint": "1a9019dcecefaa0ce95f00963b08ee59d6dfcdb451f45b6427ac96b05a753ed9",
@@ -10878,7 +10966,18 @@
       "sidebar.unreads.above": "ff4a2eaade660de2f6cfd6dc22f6429655783711e47cda093b4e16eb461ab89a",
       "sidebar.unreads.below": "60713b080b74733dff63f9d010cbb92a2eed6f70a4d6853027d976d1b79e1aa2",
       "appLink.notFound.title": "e3ebaa16dd9d9b9fc107c42183fb6cf9d22927e1af03dbbdfa0ccc38e4e4ac31",
-      "appLink.notFound.body": "9f1637c2112ecffd5e75736753e9a8417d6737bdfcae207f294ebb691b108a57"
+      "appLink.notFound.body": "9f1637c2112ecffd5e75736753e9a8417d6737bdfcae207f294ebb691b108a57",
+      "chat.results.screen": "385f21d92263727aacf32738e7ce33a1e82361ef7b4196633412aa78f04fed33",
+      "chat.results.sites": "eaa34cc9930bb2912a55ff2c8de2df8e7eb88bbd55d2cfae94dc94ffd53a3e1c",
+      "chat.results.controls": "57f16d36152bc0206dbcb2f9e7973ce3a766f8c7bddf9af20614d02e68a33296",
+      "chat.results.clicks": "4e5b5bcbd742da4608a0886f3d16dc2eba9115ce844c052a2ae4a3849aeabb84",
+      "chat.results.clicksOne": "8910f512a285cc702c1119b471d2c8361e87c0fd51f9f5826401fce433538ff2",
+      "chat.results.keys": "8ace9407c7d17c4e23495a89712718aea33875f583ddcfbd540cedefff924959",
+      "chat.results.keysOne": "808869b909be85247ae549b22b028f05c53442c59f6242495a34022064c789e9",
+      "chat.results.typing": "d6f8cd66195180e2a4a964f86b4fe47fa3efbe103f11558b6d9e9e63efcff248",
+      "chat.results.typingOne": "f77d1e1d49b00fdbb5d0f192e42f2e9c854b7984a35bf30b99c6ab003df356d8",
+      "chat.results.secureFills": "ae66183ea1388430eac3ff42383ff35891067b6799dba9fefb364f2cd69ac003",
+      "chat.results.secureFillsOne": "1d4619c6e4bb921163a6451c0cefb83366d5011645dea893e91d98fecd4c5f74"
     }
   }
 }

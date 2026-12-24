@@ -1124,5 +1124,16 @@
   "sidebar.unreads.above": "Ir a {count} chats sin leer arriba",
   "sidebar.unreads.below": "Ir a {count} chats sin leer abajo",
   "appLink.notFound.title": "No encontrado",
-  "appLink.notFound.body": "Este perro se eliminó o no está compartido contigo."
+  "appLink.notFound.body": "Este perro se eliminó o no está compartido contigo.",
+  "chat.results.screen": "En pantalla",
+  "chat.results.sites": "Abierto: {sites}",
+  "chat.results.controls": "Pulsado: {controls}",
+  "chat.results.clicks": "{count} clics",
+  "chat.results.clicksOne": "1 clic",
+  "chat.results.keys": "{count} pulsaciones de teclas",
+  "chat.results.keysOne": "1 pulsación de tecla",
+  "chat.results.typing": "Escribió {count} veces",
+  "chat.results.typingOne": "Escribió una vez",
+  "chat.results.secureFills": "{count} rellenados seguros",
+  "chat.results.secureFillsOne": "1 rellenado seguro"
 }

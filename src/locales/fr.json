@@ -1124,5 +1124,16 @@
   "sidebar.unreads.above": "Aller aux {count} discussions non lues au-dessus",
   "sidebar.unreads.below": "Aller aux {count} discussions non lues en dessous",
   "appLink.notFound.title": "Introuvable",
-  "appLink.notFound.body": "Ce chien a été supprimé ou n'est pas partagé avec vous."
+  "appLink.notFound.body": "Ce chien a été supprimé ou n'est pas partagé avec vous.",
+  "chat.results.screen": "À l’écran",
+  "chat.results.sites": "Ouvert : {sites}",
+  "chat.results.controls": "Activé : {controls}",
+  "chat.results.clicks": "{count} clics",
+  "chat.results.clicksOne": "1 clic",
+  "chat.results.keys": "{count} touches pressées",
+  "chat.results.keysOne": "1 touche pressée",
+  "chat.results.typing": "Saisie {count} fois",
+  "chat.results.typingOne": "Saisie 1 fois",
+  "chat.results.secureFills": "{count} remplissages sécurisés",
+  "chat.results.secureFillsOne": "1 remplissage sécurisé"
 }

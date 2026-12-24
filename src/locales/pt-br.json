@@ -1130,5 +1130,16 @@
   "sidebar.unreads.above": "Ir para {count} conversas não lidas acima",
   "sidebar.unreads.below": "Ir para {count} conversas não lidas abaixo",
   "appLink.notFound.title": "Não encontrado",
-  "appLink.notFound.body": "Este cão foi removido ou não está compartilhado com você."
+  "appLink.notFound.body": "Este cão foi removido ou não está compartilhado com você.",
+  "chat.results.screen": "Na tela",
+  "chat.results.sites": "Abriu: {sites}",
+  "chat.results.controls": "Acionou: {controls}",
+  "chat.results.clicks": "{count} cliques",
+  "chat.results.clicksOne": "1 clique",
+  "chat.results.keys": "{count} teclas pressionadas",
+  "chat.results.keysOne": "1 tecla pressionada",
+  "chat.results.typing": "Digitou {count} vezes",
+  "chat.results.typingOne": "Digitou uma vez",
+  "chat.results.secureFills": "{count} preenchimentos seguros",
+  "chat.results.secureFillsOne": "1 preenchimento seguro"
 }

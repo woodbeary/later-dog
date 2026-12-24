@@ -1125,5 +1125,16 @@
   "sidebar.unreads.above": "Zu {count} ungelesenen Chats oben springen",
   "sidebar.unreads.below": "Zu {count} ungelesenen Chats unten springen",
   "appLink.notFound.title": "Nicht gefunden",
-  "appLink.notFound.body": "Dieser Hund wurde entfernt oder ist nicht mit dir geteilt."
+  "appLink.notFound.body": "Dieser Hund wurde entfernt oder ist nicht mit dir geteilt.",
+  "chat.results.screen": "Auf dem Bildschirm",
+  "chat.results.sites": "Geöffnet: {sites}",
+  "chat.results.controls": "Gedrückt: {controls}",
+  "chat.results.clicks": "{count} Klicks",
+  "chat.results.clicksOne": "1 Klick",
+  "chat.results.keys": "{count} Tastendrücke",
+  "chat.results.keysOne": "1 Tastendruck",
+  "chat.results.typing": "{count}-mal getippt",
+  "chat.results.typingOne": "1-mal getippt",
+  "chat.results.secureFills": "{count} geschützte Eingaben",
+  "chat.results.secureFillsOne": "1 geschützte Eingabe"
 }
