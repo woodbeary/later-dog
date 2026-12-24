@@ -1,0 +1,465 @@
+import { createHash } from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { fileURLToPath } from "node:url";
+import { accessibilityStatus } from "./mac-permissions.mjs";
+import { createScreenMemoryReader } from "./screen-memory-reader.mjs";
+
+export const READ_EVERY_MS = 15_000;
+export const SCREEN_MEMORY_LIMITS = Object.freeze({ entries: 2000, bytes: 6 * 1024 * 1024, entryChars: 8000 });
+const READ_LIMITS = Object.freeze({ nodes: 2500, depth: 40, chars: 16_000, milliseconds: 4000 });
+const FINANCE_CATEGORY = "public.app-category.finance";
+
+const MARKED_BROWSERS = Object.freeze([
+  "com.google.Chrome", "com.google.Chrome.beta", "com.google.Chrome.dev", "com.google.Chrome.canary", "org.chromium.Chromium",
+  "com.microsoft.edgemac", "com.microsoft.edgemac.Beta", "com.microsoft.edgemac.Dev", "com.microsoft.edgemac.Canary",
+  "com.brave.Browser", "com.brave.Browser.beta", "com.brave.Browser.nightly",
+  "org.mozilla.firefox", "org.mozilla.firefoxdeveloperedition", "org.mozilla.nightly",
+]);
+const UNMARKED_BROWSERS = Object.freeze([
+  "com.apple.Safari", "com.apple.SafariTechnologyPreview", "company.thebrowser.Browser", "company.thebrowser.dia",
+  "com.operasoftware.Opera", "com.vivaldi.Vivaldi", "com.kagi.kagimacOS", "app.zen-browser.zen",
+  "org.torproject.torbrowser", "com.duckduckgo.macos.browser",
+]);
+
+export const SCREEN_RULES = Object.freeze({
+  excluded: "^dog\\.later\\.|^com\\.github\\.electron$|1password|agilebits|bitwarden|lastpass|dashlane|keepass|keychain|enpass|nordpass|keeper|roboform|strongbox|proton\\W?pass|password|passkey|authenticator|authy|wallet|bank|credit\\W?union|paypal|venmo|revolut|brokerage|quicken|moneymoney|ledger|coinbase|schwab|fidelity|vanguard|robinhood|wells\\W?fargo|capital\\W?one",
+  privateWindow: "\\bincognito\\b|\\binprivate\\b|private browsing|private window|[([](private|guest)[)\\]]|(^|[-\\u2013\\u2014|:]\\s*)private\\s*$",
+  sensitiveTitle: "\\bpassword|\\bpasscode\\b|\\bbank(ing)?\\b|credit union|\\bpaypal\\b|1password|bitwarden|lastpass|keychain",
+  secure: "secure|password",
+  sensitiveLabel: "password|passcode|passphrase|one.?time|verification code|security code|card number|\\bcvv\\b|\\bcvc\\b|\\bpin\\b|social security|secret|api.?key|\\btoken\\b",
+  markedBrowsers: MARKED_BROWSERS,
+  knownBrowsers: Object.freeze([...MARKED_BROWSERS, ...UNMARKED_BROWSERS]),
+});
+
+const matches = (source, value) => new RegExp(source, "i").test(String(value ?? ""));
+
+export function excludedApp({ bundleId = "", name = "", category = "" } = {}) {
+  return !bundleId || category === FINANCE_CATEGORY || matches(SCREEN_RULES.excluded, bundleId) || matches(SCREEN_RULES.excluded, name);
+}
+
+export function unreadableBrowser({ bundleId = "", browser = false } = {}) {
+  return !MARKED_BROWSERS.includes(bundleId) && (browser === true || UNMARKED_BROWSERS.includes(bundleId));
+}
+
+export function screenText(nodes, limit = SCREEN_MEMORY_LIMITS.entryChars) {
+  const lines = new Set();
+  for (const node of Array.isArray(nodes) ? nodes : []) {
+    if (matches(SCREEN_RULES.secure, node?.role) || matches(SCREEN_RULES.secure, node?.subrole)) continue;
+    if (/^AX(TextField|TextArea|ComboBox|SearchField)$/.test(node?.role ?? "") && matches(SCREEN_RULES.sensitiveLabel, node?.label)) continue;
+    for (const text of Array.isArray(node?.text) ? node.text : []) {
+      for (const line of String(text).split("\n")) {
+        const trimmed = line.replace(/\s+/g, " ").trim();
+        if (trimmed && !/^[•●∙*]{3,}$/.test(trimmed)) lines.add(trimmed);
+      }
+    }
+  }
+  return [...lines].join("\n").slice(0, limit);
+}
+
+export function screenMemoryFiles(directory) {
+  return Object.freeze({
+    directory,
+    settings: path.join(directory, "settings.json"),
+    database: path.join(directory, "memory.db"),
+    connection: path.join(directory, "connection.json"),
+  });
+}
+
+export function readScreenMemorySettings(file) {
+  try {
+    const raw = JSON.parse(fs.readFileSync(file, "utf8"));
+    const allowed = (Array.isArray(raw.allowed) ? raw.allowed : [])
+      .filter((entry) => typeof entry?.bundleId === "string" && entry.bundleId)
+      .map((entry) => ({ bundleId: entry.bundleId, name: String(entry.name || entry.bundleId) }));
+    return { enabled: raw.enabled === true, paused: raw.paused === true, allowed };
+  } catch {
+    return { enabled: false, paused: false, allowed: [] };
+  }
+}
+
+function writePrivate(file, value) {
+  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  const next = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(next, `${JSON.stringify(value)}\n`, { mode: 0o600 });
+  fs.renameSync(next, file);
+}
+
+export function createScreenStore({ file, limits = SCREEN_MEMORY_LIMITS }) {
+  let database = null;
+  const open = () => {
+    if (database) return database;
+    fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+    database = new DatabaseSync(file);
+    fs.chmodSync(file, 0o600);
+    database.exec(`
+      PRAGMA secure_delete = ON;
+      PRAGMA busy_timeout = 2000;
+      CREATE TABLE IF NOT EXISTS entries (
+        id INTEGER PRIMARY KEY,
+        digest TEXT NOT NULL UNIQUE,
+        bundle_id TEXT NOT NULL,
+        app TEXT NOT NULL,
+        window TEXT NOT NULL,
+        content TEXT NOT NULL,
+        bytes INTEGER NOT NULL,
+        first_seen INTEGER NOT NULL,
+        last_seen INTEGER NOT NULL
+      );
+    `);
+    return database;
+  };
+  const close = () => {
+    database?.close();
+    database = null;
+  };
+  return {
+    add({ bundleId, app, window, content, at }) {
+      const digest = createHash("sha256").update([bundleId, window, content].join("\0")).digest("hex");
+      const db = open();
+      db.prepare(`
+        INSERT INTO entries (digest, bundle_id, app, window, content, bytes, first_seen, last_seen) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(digest) DO UPDATE SET last_seen = excluded.last_seen
+      `).run(digest, bundleId, app, window, content, Buffer.byteLength(window) + Buffer.byteLength(content), at, at);
+      db.prepare(`
+        DELETE FROM entries WHERE id IN (
+          SELECT id FROM (
+            SELECT id,
+              ROW_NUMBER() OVER (ORDER BY last_seen DESC, id DESC) AS position,
+              SUM(bytes) OVER (ORDER BY last_seen DESC, id DESC) AS total
+            FROM entries
+          ) WHERE position > ? OR total > ?
+        )
+      `).run(limits.entries, limits.bytes);
+    },
+    forget(bundleId) {
+      if (!database && !fs.existsSync(file)) return;
+      open().prepare("DELETE FROM entries WHERE bundle_id = ?").run(bundleId);
+    },
+    clear() {
+      close();
+      for (const suffix of ["", "-journal", "-wal", "-shm"]) fs.rmSync(`${file}${suffix}`, { force: true });
+    },
+    close,
+  };
+}
+
+export function createScreenMemory({
+  files,
+  reader,
+  permitted,
+  connection,
+  limits = SCREEN_MEMORY_LIMITS,
+  everyMs = READ_EVERY_MS,
+  now = Date.now,
+  setTimer = setTimeout,
+  clearTimer = clearTimeout,
+  changed = () => {},
+  log = () => {},
+}) {
+  const settings = readScreenMemorySettings(files.settings);
+  const store = createScreenStore({ file: files.database, limits });
+  let timer = null;
+  let reading = null;
+  let generation = 0;
+  let locked = false;
+  let closed = false;
+  let skipped = null;
+
+  const recording = () => !closed && settings.enabled && !settings.paused && !locked;
+  const policy = () => ({ ...SCREEN_RULES, allow: settings.allowed.map((entry) => entry.bundleId), limits: READ_LIMITS });
+  const save = () => writePrivate(files.settings, settings);
+  const publish = () => writePrivate(files.connection, connection);
+  const unpublish = () => fs.rmSync(files.connection, { force: true });
+
+  const cancelTimer = () => {
+    if (timer !== null) clearTimer(timer);
+    timer = null;
+  };
+  const halt = () => {
+    generation += 1;
+    reading?.abort();
+    reading = null;
+    cancelTimer();
+  };
+  const schedule = () => {
+    cancelTimer();
+    if (!recording()) return;
+    timer = setTimer(() => {
+      timer = null;
+      return tick();
+    }, everyMs);
+    timer?.unref?.();
+  };
+
+  const remember = (seen) => {
+    if (!seen?.bundleId) return;
+    skipped = seen.skipped && seen.skipped !== "not-allowed" ? { name: seen.name, reason: seen.skipped } : null;
+    const allowed = settings.allowed.find((entry) => entry.bundleId === seen.bundleId);
+    if (!allowed || seen.skipped || excludedApp(seen) || unreadableBrowser(seen)) return;
+    const window = String(seen.window ?? "").slice(0, 300);
+    if (matches(SCREEN_RULES.privateWindow, window) || matches(SCREEN_RULES.sensitiveTitle, window)) return;
+    const content = screenText(seen.nodes, limits.entryChars);
+    if (content) store.add({ bundleId: allowed.bundleId, app: allowed.name, window, content, at: now() });
+  };
+
+  async function tick() {
+    if (!recording() || reading) return;
+    const turn = generation;
+    const abort = new AbortController();
+    reading = abort;
+    try {
+      if (!permitted() || !settings.allowed.length) return;
+      const seen = await reader.read(policy(), abort.signal);
+      if (turn === generation && recording()) remember(seen);
+    } catch (error) {
+      log(`screen memory read failed: ${error?.code ?? error?.name ?? "error"}`);
+    } finally {
+      if (reading === abort) reading = null;
+      if (turn === generation) schedule();
+    }
+  }
+
+  return {
+    tick,
+    state: () => ({
+      enabled: settings.enabled,
+      paused: settings.paused,
+      permitted: permitted(),
+      allowed: settings.allowed.map((entry) => ({ ...entry })),
+      skipped,
+      history: fs.existsSync(files.database),
+    }),
+    start() {
+      if (!settings.enabled) return unpublish();
+      publish();
+      schedule();
+    },
+    turnOn() {
+      if (!permitted()) return false;
+      Object.assign(settings, { enabled: true, paused: false });
+      save();
+      publish();
+      schedule();
+      changed();
+      return true;
+    },
+    turnOff() {
+      settings.enabled = false;
+      halt();
+      unpublish();
+      save();
+      changed();
+    },
+    pause() {
+      settings.paused = true;
+      halt();
+      save();
+      changed();
+    },
+    resume() {
+      settings.paused = false;
+      save();
+      schedule();
+      changed();
+    },
+    setLocked(value) {
+      locked = value === true;
+      if (locked) halt();
+      else if (!reading) schedule();
+    },
+    async frontApp() {
+      if (!settings.enabled) return null;
+      const seen = await reader.frontApp(policy());
+      if (!seen?.bundleId) return null;
+      return {
+        bundleId: seen.bundleId,
+        name: String(seen.name || seen.bundleId),
+        category: seen.category ?? "",
+        browser: seen.browser === true,
+        blocked: excludedApp(seen) ? "excluded" : unreadableBrowser(seen) ? "browser" : null,
+        allowed: settings.allowed.some((entry) => entry.bundleId === seen.bundleId),
+      };
+    },
+    allow(app) {
+      if (excludedApp(app) || unreadableBrowser(app) || settings.allowed.some((entry) => entry.bundleId === app.bundleId)) return false;
+      settings.allowed.push({ bundleId: app.bundleId, name: String(app.name || app.bundleId) });
+      save();
+      changed();
+      return true;
+    },
+    remove(bundleId) {
+      settings.allowed = settings.allowed.filter((entry) => entry.bundleId !== bundleId);
+      save();
+      store.forget(bundleId);
+      changed();
+    },
+    clear() {
+      halt();
+      skipped = null;
+      store.clear();
+      schedule();
+      changed();
+    },
+    close() {
+      halt();
+      closed = true;
+      store.close();
+      unpublish();
+    },
+  };
+}
+
+const SKIPPED_BECAUSE = Object.freeze({
+  browser: "private windows can't be told apart in it",
+  "browser-language": "browsers are only remembered when they run in English",
+  excluded: "it is always left out",
+  private: "the window is private",
+  sensitive: "the window looks sensitive",
+  unchecked: "the window was too large to check",
+});
+
+export const TURN_ON_DETAIL = [
+  "About every 15 seconds, later.dog reads the text in the front window, only in apps you allow. It is kept in a small database on this Mac, which is never synced or uploaded. The newest text stays there, up to 2,000 windows or 6 MB, until you clear it.",
+  "When a dog on this Mac searches it, the matching text leaves this Mac: it is sent to that dog's AI model with its request, and stays in that conversation.",
+  "Password managers, finance apps, private browser windows and password fields are left out. Private windows are recognised by the words an English-language browser puts on them. Some web browsers are not remembered at all. Other secrets in ordinary text are not detected.",
+  "Nothing is remembered until you allow an app from the Memory icon in the menu bar.",
+].join("\n\n");
+
+export function createScreenMemoryMenu({ memory, Tray, Menu, nativeImage, dialog, iconPath, requestAccessibility, changed = () => {} }) {
+  let tray = null;
+  const note = (label) => ({ label, enabled: false });
+
+  async function turnOn() {
+    if (!memory.state().permitted) {
+      const { response } = await dialog.showMessageBox({
+        type: "info",
+        message: "Screen memory needs the Accessibility permission",
+        detail: "macOS asks for it before an app can read the text in a window. After you allow later.dog, choose Turn On again.",
+        buttons: ["Ask macOS", "Cancel"],
+        defaultId: 0,
+        cancelId: 1,
+      });
+      if (response === 0) await requestAccessibility();
+      return;
+    }
+    const { response } = await dialog.showMessageBox({
+      type: "warning",
+      message: "Turn on screen memory?",
+      detail: TURN_ON_DETAIL,
+      buttons: ["Cancel", "Turn On"],
+      defaultId: 0,
+      cancelId: 0,
+    });
+    if (response === 1) memory.turnOn();
+  }
+
+  const frontItem = (front) => {
+    if (!front) return note("Bring an app to the front to allow it");
+    if (front.allowed) return { label: `Stop Remembering ${front.name} and Delete Its History`, click: () => memory.remove(front.bundleId) };
+    if (front.blocked === "excluded") return note(`${front.name} is never remembered`);
+    if (front.blocked === "browser") return note(`${front.name} is not remembered: ${SKIPPED_BECAUSE.browser}`);
+    return { label: `Allow ${front.name}`, click: () => memory.allow(front) };
+  };
+
+  const items = (front) => {
+    const state = memory.state();
+    const clear = { label: "Clear History", click: () => memory.clear() };
+    if (!state.enabled) return [note("Off"), { label: "Turn On…", click: () => void turnOn() }, ...(state.history ? [clear] : [])];
+    return [
+      note(!state.permitted ? "Waiting for the Accessibility permission" : state.paused ? "Paused" : "On, kept on this Mac only"),
+      note("What a dog finds here is sent to its AI model"),
+      ...(state.skipped && SKIPPED_BECAUSE[state.skipped.reason] ? [note(`${state.skipped.name} was skipped: ${SKIPPED_BECAUSE[state.skipped.reason]}`)] : []),
+      { type: "separator" },
+      { label: "Turn Off", click: () => memory.turnOff() },
+      state.paused ? { label: "Resume", click: () => memory.resume() } : { label: "Pause", click: () => memory.pause() },
+      front === undefined ? note("Allow an app from the Memory icon while it is in front") : frontItem(front),
+      {
+        label: "Allowed Apps",
+        submenu: state.allowed.length
+          ? state.allowed.map((app) => ({ label: `Remove ${app.name} and Delete Its History`, click: () => memory.remove(app.bundleId) }))
+          : [note("None yet")],
+      },
+      clear,
+    ];
+  };
+
+  const open = async () => {
+    const front = await memory.frontApp();
+    if (tray) tray.popUpContextMenu(Menu.buildFromTemplate(items(front)));
+  };
+
+  const sync = () => {
+    const state = memory.state();
+    if (!state.enabled) {
+      tray?.destroy();
+      tray = null;
+      return;
+    }
+    if (!tray) {
+      tray = new Tray(nativeImage.createFromPath(iconPath).resize({ width: 18, height: 18 }));
+      tray.on("click", () => void open());
+      tray.on("right-click", () => void open());
+    }
+    tray.setTitle?.(state.paused ? "Memory paused" : "Memory");
+    tray.setToolTip(`later.dog screen memory: ${state.paused ? "paused" : "on"}`);
+  };
+
+  return {
+    menuItems: () => [{ label: "Screen Memory", submenu: items(undefined) }],
+    refresh() {
+      sync();
+      changed();
+    },
+    sync,
+    destroy() {
+      tray?.destroy();
+      tray = null;
+    },
+  };
+}
+
+export function createScreenMemoryFeature({
+  app,
+  Tray,
+  Menu,
+  nativeImage,
+  dialog,
+  powerMonitor,
+  systemPreferences,
+  iconPath,
+  requestAccessibility,
+  changed,
+  log,
+  platform = process.platform,
+  reader = createScreenMemoryReader(),
+}) {
+  if (platform !== "darwin") return { menuItems: () => [], close: () => {} };
+  let menu = null;
+  const memory = createScreenMemory({
+    files: screenMemoryFiles(path.join(app.getPath("userData"), "screen-memory")),
+    reader,
+    permitted: () => accessibilityStatus(systemPreferences) === "granted",
+    connection: { executable: process.execPath, script: fileURLToPath(new URL("./screen-memory-tools.mjs", import.meta.url)) },
+    changed: () => menu.refresh(),
+    log,
+  });
+  menu = createScreenMemoryMenu({ memory, Tray, Menu, nativeImage, dialog, iconPath, requestAccessibility, changed });
+  for (const event of ["lock-screen", "suspend"]) powerMonitor.on(event, () => memory.setLocked(true));
+  for (const event of ["unlock-screen", "resume"]) powerMonitor.on(event, () => memory.setLocked(false));
+  try {
+    memory.start();
+    menu.sync();
+  } catch (error) {
+    log(`screen memory did not start: ${error?.code ?? error?.name ?? "error"}`);
+  }
+  return {
+    memory,
+    menuItems: menu.menuItems,
+    close() {
+      memory.close();
+      menu.destroy();
+    },
+  };
+}
