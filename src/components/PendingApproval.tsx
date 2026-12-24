@@ -7,7 +7,6 @@ import { t, tFromServer } from "@/lib/i18n";
 import { SkillRequestPreview } from "@/components/SkillRequestPreview";
 import { toolLabel } from "./ApprovalCard";
 import { outboundSummary } from "@/lib/approval-summary";
-import { reviewedSkillSha256 } from "../../shared/skill-request";
 import { routineRequestCheck } from "../../shared/routine-request";
 import { isSuggestedSkillCard, reviewedSkillSha256 } from "../../shared/skill-request";
 import { DELETE_OUTSIDE_WORKSPACE_ALLOW_KEY, MAC_ALLOW_KEY } from "../../shared/cloud-home";
