@@ -13,7 +13,7 @@ import { computerPrompt } from "../system-prompt.ts";
 import { withTabListing } from "./cloud-tabs.ts";
 import { openUrlCommand, PAGE_TOOLS, pageAgentCommand, pageAgentInput, pageOpenLaunch, pageToolsEnabled, runPageAgent, runPageTool, type RemoteExec } from "./page-tools.ts";
 
-const off = {} as AppConfig;
+const off = { features: { pageTools: false } } as AppConfig;
 const on = { features: { pageTools: true } } as AppConfig;
 const signal = new AbortController().signal;
 const answering = (stdout: string, seen: string[] = []): RemoteExec => async (command) => {
@@ -24,7 +24,7 @@ const answering = (stdout: string, seen: string[] = []): RemoteExec => async (co
 const written = (file: string) => `for turn in {1..200}; do [ -s '${file}' ] && break; /bin/sleep 0.05; done`;
 
 describe("page tools on the cloud computer's own browser", () => {
-  it("are not offered and refuse a call while the browser switch is off", async () => {
+  it("are not offered and refuse a call while their switch is set to false", async () => {
     expect(computerToolsFor(off)).toBe(CLOUD_COMPUTER_TOOLS);
     const seen: string[] = [];
     const result = await runCloudComputerTool(off, "box", "page_read", {}, signal, undefined, undefined, answering("{}", seen));
@@ -32,15 +32,17 @@ describe("page tools on the cloud computer's own browser", () => {
     expect(seen).toEqual([]);
   });
 
-  it("stay off for a home that saved the old in-app browser switch, which earlier versions wrote", async () => {
-    const old = { features: { browser: true } } as AppConfig;
-    expect(computerToolsFor(old)).toBe(CLOUD_COMPUTER_TOOLS);
-    const seen: string[] = [];
-    const result = await runCloudComputerTool(old, "box", "page_read", {}, signal, undefined, undefined, answering("{}", seen));
-    expect(result.isError).toBe(true);
-    expect(seen).toEqual([]);
-    expect(computerPrompt("box", { pageTools: pageToolsEnabled(old) })).toBe(computerPrompt("box"));
-    expect(pageToolsEnabled(on)).toBe(true);
+  it.each<[string, AppConfig]>([["nothing is saved", {} as AppConfig], ["no page switch is saved", { features: {} } as AppConfig]])("are offered and answer a call when %s", async (_case, cfg) => {
+    expect(pageToolsEnabled(cfg)).toBe(true);
+    expect(computerToolsFor(cfg)).toEqual(computerToolsFor(on));
+    const read = await runCloudComputerTool(cfg, "box", "page_read", {}, signal, undefined, undefined, answering(JSON.stringify({ ok: true, text: "Page: Shop" })));
+    expect(read).toEqual({ content: [{ type: "text", text: "Page: Shop" }] });
+    expect(computerPrompt("box", { pageTools: pageToolsEnabled(cfg) })).toContain("read its structure with page_open and page_read");
+  });
+
+  it.each([true, false])("leave the old in-app browser switch, saved as %s by earlier versions, out of it", (browser) => {
+    expect(pageToolsEnabled({ features: { browser } } as AppConfig)).toBe(true);
+    expect(pageToolsEnabled({ features: { browser, pageTools: false } } as AppConfig)).toBe(false);
   });
 
   it("are offered next to the screen tools when the switch is on, and stay small", () => {
