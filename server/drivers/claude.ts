@@ -96,6 +96,7 @@ import { helperContractArgs, helperContractWanted, helperFlagRefused, SUBAGENT_P
 import { disallowedWithOnePlan, hasSetPlan } from "../laterdog/one-plan.ts";
 import { claudeCommandEnvironment } from "../laterdog/claude-command-environment.ts";
 import { agentsServerLaunch } from "../laterdog/tool-loading.ts";
+import { claudeResumeArgs, claudeWindowEnvironment } from "../laterdog/claude-launch.ts";
 import { claudeRareToolsOnDemand } from "../laterdog/defer-by-model.ts";
 import { CLAUDE_PICKS_CACHE_LIFETIME, claudeCacheLifetime } from "../laterdog/cache-lifetime.ts";
 import { claudeCompactionSwitchedOff } from "../laterdog/native-compaction.ts";
@@ -392,16 +393,18 @@ const CLAUDE_4_7_EFFORT: readonly EffortLevel[] = ["low", "medium", "high", "xhi
 const CLAUDE_4_6_EFFORT: readonly EffortLevel[] = ["low", "medium", "high", "max"];
 
 export const STATIC_CLAUDE_MODELS: ModelCatalog = {
-  default: "claude-opus-5-5",
+  default: "claude-opus-5-6",
   options: [
     { id: "claude-fable-5-2", label: "Claude Fable 5.2", contextWindow: 1_000_000, effortLevels: CLAUDE_5_EFFORT, defaultEffort: "high" },
     { id: "claude-fable-5-1", label: "Claude Fable 5.1", contextWindow: 1_000_000, effortLevels: CLAUDE_5_EFFORT, defaultEffort: "high" },
     { id: "claude-fable-5", label: "Claude Fable 5", contextWindow: 1_000_000, effortLevels: CLAUDE_5_EFFORT, defaultEffort: "high" },
+    { id: "claude-opus-5-6", label: "Claude Opus 5.6", contextWindow: 1_000_000, effortLevels: CLAUDE_5_EFFORT, defaultEffort: "medium" },
     { id: "claude-opus-5-5", label: "Claude Opus 5.5", contextWindow: 1_000_000, effortLevels: CLAUDE_5_EFFORT, defaultEffort: "medium" },
     { id: "claude-opus-5", label: "Claude Opus 5", effortLevels: CLAUDE_5_EFFORT, defaultEffort: "high" },
     { id: "claude-opus-4-8", label: "Claude Opus 4.8", effortLevels: CLAUDE_4_7_EFFORT, defaultEffort: "high" },
     { id: "claude-opus-4-7", label: "Claude Opus 4.7", effortLevels: CLAUDE_4_7_EFFORT, defaultEffort: "high" },
     { id: "claude-opus-4-6", label: "Claude Opus 4.6", effortLevels: CLAUDE_4_6_EFFORT, defaultEffort: "high" },
+    { id: "claude-sonnet-5-6", label: "Claude Sonnet 5.6", contextWindow: 1_000_000, effortLevels: CLAUDE_5_EFFORT, defaultEffort: "medium" },
     { id: "claude-sonnet-5-5", label: "Claude Sonnet 5.5", contextWindow: 1_000_000, effortLevels: CLAUDE_5_EFFORT, defaultEffort: "medium" },
     { id: "claude-sonnet-5", label: "Claude Sonnet 5", effortLevels: CLAUDE_5_EFFORT, defaultEffort: "high" },
     { id: "claude-sonnet-4-6", label: "Claude Sonnet 4.6", effortLevels: CLAUDE_4_6_EFFORT, defaultEffort: "high" },
@@ -1524,6 +1527,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       if (cacheLifetime) env.CLAUDE_CODE_PROMPT_CACHE_TTL = cacheLifetime;
       Object.assign(env, quietWorkEnvironment(turn.quietWork), chatEngineEnvironment(threadId, env));
       Object.assign(env, claudeHelperEnvironment(turnModel, turn.helperModel, { custom: Boolean(config.managed) || injected.injected }));
+      Object.assign(env, claudeWindowEnvironment({ model: injected.model, injected: injected.injected, env: { ...env, ...authSettings.env } }));
       const cwd = turn.cwd ?? homedir();
       workFolders.set(threadId, cwd);
       const commandCwd = permissionLaunchCwd(cwd);
@@ -1709,7 +1713,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
           writeFileSync(authSettingsPath, JSON.stringify(settings), { mode: 0o600 });
         }
         if (forking) args.push(...claudeForkArgs(forking, newSessionId!));
-        else if (sessionId) args.push("--resume", sessionId);
+        else if (sessionId) args.push(...claudeResumeArgs(sessionId, cliVersion));
         else args.push("--session-id", newSessionId!);
       } catch (error) {
         cleanupUnownedLaunch();
@@ -1924,7 +1928,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
         } catch {
           return;
         }
-        if (session.contextAsk.receive(o)) return;
+        if (o?.type === "keep_alive" || session.contextAsk.receive(o)) return;
         appendNative(threadId, { dir: "in", source: "claude.sdk.message", msg: o?.type === "user" && o.isReplay === true && o.message ? diagnosticClaudeUserMessage(o) : o });
         if (claudeChildMessage(o) || !claudeRefreshLockFrame(o, firstText(o.message?.content))) session.nativeActivity.receive(o);
         if (claudeChildMessage(o) && (o.type === "assistant" || o.type === "user" || o.type === "stream_event")) {

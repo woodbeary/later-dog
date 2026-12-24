@@ -18,6 +18,7 @@ import { ENGINE_WAIT_NOTICE_MS, watchEngineOpening, type EngineWait } from "./en
 import { claudeProjectSlug, claudeSessionWorkspace, physicalClaudePath } from "./claude-project.ts";
 import { placedThreads, type PlacedThreads } from "./placed-threads.ts";
 import { ATTACHMENTS_DIR } from "../attachments.ts";
+import { CLAUDE_STANDARD_WINDOW_SWITCH } from "./claude-launch.ts";
 
 export const REMOTE_ENGINE_BASE = "/home/dog/.laterdog-engine";
 const LOOPBACK = /^(localhost|127\.\d+\.\d+\.\d+|\[::1\]|::1)$/i;
@@ -26,6 +27,7 @@ const REMOTE_CLAUDE_ENV = new Set([
   "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "ANTHROPIC_CUSTOM_HEADERS", "ANTHROPIC_MODEL", "ANTHROPIC_SMALL_FAST_MODEL",
   "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_OAUTH_SCOPES", "CLAUDE_CODE_SUBAGENT_MODEL", "CLAUDE_CODE_PROMPT_CACHE_TTL",
   "CLAUDE_CODE_SILENT_TURN_REMINDER", "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC",
+  CLAUDE_STANDARD_WINDOW_SWITCH,
   "DISABLE_TELEMETRY", "DISABLE_ERROR_REPORTING", "DISABLE_NON_ESSENTIAL_MODEL_CALLS",
 ]);
 const HOME_ONLY_CLAUDE_AUTH = [

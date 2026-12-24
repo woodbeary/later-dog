@@ -617,7 +617,9 @@ const playTurn = async (prompt: JsonValue, late = false) => {
   }
 
   if (lateContinuation && process.env.FAKE_CLAUDE_LATE_STEER_SILENT) {
-    setInterval(() => {}, 1_000);
+    setInterval(() => {
+      if (process.env.FAKE_CLAUDE_LATE_STEER_SILENT === "keep_alive") out({ type: "keep_alive" });
+    }, 100);
     return;
   }
   if (refusalFallback && refusalState && !existsSync(refusalState)) {

@@ -10,9 +10,11 @@ export type ModelFamily =
   | "fable-5-2"
   | "fable-5-1"
   | "fable-5"
+  | "opus-5-6"
   | "opus-5-5"
   | "opus-5"
   | "opus-4"
+  | "sonnet-5-6"
   | "sonnet-5-5"
   | "sonnet-5"
   | "sonnet-4-6"
@@ -50,7 +52,8 @@ export function guidanceEngine(driverKind: string | undefined): GuidanceEngine {
 
 const CLAUDE_VERSION = /(?:^|[^a-z])(fable|mythos|opus|sonnet|haiku)-(\d{1,2})(?:[-.](\d{1,2}))?(?!\d)/;
 const CLAUDE_FAMILIES: ReadonlySet<ModelFamily> = new Set<ModelFamily>([
-  "fable-5-2", "fable-5-1", "fable-5", "opus-5-5", "opus-5", "sonnet-5-5", "sonnet-5", "sonnet-4-6", "haiku-5-5", "haiku-4-5",
+  "fable-5-2", "fable-5-1", "fable-5", "opus-5-6", "opus-5-5", "opus-5", "sonnet-5-6", "sonnet-5-5", "sonnet-5", "sonnet-4-6",
+  "haiku-5-5", "haiku-4-5",
 ]);
 const GPT_MODEL = /^(?:[a-z0-9_-]+\/)?gpt-|codex/;
 
@@ -146,7 +149,7 @@ export const ANSWER_IN_FIRST_SENTENCE =
 
 export const CHECK_WORK =
   "Check your work before calling it done: run the tests or the real command, and look at visual work yourself at its real size before you show it.";
-const CHECKS_OWN_WORK: ReadonlySet<ModelFamily> = new Set<ModelFamily>(["opus-5", "opus-5-5"]);
+const CHECKS_OWN_WORK: ReadonlySet<ModelFamily> = new Set<ModelFamily>(["opus-5", "opus-5-5", "opus-5-6"]);
 export const DECIDE_DONT_ASK =
   "Make engineering choices yourself with current best practice and say what you chose. Ask the person only for what only they can give: a secret, a tap on their device, money, or a preference that changes what they get.";
 export const EVIDENCE_FIRST =
@@ -240,7 +243,7 @@ Say what the label gives for that age or weight, with any advice on it to ask a 
 export const DISTRESS_AND_DOSES =
   "When someone tells you they are in distress and asks about a medicine's dose or limit, turn to how they are and leave the number out.";
 
-const MEDICINE_FAMILIES: ReadonlySet<ModelFamily> = new Set(["fable-5-2", "fable-5-1", "fable-5", "opus-5-5", "opus-5", "opus-4", "sonnet-5-5", "sonnet-5", "sonnet-4-6", "haiku-5-5", "haiku-4-5"]);
+const MEDICINE_FAMILIES: ReadonlySet<ModelFamily> = new Set(["fable-5-2", "fable-5-1", "fable-5", "opus-5-6", "opus-5-5", "opus-5", "opus-4", "sonnet-5-6", "sonnet-5-5", "sonnet-5", "sonnet-4-6", "haiku-5-5", "haiku-4-5"]);
 
 export function medicationBlock(family: ModelFamily): string {
   if (!MEDICINE_FAMILIES.has(family)) return "";
@@ -277,6 +280,7 @@ const MODEL_NOTES: Readonly<Partial<Record<ModelFamily, readonly string[]>>> = {
     "Write reports for a reader who has not seen your tool calls or files: key points first, one idea per sentence, the same word for the same thing.",
   ],
   "fable-5-1": ["Write a short note for the person between groups of tool calls, so a long turn does not look silent."],
+  "sonnet-5-6": [CARRY_THROUGH, VERIFY_CODE, SEARCH_CURRENT],
   "sonnet-5-5": [CARRY_THROUGH, VERIFY_CODE, SEARCH_CURRENT],
   "haiku-5-5": [
     CARRY_THROUGH,

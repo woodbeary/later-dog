@@ -890,6 +890,17 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     }
   });
 
+  it.each([["2.1.358", true], ["2.1.316", false]] as const)("lets a chat resumed on Claude Code %s go on under another account only where the engine has that switch", async (version, passes) => {
+    const dump = join(scratch, `account-switch-${version}.json`);
+    await create(undefined, { FAKE_CLAUDE_VERSION: version, FAKE_CLAUDE_DUMP: dump });
+    const resumeCursor = "11111111-1111-4111-8111-111111111111";
+    const { turnId } = await instance.adapter.sendTurn({ threadId: `t-account-switch-${version}`, text: "hello", resumeCursor });
+    await recorder.until((e) => e.type === "turn.completed" && e.turnId === turnId);
+    const seen = JSON.parse(readFileSync(dump, "utf8"));
+    expect(seen.argv[seen.argv.indexOf("--resume") + 1]).toBe(resumeCursor);
+    expect(seen.argv.includes("--allow-account-switch")).toBe(passes);
+  });
+
   it("keeps questions answerable in per-bot Full access", async () => {
     await create("hang");
     await instance.adapter.sendTurn({ threadId: "t-full-question", text: "go", approvalMode: "full" });
@@ -3387,18 +3398,18 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     expect(recorder.events.filter((e) => e.type === "turn.completed")).toHaveLength(1);
   });
 
-  it("closes a steered continuation that announces itself and then stays silent", async () => {
+  it.each(["1", "keep_alive"])("closes a steered continuation that announces itself and then stays silent (%s)", async (silence) => {
     process.env.FAKE_CLAUDE_STEER_SILENCE_SCALE = "0.02";
-    const finishGate = join(scratch, "silent-first.gate");
-    const continuationGate = join(scratch, "silent-continuation.gate");
-    const received = join(scratch, "silent-received");
+    const finishGate = join(scratch, `silent-${silence}-first.gate`);
+    const continuationGate = join(scratch, `silent-${silence}-continuation.gate`);
+    const received = join(scratch, `silent-${silence}-received`);
     await create("slow", {
       FAKE_CLAUDE_SLOW_FINISH_GATE: finishGate,
       FAKE_CLAUDE_LATE_STEER_GATE: continuationGate,
-      FAKE_CLAUDE_LATE_STEER_SILENT: "1",
+      FAKE_CLAUDE_LATE_STEER_SILENT: silence,
       FAKE_CLAUDE_STEER_RECEIVED: received,
     });
-    const threadId = "t-silent-continuation";
+    const threadId = `t-silent-continuation-${silence}`;
     const { turnId } = await instance.adapter.sendTurn({ threadId, text: "first" });
     await recorder.until((e) => e.type === "item.completed" && e.itemType === "tool");
     await expect(instance.adapter.steer!(threadId, "and also this")).resolves.toBe("steered");

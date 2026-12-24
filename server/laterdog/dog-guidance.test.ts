@@ -78,6 +78,7 @@ describe("the guidance every dog gets", () => {
   it("picks the model family from the model id, ignoring a context suffix", () => {
     const cases: Array<[string | undefined, ModelFamily]> = [
       ["claude-fable-5-2", "fable-5-2"], ["claude-mythos-5-2", "fable-5-2"], ["claude-fable-5-1", "fable-5-1"], ["claude-fable-5", "fable-5"],
+      ["claude-opus-5-6", "opus-5-6"], ["claude-opus-5-6[1m]", "opus-5-6"], ["claude-sonnet-5-6", "sonnet-5-6"],
       ["claude-opus-5-5", "opus-5-5"], ["claude-opus-5-5[1m]", "opus-5-5"], ["claude-opus-5", "opus-5"], ["claude-opus-4-8", "opus-4"],
       ["claude-sonnet-5-5", "sonnet-5-5"], ["claude-sonnet-5-5[1m]", "sonnet-5-5"], ["claude-sonnet-5", "sonnet-5"], ["claude-sonnet-4-6", "sonnet-4-6"],
       ["claude-haiku-5-5", "haiku-5-5"], ["claude-haiku-4-5", "haiku-4-5"], ["gpt-5.6", "gpt"], ["gpt-6.1-sol", "gpt"], ["openai/gpt-5.5-codex", "gpt"],
@@ -407,7 +408,7 @@ describe("the guidance every dog gets", () => {
   });
 
   it("adds the medicine block for the Claude families it was written for, and the distress line only for Haiku 5.5", () => {
-    for (const family of ["fable-5-2", "fable-5-1", "opus-5-5", "opus-4", "sonnet-5-5", "sonnet-4-6", "haiku-4-5"] as const) expect(medicationBlock(family)).toBe(MEDICINE_FOR_A_CHILD);
+    for (const family of ["fable-5-2", "fable-5-1", "opus-5-6", "opus-5-5", "opus-4", "sonnet-5-6", "sonnet-5-5", "sonnet-4-6", "haiku-4-5"] as const) expect(medicationBlock(family)).toBe(MEDICINE_FOR_A_CHILD);
     expect(medicationBlock("haiku-5-5")).toContain(`${DISTRESS_AND_DOSES}\n</medicine_for_a_child>`);
     expect(medicationBlock("gpt")).toBe("");
     expect(medicationBlock("other")).toBe("");
@@ -450,13 +451,15 @@ describe("the guidance every dog gets", () => {
     const fable = dogGuidance({ engine: "claude", model: "claude-fable-5-2" });
     expect(fable).toMatch(/offering to wait or asking whether to go on, do the next part instead/);
     expect(fable).not.toMatch(/You are the owner and long-term maintainer/);
+    expect(modelNotes("opus-5-6")).toEqual([]);
     expect(modelNotes("opus-5-5")).toEqual([]);
+    expect(modelNotes("sonnet-5-6")).toEqual(modelNotes("sonnet-5-5"));
     expect(dogGuidance({ engine: "claude", model: "claude-opus-5-5" })).not.toContain("<model_notes>");
     expect(dogGuidance({ engine: "claude", model: "claude-sonnet-5-5" })).toMatch(/run a real check that exercises the change/);
     expect(dogGuidance({ engine: "claude", model: "claude-haiku-5-5" })).toMatch(/hold for the whole conversation/);
     expect(modelNotes("opus-5")).toEqual([]);
-    for (const model of ["claude-opus-5", "claude-opus-5-5", "claude-opus-5-5[1m]"]) expect(dogGuidance({ engine: "claude", model })).not.toContain(CHECK_WORK);
-    for (const model of ["claude-fable-5-2", "claude-fable-5-1", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-opus-4-8"]) expect(dogGuidance({ engine: "claude", model })).toContain(CHECK_WORK);
+    for (const model of ["claude-opus-5", "claude-opus-5-5", "claude-opus-5-5[1m]", "claude-opus-5-6"]) expect(dogGuidance({ engine: "claude", model })).not.toContain(CHECK_WORK);
+    for (const model of ["claude-fable-5-2", "claude-fable-5-1", "claude-sonnet-5-6", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-opus-4-8"]) expect(dogGuidance({ engine: "claude", model })).toContain(CHECK_WORK);
     expect(dogGuidance({ engine: "codex", model: "gpt-5.6" })).toContain(CHECK_WORK);
     const gpt = dogGuidance({ engine: "codex", model: "gpt-5.6" });
     expect(gpt).toMatch(/Treat "can you…", "I want…" and "help me…" as a request to do the work/);
