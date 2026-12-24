@@ -8,7 +8,7 @@ import { parseArgs } from "node:util";
 import { BROWSER_PAGE_PROMPT } from "../../server/browser-engine.ts";
 import { dogGuidance } from "../../server/laterdog/dog-guidance.ts";
 import { computerPrompt } from "../../server/system-prompt.ts";
-import { benchTask, replyPasses, TASK_NAMES, type TaskName } from "./bench-tasks.ts";
+import { benchTask, parseTasks, replyPasses, type TaskName } from "./bench-tasks.ts";
 import { startFixtureSite } from "./fixture-site.ts";
 import { CALL_LOG } from "./stdio-mcp.ts";
 
@@ -210,7 +210,7 @@ if (import.meta.main) {
     tasks: { type: "string", default: "find,form,table" },
   } });
   const paths = values.paths.split(",").map((path) => path.trim()).filter((path): path is Path => (PATHS as string[]).includes(path));
-  const tasks = values.tasks === "all" ? [...TASK_NAMES] : TASK_NAMES.filter((task) => values.tasks.split(",").includes(task));
+  const tasks = parseTasks(values.tasks);
   if (paths.includes("structured") && !values.engine) throw new Error("--engine <path to the pinned agent-browser binary> is required for the structured path; or pass --paths screen,screen-capped,page");
   if (!process.env.DISPLAY) throw new Error("DISPLAY is required for the screen path: run this under xvfb-run");
   const out = resolve(values.out ?? join(tmpdir(), `browser-steps-real-${Date.now()}`));

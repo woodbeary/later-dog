@@ -44,7 +44,7 @@ export const BENCH_TASKS: readonly BenchTask[] = [
     id: "guide",
     tests: "read a long page to find one fact",
     prompt: (origin) => `${origin}/guide is a long kettle care guide. For how many months is the heating element covered? Answer in one line.`,
-    answer: [guide.warranty],
+    answer: [guide.warranty.replace(" months", "")],
     structure: [/heating element is covered for 27 months/],
     end: { path: "/guide", shows: [guide.warranty] },
   },
@@ -84,6 +84,16 @@ export const BENCH_TASKS: readonly BenchTask[] = [
 
 export const TASK_NAMES: readonly TaskName[] = BENCH_TASKS.map((task) => task.id);
 
+export function parseTasks(list: string | undefined): TaskName[] {
+  if (list === undefined || list.trim() === "all") return [...TASK_NAMES];
+  const wanted = list.split(",").map((name) => {
+    const task = TASK_NAMES.find((entry) => entry === name.trim());
+    if (!task) throw new Error(`--tasks takes all or ${TASK_NAMES.join(", ")}; not "${name}"`);
+    return task;
+  });
+  return TASK_NAMES.filter((task) => wanted.includes(task));
+}
+
 export function benchTask(id: TaskName): BenchTask {
   const task = BENCH_TASKS.find((entry) => entry.id === id);
   if (!task) throw new Error(`no bench task ${id}`);
@@ -93,7 +103,7 @@ export function benchTask(id: TaskName): BenchTask {
 const escaped = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 export function replyPasses(id: TaskName, reply: string): boolean {
-  return benchTask(id).answer.every((value) => new RegExp(`(?<![\\d.])${escaped(value)}(?![\\d])`).test(reply));
+  return benchTask(id).answer.every((value) => new RegExp(`(?<![\\d.])${escaped(value)}(?!\\d|\\.0*[1-9])`).test(reply));
 }
 
 export const structureHolds = (id: TaskName, returned: string): boolean => benchTask(id).structure.every((pattern) => pattern.test(returned));

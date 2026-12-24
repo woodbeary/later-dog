@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { PAGE_READ_MAX_CHARS } from "../../server/laterdog/page-agent.ts";
-import { BENCH_TASKS, endsRight, replyPasses, structureHolds, TASK_NAMES, type TaskName } from "./bench-tasks.ts";
+import { BENCH_TASKS, endsRight, parseTasks, replyPasses, structureHolds, TASK_NAMES, type TaskName } from "./bench-tasks.ts";
 import { FIXTURE_ACCOUNT, FIXTURE_ANSWERS, startFixtureSite } from "./fixture-site.ts";
 import { cuts, finish, median, parseModes, refFor, reserveRef, type ComputerMode } from "./measure.ts";
 
@@ -51,11 +51,11 @@ describe("refFor", () => {
 describe("the harder fixture pages", () => {
   const read = async (path: string) => (await get(path)).text();
 
-  it("holds the guide's warranty far down a page longer than one reading", async () => {
-    const guide = await read("/guide");
-    const at = guide.indexOf(`element is covered for ${FIXTURE_ANSWERS.guide.warranty}`);
-    expect(at).toBeGreaterThan(2 * PAGE_READ_MAX_CHARS);
-    expect(guide.length).toBeGreaterThan(at);
+  const words = (html: string) => html.replace(/<(script|style)[^>]*>[\s\S]*?<\/\1>/g, "").replace(/<[^>]+>/g, "");
+
+  it("holds the guide's warranty more than two readings of words down the page", async () => {
+    const shown = words(await read("/guide"));
+    expect(shown.indexOf(`element is covered for ${FIXTURE_ANSWERS.guide.warranty}`)).toBeGreaterThan(2 * PAGE_READ_MAX_CHARS);
   });
 
   it("keeps the gift card code out of the page until the dialog is answered", async () => {
@@ -68,6 +68,8 @@ describe("the harder fixture pages", () => {
     const delivery = await read("/delivery");
     expect(delivery).toContain('<ul id="regions" role="listbox" aria-label="Region" hidden>');
     expect(delivery).toContain(`${FIXTURE_ANSWERS.menu.region}</li>`);
+    expect(words(delivery)).toContain("Choose region");
+    expect(words(delivery)).not.toContain(FIXTURE_ANSWERS.menu.fee);
   });
 
   it("gives the pickup code only for the wanted piece", async () => {
@@ -104,6 +106,22 @@ describe("the bench task list", () => {
     expect(replyPasses("stores", "17 + 26 = 430")).toBe(false);
     expect(replyPasses("find", "$34.50, free over $600")).toBe(false);
     expect(replyPasses("guide", "It is covered for 127 months.")).toBe(false);
+  });
+
+  it("takes a figure said without its unit, and refuses a longer one", () => {
+    expect(replyPasses("guide", "27.")).toBe(true);
+    expect(replyPasses("guide", "The element is covered for 27 months.")).toBe(true);
+    expect(replyPasses("guide", "27.5 months")).toBe(false);
+    expect(replyPasses("find", "$34.50; free over $60.00")).toBe(true);
+    expect(replyPasses("find", "$34.50; free over $60.50")).toBe(false);
+  });
+
+  it("reads the tasks --tasks names, spaced or not, and refuses another", () => {
+    expect(parseTasks(undefined)).toEqual(TASK_NAMES);
+    expect(parseTasks("all")).toEqual(TASK_NAMES);
+    expect(parseTasks("form, find")).toEqual(["find", "form"]);
+    expect(() => parseTasks("find,forms")).toThrow(/--tasks takes .*not "forms"/);
+    expect(() => parseTasks("")).toThrow(/--tasks takes/);
   });
 
   it("needs both the right page and what it shows at the end", () => {

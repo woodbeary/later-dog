@@ -10,7 +10,7 @@ import { CLOUD_COMPUTER_TOOLS, computerToolsFor, runCloudComputerTool, type Clou
 import type { AppConfig } from "../../server/config.ts";
 import { stepCall } from "../../server/laterdog/action-run.ts";
 import { TabKeeper } from "../../server/laterdog/tab-keeper.ts";
-import { endsRight, FORM, structureHolds, TASK_NAMES, type TaskName } from "./bench-tasks.ts";
+import { endsRight, FORM, parseTasks, structureHolds, TASK_NAMES, type TaskName } from "./bench-tasks.ts";
 import { FIXTURE_ACCOUNT, FIXTURE_ANSWERS, startFixtureSite } from "./fixture-site.ts";
 import { freePort, localExec, refIn } from "./no-vision.ts";
 import { imageTokens, jpegSize, SCREENSHOT_SCRIPT, screenActionResultText, screenCommand, textTokens, type ScreenAction } from "./screen-commands.ts";
@@ -433,7 +433,7 @@ export class ToolCaller {
   private exec: RemoteExec;
   private tabs: TabKeeper | undefined;
   constructor(mode: ComputerMode, exec: RemoteExec, tabs?: TabKeeper) {
-    this.cfg = (mode.startsWith("page") ? { features: { pageTools: true } } : {}) as AppConfig;
+    this.cfg = { features: { pageTools: mode.startsWith("page") } } as AppConfig;
     this.exec = exec;
     this.tabs = tabs;
   }
@@ -561,8 +561,7 @@ export class PageDriver {
   }
 
   async answerDialog(): Promise<string> {
-    await this.caller.call("screenshot", {}, () => pause(RUN_PAUSE_MS));
-    await this.caller.call("key_press", { key: "Return" });
+    await this.caller.call("key_press", { key: "Return" }, () => pause(RUN_PAUSE_MS));
     return this.caller.call("page_read");
   }
 }
@@ -752,7 +751,17 @@ export function benchTable(runs: TaskRun[]): string {
   return lines.join("\n");
 }
 
-export interface Cut { pair: readonly [ComputerMode, ComputerMode]; tasks: Array<{ task: TaskName; added: number | null; reread: number | null }>; added: number | null; reread: number | null; tasksMet: number; met: boolean }
+export function readingTable(runs: TaskRun[]): string {
+  const first = (task: TaskName, mode: Mode, tool: string) => median(passed(runs, task, mode).flatMap((run) => run.steps.find((step) => step.tool === tool)?.tokens ?? []));
+  const rows = TASK_NAMES.flatMap((task) => {
+    const reading = first(task, "page", "page_open");
+    const picture = first(task, "screen capped", "screenshot");
+    return Number.isNaN(reading) || Number.isNaN(picture) ? [] : [`| ${task} | ${reading} | ${picture} |`];
+  });
+  return rows.length ? ["| Task | First page reading, tokens | One picture, tokens |", "| --- | ---: | ---: |", ...rows].join("\n") : "";
+}
+
+export interface Cut { pair: readonly [ComputerMode, ComputerMode]; batched: { screen: TaskName[]; page: TaskName[] }; tasks: Array<{ task: TaskName; added: number | null; reread: number | null }>; added: number | null; reread: number | null; tasksMet: number; met: boolean }
 
 export function cuts(runs: TaskRun[]): Cut[] {
   return PAIRS.filter(([screen, page]) => runs.some((run) => run.mode === screen) && runs.some((run) => run.mode === page)).map((pair) => {
@@ -764,7 +773,8 @@ export function cuts(runs: TaskRun[]): Cut[] {
     const tasks = names.map((task) => ({ task, added: clean.includes(task) ? ratio([task], (run) => run.tokens) : null, reread: clean.includes(task) ? ratio([task], (run) => run.rereadTokens) : null }));
     const added = clean.length === names.length ? ratio(names, (run) => run.tokens) : null;
     const reread = clean.length === names.length ? ratio(names, (run) => run.rereadTokens) : null;
-    return { pair, tasks, added, reread, tasksMet: tasks.filter((row) => (row.added ?? 0) >= CUT_WANTED).length, met: (added ?? 0) >= CUT_WANTED };
+    const usedRun = (mode: Mode) => names.filter((task) => all(runs, task, mode).some((run) => run.steps.some((step) => step.tool === "run_actions")));
+    return { pair, batched: { screen: usedRun(screen), page: usedRun(page) }, tasks, added, reread, tasksMet: tasks.filter((row) => (row.added ?? 0) >= CUT_WANTED).length, met: (added ?? 0) >= CUT_WANTED };
   });
 }
 
@@ -779,6 +789,10 @@ export function cutTable(found: Cut[]): string {
     for (const row of cut.tasks) lines.push(`| ${row.task} | ${times(row.added)} | ${verdict(row.added)} | ${times(row.reread)} |`);
     lines.push(`| all tasks together | ${times(cut.added)} | ${verdict(cut.added)} | ${times(cut.reread)} |`, "");
     lines.push(`Verdict: 5 to 10 times fewer screen tokens is ${verdict(cut.added)} overall; ${cut.tasksMet} of ${cut.tasks.length} tasks reach 5 times.`, "");
+    if (screen.endsWith("+ run")) {
+      const { batched, tasks } = cut;
+      lines.push(`run_actions was used by the screen side on ${batched.screen.length} of ${tasks.length} tasks and by the page side on ${batched.page.length} (${batched.page.join(", ") || "none"}).`, "");
+    }
   }
   return lines.join("\n");
 }
@@ -823,7 +837,7 @@ async function main(): Promise<void> {
   if (!values.engine && modes.includes("structured")) throw new Error("--engine <path to the pinned agent-browser binary> is required for the structured path; or pass --only without it, such as --only screen");
   const repeats = Number(values.repeats);
   if (!Number.isInteger(repeats) || repeats < 1) throw new Error("--repeats takes a whole number from 1");
-  const tasks = values.tasks ? TASK_NAMES.filter((task) => values.tasks!.split(",").includes(task)) : TASK_NAMES;
+  const tasks = parseTasks(values.tasks);
   const out = resolve(values.out ?? `browser-steps-${Date.now()}`);
   mkdirSync(out, { recursive: true });
   const home = mkdtempSync(join(tmpdir(), "laterdog-measure-home-"));
@@ -862,7 +876,7 @@ async function main(): Promise<void> {
   const found = cuts(bench);
   writeFileSync(join(out, "results.json"), `${JSON.stringify({ runs: ordered, bench, cuts: found, variants, toolLists }, null, 2)}\n`);
   const summary = [
-    ...(bench.length ? ["## The task set, scripted paths (not model behaviour)", "", `${repeats} runs of each task and path, alternating. Median, then lowest to highest, over the runs that ended right.`, "", benchTable(bench), "", cutTable(found)] : []),
+    ...(bench.length ? ["## The task set, scripted paths (not model behaviour)", "", `${repeats} runs of each task and path, alternating. Median, then lowest to highest, over the runs that ended right.`, "", benchTable(bench), "", cutTable(found), "## One reading against one picture", "", readingTable(bench), ""] : []),
     ...(ordered.length ? ["## Per task", "", summaryTable(ordered), ""] : []),
     ...(variants.length ? ["## Screenshot sizes", "", "| Variant | JPEG bytes | Base64 in the tool result | Image tokens | Seconds |", "| --- | ---: | ---: | ---: | ---: |",
       ...variants.map((variant) => `| ${variant.label} | ${variant.bytes} | ${variant.base64} | ${variant.tokens} | ${fixed(variant.seconds, 3)} |`), ""] : []),
