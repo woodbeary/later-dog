@@ -1,25 +1,29 @@
 import { lstatSync, readFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join } from "node:path";
+import { remoteEngineChoice } from "./engine-placement.ts";
 
 export const SCREEN_MEMORY_SERVER = "screen-memory";
 
 export interface ScreenMemoryTurn {
-  dogServers: readonly string[] | undefined;
-  onThisMac: boolean;
+  dog: { id: string; mcpServers?: readonly string[] };
+  dataDir: string;
+  cloudHome: boolean;
   userData?: string;
   platform?: NodeJS.Platform;
   uid?: number;
 }
 
 export function screenMemoryServers({
-  dogServers,
-  onThisMac,
+  dog,
+  dataDir,
+  cloudHome,
   userData = process.env.LATERDOG_USER_DATA,
   platform = process.platform,
   uid = process.getuid?.(),
 }: ScreenMemoryTurn): Record<string, { command: string; args: string[]; env: Record<string, string> }> {
-  if (platform !== "darwin" || !userData || !onThisMac || (dogServers && !dogServers.includes(SCREEN_MEMORY_SERVER))) return {};
+  if (platform !== "darwin" || !userData || cloudHome || (dog.mcpServers && !dog.mcpServers.includes(SCREEN_MEMORY_SERVER))) return {};
   try {
+    if (remoteEngineChoice(dataDir, dog.id).computer) return {};
     const file = join(userData, "screen-memory", "connection.json");
     const stat = lstatSync(file);
     if (!stat.isFile() || (stat.mode & 0o077) !== 0 || stat.uid !== uid) return {};

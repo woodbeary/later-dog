@@ -4,9 +4,12 @@ export function macBridge() {
   ObjC.import("AppKit");
   ObjC.import("ApplicationServices");
   ObjC.bindFunction("AXIsProcessTrusted", ["bool", []]);
+  ObjC.bindFunction("AXUIElementCreateSystemWide", ["id", []]);
   ObjC.bindFunction("AXUIElementCreateApplication", ["id", ["int"]]);
   ObjC.bindFunction("AXUIElementCopyAttributeValue", ["int", ["id", "id", "id *"]]);
+  ObjC.bindFunction("AXUIElementCopyParameterizedAttributeValue", ["int", ["id", "id", "id", "id *"]]);
   ObjC.bindFunction("AXUIElementSetMessagingTimeout", ["int", ["id", "float"]]);
+  $.AXUIElementSetMessagingTimeout($.AXUIElementCreateSystemWide(), 0.5);
   const attribute = (element, name) => {
     const out = Ref();
     return $.AXUIElementCopyAttributeValue(element, $(name), out) === 0 ? out[0] : undefined;
@@ -16,36 +19,54 @@ export function macBridge() {
     for (let index = 0; index < array.count; index += 1) items.push(array.objectAtIndex(index));
     return items;
   };
+  const text = (value) => (value && value.isKindOfClass($.NSString) ? value.js : "");
+  const string = (element, name) => text(attribute(element, name));
+  const children = (element) => {
+    const value = attribute(element, "AXChildren");
+    return value && value.isKindOfClass($.NSArray) ? list(value) : [];
+  };
   return {
     trusted: () => Boolean($.AXIsProcessTrusted()),
     frontApp: () => {
       const app = $.NSWorkspace.sharedWorkspace.frontmostApplication;
       if (!app || app.isNil()) return null;
-      const bundle = $.NSBundle.bundleWithURL(app.bundleURL);
+      let category = "";
+      try {
+        category = ObjC.unwrap($.NSBundle.bundleWithURL(app.bundleURL).objectForInfoDictionaryKey("LSApplicationCategoryType")) || "";
+      } catch {
+        category = "";
+      }
       return {
         pid: app.processIdentifier,
         bundleId: ObjC.unwrap(app.bundleIdentifier) || "",
         name: ObjC.unwrap(app.localizedName) || "",
-        category: ObjC.unwrap(bundle.objectForInfoDictionaryKey("LSApplicationCategoryType")) || "",
+        category,
         path: ObjC.unwrap(app.bundleURL.path) || "",
       };
     },
     browsers: () => list($.NSWorkspace.sharedWorkspace.URLsForApplicationsToOpenURL($.NSURL.URLWithString("https://localhost")))
       .map((url) => ObjC.unwrap(url.path)),
-    language: (bundleId) => ObjC.unwrap($.NSUserDefaults.alloc.initWithSuiteName(bundleId).stringArrayForKey("AppleLanguages").objectAtIndex(0)) || "",
+    menus: (pid) => {
+      const bar = attribute($.AXUIElementCreateApplication(pid), "AXMenuBar");
+      return bar ? children(bar).map((item) => string(item, "AXTitle")) : [];
+    },
     window: (pid) => {
       const app = $.AXUIElementCreateApplication(pid);
-      $.AXUIElementSetMessagingTimeout(app, 0.5);
       return attribute(app, "AXFocusedWindow") || attribute(app, "AXMainWindow");
     },
-    string: (element, name) => {
-      const value = attribute(element, name);
-      return value && value.isKindOfClass($.NSString) ? value.js : "";
+    element: attribute,
+    string,
+    visibleText: (element) => {
+      try {
+        const range = attribute(element, "AXVisibleCharacterRange");
+        if (range === undefined) return undefined;
+        const out = Ref();
+        return $.AXUIElementCopyParameterizedAttributeValue(element, $("AXStringForRange"), range, out) === 0 ? text(out[0]) : undefined;
+      } catch {
+        return undefined;
+      }
     },
-    children: (element) => {
-      const value = attribute(element, "AXChildren");
-      return value && value.isKindOfClass($.NSArray) ? list(value) : [];
-    },
+    children,
   };
 }
 
@@ -61,6 +82,14 @@ export function readFrontWindow(mac, policy) {
       return true;
     }
   };
+  const inEnglish = () => {
+    try {
+      const menus = mac.menus(app.pid);
+      return policy.englishMenus.every((title) => menus.includes(title));
+    } catch {
+      return false;
+    }
+  };
   if (policy.probe) return { ...seen, browser: isBrowser() };
   if (!policy.allow.includes(app.bundleId)) return { ...seen, skipped: "not-allowed" };
   if (app.category === "public.app-category.finance" || test(policy.excluded, app.bundleId) || test(policy.excluded, app.name)) return { ...seen, skipped: "excluded" };
@@ -68,7 +97,7 @@ export function readFrontWindow(mac, policy) {
   const browser = isBrowser();
   seen.browser = browser;
   if (browser && !policy.markedBrowsers.includes(app.bundleId)) return { ...seen, skipped: "browser" };
-  if (browser && !/^en([-_]|$)/i.test(mac.language(app.bundleId))) return { ...seen, skipped: "browser-language" };
+  if (browser && !inEnglish()) return { ...seen, skipped: "browser-language" };
   const window = mac.window(app.pid);
   if (!window) return { ...seen, skipped: "no-window" };
   const title = mac.string(window, "AXTitle");
@@ -86,7 +115,9 @@ export function readFrontWindow(mac, policy) {
       const subrole = mac.string(element, "AXSubrole");
       if (test(policy.secure, role) || test(policy.secure, subrole)) continue;
       if (!enterPages && role === "AXWebArea") continue;
-      if (visit(element, role, subrole) === false) return false;
+      const verdict = visit(element, role, subrole);
+      if (verdict === false) return false;
+      if (verdict === "prune") continue;
       const children = mac.children(element);
       if (depth >= policy.limits.depth) complete = complete && children.length === 0;
       else for (const child of children) queue.push({ element: child, depth: depth + 1 });
@@ -106,12 +137,27 @@ export function readFrontWindow(mac, policy) {
 
   const nodes = [];
   let characters = 0;
+  const head = (value) => value.slice(0, policy.limits.value);
+  const tail = (value) => value.slice(-policy.limits.value);
   walk(true, (element, role, subrole) => {
-    const titled = mac.string(element, "AXTitle");
-    const described = mac.string(element, "AXDescription");
-    const label = [titled, described, mac.string(element, "AXPlaceholderValue")].filter(Boolean).join(" ");
-    if (/^AX(TextField|TextArea|ComboBox|SearchField)$/.test(role) && test(policy.sensitiveLabel, label)) return true;
-    const text = [titled, mac.string(element, "AXValue"), described].filter(Boolean);
+    const input = /^AX(TextField|TextArea|ComboBox|SearchField)$/.test(role);
+    const titled = head(mac.string(element, "AXTitle"));
+    const described = head(mac.string(element, "AXDescription"));
+    let label = "";
+    if (input) {
+      const heading = mac.element(element, "AXTitleUIElement");
+      label = [
+        titled,
+        described,
+        mac.string(element, "AXPlaceholderValue"),
+        mac.string(element, "AXHelp"),
+        heading ? mac.string(heading, "AXValue") : "",
+        heading ? mac.string(heading, "AXTitle") : "",
+      ].filter(Boolean).join(" ");
+      if (test(policy.sensitiveLabel, label)) return "prune";
+    }
+    const whole = (input ? mac.visibleText(element) : undefined) ?? mac.string(element, "AXValue");
+    const text = [titled, role === "AXTextArea" ? tail(whole) : head(whole), described].filter(Boolean);
     if (!text.length) return true;
     nodes.push({ role, subrole, label, text });
     characters += text.join("").length;
@@ -126,18 +172,24 @@ export const READER_SCRIPT = [
   "function run(argv) { return JSON.stringify(readFrontWindow(macBridge(), JSON.parse(argv[0]))); }",
 ].join("\n");
 
+function failure(error, stderr) {
+  const how = error.killed || error.signal ? "stopped" : typeof error.code === "number" ? `exit ${error.code}` : String(error.code ?? "error");
+  const macError = /\((-\d+)\)\s*$/.exec(String(stderr ?? "").trim())?.[1];
+  return { failed: macError ? `${how}, ${macError}` : how };
+}
+
 export function createScreenMemoryReader({ run = execFile } = {}) {
   const ask = (policy, signal) => new Promise((resolve) => {
     run(
       "/usr/bin/osascript",
       ["-l", "JavaScript", "-e", READER_SCRIPT, JSON.stringify(policy)],
       { timeout: 8000, encoding: "utf8", maxBuffer: 2 * 1024 * 1024, signal },
-      (error, stdout) => {
-        if (error) return resolve(null);
+      (error, stdout, stderr) => {
+        if (error) return resolve(failure(error, stderr));
         try {
           resolve(JSON.parse(stdout));
         } catch {
-          resolve(null);
+          resolve({ failed: "unreadable answer" });
         }
       },
     );

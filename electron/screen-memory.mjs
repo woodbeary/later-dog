@@ -8,7 +8,7 @@ import { createScreenMemoryReader } from "./screen-memory-reader.mjs";
 
 export const READ_EVERY_MS = 15_000;
 export const SCREEN_MEMORY_LIMITS = Object.freeze({ entries: 2000, bytes: 6 * 1024 * 1024, entryChars: 8000 });
-const READ_LIMITS = Object.freeze({ nodes: 2500, depth: 40, chars: 16_000, milliseconds: 4000 });
+const READ_LIMITS = Object.freeze({ nodes: 2500, depth: 40, chars: 16_000, value: 6000, milliseconds: 4000 });
 const FINANCE_CATEGORY = "public.app-category.finance";
 
 const MARKED_BROWSERS = Object.freeze([
@@ -24,11 +24,12 @@ const UNMARKED_BROWSERS = Object.freeze([
 ]);
 
 export const SCREEN_RULES = Object.freeze({
-  excluded: "^dog\\.later\\.|^com\\.github\\.electron$|1password|agilebits|bitwarden|lastpass|dashlane|keepass|keychain|enpass|nordpass|keeper|roboform|strongbox|proton\\W?pass|password|passkey|authenticator|authy|wallet|bank|credit\\W?union|paypal|venmo|revolut|brokerage|quicken|moneymoney|ledger|coinbase|schwab|fidelity|vanguard|robinhood|wells\\W?fargo|capital\\W?one",
-  privateWindow: "\\bincognito\\b|\\binprivate\\b|private browsing|private window|[([](private|guest)[)\\]]|(^|[-\\u2013\\u2014|:]\\s*)private\\s*$",
+  excluded: "^dog\\.later\\.|^com\\.github\\.electron$|1password|agilebits|bitwarden|lastpass|dashlane|keepass|keychain|enpass|nordpass|keeper|roboform|strongbox|proton\\W?pass|password|passkey|authenticator|authy|wallet|bank|credit\\W?union|paypal|venmo|revolut|brokerage|quicken|moneymoney|ledger|coinbase|schwab|fidelity|vanguard|robinhood|wells\\W?fargo|capital\\W?one|\\bsecrets\\b|outercorner|elpass|\\botp\\b|2fas|step\\W?two|ente\\W?auth|padloc|buttercup|safeincloud|msecure|macpass|keeweb",
+  privateWindow: "\\bincognito\\b|\\binprivate\\b|private browsing|private window|[([](private|guest)\\b[^)\\]]*[)\\]]|(^|[-\\u2013\\u2014|:]\\s*)private\\s*$",
   sensitiveTitle: "\\bpassword|\\bpasscode\\b|\\bbank(ing)?\\b|credit union|\\bpaypal\\b|1password|bitwarden|lastpass|keychain",
   secure: "secure|password",
   sensitiveLabel: "password|passcode|passphrase|one.?time|verification code|security code|card number|\\bcvv\\b|\\bcvc\\b|\\bpin\\b|social security|secret|api.?key|\\btoken\\b",
+  englishMenus: Object.freeze(["File", "Edit", "History"]),
   markedBrowsers: MARKED_BROWSERS,
   knownBrowsers: Object.freeze([...MARKED_BROWSERS, ...UNMARKED_BROWSERS]),
 });
@@ -86,61 +87,80 @@ function writePrivate(file, value) {
   fs.renameSync(next, file);
 }
 
+const damaged = (error) => [11, 26].includes(error?.errcode & 0xff);
+
 export function createScreenStore({ file, limits = SCREEN_MEMORY_LIMITS }) {
   let database = null;
   const open = () => {
     if (database) return database;
     fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-    database = new DatabaseSync(file);
-    fs.chmodSync(file, 0o600);
-    database.exec(`
-      PRAGMA secure_delete = ON;
-      PRAGMA busy_timeout = 2000;
-      CREATE TABLE IF NOT EXISTS entries (
-        id INTEGER PRIMARY KEY,
-        digest TEXT NOT NULL UNIQUE,
-        bundle_id TEXT NOT NULL,
-        app TEXT NOT NULL,
-        window TEXT NOT NULL,
-        content TEXT NOT NULL,
-        bytes INTEGER NOT NULL,
-        first_seen INTEGER NOT NULL,
-        last_seen INTEGER NOT NULL
-      );
-    `);
+    const opening = new DatabaseSync(file);
+    try {
+      fs.chmodSync(file, 0o600);
+      opening.exec(`
+        PRAGMA secure_delete = ON;
+        PRAGMA busy_timeout = 2000;
+        CREATE TABLE IF NOT EXISTS entries (
+          id INTEGER PRIMARY KEY,
+          digest TEXT NOT NULL UNIQUE,
+          bundle_id TEXT NOT NULL,
+          app TEXT NOT NULL,
+          window TEXT NOT NULL,
+          content TEXT NOT NULL,
+          bytes INTEGER NOT NULL,
+          first_seen INTEGER NOT NULL,
+          last_seen INTEGER NOT NULL
+        );
+      `);
+    } catch (error) {
+      opening.close();
+      throw error;
+    }
+    database = opening;
     return database;
   };
   const close = () => {
     database?.close();
     database = null;
   };
+  const clear = () => {
+    close();
+    for (const suffix of ["", "-journal", "-wal", "-shm"]) fs.rmSync(`${file}${suffix}`, { force: true });
+  };
+  const use = (work) => {
+    try {
+      work(open());
+    } catch (error) {
+      if (!damaged(error)) throw error;
+      clear();
+      work(open());
+    }
+  };
   return {
     add({ bundleId, app, window, content, at }) {
       const digest = createHash("sha256").update([bundleId, window, content].join("\0")).digest("hex");
-      const db = open();
-      db.prepare(`
-        INSERT INTO entries (digest, bundle_id, app, window, content, bytes, first_seen, last_seen) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(digest) DO UPDATE SET last_seen = excluded.last_seen
-      `).run(digest, bundleId, app, window, content, Buffer.byteLength(window) + Buffer.byteLength(content), at, at);
-      db.prepare(`
-        DELETE FROM entries WHERE id IN (
-          SELECT id FROM (
-            SELECT id,
-              ROW_NUMBER() OVER (ORDER BY last_seen DESC, id DESC) AS position,
-              SUM(bytes) OVER (ORDER BY last_seen DESC, id DESC) AS total
-            FROM entries
-          ) WHERE position > ? OR total > ?
-        )
-      `).run(limits.entries, limits.bytes);
+      use((db) => {
+        db.prepare(`
+          INSERT INTO entries (digest, bundle_id, app, window, content, bytes, first_seen, last_seen) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT(digest) DO UPDATE SET last_seen = excluded.last_seen
+        `).run(digest, bundleId, app, window, content, Buffer.byteLength(window) + Buffer.byteLength(content), at, at);
+        db.prepare(`
+          DELETE FROM entries WHERE id IN (
+            SELECT id FROM (
+              SELECT id,
+                ROW_NUMBER() OVER (ORDER BY last_seen DESC, id DESC) AS position,
+                SUM(bytes) OVER (ORDER BY last_seen DESC, id DESC) AS total
+              FROM entries
+            ) WHERE position > ? OR total > ?
+          )
+        `).run(limits.entries, limits.bytes);
+      });
     },
     forget(bundleId) {
       if (!database && !fs.existsSync(file)) return;
-      open().prepare("DELETE FROM entries WHERE bundle_id = ?").run(bundleId);
+      use((db) => db.prepare("DELETE FROM entries WHERE bundle_id = ?").run(bundleId));
     },
-    clear() {
-      close();
-      for (const suffix of ["", "-journal", "-wal", "-shm"]) fs.rmSync(`${file}${suffix}`, { force: true });
-    },
+    clear,
     close,
   };
 }
@@ -163,11 +183,13 @@ export function createScreenMemory({
   let timer = null;
   let reading = null;
   let generation = 0;
-  let locked = false;
   let closed = false;
   let skipped = null;
+  let failing = null;
+  let shown = "";
+  const away = new Set();
 
-  const recording = () => !closed && settings.enabled && !settings.paused && !locked;
+  const recording = () => !closed && settings.enabled && !settings.paused && !away.size;
   const policy = () => ({ ...SCREEN_RULES, allow: settings.allowed.map((entry) => entry.bundleId), limits: READ_LIMITS });
   const save = () => writePrivate(files.settings, settings);
   const publish = () => writePrivate(files.connection, connection);
@@ -179,6 +201,8 @@ export function createScreenMemory({
   };
   const halt = () => {
     generation += 1;
+    skipped = null;
+    failing = null;
     reading?.abort();
     reading = null;
     cancelTimer();
@@ -193,9 +217,17 @@ export function createScreenMemory({
     timer?.unref?.();
   };
 
-  const remember = (seen) => {
-    if (!seen?.bundleId) return;
-    skipped = seen.skipped && seen.skipped !== "not-allowed" ? { name: seen.name, reason: seen.skipped } : null;
+  const report = (failure, skip) => {
+    if (failure && failure !== failing) log(`screen memory read failed: ${failure}`);
+    failing = failure;
+    skipped = skip;
+    const status = JSON.stringify([Boolean(failing), skipped, permitted()]);
+    if (status === shown) return;
+    shown = status;
+    changed();
+  };
+
+  const keep = (seen) => {
     const allowed = settings.allowed.find((entry) => entry.bundleId === seen.bundleId);
     if (!allowed || seen.skipped || excludedApp(seen) || unreadableBrowser(seen)) return;
     const window = String(seen.window ?? "").slice(0, 300);
@@ -204,17 +236,25 @@ export function createScreenMemory({
     if (content) store.add({ bundleId: allowed.bundleId, app: allowed.name, window, content, at: now() });
   };
 
+  const remember = (seen) => {
+    if (seen?.failed) return report(String(seen.failed), null);
+    if (!seen?.bundleId) return report(null, null);
+    keep(seen);
+    report(null, seen.skipped && seen.skipped !== "not-allowed" ? { name: seen.name, reason: seen.skipped } : null);
+  };
+
   async function tick() {
     if (!recording() || reading) return;
     const turn = generation;
     const abort = new AbortController();
     reading = abort;
     try {
-      if (!permitted() || !settings.allowed.length) return;
+      if (!permitted()) return report(null, null);
+      if (!settings.allowed.length) return;
       const seen = await reader.read(policy(), abort.signal);
       if (turn === generation && recording()) remember(seen);
     } catch (error) {
-      log(`screen memory read failed: ${error?.code ?? error?.name ?? "error"}`);
+      if (turn === generation) report(String(error?.code ?? error?.name ?? "error"), null);
     } finally {
       if (reading === abort) reading = null;
       if (turn === generation) schedule();
@@ -229,6 +269,7 @@ export function createScreenMemory({
       permitted: permitted(),
       allowed: settings.allowed.map((entry) => ({ ...entry })),
       skipped,
+      failed: failing !== null,
       history: fs.existsSync(files.database),
     }),
     start() {
@@ -264,14 +305,16 @@ export function createScreenMemory({
       schedule();
       changed();
     },
-    setLocked(value) {
-      locked = value === true;
-      if (locked) halt();
+    setAway(reason, gone) {
+      if (gone) away.add(reason);
+      else away.delete(reason);
+      if (away.size) halt();
       else if (!reading) schedule();
     },
     async frontApp() {
       if (!settings.enabled) return null;
       const seen = await reader.frontApp(policy());
+      if (seen?.failed) report(String(seen.failed), skipped);
       if (!seen?.bundleId) return null;
       return {
         bundleId: seen.bundleId,
@@ -297,7 +340,6 @@ export function createScreenMemory({
     },
     clear() {
       halt();
-      skipped = null;
       store.clear();
       schedule();
       changed();
@@ -315,14 +357,15 @@ const SKIPPED_BECAUSE = Object.freeze({
   browser: "private windows can't be told apart in it",
   "browser-language": "browsers are only remembered when they run in English",
   excluded: "it is always left out",
+  "no-permission": "the reader was not allowed under Accessibility",
   private: "the window is private",
   sensitive: "the window looks sensitive",
   unchecked: "the window was too large to check",
 });
 
 export const TURN_ON_DETAIL = [
-  "About every 15 seconds, later.dog reads the text in the front window, only in apps you allow. It is kept in a small database on this Mac, which is never synced or uploaded. The newest text stays there, up to 2,000 windows or 6 MB, until you clear it.",
-  "When a dog on this Mac searches it, the matching text leaves this Mac: it is sent to that dog's AI model with its request, and stays in that conversation.",
+  "About every 15 seconds, later.dog reads the text of the front window, only in apps you allow. That can include text scrolled out of view. It is kept in a small database on this Mac, which is never synced or uploaded. The newest text stays there, up to 2,000 windows or 6 MB, until you clear it.",
+  "A dog on this Mac can search it in any of its turns, including one started by someone else's message, a webhook or a routine. What it finds leaves this Mac: it is sent to that dog's AI model with its request, and stays in that conversation, which goes wherever your conversations go.",
   "Password managers, finance apps, private browser windows and password fields are left out. Private windows are recognised by the words an English-language browser puts on them. Some web browsers are not remembered at all. Other secrets in ordinary text are not detected.",
   "Nothing is remembered until you allow an app from the Memory icon in the menu bar.",
 ].join("\n\n");
@@ -368,7 +411,7 @@ export function createScreenMemoryMenu({ memory, Tray, Menu, nativeImage, dialog
     const clear = { label: "Clear History", click: () => memory.clear() };
     if (!state.enabled) return [note("Off"), { label: "Turn On…", click: () => void turnOn() }, ...(state.history ? [clear] : [])];
     return [
-      note(!state.permitted ? "Waiting for the Accessibility permission" : state.paused ? "Paused" : "On, kept on this Mac only"),
+      note(!state.permitted ? "Waiting for the Accessibility permission" : state.paused ? "Paused" : state.failed ? "Reading failed, nothing is being remembered" : "On, kept on this Mac only"),
       note("What a dog finds here is sent to its AI model"),
       ...(state.skipped && SKIPPED_BECAUSE[state.skipped.reason] ? [note(`${state.skipped.name} was skipped: ${SKIPPED_BECAUSE[state.skipped.reason]}`)] : []),
       { type: "separator" },
@@ -402,8 +445,9 @@ export function createScreenMemoryMenu({ memory, Tray, Menu, nativeImage, dialog
       tray.on("click", () => void open());
       tray.on("right-click", () => void open());
     }
-    tray.setTitle?.(state.paused ? "Memory paused" : "Memory");
-    tray.setToolTip(`later.dog screen memory: ${state.paused ? "paused" : "on"}`);
+    const stuck = !state.permitted || state.failed;
+    tray.setTitle?.(state.paused ? "Memory paused" : stuck ? "Memory not reading" : "Memory");
+    tray.setToolTip(`later.dog screen memory: ${state.paused ? "paused" : stuck ? "not reading" : "on"}`);
   };
 
   return {
@@ -446,8 +490,10 @@ export function createScreenMemoryFeature({
     log,
   });
   menu = createScreenMemoryMenu({ memory, Tray, Menu, nativeImage, dialog, iconPath, requestAccessibility, changed });
-  for (const event of ["lock-screen", "suspend"]) powerMonitor.on(event, () => memory.setLocked(true));
-  for (const event of ["unlock-screen", "resume"]) powerMonitor.on(event, () => memory.setLocked(false));
+  for (const [reason, leaving, returning] of [["lock", "lock-screen", "unlock-screen"], ["sleep", "suspend", "resume"]]) {
+    powerMonitor.on(leaving, () => memory.setAway(reason, true));
+    powerMonitor.on(returning, () => memory.setAway(reason, false));
+  }
   try {
     memory.start();
     menu.sync();

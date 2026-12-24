@@ -14157,7 +14157,7 @@ function mcpServerBody(body: unknown): Record<string, unknown> {
 }
 
 function engineMcpServers(bot: BotRecord, repositories: readonly string[]) {
-  const screen = screenMemoryServers({ dogServers: bot.mcpServers, onThisMac: !CLOUD_HOME && !remoteEngineChoice(DATA_DIR, bot.id).computer });
+  const screen = screenMemoryServers({ dog: bot, dataDir: DATA_DIR, cloudHome: Boolean(CLOUD_HOME) });
   const configured = withoutPendingSignIn(managedPolicy.filterMcp({ ...screen, ...customMcpServers(cfg, bot.mcpServers) }), mcpOAuth);
   const builtIn = cfg.mcpServers?.laterdog;
   if (!repositories.length) return configured;

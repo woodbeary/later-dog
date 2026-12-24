@@ -69,6 +69,8 @@ function fakeReader() {
 }
 
 function harness(t, { allow = [], permitted = true, limits, on = true } = {}) {
+  const logged = [];
+  const changes = [];
   const root = folder(t);
   const files = screenMemoryFiles(path.join(root, "screen-memory"));
   const reader = fakeReader();
@@ -84,6 +86,8 @@ function harness(t, { allow = [], permitted = true, limits, on = true } = {}) {
     now: () => (clock += 1000),
     setTimer: timers.setTimer,
     clearTimer: timers.clearTimer,
+    log: (line) => logged.push(line),
+    changed: () => changes.push(1),
   });
   t.after(() => memory.close());
   if (on) {
@@ -94,7 +98,7 @@ function harness(t, { allow = [], permitted = true, limits, on = true } = {}) {
     reader.next = seen;
     await memory.tick();
   };
-  return { root, files, reader, timers, access, memory, see, now: () => clock };
+  return { root, files, reader, timers, access, memory, see, logged, changes, now: () => clock };
 }
 
 function rows(files) {
@@ -122,8 +126,8 @@ test("screen memory is off until the person turns it on: no timer, no read, no f
   h.reader.front = NOTES;
   h.memory.start();
   await h.memory.tick();
-  h.memory.setLocked(true);
-  h.memory.setLocked(false);
+  h.memory.setAway("lock", true);
+  h.memory.setAway("lock", false);
 
   assert.equal(h.memory.state().enabled, false);
   assert.equal(await h.memory.frontApp(), null);
@@ -183,35 +187,40 @@ test("removing an app deletes what was remembered from it and stops remembering 
   assert.equal(onDisk(h.files).includes("forget this"), false);
 });
 
+const LEFT_OUT = [
+  { bundleId: "com.1password.1password", name: "1Password" },
+  { bundleId: "com.bitwarden.desktop", name: "Bitwarden" },
+  { bundleId: "com.apple.keychainaccess", name: "Keychain Access" },
+  { bundleId: "com.apple.Passwords", name: "Passwords" },
+  { bundleId: "com.outercorner.Secrets-Mac", name: "Secrets" },
+  { bundleId: "in.sinew.Enpass-Desktop", name: "Enpass" },
+  { bundleId: "com.hicknhacksoftware.MacPass", name: "MacPass" },
+  { bundleId: "com.example.codes", name: "Step Two" },
+  { bundleId: "com.example.money", name: "Northern Bank" },
+  { bundleId: "com.example.ledger", name: "Accounts", category: "public.app-category.finance" },
+  { bundleId: "dog.later.app", name: "later.dog" },
+  { bundleId: "com.apple.Safari", name: "Safari" },
+  { bundleId: "company.thebrowser.Browser", name: "Arc" },
+  { bundleId: "com.example.browser", name: "Other Browser", browser: true },
+];
+
 test("password managers, finance apps, private windows and unreadable browsers are left out even if listed", async (t) => {
-  const excluded = [
-    { bundleId: "com.1password.1password", name: "1Password" },
-    { bundleId: "com.bitwarden.desktop", name: "Bitwarden" },
-    { bundleId: "com.apple.keychainaccess", name: "Keychain Access" },
-    { bundleId: "com.apple.Passwords", name: "Passwords" },
-    { bundleId: "com.example.money", name: "Northern Bank" },
-    { bundleId: "com.example.ledger", name: "Accounts", category: "public.app-category.finance" },
-    { bundleId: "dog.later.app", name: "later.dog" },
-    { bundleId: "com.apple.Safari", name: "Safari" },
-    { bundleId: "company.thebrowser.Browser", name: "Arc" },
-    { bundleId: "com.example.browser", name: "Other Browser", browser: true },
-  ];
   const root = folder(t);
   const files = screenMemoryFiles(root);
-  fs.writeFileSync(files.settings, JSON.stringify({ enabled: true, allowed: [...excluded, CHROME, NOTES] }));
+  fs.writeFileSync(files.settings, JSON.stringify({ enabled: true, allowed: [...LEFT_OUT, CHROME] }));
   const reader = fakeReader();
   const memory = createScreenMemory({ files, reader, permitted: () => true, connection: {}, setTimer: () => 0, clearTimer: () => {} });
   t.after(() => memory.close());
 
-  for (const app of excluded) {
+  for (const app of LEFT_OUT) {
     reader.next = windowOf(app, `text from ${app.name}`);
     await memory.tick();
-    memory.remove(app.bundleId);
-    assert.equal(memory.allow(app), false, app.bundleId);
+    assert.deepEqual(rows(files), [], app.bundleId);
   }
   for (const window of [
     "New Tab - Google Chrome (Incognito)",
     "Home - Brave (Private)",
+    "Start Page - Brave (Private, Tor)",
     "Search [InPrivate] - Microsoft Edge",
     "Start - Private Browsing",
     "Mozilla Firefox — Private",
@@ -221,16 +230,24 @@ test("password managers, finance apps, private windows and unreadable browsers a
   ]) {
     reader.next = windowOf(CHROME, `text behind ${window}`, { window });
     await memory.tick();
+    assert.deepEqual(rows(files), [], window);
   }
   for (const skipped of ["private", "browser", "browser-language", "unchecked", "excluded"]) {
     reader.next = windowOf(CHROME, `text while ${skipped}`, { skipped });
     await memory.tick();
+    assert.deepEqual(rows(files), [], skipped);
   }
-  assert.deepEqual(rows(files), []);
 
   reader.next = windowOf(CHROME, "an ordinary page", { window: "An ordinary page - Google Chrome" });
   await memory.tick();
   assert.deepEqual(contents(files), ["an ordinary page"]);
+});
+
+test("those apps cannot be added to the allow list", (t) => {
+  const h = harness(t);
+  for (const app of LEFT_OUT) assert.equal(h.memory.allow(app), false, app.bundleId);
+  assert.equal(h.memory.allow(CHROME), true);
+  assert.deepEqual(h.memory.state().allowed, [CHROME]);
 });
 
 test("secure fields and fields labelled as secrets are dropped before anything is written", async (t) => {
@@ -348,14 +365,44 @@ test("turning off drops a read on its way, stops the timer and withdraws the sea
   assert.equal(searchScreenMemory(h.files.directory), "Screen memory is turned off on this Mac.");
 });
 
-test("a locked screen stops reading until it is unlocked", async (t) => {
+test("a locked or sleeping Mac is not read until it is both awake and unlocked", async (t) => {
   const h = harness(t, { allow: [NOTES] });
-  h.memory.setLocked(true);
+  h.memory.setAway("lock", true);
+  h.memory.setAway("sleep", true);
+  h.memory.setAway("sleep", false);
   assert.equal(h.timers.pending.size, 0);
   await h.see(windowOf(NOTES, "behind the lock"));
   assert.equal(h.reader.reads.length, 0);
-  h.memory.setLocked(false);
+  h.memory.setAway("lock", false);
   assert.equal(h.timers.pending.size, 1);
+});
+
+test("a reader that keeps failing shows as failing, is logged once and recovers", async (t) => {
+  const h = harness(t, { allow: [NOTES] });
+  await h.see({ failed: "exit 1, -2700" });
+  await h.see({ failed: "exit 1, -2700" });
+  assert.equal(h.memory.state().failed, true);
+  assert.deepEqual(h.logged, ["screen memory read failed: exit 1, -2700"]);
+  assert.deepEqual(rows(h.files), []);
+
+  const before = h.changes.length;
+  await h.see(windowOf(NOTES, "works again"));
+  assert.equal(h.memory.state().failed, false);
+  assert.equal(h.changes.length, before + 1);
+  await h.see(windowOf(NOTES, "still works"));
+  assert.equal(h.changes.length, before + 1);
+});
+
+test("a damaged history file is thrown away instead of breaking reads or controls", async (t) => {
+  const h = harness(t, { allow: [NOTES] });
+  fs.writeFileSync(h.files.database, "not a database ".repeat(400));
+  await h.see(windowOf(NOTES, "after the damage"));
+  assert.deepEqual(contents(h.files), ["after the damage"]);
+
+  const other = harness(t, { allow: [NOTES] });
+  fs.writeFileSync(other.files.database, "not a database ".repeat(400));
+  other.memory.remove(NOTES.bundleId);
+  assert.deepEqual(rows(other.files), []);
 });
 
 test("reads follow one another on a single slow timer", async (t) => {
@@ -453,6 +500,7 @@ test("turning on says that search results leave the Mac inside a model request, 
   assert.equal(h.memory.state().enabled, false);
   assert.equal(h.electron.dialogs[0].detail, TURN_ON_DETAIL);
   assert.match(TURN_ON_DETAIL, /leaves this Mac: it is sent to that dog's AI model/);
+  assert.match(TURN_ON_DETAIL, /someone else's message, a webhook or a routine/);
   assert.equal(h.electron.dialogs[0].buttons[h.electron.dialogs[0].defaultId], "Cancel");
 
   h.electron.answers.push(1);
@@ -495,6 +543,12 @@ test("the menu bar icon exists only while on, and offers to allow the app in fro
   tray.handlers.click();
   await settled();
   assert.ok(labels(tray.popped.at(-1)).includes("Bitwarden is never remembered"));
+
+  h.memory.resume();
+  await h.see({ failed: "exit 1" });
+  h.menu.sync();
+  assert.equal(tray.title, "Memory not reading");
+  assert.ok(labels(h.submenu()).includes("Reading failed, nothing is being remembered"));
 
   item(h.submenu(), "Clear History").click();
   item(h.submenu(), "Turn Off").click();
@@ -561,6 +615,32 @@ test("the desktop feature publishes its search tool while on and withdraws it at
   assert.equal(mac.electron.trays[0].destroyed, true);
 });
 
+test("the desktop feature stops reading for a locked or sleeping Mac", async (t) => {
+  const mac = featureElectron(t);
+  const reader = fakeReader();
+  const feature = createScreenMemoryFeature({ ...mac.options, platform: "darwin", reader });
+  t.after(() => feature.close());
+  feature.memory.turnOn();
+  feature.memory.allow(NOTES);
+  for (const [leaving, returning] of [["lock-screen", "unlock-screen"], ["suspend", "resume"]]) {
+    const before = reader.reads.length;
+    mac.events[leaving]();
+    await feature.memory.tick();
+    assert.equal(reader.reads.length, before, leaving);
+    mac.events[returning]();
+    await feature.memory.tick();
+    assert.equal(reader.reads.length, before + 1, returning);
+  }
+});
+
+test("the desktop app creates the feature, shows its menu and closes it at quit", () => {
+  const main = fs.readFileSync(new URL("./main.mjs", import.meta.url), "utf8");
+  assert.match(main, /screenMemory = createScreenMemoryFeature\(\{[^}]*?powerMonitor,[^}]*?systemPreferences,/);
+  assert.match(main, /requestAccessibility: \(\) => requestPermission\("accessibility", macPermissionHost\(\)\)/);
+  assert.match(main, /sessionItems: \[\.\.\.\(screenMemory\?\.menuItems\(\) \?\? \[\]\)/);
+  assert.match(main, /screenMemory\?\.close\(\);/);
+});
+
 test("remembering and searching make no network connection", async (t) => {
   const attempts = [];
   const block = (name) => (...args) => {
@@ -608,6 +688,22 @@ test("search returns newest first, only allowed apps, within the engine's size b
   assert.doesNotMatch(searchScreenMemory(h.files.directory, { query: "report" }), /\] Notes/);
 });
 
+test("search never returns an app that is now left out, even if it is listed and has rows", async (t) => {
+  const h = harness(t, { allow: [NOTES] });
+  await h.see(windowOf(NOTES, "kept before the rule"));
+  const settings = JSON.parse(fs.readFileSync(h.files.settings, "utf8"));
+  const allow = (entry) => fs.writeFileSync(h.files.settings, JSON.stringify({ ...settings, allowed: [entry] }));
+
+  allow({ bundleId: NOTES.bundleId, name: "1Password" });
+  assert.equal(searchScreenMemory(h.files.directory), "Nothing in screen memory matches.");
+
+  const database = new DatabaseSync(h.files.database);
+  database.prepare("UPDATE entries SET bundle_id = ?").run("com.apple.Safari");
+  database.close();
+  allow({ bundleId: "com.apple.Safari", name: "Safari" });
+  assert.equal(searchScreenMemory(h.files.directory), "Nothing in screen memory matches.");
+});
+
 test("the tool server offers one read-only search", () => {
   assert.equal(SCREEN_MEMORY_TOOL.annotations.readOnlyHint, true);
   const listed = handleScreenMemoryMessage({ jsonrpc: "2.0", id: 1, method: "tools/list" }, "/nowhere");
@@ -637,14 +733,21 @@ function element(role, attributes = {}, children = []) {
   return { AXRole: role, ...attributes, children };
 }
 
-function fakeMac({ app, window, browsers = [], language = "en-US", trusted = true }) {
+const ENGLISH_MENUS = ["Apple", "Chrome", "File", "Edit", "View", "History", "Window", "Help"];
+
+function fakeMac({ app, window, browsers = [], menus = ENGLISH_MENUS, trusted = true }) {
   const reads = [];
   return {
     reads,
     trusted: () => trusted,
     frontApp: () => ({ pid: 7, category: "", path: `/Applications/${app.name}.app`, ...app }),
     browsers: () => browsers,
-    language: () => language,
+    menus: () => menus,
+    element: (node, name) => {
+      reads.push([node, name]);
+      return node[name];
+    },
+    visibleText: (node) => node.visible,
     window: () => {
       reads.push("window");
       return window;
@@ -657,7 +760,7 @@ function fakeMac({ app, window, browsers = [], language = "en-US", trusted = tru
   };
 }
 
-const policyFor = (...apps) => ({ ...SCREEN_RULES, allow: apps.map((app) => app.bundleId), limits: { nodes: 2500, depth: 40, chars: 16_000, milliseconds: 4000 } });
+const policyFor = (...apps) => ({ ...SCREEN_RULES, allow: apps.map((app) => app.bundleId), limits: { nodes: 2500, depth: 40, chars: 16_000, value: 6000, milliseconds: 4000 } });
 
 test("the reader never asks a secure field or a secret field for its value", () => {
   const secure = element("AXTextField", { AXSubrole: "AXSecureTextField", AXValue: "secure-value" }, [element("AXStaticText", { AXValue: "inside-secure" })]);
@@ -671,6 +774,49 @@ test("the reader never asks a secure field or a secret field for its value", () 
   assert.match(sent, /Visible words/);
   for (const value of ["secure-value", "inside-secure", "labelled-value"]) assert.equal(sent.includes(value), false, value);
   for (const field of [secure, labelled]) assert.equal(mac.reads.some(([node, name]) => node === field && name === "AXValue"), false);
+});
+
+test("the reader drops everything under a secret field, and reads the label next to it", () => {
+  const child = element("AXStaticText", { AXValue: "child-of-labelled" });
+  const labelled = element("AXTextField", { AXDescription: "Password", AXValue: "labelled-value" }, [child]);
+  const heading = element("AXStaticText", { AXValue: "API key" });
+  const headed = element("AXTextField", { AXTitleUIElement: heading, AXValue: "headed-value" });
+  const named = element("AXTextField", { AXTitleUIElement: element("AXStaticText", { AXTitle: "Card number" }), visible: "named-value" });
+  const helped = element("AXTextArea", { AXHelp: "Recovery passphrase", AXValue: "helped-value" });
+  const mac = fakeMac({ app: NOTES, window: element("AXWindow", { AXTitle: "Settings" }, [labelled, headed, named, helped]) });
+
+  const sent = JSON.stringify(readFrontWindow(mac, policyFor(NOTES)));
+
+  for (const value of ["child-of-labelled", "labelled-value", "headed-value", "named-value", "helped-value"]) assert.equal(sent.includes(value), false, value);
+  assert.equal(mac.reads.some(([node]) => node === child), false);
+});
+
+test("a long text area gives what is in view, or else only its newest part", () => {
+  const terminal = element("AXTextArea", { AXValue: `oldest-line\n${"x".repeat(50_000)}\nnewest-line` });
+  const editor = element("AXTextArea", { visible: "words in view", AXValue: "words out of view" });
+  const page = element("AXStaticText", { AXValue: `page-start ${"y".repeat(50_000)} page-end` });
+  const mac = fakeMac({ app: NOTES, window: element("AXWindow", { AXTitle: "Long" }, [terminal, editor, page]) });
+
+  const sent = JSON.stringify(readFrontWindow(mac, policyFor(NOTES)));
+
+  for (const expected of ["newest-line", "words in view", "page-start"]) assert.ok(sent.includes(expected), expected);
+  for (const left of ["oldest-line", "words out of view", "page-end"]) assert.equal(sent.includes(left), false, left);
+  assert.ok(sent.length < 14_000);
+});
+
+test("the reader stops before the window's contents without the permission or behind a telling title", () => {
+  for (const [options, title, reason] of [
+    [{ trusted: false }, "Anything", "no-permission"],
+    [{}, "Reset your password", "sensitive"],
+    [{}, "Diary (Private)", "private"],
+  ]) {
+    const field = element("AXStaticText", { AXValue: "words" });
+    const mac = fakeMac({ app: NOTES, window: element("AXWindow", { AXTitle: title }, [field]), ...options });
+    const seen = readFrontWindow(mac, policyFor(NOTES));
+    assert.equal(seen.skipped, reason);
+    assert.equal(seen.nodes, undefined);
+    assert.equal(mac.reads.some((read) => read[0] === field), false, reason);
+  }
 });
 
 test("the reader does not open the window of an app that is not allowed or is excluded", () => {
@@ -707,7 +853,14 @@ test("the reader leaves private browser windows alone, from the title or the win
   const toolbar = element("AXToolbar", {}, [element("AXButton", { AXDescription: "Incognito" })]);
   assert.deepEqual(read(element("AXWindow", { AXTitle: "Example" }, [page(), toolbar])).nodes, undefined);
   assert.equal(read(element("AXWindow", { AXTitle: "Example" }, [page(), toolbar])).skipped, "private");
-  assert.equal(read(element("AXWindow", { AXTitle: "Example" }, [page()]), { language: "de-DE" }).skipped, "browser-language");
+  for (const menus of [["Apple", "Chrome", "Ablage", "Bearbeiten", "Verlauf"], ["Apple", "Chrome", "File", "Modifica", "Cronologia"], []]) {
+    assert.equal(read(element("AXWindow", { AXTitle: "Example" }, [page()]), { menus }).skipped, "browser-language");
+  }
+  const unreadable = fakeMac({ app: CHROME, window: element("AXWindow", { AXTitle: "Example" }, [page()]) });
+  unreadable.menus = () => {
+    throw new Error("no menu bar");
+  };
+  assert.equal(readFrontWindow(unreadable, policyFor(CHROME)).skipped, "browser-language");
 
   const normal = read(element("AXWindow", { AXTitle: "Example" }, [page(), element("AXToolbar", {}, [element("AXButton", { AXDescription: "Reload" })])]));
   assert.equal(normal.skipped, undefined);
@@ -733,7 +886,10 @@ test("the script handed to macOS runs on its own and reads only through read cal
   const window = node({
     AXRole: string("AXWindow"),
     AXTitle: string("Shopping"),
-    AXChildren: array([node({ AXRole: string("AXStaticText"), AXValue: string("oat milk") })]),
+    AXChildren: array([
+      node({ AXRole: string("AXStaticText"), AXValue: string("oat milk") }),
+      node({ AXRole: string("AXTextArea"), AXVisibleCharacterRange: { from: 0 }, AXValue: string("all of the note") }),
+    ]),
   });
   const $ = Object.assign((value) => value, {
     NSString: "NSString",
@@ -747,7 +903,13 @@ test("the script handed to macOS runs on its own and reads only through read cal
     NSURL: { URLWithString: (value) => value },
     NSBundle: { bundleWithURL: () => ({ objectForInfoDictionaryKey: () => "public.app-category.productivity" }) },
     AXIsProcessTrusted: () => true,
+    AXUIElementCreateSystemWide: () => node({}),
     AXUIElementCreateApplication: () => node({ AXFocusedWindow: window }),
+    AXUIElementCopyParameterizedAttributeValue: (target, name, range, out) => {
+      asked.push(name);
+      out[0] = string("the part in view");
+      return 0;
+    },
     AXUIElementSetMessagingTimeout: () => 0,
     AXUIElementCopyAttributeValue: (target, name, out) => {
       asked.push(name);
@@ -760,7 +922,8 @@ test("the script handed to macOS runs on its own and reads only through read cal
   const seen = JSON.parse(run([JSON.stringify(policyFor(NOTES))]));
 
   assert.equal(seen.window, "Shopping");
-  assert.deepEqual(seen.nodes.map((entry) => entry.text), [["Shopping"], ["oat milk"]]);
+  assert.deepEqual(seen.nodes.map((entry) => entry.text), [["Shopping"], ["oat milk"], ["the part in view"]]);
+  assert.ok(asked.includes("AXStringForRange"));
   assert.doesNotMatch(READER_SCRIPT, /PerformAction|SetAttributeValue|CGEvent|AXTrustedCheckOptionPrompt|IsProcessTrustedWithOptions/);
 });
 
@@ -778,6 +941,8 @@ test("the reader runs osascript with a deadline and reads nothing when it fails"
   assert.ok(calls[0].options.timeout > 0);
   assert.equal(JSON.parse(calls[1].args.at(-1)).probe, true);
 
-  const failing = createScreenMemoryReader({ run: (file, args, options, done) => done(new Error("denied")) });
-  assert.equal(await failing.read({}), null);
+  const failing = (error, stdout, stderr) => createScreenMemoryReader({ run: (file, args, options, done) => done(error, stdout, stderr) }).read({});
+  assert.deepEqual(await failing(Object.assign(new Error("failed"), { code: 1 }), "", "execution error: Error: words from a window (-2700)\n"), { failed: "exit 1, -2700" });
+  assert.deepEqual(await failing(Object.assign(new Error("slow"), { killed: true, signal: "SIGTERM" }), "", ""), { failed: "stopped" });
+  assert.deepEqual(await failing(null, "not json", ""), { failed: "unreadable answer" });
 });

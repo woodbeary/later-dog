@@ -22,20 +22,24 @@ the app in front, remove any allowed app together with its history, clear the wh
 feature off. Pause, clear and off take effect at once. Turning it off keeps the history until you choose
 **Clear History**, and dogs cannot search it while it is off.
 
-Reading also stops while the screen is locked or the Mac is asleep.
+Reading also stops while the screen is locked or the Mac is asleep. If reading fails, the menu says
+**Reading failed, nothing is being remembered** and the icon reads **Memory not reading**.
 
 ## What is kept and what is left out
 
 About every 15 seconds the text of the front window is read through macOS accessibility, if that app is
-on your list. No pictures are taken and nothing is clicked or typed.
+on your list. No pictures are taken and nothing is clicked or typed. The text can include parts of the
+window that are scrolled out of view. A long field gives what is in view where the app says what that is,
+and otherwise a piece of it.
 
 Left out, even if listed:
 
 - password managers, finance and banking apps, and later.dog itself;
-- private browser windows, and browsers that are not running in English, because private windows are
+- private browser windows, and browsers whose menus are not in English, because private windows are
   recognised by the words on them;
 - web browsers whose private windows cannot be recognised. The Memory icon says so when one is in front;
-- password and other secure fields, and fields labelled as passwords, codes or card numbers;
+- password and other secure fields, and fields labelled as passwords, codes or card numbers, with
+  everything inside them;
 - windows whose title mentions a password or a bank.
 
 These rules work from names, labels and titles. They do not find a secret typed into ordinary text.
@@ -47,12 +51,16 @@ and of a move to My Cloud.
 
 ## What dogs can do with it
 
-A dog whose engine runs on this Mac gets one read-only tool, `search_screen_memory`. A dog on a cloud
-computer, a dog in My Cloud and a dog with its own list of MCP servers do not get it. Your approval
-settings apply to its use as to any other tool.
+A dog whose engine runs on this Mac gets one read-only tool, `search_screen_memory`. That includes a
+dog that does other work on a cloud computer, which can take what it finds there. A dog whose engine runs
+on a cloud computer, a dog in My Cloud and a dog with its own list of MCP servers do not get it.
+
+The dog can use it in any of its turns, including one started by someone else's message, a webhook or a
+routine. Your approval settings apply to its use as to any other tool.
 
 **What a search finds leaves the Mac.** The matching text goes to that dog's AI model as part of its
-request and stays in that conversation, which goes wherever your conversations go.
+request and stays in that conversation, which goes wherever your conversations go, backups and moves
+included. Clearing the history does not remove it from conversations.
 
 ## Trying it on a Mac
 
@@ -61,4 +69,7 @@ request and stays in that conversation, which goes wherever your conversations g
 - Allow a browser. Open a private window with a made-up sentence in it. The dog should find nothing.
 - Type a made-up password into a password field in an allowed app. The dog should find nothing.
 - Pause, type something new, resume, and check that the paused sentence is missing.
+- Check that the **Memory** icon never reads **Memory not reading**.
+- Try the apps you care about. Some apps built on web technology may give little or no text, and which
+  ones do has not been checked.
 - Clear the history and search again.
