@@ -20,6 +20,7 @@ const HIDDEN_CHARACTER = /(?![\n\t])[\p{Cc}\p{Cf}\u2028\u2029]/u;
 export const ROUTINE_CHECK_OFF = "Routine checks are turned off.";
 export const ROUTINE_CHECK_NOT_HERE = "A check runs only for a dog's own routine on the dog's own computer.";
 export const ROUTINE_CHECK_NOT_BY_HAND = "A check is added by asking the dog, so you can read its command on the approval card.";
+export const ROUTINE_CHECK_STAYS = "This routine's check command was approved for its current dog. Remove the check before moving the routine to another dog.";
 const CLOUD_HOME_REFUSAL = "A check can't run on a Cloud home yet: later.dog can't make sure it runs exactly like this dog's own commands there.";
 const WINDOWS_REFUSAL = "A check needs a Mac or Linux.";
 const ENGINE_REFUSAL = "A check works only for a dog whose engine is Claude.";

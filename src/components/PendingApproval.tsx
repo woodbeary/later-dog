@@ -145,7 +145,7 @@ export const PendingApprovalPanel = memo(function PendingApprovalPanel({
               ? t("approval.aria.reviewProfile")
               : t("approval.aria.reviewDetails")
       }
-      className={cn("approval-parity-command", check && "max-h-none!")}
+      className={cn("approval-parity-command", check && "max-h-[40vh]!")}
     >
       {command}
     </pre>

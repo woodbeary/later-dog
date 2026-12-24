@@ -270,13 +270,93 @@ describe("a routine with a check", () => {
     expect(prompts).toEqual(["Read the news."]);
   });
 
-  it("keeps the check across a restart, drops it when the dog changes, and only takes it for the dog's own computer", () => {
+  it("keeps a running routine's thread when a later check ends quiet or fails", async () => {
+    for (const later of [{ kind: "quiet" }, { kind: "failed", reason: "no" }] satisfies RoutineCheckResult[]) {
+      const { routines } = manager([{ kind: "news", output: "one" }, later]);
+      const first = routines.runNow(routines.create(input()).id)!;
+      const second = routines.runNow(routines.create(input({ name: "Second" })).id)!;
+      await settled();
+      expect(routines.findRun(second.id)?.status).toBe(later.kind === "quiet" ? "completed" : "failed");
+      expect(routines.activeRunForThread("thread")?.id).toBe(first.id);
+    }
+  });
+
+  it("never runs a check that was removed or replaced while its run waited for the dog", async () => {
+    let busy = true;
+    const ran: string[] = [];
+    const runCheck = vi.fn(async (_run: unknown, command: string): Promise<RoutineCheckResult> => { ran.push(command); return { kind: "quiet" }; });
+    const { routines, prompts } = manager([], { runCheck, botState: () => busy ? "busy" : "ready" });
+    const replaced = routines.create(input());
+    const removed = routines.create(input({ name: "Removed" }));
+    routines.runNow(replaced.id);
+    routines.runNow(removed.id);
+    routines.update(replaced.id, { check: { command: "echo new" } });
+    routines.update(removed.id, { check: null });
+    busy = false;
+    await routines.tick();
+    await settled();
+    await routines.tick();
+    expect(ran).toEqual(["echo new"]);
+    expect(prompts).toEqual(["Read the news."]);
+  });
+
+  it("stops a check in flight when it is replaced, and runs the new one", async () => {
+    const signals: AbortSignal[] = [];
+    const ran: string[] = [];
+    const runCheck = vi.fn((_run: unknown, command: string, _thread: string, signal: AbortSignal) => {
+      ran.push(command);
+      signals.push(signal);
+      return new Promise<RoutineCheckResult>(() => {});
+    });
+    const { routines } = manager([], { runCheck });
+    const routine = routines.create(input());
+    routines.runNow(routine.id);
+    await settled();
+    routines.update(routine.id, { check: { command: "echo new" } });
+    expect(signals[0]!.aborted).toBe(true);
+    await routines.tick();
+    expect(ran).toEqual(["true", "echo new"]);
+    routines.stop();
+  });
+
+  it("keeps the news across a restart, so a check that marks items seen loses nothing", async () => {
+    let busy = false;
+    const runCheck = async (): Promise<RoutineCheckResult> => { busy = true; return { kind: "news", output: "seen once" }; };
+    const first = manager([], { runCheck, botState: () => busy ? "busy" : "ready" });
+    first.routines.runNow(first.routines.create(input()).id);
+    await settled();
+    const again = vi.fn(async (): Promise<RoutineCheckResult> => ({ kind: "quiet" }));
+    const second = manager([], { file: first.file, runCheck: again });
+    await second.routines.tick();
+    expect(again).not.toHaveBeenCalled();
+    expect(second.prompts[0]).toContain("seen once");
+    expect(readFileSync(first.file, "utf8")).not.toContain("seen once");
+  });
+
+  it("queues the next scheduled run while a check is still going", async () => {
+    let now = Date.now();
+    const runCheck = vi.fn(() => new Promise<RoutineCheckResult>(() => {}));
+    const { routines } = manager([], { runCheck, now: () => now });
+    const routine = routines.create(input({ overlap: "queue", schedule: { type: "interval", everyMinutes: 60, anchorAt: now + 1_000 } }));
+    now += 2_000;
+    await routines.tick();
+    now += 3_600_000;
+    await routines.tick();
+    expect(routines.listRuns().map((run) => run.status)).toEqual(["queued", "queued"]);
+    expect(runCheck).toHaveBeenCalledTimes(1);
+    expect(routines.listRoutines().find((candidate) => candidate.id === routine.id)?.skippedRuns).toBeUndefined();
+    routines.stop();
+  });
+
+  it("keeps the check across a restart, refuses a silent move to another dog, and only takes it for the dog's own computer", () => {
     const { routines, file } = manager(null);
     const routine = routines.create(input());
     expect(new RoutineManager({ file, botState: () => "busy", conversationFor: () => null, startTurn: async () => {} }).listRoutines()[0]!.check).toEqual({ command: "true" });
     expect(routines.update(routine.id, { name: "Renamed" })!.check).toEqual({ command: "true" });
     expect(() => routines.update(routine.id, { runOn: "cloud" })).toThrow("own computer");
-    expect(routines.update(routine.id, { botId: "other" })!.check).toBeUndefined();
+    expect(() => routines.update(routine.id, { botId: "other" })).toThrow("Remove the check");
+    expect(routines.listRoutines()[0]).toMatchObject({ botId: "bot", check: { command: "true" } });
+    expect(routines.update(routine.id, { botId: "other", check: null })!.check).toBeUndefined();
     expect(() => routines.create(input({ target: "room-goal", groupId: "room" }))).toThrow("own computer");
   });
 });
