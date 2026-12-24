@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { claudeHelperEnvironment, claudeTier, helperModelFor, parseHelperModelChoice } from "./helper-model.ts";
+import { claudeHelperEnvironment, claudeTier, helperModelFor, parseHelperModelChoice, summaryModelFor } from "./helper-model.ts";
 
 describe("helper model", () => {
   it("keeps the dog's own model for helpers when someone chose the same model", () => {
@@ -66,5 +66,19 @@ describe("helper model", () => {
     expect(claudeTier("fable")).toBe("fable");
     expect(claudeTier("claude-mythos-preview")).toBeNull();
     expect(claudeTier("my-opus-proxy")).toBeNull();
+  });
+});
+
+describe("model for a history summary", () => {
+  it("is one tier below the dog's own on a Claude account", () => {
+    expect(summaryModelFor("claudeAgent", "claude-opus-5-5", { custom: false })).toBe("sonnet");
+    expect(summaryModelFor("claudeAgent", "claude-sonnet-5-5", { custom: false })).toBe("haiku");
+  });
+
+  it("is none for the smallest model, a custom or company account, an unknown model and another engine", () => {
+    expect(summaryModelFor("claudeAgent", "claude-haiku-4-5", { custom: false })).toBeNull();
+    expect(summaryModelFor("claudeAgent", "claude-opus-5-5", { custom: true })).toBeNull();
+    expect(summaryModelFor("claudeAgent", "kimi-k2.6", { custom: false })).toBeNull();
+    expect(summaryModelFor("codex", "gpt-5.6-sol", { custom: false })).toBeNull();
   });
 });

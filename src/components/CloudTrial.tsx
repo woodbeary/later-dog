@@ -2,19 +2,28 @@ import { useEffect, useState } from "react";
 import { Loader2 } from "lucide-react";
 import { api } from "@/state/store";
 import { openExternalLink } from "@/lib/app-links";
-import { t } from "@/lib/i18n";
 import { dangerPillButton, pillButton } from "./LocalVmRows";
-import { SettingRow } from "./SettingsPrimitives";
+import { SettingRow, SettingsRows } from "./SettingsPrimitives";
 import { plainClientError } from "@/lib/plain-client-error";
+import { activeLocale, t } from "@/lib/i18n";
+import { resetDistance } from "@/lib/reset-time";
+import type { LocaleKey } from "@/locales";
+import { usageLeft } from "./AccountCharge";
+import { UsageBar } from "./PlanUsage";
 
 export type PlanInfo = { status: "none" | "pending" | "active" | "canceled" | "ended"; periodEnd?: string };
+
+type PlanLimits = {
+  storage?: { used: number; limit: number };
+  week?: { used: number; limit: number; resetsAt: string };
+};
 
 export type TrialStatus =
   | { state: "none" }
   | { state: "offered"; minutes: number; days: number; planOffered?: true; ai?: true }
   | { state: "pending"; url: string }
-  | { state: "active"; minutes: number; minutesLeft: number; expiresAt: string; plan?: PlanInfo; planOffered?: true; ai?: true }
-  | { state: "used_up"; minutes: number; expiresAt: string; plan?: PlanInfo; planOffered?: true; ai?: true }
+  | ({ state: "active"; minutes: number; minutesLeft: number; expiresAt: string; plan?: PlanInfo; planOffered?: true; ai?: true } & PlanLimits)
+  | ({ state: "used_up"; minutes: number; expiresAt: string; plan?: PlanInfo; planOffered?: true; ai?: true } & PlanLimits)
   | { state: "ended"; planOffered?: true };
 
 const PLAN_PATH = "/api/computers/plan";
@@ -33,10 +42,11 @@ const TRIAL_PATH = "/api/computers/trial";
 const POLL_MS: Partial<Record<TrialStatus["state"], number>> = { pending: 3_000, active: 30_000 };
 
 const messageOf = (cause: unknown) => plainClientError(cause);
+const planDate = (iso: string) => new Date(iso).toLocaleDateString(activeLocale(), { month: "short", day: "numeric" });
 
 export function trialSubtitle(status: TrialStatus): string {
   if ((status.state === "active" || status.state === "used_up") && onPlan(status)) {
-    const until = status.plan?.periodEnd ? new Date(status.plan.periodEnd).toLocaleDateString(undefined, { month: "short", day: "numeric" }) : "";
+    const until = status.plan?.periodEnd ? planDate(status.plan.periodEnd) : "";
     if (status.plan?.status === "canceled") return t("vm.plan.until", { date: until });
     const hours = status.state === "active" ? Math.floor(status.minutesLeft / 60) : 0;
     return hours === 1 ? t("vm.plan.left.one") : t("vm.plan.left", { hours });
@@ -50,7 +60,46 @@ export function trialSubtitle(status: TrialStatus): string {
   }
 }
 
-export function useCloudTrial() {
+function meter(id: "time" | "week" | "storage", name: LocaleKey, used: number, limit: number, note?: string) {
+  if (!(limit > 0)) return null;
+  const share = Math.floor((used * 100) / limit);
+  const label = t(name);
+  return (
+    <div key={id} data-plan-meter={id}>
+      <div className="mb-1 flex justify-between gap-3 text-ink-secondary">
+        <span>{label}</span>
+        <span>{t("planUsage.left", { left: usageLeft(share) })}</span>
+      </div>
+      <UsageBar used={share} label={label} className="h-1.5" />
+      {note && <p className="mt-1 text-ink-secondary">{note}</p>}
+    </div>
+  );
+}
+
+function planMeters(status: TrialStatus) {
+  if (status.state !== "active" && status.state !== "used_up") return null;
+  const { plan, week, storage } = status;
+  const reset = week ? resetDistance(week.resetsAt, Date.now()) : null;
+  const meters = [
+    onPlan(status) && meter("time", "vm.plan.meter.time",
+      status.state === "active" ? status.minutes - status.minutesLeft : status.minutes, status.minutes,
+      plan?.status === "active" && plan.periodEnd && Date.parse(plan.periodEnd) > Date.now() ? t("vm.plan.renews", { date: planDate(plan.periodEnd) }) : undefined),
+    week && meter("week", "vm.plan.meter.week", week.used, week.limit, reset ? t("planUsage.resetsIn", { when: reset }) : undefined),
+    storage && meter("storage", "vm.plan.meter.storage", storage.used, storage.limit),
+  ].filter(Boolean);
+  return meters.length ? <div className="flex flex-col gap-3">{meters}</div> : null;
+}
+
+export function CloudPlanMeterRow({ status }: { status: TrialStatus | null }) {
+  if (!status || !onPlan(status)) return null;
+  return (
+    <SettingsRows data-cloud-plan-meter="">
+      <SettingRow title={t("vm.plan.title")} subtitle={trialSubtitle(status)} message={planMeters(status)}>{null}</SettingRow>
+    </SettingsRows>
+  );
+}
+
+export function useCloudTrial({ cloudHome = false } = {}) {
   const [status, setStatus] = useState<TrialStatus | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -62,20 +111,21 @@ export function useCloudTrial() {
     return () => controller.abort();
   }, []);
 
+  const pollMs = status && (!cloudHome || onPlan(status)) ? POLL_MS[status.state] : undefined;
+
   useEffect(() => {
-    const ms = status && POLL_MS[status.state];
-    if (!ms) return;
+    if (!pollMs) return;
     const controller = new AbortController();
     let timer = window.setTimeout(function check() {
       void api<TrialStatus>(TRIAL_PATH, { signal: controller.signal })
         .then(setStatus, () => {})
-        .finally(() => { if (!controller.signal.aborted) timer = window.setTimeout(check, ms); });
-    }, ms);
+        .finally(() => { if (!controller.signal.aborted) timer = window.setTimeout(check, pollMs); });
+    }, pollMs);
     return () => {
       controller.abort();
       window.clearTimeout(timer);
     };
-  }, [status?.state]);
+  }, [pollMs]);
 
   const [checkoutUntil, setCheckoutUntil] = useState(0);
 
@@ -151,8 +201,8 @@ export function useCloudTrial() {
   };
 }
 
-export function CloudTrialRow() {
-  const { status, busy, error, start, cancel, end, buy, cancelPlan, checkingOut } = useCloudTrial();
+export function CloudTrialRow({ trial }: { trial: ReturnType<typeof useCloudTrial> }) {
+  const { status, busy, error, start, cancel, end, buy, cancelPlan, checkingOut } = trial;
   const spinner = (busy || checkingOut) && <Loader2 size={12} className="animate-spin" />;
   const paid = onPlan(status);
   const buyButton = (
@@ -171,7 +221,7 @@ export function CloudTrialRow() {
           <div data-cloud-trial="ended" className="flex flex-wrap gap-2 sm:justify-end">{buyButton}</div>
         </SettingRow>
       ) : status?.state === "none" ? null : status && (
-        <SettingRow title={paid ? t("vm.plan.title") : t("vm.trial.title")} subtitle={checkingOut ? t("vm.plan.checkingOut") : trialSubtitle(status)}>
+        <SettingRow title={paid ? t("vm.plan.title") : t("vm.trial.title")} subtitle={checkingOut ? t("vm.plan.checkingOut") : trialSubtitle(status)} message={planMeters(status)}>
           <div data-cloud-trial={paid ? "plan" : status.state} className="flex flex-wrap gap-2 sm:justify-end">
             {mayBuyPlan(status) && buyButton}
             {paid && "plan" in status && status.plan?.status === "active" && (

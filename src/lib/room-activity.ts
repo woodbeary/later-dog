@@ -1,5 +1,6 @@
 import type { Message } from "@/state/store";
 import { isStatusActivity } from "@/lib/activity-runs";
+import { isAnsweredWithout } from "../../shared/answered-without";
 import { failedTurnCause } from "../../shared/failed-turn";
 import { isReceipt } from "@/lib/receipts";
 
@@ -19,7 +20,7 @@ export function transcriptRowShown(message: Message, showToolCalls: boolean): bo
 export function lastShownRow(messages: readonly Message[], showToolCalls: boolean): Message | undefined {
   for (let i = messages.length - 1; i >= 0; i -= 1) {
     const message = messages[i]!;
-    if (!isReceipt(message) && transcriptRowShown(message, showToolCalls)) return message;
+    if (!isReceipt(message) && !isAnsweredWithout(message) && transcriptRowShown(message, showToolCalls)) return message;
   }
   return undefined;
 }

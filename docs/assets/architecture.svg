@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 560" width="960" height="560" role="img" aria-labelledby="title desc">
   <title id="title">How later.dog fits together</title>
-  <desc id="desc">The Mac and the iPhone sign in at accounts.later.dog and open one Cloud home: a Worker, a Durable Object and a Container running the later.dog server. Your own Claude, ChatGPT, Grok or Cursor sign-ins run inside that Container and talk straight to the provider. cloud.later.dog gives each dog its own cloud computer, the included AI (Kimi K2.6 on Workers AI with Grok as backup, through AI Gateway) and voice (Aura-2, or ElevenLabs when it is switched on). The signed-in Mac is a second computer.</desc>
+  <desc id="desc">The Mac and the iPhone sign in at accounts.later.dog and open one Cloud home: a Worker, a Durable Object and a Container running the later.dog server. Your own Claude, ChatGPT, Grok or Cursor sign-ins run inside that Container and talk straight to the provider. cloud.later.dog gives each dog its own cloud computer, the included AI (Grok, with DeepSeek V4.1 Flash on Workers AI as backup, through AI Gateway) and voice (Aura-2, or ElevenLabs when it is switched on). The signed-in Mac is a second computer.</desc>
   <style>
     .bg { fill: #ffffff; }
     .box { fill: #ffffff; stroke: #111111; stroke-width: 1.5; }
@@ -76,9 +76,9 @@
 
   <rect class="box" x="704" y="258" width="220" height="114" rx="10"/>
   <text class="title" x="720" y="286">Included AI</text>
-  <text class="text" x="720" y="308">Kimi K2.6 on Workers AI,</text>
-  <text class="text" x="720" y="326">with Grok as backup,</text>
-  <text class="text" x="720" y="344">through AI Gateway.</text>
+  <text class="text" x="720" y="308">Grok, with DeepSeek V4.1</text>
+  <text class="text" x="720" y="326">Flash on Workers AI as</text>
+  <text class="text" x="720" y="344">backup, through AI Gateway.</text>
   <text class="text" x="720" y="362">No AI sign-in needed.</text>
 
   <rect class="box" x="704" y="386" width="220" height="96" rx="10"/>

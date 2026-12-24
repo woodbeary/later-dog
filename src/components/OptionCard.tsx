@@ -14,10 +14,11 @@ const LETTERS = ["A", "B", "C", "D", "E", "F"];
 const DECISIONS = new Set(["answer", "allow", "deny"]);
 
 export function isOnboardingCard(message: Message): boolean {
-  return message.kind === "options" && !!message.card && !message.card.requestId;
+  return message.kind === "options" && !!message.card && !message.card.requestId && !message.card.morningNote;
 }
 
 export function shouldHideOnboardingCard(message: Message, transcript: Message[]): boolean {
+  if (message.card?.morningNote) return Boolean(message.card.dismissed && !message.card.answered);
   if (!isOnboardingCard(message) || !message.card) return false;
   if (message.card.dismissed || message.card.answered) return true;
   const index = transcript.findIndex((entry) => entry.id === message.id);

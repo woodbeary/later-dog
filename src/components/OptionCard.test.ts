@@ -15,6 +15,14 @@ const msg = (partial: Partial<Message> & Pick<Message, "id" | "kind">): Message 
 });
 
 describe("shouldHideOnboardingCard", () => {
+  it("keeps the morning note in the chat after the person writes, until they close it", () => {
+    const note: Message = { id: "n", role: "bot", kind: "options", at: 1, card: { title: "Morning check", subtitle: "", options: ["Not now"], morningNote: true } };
+    const asked: Message = { id: "u", role: "user", kind: "text", at: 2, text: "why did it fail?" };
+    expect(shouldHideOnboardingCard(note, [note, asked])).toBe(false);
+    expect(shouldHideOnboardingCard({ ...note, card: { ...note.card!, dismissed: true } }, [note])).toBe(true);
+    expect(shouldHideOnboardingCard({ ...note, card: { ...note.card!, answered: "Not now", dismissed: true } }, [note, asked])).toBe(false);
+  });
+
   const quiz = msg({
     id: "quiz",
     kind: "options",

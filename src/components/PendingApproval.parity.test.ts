@@ -68,6 +68,16 @@ describe("the permission card", () => {
   });
 });
 
+describe("a routine check awaiting approval", () => {
+  it("keeps a long command inside a scrolling block, so the card stays on screen", async () => {
+    const routine = { name: "Inbox", instructions: "Read the news.", schedule: { type: "interval", everyMinutes: 60 }, runOn: "dog", check: { command: "./inbox.sh" } };
+    await draw(command({ tool: "propose_routine", subtitle: "./inbox.sh", routineRequest: { operation: { action: "create", routine } } } as never));
+    const block = host.querySelector("[data-approval-command]")!;
+    expect(block.className).toContain("max-h-[40vh]!");
+    expect(block.className).not.toContain("max-h-none");
+  });
+});
+
 describe("a settled permission", () => {
   it("is one line that says what the person chose", async () => {
     await act(async () => root.render(createElement(ApprovalCard, { bot: { name: "Otis" }, message: command({ answered: "allow", answerScope: "once" }) })));

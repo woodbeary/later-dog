@@ -1602,7 +1602,7 @@ export class Store {
   dismissOnboardingCard(threadId: string): Message | null {
     const t = this.thread(threadId);
     const card = t.messages.find(
-      (message) => message.kind === "options" && message.card && !message.card.requestId && !message.card.dismissed,
+      (message) => message.kind === "options" && message.card && !message.card.requestId && !message.card.morningNote && !message.card.dismissed,
     );
     if (!card?.card) return null;
     return this.patchMessage(threadId, card.id, { card: { ...card.card, dismissed: true } });
@@ -2667,8 +2667,7 @@ export class Store {
     return this.bots.length === 0 && !this.damaged.some((file) => file.name === "bots");
   }
 
-  seedIfEmpty() {
-    if (!this.needsSeed()) return;
-    this.createBot();
+  seedIfEmpty(): BotRecord | null {
+    return this.needsSeed() ? this.createBot() : null;
   }
 }

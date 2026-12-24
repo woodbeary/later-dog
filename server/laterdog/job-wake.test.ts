@@ -39,6 +39,18 @@ const ended = (jobs: ComputerJobs, id: string, how: How = "finished", threadId =
 };
 
 describe("waking a dog when a job on its computer ends", () => {
+  it("keeps a held job's ending without a turn or a line, and still wakes for one that is not held", async () => {
+    const { jobs, lines, turns, wake } = setup({ held: (ending) => ending.startedAt < NOW - 30_000 });
+    ended(jobs, "aaaa0001", "finished", "t1", NOW - 1_000, NOW - 60_000);
+    ended(jobs, "aaaa0002", "overdue", "t2", NOW - 1_000, NOW - 60_000);
+    ended(jobs, "aaaa0003", "finished", "t3", NOW - 1_000, NOW - 10_000);
+    expect(wake.deliver()).toEqual(["t3"]);
+    await flush();
+    expect(turns.map((turn) => turn.threadId)).toEqual(["t3"]);
+    expect(lines()).toHaveLength(1);
+    expect(jobs.unannounced().map((ending) => ending.id)).toEqual(["aaaa0001", "aaaa0002"]);
+  });
+
   it("starts one turn with a note saying how it ended and which run id to read, then writes the line", async () => {
     const { jobs, lines, turns, wake } = setup();
     ended(jobs, "aaaa0001", "failed");

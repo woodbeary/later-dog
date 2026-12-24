@@ -297,6 +297,11 @@ export class DogPlacementCache {
     this.#entries.set(api, { data: next, fetchedAt: now, expiresAt: now + this.#ttlMs, unsupported: false });
   }
 
+  isUnread(api: string): boolean {
+    const entry = this.#entries.get(api);
+    return Boolean(entry && !entry.data && !entry.unsupported);
+  }
+
   isUnsupported(api: string): boolean {
     const entry = this.#entries.get(api);
     return Boolean(entry && entry.unsupported && this.#now() < entry.expiresAt);

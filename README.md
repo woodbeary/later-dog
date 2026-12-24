@@ -111,12 +111,12 @@ More at [later.dog](https://later.dog), and the [user guide](docs/laterdog/READM
 
 ### Under the hood
 
-<p align="center"><a href="docs/assets/architecture.svg"><img src="docs/assets/architecture.svg" width="900" alt="The Mac and the iPhone sign in at accounts.later.dog and open one Cloud home: a Worker, a Durable Object and a Container running the later.dog server. Your own Claude, ChatGPT, Grok or Cursor sign-ins run in that Container and talk straight to the provider. cloud.later.dog gives each dog its own computer, the included Kimi K2.6 with Grok backup through AI Gateway, and voice (Aura-2 or ElevenLabs). The signed-in Mac is a second computer."></a></p>
+<p align="center"><a href="docs/assets/architecture.svg"><img src="docs/assets/architecture.svg" width="900" alt="The Mac and the iPhone sign in at accounts.later.dog and open one Cloud home: a Worker, a Durable Object and a Container running the later.dog server. Your own Claude, ChatGPT, Grok or Cursor sign-ins run in that Container and talk straight to the provider. cloud.later.dog gives each dog its own computer, the included Grok with DeepSeek V4.1 Flash backup through AI Gateway, and voice (Aura-2 or ElevenLabs). The signed-in Mac is a second computer."></a></p>
 
 The Cloud home is a Cloudflare Worker with a Durable Object and a Container running the same later.dog server as the
 desktop app; your Claude, ChatGPT, Grok or Cursor sign-ins run in that Container and talk straight to the provider.
-`accounts.later.dog` handles email sign-in, and `cloud.later.dog` gives each dog its computer, the included AI (Kimi
-K2.6 with Grok as backup, through AI Gateway) and voice (Aura-2, or ElevenLabs where it is switched on). Without an
+`accounts.later.dog` handles email sign-in, and `cloud.later.dog` gives each dog its computer, the included AI (Grok
+with DeepSeek V4.1 Flash as backup, through AI Gateway) and voice (Aura-2, or ElevenLabs where it is switched on). Without an
 account, the Mac runs dogs on its own and the app can offer the same allowance as a $10-a-month plan.
 
 ### Build from source

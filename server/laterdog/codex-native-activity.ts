@@ -15,6 +15,7 @@ const printable = (value: unknown): string | undefined => {
 };
 const lines = (value: unknown) => Array.isArray(value) ? value.filter((part): part is string => typeof part === "string").join("\n") : undefined;
 
+export interface CodexToolServerFailure { name: string; status: "failed" | "needs-auth"; detail?: string }
 interface OwnedThread { actor: NativeActor; retiredTurns: Set<string>; generation: number }
 export type CodexActorTarget = Pick<NativeActor, "id" | "nativeThreadId" | "nativeTurnId" | "generation">;
 
@@ -28,6 +29,7 @@ export class CodexNativeActivity {
   private pending: unknown[] = [];
   private sequence = 0;
   private capacityNoted = false;
+  private failedServers: CodexToolServerFailure[] = [];
   private ended = false;
   private readonly emit: (event: NativeObservation) => void;
   private readonly now: () => number;
@@ -54,6 +56,17 @@ export class CodexNativeActivity {
     this.rootTurn = turnId;
     this.put(threadId, { id: "parent", kind: "parent", label: "Codex", state: "running", nativeThreadId: threadId, nativeTurnId: turnId, generation: turnId, startedAt: this.now(), canStop: false });
     for (const message of this.pending.splice(0)) this.receive(message);
+    for (const failure of this.failedServers.splice(0)) this.toolServerFailed(failure);
+  }
+
+  toolServerFailed(failure: CodexToolServerFailure): void {
+    if (this.ended) return;
+    const actor = this.rootThread ? this.threads.get(this.rootThread)?.actor : undefined;
+    if (!actor) {
+      this.failedServers.push(failure);
+      return;
+    }
+    this.activity(actor, `mcp:${failure.name}`, "notice", `MCP server ${failure.name}: ${failure.status}`, "failed", { output: failure.detail });
   }
 
   actorFor(params: unknown, allowLegacy = false): NativeActor | undefined {

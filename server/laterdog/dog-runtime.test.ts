@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { boxDogHome, boxGuestId } from "./box-machine.ts";
+import { COMPUTER_UNCHECKED_TEXT, ComputerJobs } from "./computer-jobs.ts";
 import { setBoxScreen, setBoxWork, useBoxScreens } from "./box-screen.ts";
 import {
   ComputersApiError,
@@ -443,7 +444,8 @@ describe("server/computers.ts three-tier routing integration", () => {
   let port = 0;
   let dir = "";
   let computers: typeof import("../computers.ts");
-  let placementsMode: "404" | "shared" | "dedicated" = "404";
+  let placementsMode: "404" | "500" | "shared" | "dedicated" = "404";
+  let computerReadFails = false;
   const fleet = new Map<string, { id: string; name: string; state: string; size?: string }>();
   const requests: Array<{ method: string; path: string }> = [];
 
@@ -458,6 +460,7 @@ describe("server/computers.ts three-tier routing integration", () => {
       };
       if (url.pathname === "/v1/box/placements") {
         if (placementsMode === "404") return send(404, { error: { code: "not_found", message: "No such endpoint." } });
+        if (placementsMode === "500") return send(500, { error: { code: "internal", message: "The service failed." } });
         const placements: Record<string, BoxDogPlacement> = placementsMode === "dedicated"
           ? { "dog-promoted": { dog: "dog-promoted", tier: "dedicated", computerId: "cmp_promoted99", promotedReason: "disk_threshold", updatedAt: Date.now() } }
           : { "dog-promoted": { dog: "dog-promoted", tier: "shared", shard: 0, diskBytes: HEAVY_DOG_PROMOTE_BYTES + 100 } };
@@ -469,6 +472,7 @@ describe("server/computers.ts three-tier routing integration", () => {
       const match = /^\/v1\/computers\/(cmp_[\w-]+)(?:\/(\w+))?$/.exec(url.pathname);
       if (match) {
         const [, id, action] = match;
+        if (computerReadFails && !action && req.method === "GET") return send(500, { error: { code: "internal", message: "The service failed." } });
         const found = fleet.get(id!);
         if (!found) return send(404, { error: { code: "not_found", message: "No such computer." } });
         if (!action && req.method === "GET") return send(200, { computer: found });
@@ -497,6 +501,7 @@ describe("server/computers.ts three-tier routing integration", () => {
     fleet.clear();
     requests.length = 0;
     placementsMode = "404";
+    computerReadFails = false;
     useBoxScreens(undefined);
     resetDogPlacementCache();
     dogPlacementCache.invalidate();
@@ -558,6 +563,58 @@ describe("server/computers.ts three-tier routing integration", () => {
     const engine = await computers.engineComputer("dog-promoted");
     expect(engine.box.computerId).toBe(boxGuestId("dog-promoted"));
     expect(engine.home).toBe(boxDogHome("dog-promoted"));
+  });
+
+  const promotedWithJob = (screens: string) => {
+    const screensFile = join(dir, screens);
+    useBoxScreens(screensFile);
+    setBoxWork(screensFile, "dog-promoted", true);
+    placementsMode = "dedicated";
+    fleet.set("cmp_promoted99", { id: "cmp_promoted99", name: "dog-promoted-dedicated", state: "running" });
+    const jobs = new ComputerJobs(null);
+    jobs.started({ id: "abcd1234", botId: "dog-promoted", threadId: "t1", command: "pnpm test", startedAt: Date.now(), durable: true, computerId: "cmp_promoted99" });
+    const check = () => jobs.check({ computer: computers.jobComputer, exit: async () => null, liveness: async () => "alive", stop: async () => "alive" });
+    return { jobs, check };
+  };
+
+  it("does not take a failed lookup of the dog's own computer for its removal", async () => {
+    const { jobs, check } = promotedWithJob("screens-lookup-fails.json");
+    await check();
+    computerReadFails = true;
+
+    expect(await computers.jobComputer("dog-promoted")).toEqual({ state: "unsure" });
+    await expect(computers.engineComputer("dog-promoted")).rejects.toThrow("The service failed.");
+    await expect(computers.heavyRunBox("dog-promoted")).rejects.toThrow("The service failed.");
+    await check();
+    await check();
+    expect(jobs.unannounced()).toEqual([]);
+    expect(dogPlacementCache.isUnread(`http://127.0.0.1:${port}/v1`)).toBe(false);
+
+    placementsMode = "500";
+    await check();
+    await check();
+    expect(jobs.unannounced()).toEqual([]);
+  });
+
+  it("does not end a job while where its dog's computer is has never been read", async () => {
+    const { jobs, check } = promotedWithJob("screens-unread.json");
+    placementsMode = "500";
+
+    const seen = await computers.jobComputer("dog-promoted");
+    expect(seen).toMatchObject({ state: "running", unplaced: true, box: { computerId: boxGuestId("dog-promoted") } });
+    await check();
+    await check();
+    await check();
+    expect(jobs.unannounced()).toEqual([]);
+    await expect(computers.heavyRunBox("dog-promoted", { expectedId: "cmp_promoted99" })).rejects.toThrow(COMPUTER_UNCHECKED_TEXT);
+  });
+
+  it("still ends a job whose computer the service says is gone", async () => {
+    const { jobs, check } = promotedWithJob("screens-really-gone.json");
+    fleet.clear();
+    await check();
+    await check();
+    expect(jobs.unannounced()).toMatchObject([{ id: "abcd1234", end: { how: "gone" } }]);
   });
 
   it("selects Tier-0 pool via ensureDogComputer only when LATERDOG_TIER0_POOL is enabled for stateless dogs", async () => {

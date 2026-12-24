@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from "vitest";
 import { bindDiagnostics, flushDiagnostics } from "./diagnostics-journal.ts";
 import type { ComputerRuns, RunOutcome, RunRecord } from "./computer-runs.ts";
 import { ComputerRuns as RealComputerRuns, WAIT_IN_ONE_CALL_MS, type RunBox } from "./computer-runs.ts";
-import { ComputerJobs } from "./computer-jobs.ts";
+import { COMPUTER_UNCHECKED_TEXT, ComputerJobs } from "./computer-jobs.ts";
 import { ATTACHMENTS_NOT_A_FOLDER, STILL_STARTING_TEXT, WINDOW_ENDED_TEXT, allowedFolder, handleComputerRun, outcomeText, stoppedWaitText, repositoryFromRemote, repositoryOf } from "./computer-run-route.ts";
 import { readJsonLines } from "../testing/json-lines.ts";
 import { COMPUTER_COMMAND_MAX_CHARS } from "./computer-command.ts";
@@ -98,6 +98,17 @@ describe("a run_on_computer call", () => {
     const ask = (computer: () => Promise<{ box: RunBox }>, active = () => true) => handleComputerRun({ botId: "dog", body: { run_id: "abcd1234" }, workingFolder: null, allowedRoots: [], home: root, active }, { runs: fakeRuns(outcome("finished"), record).runs, computer });
     expect((await ask(starting)).text).toBe("Your cloud computer is still starting, so the command could not be checked yet. Call run_on_computer with run_id abcd1234 to check on that command before running it again.");
     expect((await ask(async () => ({ box: {} as never }), () => false)).error).toBe("This turn ended. Call run_on_computer with run_id abcd1234 to check on that command before running it again.");
+  });
+
+  it("does not say a run's computer was taken away when which computer holds it could not be read", async () => {
+    const root = home();
+    const record = { id: "abcd1234", botId: "dog", folder: join(root, "site"), command: "pnpm test", computerId: "cmp_own" };
+    const jobs = new ComputerJobs(null);
+    jobs.started({ id: "abcd1234", botId: "dog", threadId: "t1", command: "pnpm test", startedAt: 1, computerId: "cmp_own" });
+    const followed = fakeRuns(outcome("failed", null), record);
+    const answer = await handleComputerRun({ botId: "dog", threadId: "t1", body: { run_id: "abcd1234" }, workingFolder: null, allowedRoots: [], home: root }, { runs: followed.runs, computer: async () => ({ box: { computerId: "cmp_shared" } as RunBox, unplaced: true }), jobs });
+    expect(answer).toEqual({ status: 502, error: `${COMPUTER_UNCHECKED_TEXT} Call run_on_computer with run_id abcd1234 to check on that command before running it again.` });
+    expect(jobs.count("t1")).toBe(1);
   });
 
   it("does not take a stopped, unconfirmed run back into the jobs it follows", async () => {

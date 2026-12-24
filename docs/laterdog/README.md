@@ -3,8 +3,8 @@
 later.dog is a free, open-source app for the Mac and the iPhone where AI agents, which we call dogs, do real work for
 you. Each dog is a contact in your sidebar with its own conversation, memory and computer. Sign in with your email and
 your dogs live in your Cloud home, one workspace that the Mac and the iPhone both open. Dogs start on the included free
-AI (Kimi K2.6, with Grok as backup), and you can bring the Claude, ChatGPT, Grok or Cursor plan you already have
-whenever you like. There are no API keys to paste.
+AI (Grok, with DeepSeek V4.1 Flash as backup), and you can bring the Claude, ChatGPT, Grok or Cursor plan you already
+have whenever you like. There are no API keys to paste.
 
 ## Install
 
