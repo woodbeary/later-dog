@@ -190,3 +190,36 @@ test("a character the layout cannot type presses nothing, and Return, Tab and Sp
   const codes = [...new Set(asked)].sort((a, b) => a - b);
   assert.deepEqual(codes, [...Array.from({ length: 51 }, (_, code) => code).filter(code => ![36, 48, 49].includes(code)), 93, 94]);
 });
+
+const NUMBER_ROW_UNDER_COMMAND = { 20: "3", 21: "4", 22: "6", 23: "5" };
+
+test("a mark is never turned into a Command+Shift screenshot, whether Shift is added for it or held by the person", () => {
+  const hungarian = layout({ [SHIFT]: { 20: "+", 22: "/" }, [COMMAND]: NUMBER_ROW_UNDER_COMMAND, [COMMAND | SHIFT]: NUMBER_ROW_UNDER_COMMAND });
+  assert.equal(placeKey(hungarian, 24, "+", COMMAND), null);
+  assert.equal(placeKey(hungarian, 24, "+", COMMAND | CONTROL), null);
+  assert.equal(placeKey(hungarian, 24, "+", COMMAND | SHIFT), null);
+  assert.deepEqual(placeKey(hungarian, 24, "+", CONTROL), { code: 20, shift: true });
+  assert.deepEqual(placeKey(hungarian, 44, "/", COMMAND), { code: 22, shift: true });
+  const french = layout({ [PLAIN]: { 20: "\"", 21: "'", 23: "(" }, [COMMAND]: { 20: "\"", 21: "'", 23: "(" } });
+  for (const [usCode, mark, code] of [[39, "\"", 20], [39, "'", 21], [25, "(", 23]]) {
+    assert.deepEqual(placeKey(french, usCode, mark, COMMAND), { code, shift: false });
+    assert.equal(placeKey(french, usCode, mark, COMMAND | SHIFT), null);
+  }
+  const arabic = layout({ [PLAIN]: { 21: "\u0e20" }, [SHIFT]: { 20: "\u0623" }, [COMMAND]: NUMBER_ROW_UNDER_COMMAND });
+  assert.equal(placeKey(arabic, -1, "\u0623", COMMAND), null);
+  assert.deepEqual(placeKey(arabic, -1, "\u0e20", COMMAND), { code: 21, shift: false });
+  assert.equal(placeKey(arabic, -1, "\u0e20", COMMAND | SHIFT), null);
+});
+
+test("a mark still goes to its own US screenshot key or to another key that types it, and a capital letter is left alone", () => {
+  const us = layout({ [SHIFT]: { 20: "#", 21: "$", 23: "%" }, [COMMAND]: NUMBER_ROW_UNDER_COMMAND, [COMMAND | SHIFT]: NUMBER_ROW_UNDER_COMMAND });
+  for (const [mark, code] of [["#", 20], ["$", 21], ["%", 23]]) {
+    assert.deepEqual(placeKey(us, code, mark, COMMAND), { code, shift: true });
+    assert.deepEqual(placeKey(us, code, mark, COMMAND | SHIFT), { code, shift: true });
+  }
+  const twice = layout({ [SHIFT]: { 20: "*", 30: "*" }, [COMMAND]: { ...NUMBER_ROW_UNDER_COMMAND, 30: "$" } });
+  assert.deepEqual(placeKey(twice, 28, "*", COMMAND), { code: 30, shift: true });
+  const dvorakLeft = layout({ [PLAIN]: { 21: "p" }, [COMMAND]: { 21: "p" } });
+  assert.deepEqual(placeKey(dvorakLeft, 35, "P", COMMAND), { code: 21, shift: true });
+  assert.deepEqual(placeKey(dvorakLeft, 35, "p", COMMAND | SHIFT), { code: 21, shift: false });
+});

@@ -73,8 +73,11 @@ export function placeKey(typed, usCode, char, flags) {
     const printed = code => typed(code, 0) === lower || typed(code, 0x100000) === lower;
     tries.unshift([0x40000, control, shifted, printed], [0x40000, control, shifted]);
   }
+  const caseless = lower === char.toUpperCase();
+  const commandShift = shift => (flags & 0x100000) !== 0 && (shift || (flags & 0x20000) !== 0);
+  const takesScreenshot = (code, shift) => caseless && commandShift(shift) && code !== usCode && [20, 21, 23].includes(code);
   for (const [layer, wanted, shift, accepts] of tries) {
-    for (const code of codes) if (typed(code, layer) === wanted && (!accepts || accepts(code))) return { code, shift };
+    for (const code of codes) if (typed(code, layer) === wanted && (!accepts || accepts(code)) && !takesScreenshot(code, shift)) return { code, shift };
   }
   return null;
 }

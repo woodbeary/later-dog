@@ -131,6 +131,14 @@ test("a held key's repeats do not read the layout again, whether or not it has a
   }
 });
 
+test("the Mac's program posts nothing for a shortcut that would have become a screenshot", () => {
+  const layers = { [MAC_FLAG.shift]: { 20: "+" }, [MAC_FLAG.command]: { 20: "3" }, [MAC_FLAG.command | MAC_FLAG.shift]: { 20: "3" } };
+  const plus = down => inputLine({ kind: "key", code: 24, down, flags: MAC_FLAG.command, place: "+" });
+  const { posted, said } = programOnFakeMac([plus(true), plus(false)], layers);
+  assert.deepEqual(said, []);
+  assert.deepEqual(posted, []);
+});
+
 test("the Mac's answer about permissions and the lock reads as what later.dog needs to know", () => {
   assert.deepEqual(readStatus("1 1 0"), { control: true, screen: true, locked: false });
   assert.deepEqual(readStatus("0 1 1"), { control: false, screen: true, locked: true });
