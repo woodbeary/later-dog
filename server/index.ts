@@ -6817,6 +6817,7 @@ const jobWake = createJobWake(computerJobs, {
   append: (threadId, message) => store.appendMessage(threadId, message),
   start: startContinuation,
   blocked: isTurnAdmissionBlocked,
+  held: (job) => safeMode.holds(job.startedAt),
   turn: (threadId) => {
     const bot = store.botByThread(threadId);
     return bot && threadBusy(bot.id, threadId) ? liveTurnByThread.get(threadId) ?? null : null;
@@ -6848,13 +6849,15 @@ function teammateCanRun(botId: string, threadId: string): boolean {
   if (store.taskByThread(botId, threadId)?.activity === "dead") return false;
   return teammateAccountRuns(chatAccountFacts(bot, threadId));
 }
+const ranThisRun = new Set<string>();
+bus.subscribe((event: RuntimeEvent) => { if (event.type === "turn.started") ranThisRun.add(event.threadId); });
 const stallWatch = createStallWatch({
   chats: () => store.bots.flatMap((bot) => store.tasks(bot.id)
     .filter((task) => !task.archivedAt && !store.groupByThread(task.threadId) && (task.updatedAt ?? task.createdAt) > Date.now() - STALL_LOOKBACK_MS)
     .map((task) => ({ botId: bot.id, threadId: task.threadId }))),
   look: (botId, threadId) => {
     const bot = store.bot(botId);
-    if (!bot) return null;
+    if (!bot || (safeMode.active && !ranThisRun.has(threadId) && !threadBusy(botId, threadId))) return null;
     const now = Date.now();
     return {
       name: bot.name, path: store.messagesTail(threadId, 160).messages, now,
@@ -6865,7 +6868,7 @@ const stallWatch = createStallWatch({
       usageWait: threadId in limitHold.waiting() || limitHold.waitsOnPerson(threadId) || batteryContinuationPending(threadId),
       queued: hasQueuedSteeredMessages(botId, threadId) || cardResumes.hasComputerResume(threadId),
       stoppedByPerson: pickupStops.stopped(threadId),
-      mayContinue: mayCarryOnByItself(threadId),
+      mayContinue: !safeMode.active && mayCarryOnByItself(threadId),
       routine: (at) => Boolean(routines?.runDuring(threadId, at)),
       teammates: roomHandoffs.outstandingDirect(threadId).map((node) => {
         const mate = store.bot(node.botId);
@@ -6925,7 +6928,7 @@ const helperPulse = createHelperPulse({
   },
   ready: restartPickupDone,
 });
-if (process.env.LATERDOG_HELPER_PULSE !== "off") helperPulse.start();
+if (!safeMode.active && process.env.LATERDOG_HELPER_PULSE !== "off") helperPulse.start();
 INTERNAL_ROUTES.push(createHelperStatusRoute({
   active: (capability) => internalCapabilityIsActive(capability as InternalCapability),
   helpers: (threadId, now) => readHelpers(nativeRunDatabase, threadId, now),
@@ -9001,7 +9004,7 @@ bus.subscribe(guardTurnEnd((event: RuntimeEvent) => {
             drainSecretResumes();
             drainTakeoverResumes();
           }
-          if (event.ok && completedTurnId && !quiet && !routineRun && !carryingOn && !nextAccount) promiseNudges.settled(event.threadId, completedTurnId);
+          if (event.ok && completedTurnId && !quiet && !routineRun && !carryingOn && !nextAccount && !safeMode.active) promiseNudges.settled(event.threadId, completedTurnId);
           settleTrackedRequest(event.threadId);
         };
         const tokens = event.usage ?? lastReported;
@@ -9483,7 +9486,7 @@ bus.subscribe((event: RuntimeEvent) => {
     if (owner) idleCompactions.ended(owner.id, event.threadId);
   }
 });
-idleCompactions.start();
+if (!safeMode.active) idleCompactions.start();
 
 const handoffs = new Handoffs({
   order: (threadId) => store.activePath(threadId).filter(isContextMessage).map((m) => m.id),
@@ -14903,7 +14906,7 @@ INTERNAL_ROUTES.push(createPhoneToolRoute({
   active: (capability) => internalCapabilityIsActive(capability as InternalCapability),
   request: (job, capability, sender) => usePhone(job, capability as InternalCapability, sender),
 }));
-const taskReturns = installTaskReturns({ file: join(DATA_DIR, "task-returns.json"), messages: (threadId) => store.activePath(threadId), busy: threadBusy, dogExists: (botId) => Boolean(store.bot(botId)), note: (line) => notePlacement(DATA_DIR, line),
+const taskReturns = installTaskReturns({ file: join(DATA_DIR, "task-returns.json"), messages: (threadId) => store.activePath(threadId), busy: threadBusy, dogExists: (botId) => Boolean(store.bot(botId)), note: (line) => notePlacement(DATA_DIR, line), held: safeMode.holds,
   resume: (botId, parentThreadId, text, line, settled) => { store.appendMessage(parentThreadId, { role: "bot", kind: "activity", tool: { name: line, ok: true } }); return startTurn(botId, text, { threadId: parentThreadId, cardContinuation: true, onTurnSettled: settled }); } });
 INTERNAL_ROUTES.push(createDogTaskRoute({
   active: (capability) => internalCapabilityIsActive(capability as InternalCapability),
@@ -14920,7 +14923,7 @@ INTERNAL_ROUTES.push(createDogTaskRoute({
   }),
   returns: taskReturns,
 }));
-const swarms = installSwarm({ dataDir: DATA_DIR, store, machineSizes, threadStarters, accountBattery, batteryAccounts, openerFrom, startTurn, threadBusy, markInternalTurn, capabilityActive: (capability) => internalCapabilityIsActive(capability as InternalCapability), dogThreadLimit: () => maxConcurrentBotThreads(cfg), changed: announceHelpersChanged });
+const swarms = installSwarm({ dataDir: DATA_DIR, store, machineSizes, threadStarters, accountBattery, batteryAccounts, openerFrom, startTurn, threadBusy, markInternalTurn, capabilityActive: (capability) => internalCapabilityIsActive(capability as InternalCapability), dogThreadLimit: () => maxConcurrentBotThreads(cfg), changed: announceHelpersChanged, held: safeMode.holds });
 const helpersOutsideSwarms = helpersWorkingIn;
 helpersWorkingIn = (threadId) => helpersOutsideSwarms(threadId) + swarms.runningFrom(threadId);
 const childStop: ChildStopHost = {
@@ -23363,7 +23366,7 @@ server.listen(PORT, "127.0.0.1", async () => {
     pickingUpAfterRestart = false;
     awaitingPickup.clear();
     drainHeldWork();
-    if (!safeMode.active) finishRestartPickup();
+    finishRestartPickup();
   });
 });
 

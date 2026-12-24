@@ -649,9 +649,11 @@ export class RoutineManager {
 
   wakeHold(horizonMs = WAKE_HORIZON_MS): { hold: boolean; reason?: "running" | "due"; at?: number } {
     const now = this.now();
-    if (this.runs.some((run) => ["queued", "running", "waiting"].includes(run.status))) return { hold: true, reason: "running" };
+    const held = this.options.automaticHeld?.() === true;
+    const stuck = (run: RoutineRun) => held && run.status === "queued" && (run.triggerSource ?? (run.manual ? "manual" : "schedule")) !== "manual";
+    if (this.runs.some((run) => ["queued", "running", "waiting"].includes(run.status) && !stuck(run))) return { hold: true, reason: "running" };
     const due = this.routines
-      .filter((routine) => routine.enabled && routine.nextRunAt != null && routine.nextRunAt <= now + horizonMs)
+      .filter((routine) => routine.enabled && routine.nextRunAt != null && routine.nextRunAt <= now + horizonMs && !(held && routine.nextRunAt <= now))
       .map((routine) => routine.nextRunAt!)
       .sort((a, b) => a - b)[0];
     return due === undefined ? { hold: false } : { hold: true, reason: "due", at: due };

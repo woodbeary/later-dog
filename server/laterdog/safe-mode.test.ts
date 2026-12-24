@@ -143,7 +143,7 @@ describe("counting starts", () => {
 });
 
 describe("routines while safe mode holds", () => {
-  function routines(held: () => boolean) {
+  function routines(held: () => boolean, state: () => "ready" | "busy" = () => "ready") {
     let now = NOW;
     let thread = 0;
     const started: string[] = [];
@@ -151,7 +151,7 @@ describe("routines while safe mode holds", () => {
       file: join(dir, "routines.json"),
       now: () => now,
       emit: () => {},
-      botState: () => "ready",
+      botState: state,
       goalState: () => "ready",
       conversationFor: () => `thread-${++thread}`,
       startTurn: async (_botId, _threadId, prompt) => { started.push(prompt); },
@@ -182,4 +182,27 @@ describe("routines while safe mode holds", () => {
     await vi.waitFor(() => expect(h.started).toHaveLength(2));
     expect(h.started[1]).toContain("scheduled");
   });
+
+  it("does not report held runs or overdue routines as work, so the home can restart or sleep", async () => {
+    let held = false;
+    const h = routines(() => held, () => "busy");
+    h.manager.create({ name: "Queued", prompt: "queued", botId: "dog", schedule: { type: "once", at: NOW + 60_000 } });
+    h.setNow(NOW + 120_000);
+    await h.manager.tick();
+    expect(h.manager.listRuns().map((run) => run.status)).toEqual(["queued"]);
+    expect(h.manager.wakeHold()).toEqual({ hold: true, reason: "running" });
+    h.manager.create({ name: "Overdue", prompt: "overdue", botId: "dog", schedule: { type: "once", at: NOW + 180_000 } });
+    const later = h.manager.create({ name: "Later", prompt: "later", botId: "dog", schedule: { type: "once", at: NOW + 600_000 } });
+    held = true;
+    h.setNow(NOW + 240_000);
+    expect(h.manager.wakeHold()).toEqual({ hold: true, reason: "due", at: later.nextRunAt });
+  });
+});
+
+it("holds only what started before a safe-mode start", () => {
+  for (let attempt = 0; attempt < 3; attempt++) start(NOW + attempt);
+  const safe = start(NOW + 100);
+  expect([safe.holds(NOW + 99), safe.holds(NOW + 100)]).toEqual([true, false]);
+  switchTo(false);
+  expect(start(NOW + 200).holds(0)).toBe(false);
 });

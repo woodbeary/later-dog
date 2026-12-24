@@ -10,6 +10,8 @@ import { expect, it } from "vitest";
 import { launchVerificationServer, runControlLaterDog, verificationServerEnvironment } from "../../scripts/control-laterdog.ts";
 import { waitForExit } from "../testing/cleanup.ts";
 import { START_MARKER_FILE } from "./safe-mode.ts";
+import { saveSwarmSetting } from "./swarm.ts";
+import { TASK_RETURN_WATCH_MS } from "./task-returns.ts";
 
 const CLAUDE = { instanceId: "claude", model: "claude-sonnet-5" };
 const NEVER_HEALTHY = 10 * 60_000;
@@ -106,11 +108,22 @@ it.skipIf(process.platform === "win32")("boots in safe mode after three crashes,
     expect(await crashOnTakenPort(3)).toEqual([1, 2, 3]);
 
     await expect.poll(() => Date.now() > due, { timeout: SLOW_MACHINE_MS }).toBe(true);
+    const startedAt = Date.now() - 60_000;
+    const returnsFile = join(dataDir, "task-returns.json");
+    const swarmsFile = join(dataDir, "swarms.json");
+    const leftReturn = [{ botId: main.botId, parentThreadId: main.threadId, threadId: worker.threadId, title: "flights", startedAt, state: "done", reply: "Two on Friday." }];
+    const leftSwarm = [{ id: "left-swarm", botId: main.botId, parentThreadId: main.threadId, goal: "check pages", gather: "List them.", startedAt, deadline: startedAt + 7_200_000, parts: [{ title: "Page 1", state: "waiting", instruction: "Check page 1." }] }];
+    writeFileSync(returnsFile, JSON.stringify(leftReturn));
+    writeFileSync(swarmsFile, JSON.stringify(leftSwarm));
+    saveSwarmSetting(dataDir, { enabled: true, parallel: 4, perSwarm: 2 });
+
     await boot(8_000);
     expect((await health()).safeMode).toBe(true);
-    await expect.poll(async () => (await messages(main.threadId)).filter((message) => message.tool?.name?.startsWith("notice: later.dog stopped unexpectedly 3 times")).length, { timeout: SLOW_MACHINE_MS }).toBe(1);
-    await new Promise((resolve) => setTimeout(resolve, 3_000));
+    await expect.poll(async () => (await messages(main.threadId)).filter((message) => message.tool?.name?.startsWith("notice: later.dog closed soon after starting 3 times")).length, { timeout: SLOW_MACHINE_MS }).toBe(1);
+    await new Promise((resolve) => setTimeout(resolve, TASK_RETURN_WATCH_MS + 3_000));
     expect(prompts()).toHaveLength(1);
+    expect(JSON.parse(readFileSync(returnsFile, "utf8"))).toEqual(leftReturn);
+    expect(JSON.parse(readFileSync(swarmsFile, "utf8"))).toEqual(leftSwarm);
     expect((await api("GET", "/api/routines")).runs).toEqual([]);
     expect((await messages(worker.threadId)).filter((message) => message.tool?.pickup)).toEqual([]);
     expect(await busy(worker.botId)).toBe(false);
@@ -125,6 +138,8 @@ it.skipIf(process.platform === "win32")("boots in safe mode after three crashes,
     expect((await health()).safeMode).toBe(false);
     await expect.poll(async () => (await messages(worker.threadId)).filter((message) => message.tool?.pickup === "restart").length, { timeout: SLOW_MACHINE_MS, interval: 250 }).toBe(1);
     await expect.poll(async () => (await api("GET", "/api/routines")).runs.map((run: any) => run.status), { timeout: SLOW_MACHINE_MS, interval: 250 }).toEqual(["completed"]);
+    await expect.poll(() => JSON.parse(readFileSync(swarmsFile, "utf8"))[0].parts[0].state, { timeout: SLOW_MACHINE_MS, interval: 250 }).not.toBe("waiting");
+    await expect.poll(() => JSON.parse(readFileSync(returnsFile, "utf8"))[0].returnedAt, { timeout: SLOW_MACHINE_MS, interval: 250 }).toBeGreaterThan(startedAt);
     await stop("SIGTERM");
     expect(existsSync(marker)).toBe(false);
 

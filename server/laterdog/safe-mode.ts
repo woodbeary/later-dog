@@ -32,12 +32,13 @@ export interface SafeModeOptions {
 export interface SafeMode {
   readonly active: boolean;
   readonly notice: string;
+  holds(startedAt: number): boolean;
   answering(url: string): void;
   stopped(): void;
   health(): { safeMode?: boolean };
 }
 
-const OFF: SafeMode = { active: false, notice: "", answering: () => {}, stopped: () => {}, health: () => ({}) };
+const OFF: SafeMode = { active: false, notice: "", holds: () => false, answering: () => {}, stopped: () => {}, health: () => ({}) };
 
 export function safeModeSwitchedOn(dataDir: string): boolean {
   try {
@@ -48,7 +49,7 @@ export function safeModeSwitchedOn(dataDir: string): boolean {
 }
 
 export function safeModeNotice(failed: number): string {
-  return `later.dog stopped unexpectedly ${failed} times in a row, so it started in safe mode: you can chat as usual, and routines and other work it starts on its own wait until later.dog next restarts.`;
+  return `later.dog closed soon after starting ${failed} times in a row, so it started in safe mode: you can chat as usual, and routines and other work it starts on its own wait until later.dog next restarts.`;
 }
 
 function unclearedStarts(file: string, now: number): number[] {
@@ -70,13 +71,13 @@ async function askServer(url: string): Promise<void> {
 
 export function beginStart(dataDir: string, options: SafeModeOptions = {}): SafeMode {
   if (!safeModeSwitchedOn(dataDir)) return OFF;
-  const now = (options.now ?? Date.now)();
+  const bootedAt = (options.now ?? Date.now)();
   const host: SignalHost = options.host ?? process;
   const probe = options.probe ?? askServer;
   const log = options.log ?? ((line: string) => console.warn(line));
   const healthyMs = options.healthyMs ?? (Number(process.env.LATERDOG_SAFE_MODE_HEALTHY_MS) || HEALTHY_RUN_MS);
   const file = join(dataDir, START_MARKER_FILE);
-  const earlier = unclearedStarts(file, now);
+  const earlier = unclearedStarts(file, bootedAt);
   const active = earlier.length >= FAILED_STARTS_FOR_SAFE_MODE;
 
   const clear = () => {
@@ -96,7 +97,7 @@ export function beginStart(dataDir: string, options: SafeModeOptions = {}): Safe
   for (const signal of STOP_SIGNALS) host.on(signal, onSignal);
 
   try {
-    writeFileAtomic(file, JSON.stringify({ starts: [...earlier, now].slice(-FAILED_STARTS_FOR_SAFE_MODE) }), { mode: 0o600 });
+    writeFileAtomic(file, JSON.stringify({ starts: [...earlier, bootedAt].slice(-FAILED_STARTS_FOR_SAFE_MODE) }), { mode: 0o600 });
   } catch (error) {
     log(`[safe mode] this start could not be noted: ${said(error)}`);
   }
@@ -106,6 +107,7 @@ export function beginStart(dataDir: string, options: SafeModeOptions = {}): Safe
   return {
     active,
     notice: active ? safeModeNotice(earlier.length) : "",
+    holds: (startedAt) => active && startedAt < bootedAt,
     answering(url) {
       const ask = () => {
         void probe(url).then(
