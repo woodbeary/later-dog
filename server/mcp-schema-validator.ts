@@ -8,18 +8,43 @@ const validatorOptions = {
   strictRequired: false, strictTypes: false, strictTuples: false,
 };
 
+export const KEPT_VALIDATORS = 512;
+const kept = new Map<string, ValidateFunction>();
+const checkers = new Map<string, Ajv | Ajv2020>();
+
+function dialectCompiler(dialect: unknown, settings: ConstructorParameters<typeof Ajv>[0]): Ajv | Ajv2020 {
+  const compiler = dialect === "https://json-schema.org/draft/2020-12/schema" ? new Ajv2020(settings) : new Ajv(settings);
+  formats.default(compiler);
+  compiler.addFormat("uint32", { type: "number", validate: value => Number.isInteger(value) && value >= 0 && value <= 4294967295 });
+  compiler.addFormat("uint64", { type: "number", validate: value => Number.isSafeInteger(value) && value >= 0 });
+  return compiler;
+}
+
+function schemaChecker(dialect: unknown): Ajv | Ajv2020 {
+  const name = dialect === "https://json-schema.org/draft/2020-12/schema" ? "2020-12" : "draft-07";
+  let checker = checkers.get(name);
+  if (!checker) checkers.set(name, checker = dialectCompiler(dialect, validatorOptions));
+  return checker;
+}
+
 export function compileToolSchema(schema: Record<string, unknown>, options: { allErrors?: boolean; strict?: boolean } = {}): ValidateFunction {
   const dialect = schema.$schema;
   if (dialect !== undefined && dialect !== "http://json-schema.org/draft-07/schema#" && dialect !== "https://json-schema.org/draft/2020-12/schema") {
     throw new Error("MCP tool schema uses an unsupported dialect; use JSON Schema draft-07 or 2020-12");
   }
-  const settings = { ...validatorOptions, allErrors: options.allErrors === true, strict: options.strict !== false };
-  const compiler = dialect === "https://json-schema.org/draft/2020-12/schema" ? new Ajv2020(settings) : new Ajv(settings);
-  formats.default(compiler);
-  compiler.addFormat("uint32", { type: "number", validate: value => Number.isInteger(value) && value >= 0 && value <= 4294967295 });
-  compiler.addFormat("uint64", { type: "number", validate: value => Number.isSafeInteger(value) && value >= 0 });
-  try { return compiler.compile(schema); }
-  catch { throw new Error("MCP tool schema could not be validated; check its constraints, formats, and references"); }
+  const settings = { ...validatorOptions, allErrors: options.allErrors === true, strict: options.strict !== false, validateSchema: false };
+  const key = `${settings.allErrors} ${settings.strict} ${JSON.stringify(schema)}`;
+  let validate = kept.get(key);
+  if (validate) kept.delete(key);
+  else {
+    try {
+      if (!schemaChecker(dialect).validateSchema(schema)) throw new Error("schema does not match its meta-schema");
+      validate = dialectCompiler(dialect, settings).compile(schema);
+    } catch { throw new Error("MCP tool schema could not be validated; check its constraints, formats, and references"); }
+  }
+  kept.set(key, validate);
+  if (kept.size > KEPT_VALIDATORS) kept.delete(kept.keys().next().value!);
+  return validate;
 }
 
 const SIZED: Readonly<Record<string, (value: unknown) => number | undefined>> = {
