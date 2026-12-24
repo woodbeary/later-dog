@@ -68,7 +68,7 @@ You have full authority over code structure, module decomposition, types, tests,
 
 ## 2. Authoritative Ground Truth Snapshot (Proven vs. Remaining)
 
-### 2.0 Where the work stands (24 December, about 3:45 AM Pacific; `origin/main` at `a875b7e81`, plus the pull request that carries this section)
+### 2.0 Where the work stands (24 December, about 5:25 AM Pacific; `origin/main` at `7fd9cfe46`, plus the pull request that carries this section)
 
 Update this section after anything lands, deploys or publishes.
 
@@ -88,21 +88,22 @@ Update this section after anything lands, deploys or publishes.
 - #706: a stopped or failed Codex summary publishes no checkpoint from a cloud computer, and the
   desktop reader proof covers a dialog over a window.
 - #707: the Kaggle completion task counts a report it cannot read as a failed case instead of
-  losing the run. It and this section change no code a home runs, so the homes were not released
-  again for them.
+  losing the run.
 - #709: a Cloud home that is refused its message queue now waits longer between tries, up to 10
   minutes. It asked again every tenth of a second, so `test-prove1` (the test Worker has no queue)
-  sent about 900 requests a minute to itself. Whether those requests are also why that home
-  stayed awake is not shown.
+  sent about 900 requests a minute to itself. That was not what kept the home awake: half an hour
+  after the fix it was still awake, with its dogs idle and no routine holding it. The cause is not
+  found.
 - Phone (`later-dog-phone`): #369, #371, #374 and #375.
 
 **Live on 24 December**
 
-- The person's Cloud home and the test home `test-prove1` run `rel-a875b7e810e4` (main
-  `a875b7e81`). Both offer `claude-opus-5-6` and `claude-sonnet-5-6`. The release health checks,
-  over the 10 minutes after each switch, passed 6 of 6 on both. Over 24 hours (read 3:27 AM) the person's home failed 2 of 8 checks: Grok is signed out,
-  and the server had 21 holds of 1 s or more, none while a turn started, longest 3 s (limit: fewer
-  than 20 a day). The journal does not say what held it.
+- The person's Cloud home runs `rel-7fd9cfe462e1` (main `7fd9cfe46`) and the test home
+  `test-prove1` runs `rel-a97c44c52010`, the same code. Both offer `claude-opus-5-6` and
+  `claude-sonnet-5-6`. The release health checks, over the 10 minutes after each switch, passed 6
+  of 6 on both. Over 24 hours (read 5:20 AM) the person's home failed 2 of 8 checks: Grok is signed
+  out, and the server had 22 holds of 1 s or more, none while a turn started, longest 3 s (limit:
+  fewer than 20 a day). The journal does not say what held it.
 - Mac desktop 0.3.53 is published and marked latest. The person's own Mac had not updated yet
   (0.3.50), so the menu bar item and Ctrl and Command letters are not on it.
 - The phone's beta channel serves update group `44964461`, published from phone main `fd65e70cf`
