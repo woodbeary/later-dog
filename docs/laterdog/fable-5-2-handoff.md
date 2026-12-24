@@ -68,99 +68,77 @@ You have full authority over code structure, module decomposition, types, tests,
 
 ## 2. Authoritative Ground Truth Snapshot (Proven vs. Remaining)
 
-### 2.0 Where the work stands (23 December, about 2 AM Pacific; `origin/main` at `efa5e0d99`)
+### 2.0 Where the work stands (24 December, about 2 AM Pacific; `origin/main` at `2140926fa`, plus #702, #704 and the pull request that carries this section)
 
 Update this section after anything lands, deploys or publishes.
 
-**Landed**
+**Landed 23 and 24 December**
 
-- Everything up to #658. The 3:30 AM account of 22 December, #638 to #658, is in this file's
-  history. Still not proven live: a yes after a restart, a Mac card, a background run on a live
-  cloud computer, and a Mac run of #651.
-- #659 to #663: a folder that stops being saved is journaled as `folder.stuck` and fails the release
-  health check; a shared computer packs unsaved folder files into the dog's home before giving up on
-  them; a folder deleted on one side and changed on the other comes back whole; a large home restores
-  after a dropped download and can be saved (packing up to 30 minutes). Computers deployed code-only
-  through #663 (version b219dad7); home released as rel-ac6d0ed3f3c0. Not seen live: the whole
-  give-up path, and an upkeep pass over five minutes started by the alarm.
-- #666: a socket or FIFO in a work folder no longer stops syncing or the commands after it; dogs are
-  told what a cloud computer keeps; going back to a saved copy says when it cannot tell what
-  changed and when programs were closed; a lent Mac holds an identical command, text or email back
-  once after a lost answer.
-- #668: Secure Forms choose from drop-down lists and report only what landed; a lent Mac has a menu
-  bar item that says who is watching and can stop screen sharing.
-- #669: a click, key or opened page can answer with the settled screen (`features.settledInputs`).
-- Three switches are on by default, at the person's request to push everything built live:
-  `features.pageTools`, `features.settledInputs` and `features.clickWatch`. Only an explicit `false`
-  turns one off, and `GET /api/config` shows all three. A home gets this with the next release that
-  carries it. On cloud computers it adds the eight page tools and the page-first sentence, and
-  `run_actions` ends with the page's structure unless a screenshot is asked for. The settled screen
-  and the click watch apply to later.dog's own cloud computers and to dogs' own screens. A dog that
-  works on this Mac, or has no computer, gets the same prompt and tools as before.
-- Phone app (`later-dog-phone` #366 to #368, merged): Esc, Tab, arrows, modifiers and chords on a
-  computer's screen, as one slim key bar.
+- #665, #667, #670 to #681, #683 to #701 and #703: page and screen tools, exact Mac approvals, the
+  click guard, a desktop app reader, a code map, a task table, safe mode, routine checks, quiet
+  wakes, a private screen memory on the Mac, "Specialize this dog", skill suggestions, offline
+  evals, Claude Opus 5.6 and Sonnet 5.6, and the Codex limit reset.
+- An owner dog waits on a card to leave its sandbox and in work a webhook started, and the approval
+  settings say what each mode does (`docs/approval-levels.md`).
+- #702: follow-ups to the click guard. #704: the eval tracks take feature switches, score two arms
+  on one commit, and ship two Kaggle tasks in `evals/kaggle/`.
+- Phone (`later-dog-phone`): #369, #374 and #375.
+
+**Live on 24 December**
+
+- The person's Cloud home and the test home `test-prove1` run `rel-2140926fa2c2`. Both offer
+  `claude-opus-5-6` and `claude-sonnet-5-6`. The home's health checks passed: 6 of 6.
+- Mac desktop 0.3.53 is published and marked latest.
+- The phone's beta channel serves update group `44964461` (phone main `fd65e70cf`). It was not
+  checked on a device: the cloud iPhone minutes are used up on both accounts (they reset
+  3 January and 19 January).
+- The computers service runs version `bd59ba5a` from `main`. No computers package changed since.
+  The security and billing commits that were only live are on `main`.
+- Phone #372 (going back to a saved day) stays unpublished until a computers fix it depends on is
+  live.
+- Left open on purpose: #635 (to be replaced), #682 (do not merge), and #459, #513, #514 and #521
+  (parked).
+- Cloud homes stay on Claude Code 2.1.316. It answers on both 5.6 models. The shared pool image
+  carries that version only, so moving the pin needs a pool image with both versions first;
+  `scripts/docker-image.test.ts` fails otherwise.
+
+**Switches**
+
+- On unless set to `false`: `features.pageTools`, `features.settledInputs`, `features.clickWatch`.
+- Off until proven live: `features.codeMap`, `features.exactApprovals`, `features.clickGuard`,
+  `features.keyWatch`, `features.specialize`, `features.skillSuggestions`,
+  `features.desktopTools` (also needs `DESKTOP_TREE` and a new desktop image).
 
 **Not proven or not checked**
 
-- #666 and #668 were tested with fixtures only: no live cloud computer, lent Mac, real menu bar or
-  phone viewer over a relay.
-- #669: the screen watcher ran on a real test computer on 23 December. It adds about 2 seconds to a
-  click and misses a change that arrives seconds later with no page load. No saved turns are proven:
-  the one comparison changed model partway. It is on before a same-model comparison.
-- Page reading tools (`features.pageTools`) are on without a check on a real computer.
-- The click watch (`features.clickWatch`) is on; no live check of it is recorded.
-- The Mac app's halves of #640, the look that followed it and #668's menu bar item need a desktop
-  release after 0.3.50.
-
-**Live on 23 December**
-
-- The person's home runs rel-efa5e0d99959 (#669). The phone key bar is published to the beta channel.
-- The live computers service (version b35577af) carries commits that are not on `main` yet. Do not
-  deploy computers from plain `main` until they are. More computers fixes wait on a local branch for
-  the same reason.
-
-**Computers**
-
-- Full deploy done 22 December 4:12 AM (box image 8810ccf2, version 787509f0; to go back, deploy
-  5effdcdf in full). One shared computer restarted at 4:18. The other restarted at 6:01, on the
-  fourth try, because one dog's folder sync had refused since 20 December (a folder deleted on
-  the computer had changed in durable storage). The 4,335 files that were only on that computer
-  are in that dog's home under `reflow-unsynced-2026-12-22/`. Not checked: that its folder syncs
-  again on its next turn.
-- Before that deploy, each dog's files outside its saved home were packed into its home; those
-  archives are removed again except where the memory note says.
-- **Never deploy a computers build from before #641**: dogs are on their own computers now.
-- Moving a dog: a 9.7 GB packed dog went to its own computer and back on the test service
-  `laterdog-computers-claude-dogs200` (17 minutes each way, content identical).
-- Moved to their own computers 22 December, each listing compared (only reinstallable caches
-  missing) and first save made: 7aecd3c8, 89e6b9ea, cb7bb205, 13e1e9d2, 9fc67378 and 74259685
-  (its files outside the saved home were packed, moved and put back; the archive is kept in its
-  home as `computer-files-kept-2026-12-22.tgz`).
-- b73ed631, the largest (19 GB unpacked, half a million files), moved at 10:14 AM. Its first whole
-  save there was stopped at the old 12 minute packing limit; after #663 it took 19 minutes, and the
-  next save took 4.5 minutes and sent only the 6 MB that changed. A whole copy older than a day is
-  packed again in full, so expect one 19 minute save a day from it, and about 20 minutes to restore
-  it. The archive of files that were outside its saved home stays there as
-  `.kept-outside-home-20261222.tgz` (256 MB).
-- A deploy of the computers service resets a computer's object about five minutes later, which cuts
-  a save that is still running. Start a long save after that, not right after a deploy.
+- No feature above was proven live, so no default changed. The test homes had spent the day's free
+  model quota (it resets at 4 PM Pacific) and hold no Claude or ChatGPT sign-in.
+- Page tools and the settled screen have only a small same-model comparison, 6 runs an arm: page
+  tools looked better, the settled screen saved nothing.
+- The offline scorecard uses a scripted model. No number in it is about a real model, and the
+  Kaggle tasks have never run against the real library.
+- Claude Opus 5.6 loads all rare tools at the start of a chat until `scripts/prove-rare-tools.ts`
+  has run signed in.
+- On a real Mac: the menu bar item, the screen memory and exact approvals.
 
 **Next, in order**
 
-1. Look at live, when one happens: a Mac card, a background run, the next `pool.lost` for the file
-   it names, and any `folder.stuck` entry.
-2. Check page tools and the click watch on a test computer; then compare turns on one model with the
-   settled screen off and on. Set a switch to `false` for a home where one of them goes wrong.
-3. Lane B: design in `/Volumes/fable-work/HANDOFF-12-21/lane-b-design.json`. A second meter card
-   was not built: Settings already shows today's use against each daily limit, thirty days of
-   history and computer time, and there is no weekly or monthly limit to show. A weekly computer
-   window and a storage quota are the person's call.
-4. Lane C: after a few days of `pnpm diagnostics --kind computer.turn-screen`, decide whether done
-   should need a look. Still open, from
-   `/Volumes/fable-work/HANDOFF-12-21/lane-c-design.json`: a record of screen and file changes,
-   actions bound to what the dog saw (measure false refusals before it refuses anything), and done
-   backed by evidence.
-5. Lanes D to G, then present Lane H's checklist.
+1. Live proofs, then a gated pull request for each switch that passes. Recipes with pass marks are
+   in `/Volumes/fable-work/NEXT/survey-2026-12-23.md`, section "proofs".
+2. The phone check on a cloud iPhone, when minutes return.
+3. A shared pool image that carries Claude Code 2.1.316 and a newer one, then the home's pin.
+4. A live-model arm for the scorecard, then push the Kaggle tasks.
+
+**The person's to decide or do**
+
+1. Anthropic first for included AI: in the Secrets Store, alias `LATERDOG_ANTHROPIC` to
+   `laterdog_anthropic_default`, then set `ANTHROPIC_FIRST` to `"1"`. Keep the AI Gateway cap of
+   $16 a day.
+2. The price, $20 or $10 a month. Then Square, and publish the site with its pricing page and
+   without the six old "Kimi K2.6" mentions.
+3. Sign a Claude or ChatGPT account into a test home, for the live proofs.
+4. Whether Auto-review should be on by default. It is off, and with it off the offline
+   planted-instruction track passes none of its four attack cases (`docs/approval-levels.md`).
 
 The security and billing work has its own private handoff,
 `/Volumes/fable-work/HANDOFF-12-21/SECURITY-BILLING-HANDOFF.md`; leave that work to its session
