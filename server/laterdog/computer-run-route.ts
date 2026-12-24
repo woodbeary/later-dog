@@ -4,7 +4,7 @@ import { lstatSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, normalize, relative, resolve } from "node:path";
 import { COMPUTER_COMMAND_MAX_CHARS, tooLongCommand } from "./computer-command.ts";
-import { runEnd, type ComputerJob, type ComputerJobLedger } from "./computer-jobs.ts";
+import { COMPUTER_UNCHECKED_TEXT, computerForJob, runEnd, type ComputerJob, type ComputerJobLedger } from "./computer-jobs.ts";
 import { completedRemoteRun, START_UNCONFIRMED, type ComputerRuns, type RunBox, type RunOutcome, type RunRecord } from "./computer-runs.ts";
 import type { DogCommands } from "./unanswered-commands.ts";
 import { BAD_WAIT_TEXT, stillRunningTail, waitWindowMs } from "./run-wait.ts";
@@ -31,7 +31,7 @@ export interface ComputerRunDeps {
   managedPath?(botId:string,path:string):string;
   managedScope?(botId: string, path: string): FolderScope | null;
   runs: ComputerRuns;
-  computer(botId: string, options?: { repository?: string; wanted?: () => boolean; budgetMs?: number; expectedId?: string }): Promise<{ box: RunBox }>;
+  computer(botId: string, options?: { repository?: string; wanted?: () => boolean; budgetMs?: number; expectedId?: string }): Promise<{ box: RunBox; unplaced?: true }>;
   repositoryOf?(folder: string): string | null;
   now?(): number;
   jobs?: ComputerJobLedger;
@@ -166,6 +166,7 @@ export async function handleComputerRun(request: ComputerRunRequest, deps: Compu
       const computer = await deps.computer(request.botId, { ...(repository ? { repository } : {}), ...(request.active ? { wanted: request.active } : {}), budgetMs: asked, ...(record?.managedFolder && record.computerId ? { expectedId: record.computerId } : {}) });
       assignedBox = computer.box;
       if (stopped()) return { status: 409, error: endedText(record?.id) };
+      if (record && computerForJob({ state: "running", ...computer }, record).state === "unsure") return { status: 502, error: `${COMPUTER_UNCHECKED_TEXT} ${checkFirst(record.id)}` };
       const left = () => stopped() || wrote() ? 0 : started + windowMs - now();
       outcome = record
         ? await deps.runs.finish(computer.box, record, undefined, left)

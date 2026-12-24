@@ -11,6 +11,7 @@ import { BUILD_OUTPUT_DIRS, isGeneratedPath } from "./janitor.ts";
 import { leftRunningProbe, takeLeftRunning, type LeftProcess } from "./left-running.ts";
 import { WINDOW_LOOK_MS, leaveWhenWindowEnds, withinRunWindow } from "./run-window.ts";
 import { roomToAdd, workSpaceLeft } from "./space-checks.ts";
+import { UNSENT_NOTICE, UNSENT_NOTICE_SCRIPT } from "./unsent-notice.ts";
 import type { VaultHandOver } from "./vault-refs.ts";
 
 export const PART_BYTES = 12 * 1024 * 1024;
@@ -407,7 +408,7 @@ export class ComputerRuns {
     return { workDir, remember, now, reusedSetup, sentFiles: changed.length, sentBytes };
   }
 
-  async start(box: RunBox, input: RunInput): Promise<RunRecord & { sentFiles: number; sentBytes: number }> {
+  async start(box: RunBox, input: RunInput): Promise<RunRecord & { sentFiles: number; sentBytes: number; unsent?: true }> {
     const key = runKey(input.folder);
     const id = randomUUID().slice(0, 8);
     const subdir = (input.subdir ?? "").replace(/^\/+|\/+$/g, "");
@@ -424,29 +425,29 @@ export class ComputerRuns {
       ? `${hand.stdin} | ${lead}nohup bash -lc ${quote(script)} > /dev/null 2>&1 &`
       : `${lead}nohup bash -lc ${quote(script)} > /dev/null 2>&1 < /dev/null &`;
     if (hand && !this.#mask) throw new Error("vault items need a mask for the command's output");
-    const launch = `exec 9> "$HOME/runs/.logs/${id}.lock" || exit 1; printf '%s\\n' ${quote(input.command)} > "$HOME/runs/.logs/${id}.command" || exit 1; ${handed}if command -v setsid > /dev/null; then ${detached("setsid ")} else set -m; ${detached("")} fi; echo started`;
+    const launch = `exec 9> "$HOME/runs/.logs/${id}.lock" || exit 1; printf '%s\\n' ${quote(input.command)} > "$HOME/runs/.logs/${id}.command" || exit 1; ${handed}if command -v setsid > /dev/null; then ${detached("setsid ")} else set -m; ${detached("")} fi; ${UNSENT_NOTICE_SCRIPT}; echo started`;
     const record: RunRecord = { ...(input.managedFolder ? { managedFolder: input.managedFolder } : {}), id, botId: input.botId, key, folder: input.folder, subdir, command: input.command, startedAt: this.#now(), sent: now, marked: true, ...(box.computerId ? { computerId: box.computerId } : {}), ...(box.durableJobs ? { durable: true } : {}), ...(reusedSetup ? { reusedSetup: true } : {}), ...(input.outputs ? { outputs: input.outputs } : {}), ...(input.vault?.names.length ? { vault: input.vault.names } : {}) };
     this.#writeJson(this.#runPath(input.botId, id), { ...record, unconfirmed: true });
-    const unconfirmed = await this.#launch(box, record, launch);
+    const { unconfirmed, unsent } = await this.#launch(box, record, launch);
     input.started?.(record);
     if (unconfirmed) throw Object.assign(new Error(`${unconfirmed}, so it may or may not be running (run_id ${id}). Call run_on_computer with that run_id to see before running it again.`), { code: START_UNCONFIRMED });
-    return { ...record, sentFiles, sentBytes };
+    return { ...record, sentFiles, sentBytes, ...(unsent ? { unsent } : {}) };
   }
 
-  async #launch(box: RunBox, record: RunRecord, launch: string): Promise<string | null> {
+  async #launch(box: RunBox, record: RunRecord, launch: string): Promise<{ unconfirmed?: string; unsent?: true }> {
     const path = this.#runPath(record.botId, record.id);
     const answer = await box.exec(launch, 30_000).catch((error: unknown) => neverConnected(error) ? { exitCode: null, stdout: "", stderr: "the computer could not be reached", refused: true } : null);
     if (answer?.exitCode === 0) {
       try { this.#writeJson(path, record, true); } catch {}
-      return null;
+      return answer.stderr.includes(UNSENT_NOTICE) ? { unsent: true } : {};
     }
     if (answer && (neverRan(answer) || (answer.exitCode !== null && answer.exitCode > 0 && answer.exitCode < 124))) {
       rmSync(path, { force: true });
       must(answer, "starting the command");
     }
     const seen = await this.liveness(box, record).catch((): RunLiveness => "unsure");
-    if (seen === "alive" || seen === "exited") return null;
-    return answer ? `Starting the command on the cloud computer failed: ${saidBy(answer)}` : "No answer came back when starting the command";
+    if (seen === "alive" || seen === "exited") return {};
+    return { unconfirmed: answer ? `Starting the command on the cloud computer failed: ${saidBy(answer)}` : "No answer came back when starting the command" };
   }
 
   record(botId: string, id: string): RunRecord | null {
@@ -585,7 +586,8 @@ export class ComputerRuns {
   async run(box: RunBox, input: RunInput): Promise<RunOutcome> {
     const left = input.left ?? this.window();
     const started = await this.start(box, { ...input, left });
-    return this.finish(box, started, { sentFiles: started.sentFiles, sentBytes: started.sentBytes }, left);
+    const outcome = await this.finish(box, started, { sentFiles: started.sentFiles, sentBytes: started.sentBytes }, left);
+    return started.unsent ? { ...outcome, note: [UNSENT_NOTICE, outcome.note].filter(Boolean).join(" ") } : outcome;
   }
 
   async finish(box: RunBox, record: RunRecord, sent = { sentFiles: 0, sentBytes: 0 }, left: () => number = this.window()): Promise<RunOutcome> {

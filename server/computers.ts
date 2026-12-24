@@ -21,7 +21,7 @@ import {
   type DogPlacementCache,
   type ExecutionTier,
 } from "./laterdog/dog-runtime.ts";
-import type { JobComputer } from "./laterdog/computer-jobs.ts";
+import { COMPUTER_UNCHECKED_TEXT, type JobComputer } from "./laterdog/computer-jobs.ts";
 import { refuseRetiredDog, retiredDog } from "./laterdog/retired-dogs.ts";
 
 export { MAX_REMOTE_COMMAND_LENGTH, boatNameMatchesBot, boatTurnLifecycleAction, isolatedRemoteCommand, verifyBoatDeletionCredential, verifyToken } from "./boat.ts";
@@ -552,7 +552,12 @@ async function workComputer(client: ComputersClient, botId: string, repository?:
 
 async function promotedComputer(client: ComputersClient, id: string, signal?: AbortSignal): Promise<OwnComputer | null> {
   signal?.throwIfAborted();
-  const found = await client.get(id, { signal }).catch(() => null);
+  let found: Computer | null;
+  try { found = await client.get(id, { signal }); }
+  catch (error) {
+    signal?.throwIfAborted();
+    throw unavailable(error);
+  }
   signal?.throwIfAborted();
   if (!found) {
     dogPlacementCache.invalidate(client.api);
@@ -563,6 +568,9 @@ async function promotedComputer(client: ComputersClient, id: string, signal?: Ab
   return own(found);
 }
 
+const placementUnread = (client: ComputersClient | null): { unplaced?: true } =>
+  client && dogPlacementCache.isUnread(client.api) ? { unplaced: true } : {};
+
 function tryOwnClient(): ComputersClient | null {
   try {
     return ownClient();
@@ -571,7 +579,7 @@ function tryOwnClient(): ComputersClient | null {
   }
 }
 
-export async function heavyRunBox(botId: string, options: { repository?: string; wanted?: () => boolean; budgetMs?: number; expectedId?: string } = {}): Promise<{ box: RunBox }> {
+export async function heavyRunBox(botId: string, options: { repository?: string; wanted?: () => boolean; budgetMs?: number; expectedId?: string } = {}): Promise<{ box: RunBox; unplaced?: true }> {
   if (!computersSelected()) throw Object.assign(new Error("Cloud computers are not set up here, so run it in your own folder instead."), { status: 409 });
   refuseRetiredDog(botId);
   let placedDedicated: OwnComputer | null = null;
@@ -591,8 +599,11 @@ export async function heavyRunBox(botId: string, options: { repository?: string;
     }
     if (!placedDedicated) {
       const machine = boxMachine(botId);
-      if (options.expectedId && options.expectedId !== machine.box.computerId) throw new Error("The computer which started this job is no longer assigned to its dog.");
-      return { box: machine.box };
+      const unread = placementUnread(client);
+      if (options.expectedId && options.expectedId !== machine.box.computerId) {
+        throw new Error(unread.unplaced ? COMPUTER_UNCHECKED_TEXT : "The computer which started this job is no longer assigned to its dog.");
+      }
+      return { box: machine.box, ...unread };
     }
   }
   const client = ownClient();
@@ -653,13 +664,15 @@ export async function jobComputer(botId: string): Promise<JobComputer> {
     if (resolution.target === "dedicated" && resolution.dedicatedComputerId && client) {
       placedDedicatedId = resolution.dedicatedComputerId;
     } else {
-      return { state: "running", box: { ...boxMachine(botId).box, durableJobs: false } };
+      return { state: "running", box: { ...boxMachine(botId).box, durableJobs: false }, ...placementUnread(client) };
     }
   }
   const client = ownClient();
   let computer: OwnComputer | null;
   if (placedDedicatedId) {
-    const current = await client.get(placedDedicatedId).catch(() => null);
+    let current: Computer | null;
+    try { current = await client.get(placedDedicatedId); }
+    catch { return { state: "unsure" }; }
     computer = current ? own(current) : null;
     if (!computer) {
       dogPlacementCache.invalidate(client.api);
