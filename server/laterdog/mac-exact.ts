@@ -53,6 +53,11 @@ export function macCallDigest(tool: string, computerId: string, call: MacCall, s
   return callDigest(tool, { ...args, computer: computerId, command: shown?.command ?? command, notes: shown?.notes, screen });
 }
 
+export function carriedYes(exact: boolean, saidYes: boolean, askedMac: unknown): { personSaidYes: boolean; named: { computer_id?: string } } {
+  if (!exact || !saidYes) return { personSaidYes: saidYes, named: {} };
+  return typeof askedMac === "string" ? { personSaidYes: true, named: { computer_id: askedMac } } : { personSaidYes: false, named: {} };
+}
+
 export function macExactDetail(call: MacCall): string | null {
   if (call.action === "command_input") {
     const typed = call.shown?.input ?? call.input ?? "";

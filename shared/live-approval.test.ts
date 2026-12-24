@@ -26,6 +26,13 @@ describe("liveCardKind", () => {
   });
 });
 
+describe("specialize cards on a live call", () => {
+  it("are never asked aloud", () => {
+    expect(liveCardKind(card({ requestId: "specialize-1a2b3c4d-digest", options: ["Enable", "Not now"] }))).toBeNull();
+    expect(liveCardKind(card({ requestId: "specialize-undo-1a2b3c4d", options: ["Undo", "Keep"] }))).toBeNull();
+  });
+});
+
 describe("liveDecisionRefusal", () => {
   it("delivers a decision to an open approval or question", () => {
     expect(liveDecisionRefusal(card({ requestId: "r1", tool: "Bash" }))).toBeNull();

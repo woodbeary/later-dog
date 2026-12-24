@@ -129,6 +129,7 @@ export interface JobWakeHost {
   append(threadId: string, message: NewMessage): WireMessage;
   start(botId: string, threadId: string, prompt: string, requestMessageId: string): Promise<unknown>;
   blocked(error: unknown): boolean;
+  held?(job: EndedComputerJob): boolean;
   turn?(threadId: string): string | null;
   steer?(botId: string, threadId: string, prompt: string, onRead: () => void): Promise<SteerOutcome> | null;
   now?(): number;
@@ -177,7 +178,7 @@ export function createJobWake(jobs: ComputerJobs, host: JobWakeHost) {
   return {
     deliver(): string[] {
       const byThread = new Map<string, EndedComputerJob[]>();
-      for (const job of jobs.unannounced()) byThread.set(job.threadId, [...(byThread.get(job.threadId) ?? []), job]);
+      for (const job of jobs.unannounced().filter((ended) => !host.held?.(ended))) byThread.set(job.threadId, [...(byThread.get(job.threadId) ?? []), job]);
       const woken: string[] = [];
       for (const [threadId, all] of byThread) {
         if (starting.has(threadId)) continue;

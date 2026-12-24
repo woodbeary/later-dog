@@ -19,6 +19,7 @@ export interface SkillRequestsDeps {
   fullAccessForSource(botId: string, threadId: string): boolean;
   skillsCall?: typeof skillsCall;
   now?: () => number;
+  suggestionDenied?(botId: string, name: string): void;
 }
 
 export type SkillResolutionResult =
@@ -64,6 +65,7 @@ export interface SkillRequests {
     botId: string;
     threadId: string;
     applied?: boolean;
+    suggested?: boolean;
     previous?: SkillRequestCardData["previous"];
     staged: {
       id: string;
@@ -136,6 +138,7 @@ export function createSkillRequests(deps: SkillRequestsDeps): SkillRequests {
     botId: string;
     threadId: string;
     applied?: boolean;
+    suggested?: boolean;
     previous?: SkillRequestCardData["previous"];
     staged: {
       id: string;
@@ -164,6 +167,7 @@ export function createSkillRequests(deps: SkillRequestsDeps): SkillRequests {
       sha256: args.staged.sha256,
       warnings: args.staged.warnings,
       createdAt: now(),
+      ...(args.suggested ? { suggested: true } : {}),
       ...(args.applied && args.previous ? { previous: args.previous } : {}),
     };
     const from = store.bot(args.botId);
@@ -238,6 +242,7 @@ export function createSkillRequests(deps: SkillRequestsDeps): SkillRequests {
       store.patchMessage(args.threadId, message.id, {
         card: { ...card, answered: "deny", dismissed: true, held: undefined },
       });
+      if (request.suggested) deps.suggestionDenied?.(args.botId, request.name);
       appendDecision(dataDir, {
         threadId: args.threadId,
         requestId: args.requestId,

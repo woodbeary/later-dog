@@ -254,7 +254,18 @@ const featureConfigSchema = z.object({
   pageTools: z.boolean().optional(),
   settledInputs: z.boolean().optional(),
   clickWatch: z.boolean().optional(),
+  routineChecks: z.boolean().optional(),
+  safeMode: z.boolean().optional(),
+  lightSummaries: z.boolean().optional(),
+  pointerBriefs: z.boolean().optional(),
+  liveStatus: z.boolean().optional(),
   exactApprovals: z.boolean().optional(),
+  skillSuggestions: z.boolean().optional(),
+  firstTasks: z.boolean().optional(),
+  screenRecord: z.boolean().optional(),
+  wakeGate: z.boolean().optional(),
+  morningCheck: z.boolean().optional(),
+  codexIdleCompaction: z.boolean().optional(),
   sharedComputers: z.boolean().optional(),
   claudeUserMcp: z.boolean().optional(),
   llmThreadTitles: z.boolean().optional(),
@@ -267,6 +278,11 @@ const featureConfigSchema = z.object({
   voiceNoteButton: z.boolean().optional(),
   callButton: z.boolean().optional(),
   neverAskOnFullAccess: z.boolean().optional(),
+  answeredWithout: z.boolean().optional(),
+  stuckCheck: z.boolean().optional(),
+  specialize: z.boolean().optional(),
+  codeMap: z.boolean().optional(),
+  taskTable: z.boolean().optional(),
 });
 const onboardingConfigSchema = z.object({
   completedAt: z.string().trim().max(40).optional(),
@@ -515,7 +531,7 @@ export interface AppConfig {
   context?: { rebuildBytes?: number; compactAt?: number; autoCompact?: boolean; harnessCompaction?: boolean };
   memory?: { captureQuietMs?: number; tidyHour?: number };
   localVm?: { mode?: "shared" | "per-bot" | "pool"; maxInstances?: number; idleTimeoutMinutes?: number };
-  features?: { skillAuthoring?: boolean; showToolCalls?: boolean; stepUpdates?: boolean; browser?: boolean; pageTools?: boolean; settledInputs?: boolean; clickWatch?: boolean; exactApprovals?: boolean; sharedComputers?: boolean; claudeUserMcp?: boolean; llmThreadTitles?: boolean; autoRecall?: boolean; skillsLibrary?: boolean; cloudDictation?: boolean; typingSuggestions?: boolean; smarterSuggestions?: boolean; autoReview?: boolean; voiceNoteButton?: boolean; callButton?: boolean; neverAskOnFullAccess?: boolean };
+  features?: { skillAuthoring?: boolean; showToolCalls?: boolean; stepUpdates?: boolean; browser?: boolean; pageTools?: boolean; settledInputs?: boolean; clickWatch?: boolean; codexIdleCompaction?: boolean; wakeGate?: boolean; morningCheck?: boolean; screenRecord?: boolean; firstTasks?: boolean; skillSuggestions?: boolean; exactApprovals?: boolean; liveStatus?: boolean; lightSummaries?: boolean; pointerBriefs?: boolean; safeMode?: boolean; routineChecks?: boolean; sharedComputers?: boolean; claudeUserMcp?: boolean; llmThreadTitles?: boolean; autoRecall?: boolean; skillsLibrary?: boolean; cloudDictation?: boolean; typingSuggestions?: boolean; smarterSuggestions?: boolean; autoReview?: boolean; voiceNoteButton?: boolean; callButton?: boolean; neverAskOnFullAccess?: boolean; codeMap?: boolean; taskTable?: boolean; specialize?: boolean; answeredWithout?: boolean; stuckCheck?: boolean };
   onboarding?: { completedAt?: string; version?: number; reelSeen?: boolean; hintsSeen?: string[]; firstTurnAt?: string };
   browserProfiles?: BrowserProfile[];
   browserEngine?: { attachCdpUrl?: string };
@@ -682,6 +698,10 @@ export function skillAuthoringEnabled(cfg: AppConfig): boolean {
   return cfg.features?.skillAuthoring !== false;
 }
 
+export function specializeEnabled(cfg: AppConfig): boolean {
+  return cfg.features?.specialize === true;
+}
+
 export function autoRecallEnabled(cfg: AppConfig): boolean {
   return cfg.features?.autoRecall !== false;
 }
@@ -713,8 +733,68 @@ export function clickWatchEnabled(cfg: AppConfig): boolean {
   return cfg.features?.clickWatch !== false;
 }
 
+export function routineChecksEnabled(cfg: AppConfig): boolean {
+  return cfg.features?.routineChecks === true;
+}
+
+export function safeModeEnabled(cfg: AppConfig): boolean {
+  return cfg.features?.safeMode === true;
+}
+
+export function lightSummariesEnabled(cfg: AppConfig): boolean {
+  return cfg.features?.lightSummaries === true;
+}
+
+export function pointerBriefsEnabled(cfg: AppConfig): boolean {
+  return cfg.features?.pointerBriefs === true;
+}
+
+export function liveStatusEnabled(cfg: AppConfig): boolean {
+  return cfg.features?.liveStatus === true;
+}
+
+export function answeredWithoutEnabled(cfg: AppConfig): boolean {
+  return cfg.features?.answeredWithout === true;
+}
+
+export function stuckCheckEnabled(cfg: AppConfig): boolean {
+  return cfg.features?.stuckCheck === true;
+}
+
 export function exactApprovalsEnabled(cfg: AppConfig): boolean {
   return cfg.features?.exactApprovals === true;
+}
+
+export function skillSuggestionsEnabled(cfg: AppConfig): boolean {
+  return cfg.features?.skillSuggestions === true;
+}
+
+export function firstTasksEnabled(cfg: AppConfig): boolean {
+  return cfg.features?.firstTasks === true;
+}
+
+export function screenRecordEnabled(cfg: AppConfig): boolean {
+  return cfg.features?.screenRecord === true;
+}
+
+export function codeMapEnabled(cfg: AppConfig): boolean {
+  return cfg.features?.codeMap === true;
+}
+
+export function taskTableEnabled(cfg: AppConfig): boolean {
+  return cfg.features?.taskTable === true;
+}
+
+export function wakeGateEnabled(cfg: AppConfig): boolean {
+  return cfg.features?.wakeGate === true;
+}
+
+export function morningCheckEnabled(cfg: AppConfig): boolean {
+  return cfg.features?.morningCheck === true;
+}
+
+export function codexIdleCompactionEnabled(cfg: AppConfig): boolean {
+  return cfg.features?.codexIdleCompaction === true;
 }
 
 export function sharedComputersEnabled(cfg: AppConfig): boolean {

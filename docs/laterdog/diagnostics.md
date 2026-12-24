@@ -144,6 +144,11 @@ part signs in with wrangler's own sign-in; `--no-cloud` skips it, and a part it 
   sleeps after its idle minutes (10, or 5 on a trial); `via` is `run` when a run finished and left them behind. With
   `computer`, `count`, the process `names`, the start of the `command` and, for a run, its `runId`. When a link a dog
   shared from such a command stops answering, check first whether that computer has slept since.
+- `live.push` (only with `features.liveStatus`, off by default): one line for each batch of lock screen status pushes.
+  `event` is `start`, `update` or `end`, with `phones`, how many Apple accepted (`sent`), the `priority` and any
+  `error`. An `end` Apple did not accept is sent again after 5 s, 30 s, 2 and 10 minutes. The home sends them only with an Apple push key in `LATERDOG_APNS_KEY`, `LATERDOG_APNS_KEY_ID` and
+  `LATERDOG_APNS_TEAM_ID` (a Cloud home gets them from the home Worker's `APNS_KEY`, `APNS_KEY_ID` and `APNS_TEAM_ID`
+  secrets, and only for the accounts in `APNS_ACCOUNTS`); without one it says so once in its log and sends nothing.
 - `computer.click-target` (on by default; `features.clickWatch: false` turns it off): one line for each pixel click that
   ran on a cloud computer or a dog's screen. It compares a 64 by 32 patch at the target with the raw screen kept when
   the dog was last sent a full picture, one file for the dog in the computer's `/tmp`. `verdict` is `same`; `caret`
@@ -164,6 +169,13 @@ part signs in with wrangler's own sign-in; `--no-cloud` skips it, and a part it 
   the home's log line for the chat (`log --contains <first 8 of the thread id>`) has the engine's last words.
 - `chat.send-landing`: only from app versions before December 9, 2026, which held a sent message under the header:
   how far off it ended or that its row never appeared, with the trace of the hold.
+- `stuck.check` (only with `features.stuckCheck`, off by default): a turn the person started ended on stuck wording,
+  and what came of it. `outcome` is `nudged` (the dog was told once, in that chat, to try another way), `not-confident`,
+  `persons-call` (the words are about an approval, a sign-in, a key or money, so nothing was asked), `no-service`
+  (no computers key to ask the decision model with), `refused` (that key has no plan for decisions, or today's are used
+  up), `timeout`, `failed`, `moved-on` or `not-sent`. `p` is the decision model's probability that the dog could
+  still carry on. No message text is kept. Asking sends the start of the person's request and the end of the reply, with
+  secrets masked, to the decision model on the computers service.
 - `timing.reply`: one reply, in seconds from the person's message. `promptSent` is when the engine took the prompt,
   `engineReady` when it began the turn, `modelAnswered` when the model's first output arrived, `firstThinking` and
   `firstWords` its first thinking and first text, and `firstShown` when the apps got the reply's first finished block:

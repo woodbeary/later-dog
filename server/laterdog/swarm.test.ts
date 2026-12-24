@@ -8,6 +8,8 @@ import type { BatteryAccount } from "./account-battery.ts";
 import { markedRead } from "./read-text.ts";
 import {
   GATHER_MAX, gatherText, nextLaunches, PART_STOPPED, partSelection, saveSwarmSetting, startSwarmInput, SwarmBook, swarmChosen, swarmSetting,
+  QUIET_PART_MS,
+  SWARM_WATCH_MS,
   type StartSwarmInput, type SwarmRecord,
 } from "./swarm.ts";
 import { installSwarm } from "./swarm-wiring.ts";
@@ -144,7 +146,7 @@ describe("SwarmBook", () => {
 
 type Turn = { botId: string; text: string; threadId: string; settle?: () => void; card?: boolean };
 
-function fakeHome(dataDir: string, swarm: { parallel: number; perSwarm: number }, dogLimit = 100, refuse: (threadId: string) => boolean = () => false, lazyBusy = false) {
+function fakeHome(dataDir: string, swarm: { parallel: number; perSwarm: number }, dogLimit = 100, refuse: (threadId: string) => boolean = () => false, lazyBusy = false, held?: (startedAt: number) => boolean) {
   saveSwarmSetting(dataDir, { enabled: true, ...swarm });
   const dog = { id: "dog", name: "Olive", threadId: "main", modelSelection: { instanceId: "a", model: "claude-haiku-5-5" } };
   const tasks = new Map<string, { busy: boolean; messages: { role: string; kind: string; text?: string; at: number }[]; openedBy?: unknown }>();
@@ -186,6 +188,7 @@ function fakeHome(dataDir: string, swarm: { parallel: number; perSwarm: number }
     markInternalTurn: () => undefined,
     capabilityActive: () => true,
     dogThreadLimit: () => dogLimit,
+    ...(held ? { held } : {}),
   });
   const finish = (turn: Turn, reply?: string) => {
     const task = tasks.get(turn.threadId)!;
@@ -224,6 +227,35 @@ describe("SwarmBook.stopFrom", () => {
 });
 
 describe("installSwarm", () => {
+  it("leaves swarms from before a safe-mode start as they were, runs a new one, and picks the old ones up after a normal start", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: false });
+    const dataDir = temp();
+    const bootedAt = Date.now();
+    const left = (id: string, part: object) => ({ id, botId: "dog", parentThreadId: "main", goal: id, gather: "Say.", startedAt: bootedAt - 60_000, deadline: bootedAt + 3_600_000, parts: [{ title: id, instruction: `PART-${id}`, ...part }] });
+    const saved = [left("waiting", { state: "waiting" }), left("ended", { state: "done", reply: "All fine." }), left("cut", { state: "running", threadId: "gone-thread", launchedAt: bootedAt - 60_000 })];
+    writeFileSync(join(dataDir, "swarms.json"), JSON.stringify(saved));
+
+    const home = fakeHome(dataDir, { parallel: 24, perSwarm: 3 }, 100, () => false, false, (startedAt) => startedAt < bootedAt);
+    home.wiring.pump();
+    await vi.advanceTimersByTimeAsync(QUIET_PART_MS + 2 * SWARM_WATCH_MS);
+    expect(home.turns).toEqual([]);
+    expect(home.main.messages).toEqual([]);
+    expect(home.wiring.runningFrom("main")).toBe(0);
+    expect(home.wiring.book.list()).toEqual(saved);
+
+    home.wiring.book.create("dog", "main", input(1));
+    home.wiring.pump();
+    expect(home.turns.map((turn) => turn.text)).toEqual(["PART-1 "]);
+    home.wiring.stop();
+
+    const normal = fakeHome(dataDir, { parallel: 24, perSwarm: 3 });
+    await vi.advanceTimersByTimeAsync(QUIET_PART_MS + 2 * SWARM_WATCH_MS);
+    expect(normal.turns.some((turn) => turn.text === "PART-waiting")).toBe(true);
+    expect(normal.turns.some((turn) => turn.threadId === "main" && turn.card)).toBe(true);
+    expect(normal.wiring.book.list().find((record) => record.id === "cut")!.parts[0]!.state).toBe("failed");
+    normal.wiring.stop();
+  });
+
   it("stops a chat's swarm on request: running parts are handed back to stop, the rest never launch and no gather turn starts", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: false });
     const home = fakeHome(temp(), { parallel: 24, perSwarm: 3 });

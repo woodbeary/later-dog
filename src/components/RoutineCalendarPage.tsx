@@ -371,6 +371,7 @@ export function EventEditor({
   );
   const [intervalTimeoutDefaultApplied, setIntervalTimeoutDefaultApplied] = useState(Boolean(existingRoutine));
   const [overlap, setOverlap] = useState<"skip" | "queue">(existingRoutine?.overlap ?? "skip");
+  const [removeCheck, setRemoveCheck] = useState(false);
   const [continuity, setContinuity] = useState(Boolean(existingRoutine?.continuity));
   const [recurrence, setRecurrence] = useState<RecurrenceChoice>(recurrenceFor(schedule, initialAt));
   const [cronDraft, setCronDraft] = useState(() => cronDraftFor(schedule.type === "cron" ? schedule : undefined, initialAt));
@@ -543,6 +544,7 @@ export function EventEditor({
           overlap,
           continuity: routineTarget === "bot" && recurrence !== "none" && continuity,
           attachments: routineTarget === "room-goal" ? [] : attachments as RoutineContextAttachment[],
+          ...(removeCheck ? { check: null } : {}),
         };
         const response = await editorRequest(existingRoutine ? `/api/routines/${existingRoutine.id}` : "/api/routines", {
           method: existingRoutine ? "PATCH" : "POST",
@@ -985,6 +987,17 @@ export function EventEditor({
             <textarea value={description} onChange={(event) => setDescription(event.target.value)} rows={5} placeholder={isRoomGoal ? "What should the group accomplish?" : kind === "routine" ? t("routines.editor.instructionsPlaceholder") : "Add description or agenda"} className="min-w-0 flex-1 resize-y rounded-xl border border-hairline/50 bg-inset px-3.5 py-3 text-[13px] leading-relaxed text-ink outline-none placeholder:text-ink-tertiary focus:border-accent" />
           </div>
           {continuityControl}
+          {kind === "routine" && existingRoutine?.check && (
+            <div data-routine-check className="ml-10 rounded-xl border border-hairline/40 bg-inset/30 p-3">
+              <div className="text-[12.5px] font-medium text-ink">{t("routines.editor.check")}</div>
+              {removeCheck
+                ? <p className="mt-1 text-[11px] leading-relaxed text-ink-secondary">{t("routines.editor.checkRemoved")}</p>
+                : <pre className="mt-1.5 max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-inset px-3 py-2 font-mono text-[12px] text-ink">{existingRoutine.check.command}</pre>}
+              <button type="button" onClick={() => setRemoveCheck((removed) => !removed)} className="mt-1.5 rounded-lg px-2 py-1 text-[12px] font-medium text-accent-text hover:bg-raised">
+                {t(removeCheck ? "routines.editor.keepCheck" : "routines.editor.removeCheck")}
+              </button>
+            </div>
+          )}
 
           <div>
             <button

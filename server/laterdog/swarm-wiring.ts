@@ -29,10 +29,12 @@ export interface SwarmWiring {
   openerFrom: (threadId: string) => string | undefined;
   startTurn: (botId: string, text: string, opts: { threadId: string; onTurnSettled?: () => void; cardContinuation?: boolean }) => Promise<unknown>;
   threadBusy: (botId: string, threadId: string) => boolean;
+  report?: (botId: string, threadId: string, start: () => Promise<unknown>) => Promise<unknown>;
   markInternalTurn: (threadId: string) => void;
   capabilityActive: (capability: unknown) => boolean;
   dogThreadLimit: () => number;
   changed?: (parentThreadId: string) => void;
+  held?: (startedAt: number) => boolean;
   now?: () => number;
 }
 
@@ -43,6 +45,10 @@ export function installSwarm(deps: SwarmWiring) {
   const note = (text: string) => notePlacement(dataDir, `[swarm] ${text}`);
   let lineCap: { at: number; cap: number } | undefined;
   let capReading = false;
+
+  const held = (record: SwarmRecord) => deps.held?.(record.startedAt) === true;
+  const liveOpen = () => book.open().filter((record) => !held(record));
+  const liveRunning = () => book.running().filter(({ record }) => !held(record));
 
   const readCap = () => {
     if (capReading || (lineCap && now() - lineCap.at < CAP_FRESH_MS)) return;
@@ -69,7 +75,7 @@ export function installSwarm(deps: SwarmWiring) {
   };
 
   const dogRoom = (botId: string) => {
-    const parts = new Set(book.running().filter(({ record }) => record.botId === botId).map(({ part }) => part.threadId));
+    const parts = new Set(liveRunning().filter(({ record }) => record.botId === botId).map(({ part }) => part.threadId));
     const busyElsewhere = store.tasks(botId).filter((task) => !parts.has(task.threadId) && deps.threadBusy(botId, task.threadId)).length;
     return deps.dogThreadLimit() - KEPT_FOR_PERSON - busyElsewhere - parts.size;
   };
@@ -129,10 +135,10 @@ export function installSwarm(deps: SwarmWiring) {
     pumping = true;
     try {
       if (!swarmSetting(dataDir).enabled) {
-        for (const record of book.open()) record.parts.forEach((part, index) => { if (part.state === "waiting") book.failedToStart(record, index, "swarm mode was turned off before it started"); });
+        for (const record of liveOpen()) record.parts.forEach((part, index) => { if (part.state === "waiting") book.failedToStart(record, index, "swarm mode was turned off before it started"); });
         return;
       }
-      for (const { record, index } of nextLaunches(book.open(), limits())) launch(record, index);
+      for (const { record, index } of nextLaunches(liveOpen(), limits())) launch(record, index);
     } finally {
       pumping = false;
     }
@@ -141,7 +147,7 @@ export function installSwarm(deps: SwarmWiring) {
   const settle = (threadId: string, quietCheck: boolean): boolean => {
     const record = book.partOf(threadId);
     const part = record?.parts.find((entry) => entry.threadId === threadId);
-    if (!record || !part || part.state !== "running" || record.gatheredAt !== undefined) return false;
+    if (!record || !part || part.state !== "running" || record.gatheredAt !== undefined || held(record)) return false;
     const busy = deps.threadBusy(record.botId, threadId);
     if (busy) { book.quiet(threadId, false); return false; }
     const path = store.activePath(threadId);
@@ -170,7 +176,7 @@ export function installSwarm(deps: SwarmWiring) {
   };
 
   const gather = () => {
-    const due = book.due();
+    const due = book.due().filter((record) => !held(record));
     const byParent = new Map<string, SwarmRecord[]>();
     for (const record of due) {
       if (!store.bot(record.botId)) { book.gathered(record.id); continue; }
@@ -185,7 +191,8 @@ export function installSwarm(deps: SwarmWiring) {
       store.appendMessage(parentThreadId, { role: "bot", kind: "activity", tool: { name: gatherLine(records), ok: true } });
       deps.markInternalTurn(parentThreadId);
       note(`gathering ${records.map((record) => record.id.slice(0, 8)).join(",")} into ${parentThreadId.slice(0, 8)} (${text.length} chars)`);
-      void deps.startTurn(botId, text, { threadId: parentThreadId, cardContinuation: true })
+      const report = () => deps.startTurn(botId, text, { threadId: parentThreadId, cardContinuation: true });
+      void (deps.report ? deps.report(botId, parentThreadId, report) : report())
         .catch((error: Error) => note(`gather turn for ${parentThreadId.slice(0, 8)} failed: ${error.message}`));
     }
   };
@@ -202,7 +209,7 @@ export function installSwarm(deps: SwarmWiring) {
   };
 
   const watch = () => {
-    for (const { part } of book.running()) settle(part.threadId!, true);
+    for (const { part } of liveRunning()) settle(part.threadId!, true);
     after();
   };
 
@@ -211,7 +218,7 @@ export function installSwarm(deps: SwarmWiring) {
   setTimeout(watch, 5_000).unref?.();
 
   const start = (sender: { id: string }, threadId: string, input: Parameters<SwarmBook["create"]>[2]) => {
-    if (book.openFor(sender.id).length >= OPEN_SWARMS_PER_DOG) return { ok: false as const, status: 409, error: SWARM_TOO_MANY };
+    if (book.openFor(sender.id).filter((record) => !held(record)).length >= OPEN_SWARMS_PER_DOG) return { ok: false as const, status: 409, error: SWARM_TOO_MANY };
     const record = book.create(sender.id, threadId, input);
     const shown = limits();
     pump();
@@ -232,7 +239,7 @@ export function installSwarm(deps: SwarmWiring) {
     recent: () => book.list().filter((record) => record.gatheredAt !== undefined).slice(-10),
   }));
 
-  return { book, pump, watch, stopFrom, runningFrom: (parentThreadId: string) => book.runningFrom(parentThreadId), stop: () => clearInterval(timer) };
+  return { book, pump, watch, stopFrom, runningFrom: (parentThreadId: string) => liveRunning().filter(({ record }) => record.parentThreadId === parentThreadId).length, stop: () => clearInterval(timer) };
 }
 
 export function swarmOn(dataDir: string, botId: string, insideTask: boolean): boolean {

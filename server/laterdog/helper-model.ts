@@ -45,6 +45,12 @@ export function helperModelFor(engine: string, model: string | null | undefined,
   return claudeTier(choice) ? { kind: "model", model: choice } : INHERIT;
 }
 
+export function summaryModelFor(driverKind: string, model: string | null | undefined, options: { custom: boolean }): string | null {
+  if (options.custom) return null;
+  const helper = helperModelFor(driverKind === "claudeAgent" ? "claude" : driverKind, model, "lighter");
+  return helper.kind === "model" ? helper.model : null;
+}
+
 export function claudeHelperEnvironment(
   model: string | null | undefined,
   choice: HelperModelChoice | undefined,

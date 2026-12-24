@@ -21,3 +21,7 @@ export function homeCloudPlan(plan: SurfacePlan, input: HomeCloudInput): Surface
   if (readiness === "ready") return plan;
   return { computer: undefined, browser: input.browserOn, pinned: null, note: UNREACHED[readiness] };
 }
+
+export function cloudComputerNotReady(plan: SurfacePlan): boolean {
+  return plan.note === UNREACHED["not-ready"];
+}
