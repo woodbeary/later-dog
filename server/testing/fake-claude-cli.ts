@@ -605,7 +605,8 @@ const playTurn = async (prompt: JsonValue, late = false) => {
     }
   }
 
-  out({ type: "system", subtype: "init", session_id: sessionId, model, permissionMode, tools });
+  out({ type: "system", subtype: "init", session_id: sessionId, model, permissionMode, tools,
+    ...(process.env.FAKE_CLAUDE_MCP_SERVERS ? { mcp_servers: JSON.parse(process.env.FAKE_CLAUDE_MCP_SERVERS) } : {}) });
   if (process.env.FAKE_CLAUDE_RATE_LIMIT_INFO) {
     out({ type: "rate_limit_event", rate_limit_info: JSON.parse(process.env.FAKE_CLAUDE_RATE_LIMIT_INFO), uuid: `fake-rate-${process.pid}`, session_id: sessionId });
   }

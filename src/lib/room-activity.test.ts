@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { roomActivityVisible } from "./room-activity";
+import { lastShownRow, roomActivityVisible } from "./room-activity";
 import type { Message } from "@/state/store";
 
 const chip = (partial: Partial<Message>): Message => ({
@@ -46,5 +46,14 @@ describe("roomActivityVisible", () => {
 
   it("is not for text or cards", () => {
     expect(roomActivityVisible(chip({ kind: "text", text: "hi", tool: undefined }), true)).toBe(false);
+  });
+});
+
+describe("lastShownRow", () => {
+  it("previews the reply, not the line under it saying what it was made without", () => {
+    const reply = chip({ id: "r", kind: "text", text: "Here it is.", tool: undefined });
+    const without = chip({ id: "w", tool: { name: "notice: Answered without notes (did not load).", ok: true } });
+    expect(roomActivityVisible(without, false)).toBe(true);
+    expect(lastShownRow([reply, without], false)).toBe(reply);
   });
 });
