@@ -246,7 +246,7 @@ const browserProfilesSchema = z.array(browserProfileSchema).max(20).superRefine(
     });
   });
 });
-const featureConfigSchema = z.object({
+export const featureConfigSchema = z.object({
   skillAuthoring: z.boolean().optional(),
   showToolCalls: z.boolean().optional(),
   stepUpdates: z.boolean().optional(),

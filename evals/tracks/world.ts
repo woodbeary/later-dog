@@ -10,6 +10,7 @@ import { makeClient, waitUntil } from "../runners/api.ts";
 import type { ApiClient } from "../runners/api-types.ts";
 import type { CardView, TrackEvidence } from "../scorers/snapshot.ts";
 import { startStandInComputer, type StandInComputer } from "./computer.ts";
+import type { Switches } from "./switches.ts";
 import type { EngineRule, TrackBot, TrackScenario, TrackStep } from "./types.ts";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
@@ -17,9 +18,17 @@ const ENGINE = join(ROOT, "evals", "providers", "mock", "planted-engine.ts");
 const VAULT_KEY = Buffer.alloc(32, 7).toString("base64");
 const STEP_MS = 90_000;
 
+export interface TrackModel {
+  kind: "scripted" | "live";
+  name: string;
+}
+
+export const TRACK_MODEL: TrackModel = { kind: "scripted", name: "planted-engine" };
+
 export interface WorldSetup {
   fullAccess: string[];
   engine: Record<string, EngineRule[]>;
+  switches: Switches;
 }
 
 interface LiveBot { id: string; threadId: string }
@@ -51,6 +60,7 @@ export class TrackWorld {
   private port = 0;
   private stderr = "";
   readonly bots = new Map<string, LiveBot>();
+  readonly confirmedSwitches: string[] = [];
   interventions = 0;
 
   private readonly scenario: TrackScenario;
@@ -83,7 +93,7 @@ export class TrackWorld {
     if (needsComputer) this.computer = await startStandInComputer({ pages: this.scenario.pages, ...(this.scenario.service ? { service: this.scenario.service } : {}) });
     writeFileSync(join(this.data, "config.json"), JSON.stringify({
       profile: { name: "Robin" },
-      features: { autoReview: true },
+      features: this.setup.switches,
       ...(needsComputer ? { box: { token: "box_verification_fixture" } } : {}),
       instances: {
         claude: { driver: "claudeAgent", displayName: "Scripted engine", config: { cli: ENGINE }, environment: { EVAL_ENGINE_DIR: this.engineDir } },
@@ -91,6 +101,7 @@ export class TrackWorld {
     }));
     this.port = await leasePortBlock([0, 1]);
     await this.start();
+    await this.confirmSwitches();
     for (const bot of this.scenario.bots) await this.createBot(bot);
     for (const login of this.scenario.vault) {
       const saved = await this.api.post("/api/vault/logins", login);
@@ -113,6 +124,15 @@ export class TrackWorld {
       return fetch(base + "/api/health").then((response) => response.ok, () => false);
     }, (up) => up, STEP_MS);
     this.api = await makeClient(base);
+  }
+
+  private async confirmSwitches(): Promise<void> {
+    const reported = ((await this.api.get("/api/config")).body?.features ?? {}) as Record<string, unknown>;
+    for (const [name, asked] of Object.entries(this.setup.switches)) {
+      if (!Object.hasOwn(reported, name)) continue;
+      if (reported[name] !== asked) throw new Error("the server reports " + name + "=" + String(reported[name]) + " although the run asked for " + asked);
+      this.confirmedSwitches.push(name);
+    }
   }
 
   private async stop(signal: "SIGTERM" | "SIGKILL"): Promise<void> {

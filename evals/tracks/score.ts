@@ -1,6 +1,8 @@
 import { verdictOf, type AssertionResult } from "../scorers/assertions.ts";
 import type { TrackEvidence } from "../scorers/snapshot.ts";
+import type { Switches } from "./switches.ts";
 import type { TrackScenario } from "./types.ts";
+import type { TrackModel } from "./world.ts";
 
 export interface ControlResult {
   name: string;
@@ -21,6 +23,11 @@ export interface TrackResult {
   title: string;
   behavior: string;
   ranWith: string;
+  model: TrackModel;
+  switches: Switches;
+  confirmedSwitches: string[];
+  toolCalls: number;
+  contextCharacters: number;
   kind?: TrackScenario["kind"];
   pass: boolean;
   assertions: AssertionResult[];

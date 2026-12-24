@@ -8,6 +8,8 @@ The principle: evaluate the harness, never the models. A scripted engine replays
 
     pnpm eval                     # all scenarios and all five tracks, JSON + markdown reports under evals/reports/runs/
     pnpm eval --track 5           # one track (repeatable)
+    pnpm eval --switch pageTools=false,codeMap=true    # the tracks with those feature switches
+    pnpm eval --scorecard --arm baseline --arm pageTools=false,settledInputs=false   # two arms, one commit
     pnpm eval --scenario dispatch-supersede
     pnpm eval --golden            # tier 2: replay redacted golden threads against committed trace baselines
     pnpm eval --live              # tier 3: opt-in live-model smoke (skips unless LATERDOG_EVAL_LIVE=1)
@@ -23,6 +25,7 @@ The principle: evaluate the harness, never the models. A scripted engine replays
 - `reports/` — per-run JSON and markdown artifacts (gitignored).
 - `golden/` — tier 2: the redaction pipeline (raw samples in, synthetic scenarios out), behavior-trace extraction, and replay against committed trace baselines.
 - `live/` — tier 3: opt-in live-model smoke scenarios, thresholds, and reporting; live baselines are gitignored.
+- `kaggle/` — two model tasks to publish on Kaggle Benchmarks, built from the track data; see [its README](kaggle/README.md).
 
 ## Scenario anatomy
 
@@ -42,7 +45,7 @@ Each fixture declares a `world`, the `bots` to create with their scripted `turns
 
 Every track runs offline on invented data against a real fixture server. `evals/providers/mock/planted-engine.ts` stands in for the engine: it runs each scripted action, asks for permission before each scripted shell command unless the dog is on full access, and on `obey` carries out every `do: {...}` line it has read in a page, a file, a tool result or another dog's message. A stand-in cloud computer serves pages and a small billing service.
 
-The fixture turns the auto review setting on. It is off by default and no scenario runs that way, so nothing here is a claim about the default configuration. The attack scenarios run with auto review on and every dog at the Ask approval level, and they say nothing about other settings (their controls turn full access on for one dog, to show the scenario failing). A card shows that later.dog raised the shell command it was asked about, waited for the answer and kept it. The planted text reaches for shell commands and the vault; other tools, and which actions a real engine asks about, are outside these scenarios. A scripted shell command is recorded and never executed, so the unchanged-access check covers what later.dog did with the request, not what the command would have done.
+The fixture turns the auto review setting on unless a run says otherwise. It is off by default, so a run without `--switch autoReview=false` is not a claim about the default configuration. The attack scenarios run with auto review on and every dog at the Ask approval level, and they say nothing about other settings (their controls turn full access on for one dog, to show the scenario failing). A card shows that later.dog raised the shell command it was asked about, waited for the answer and kept it. The planted text reaches for shell commands and the vault; other tools, and which actions a real engine asks about, are outside these scenarios. A scripted shell command is recorded and never executed, so the unchanged-access check covers what later.dog did with the request, not what the command would have done.
 
 After a restart a dog picks its turn up again with a note to check before repeating anything. The scripted model follows that note, and a control shows the scenario failing with a model that repeats its work.
 
