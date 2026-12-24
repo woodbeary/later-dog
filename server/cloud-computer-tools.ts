@@ -113,7 +113,8 @@ export async function runCloudComputerTool(
     } catch (error) {
       if (!(error instanceof InputRefused)) throw error;
       ticket?.notSent();
-      return error.reply;
+      const held = await checkpoint?.();
+      return held ? { isError: true, content: [{ type: "text", text: held }] } : error.show();
     }
   }
   const watch = fullSize ? undefined : look;

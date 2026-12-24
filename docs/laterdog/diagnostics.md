@@ -168,7 +168,7 @@ part signs in with wrangler's own sign-in; `--no-cloud` skips it, and a part it 
   a twentieth of the screen), `changed` (more, or another window in front) or `no-look`.
 - The click guard (`features.clickGuard`, off unless it is exactly `true`): a click whose line would say `changed`, or
   keys typed at a `changed` screen, are not sent. The dog is told so in plain words and given the screen as it is now,
-  and a `run_actions` run stops at that step. Both lines then carry `guard`: `refused`; `passed`; or why it could not
+  unless a person has the controls by then, and a `run_actions` run stops at that step. Both lines then carry `guard`: `refused`; `passed`; or why it could not
   refuse: `no-look` (nothing to compare with yet), `own-input` (the dog has acted since its picture and no person has,
   so the change may be its own) or `repeat` (two refusals with no click or key sent between them and no person using
   the computer, so the next one goes through). A `run_actions` run takes no picture between its steps, so once one of
@@ -178,7 +178,8 @@ part signs in with wrangler's own sign-in; `--no-cloud` skips it, and a part it 
   whenever the check cannot run. With the guard on, a person using the computer since the picture does not turn a line
   into `no-look`, and `desktop_read`, `page_read` and `page_text` count as the dog looking. Drags, scrolls, pointer
   moves, the page tools and filling a secure field are not guarded. A change no larger than a tick goes through, so a
-  ticked box or one changed digit does too. How often it refuses when it should not takes days of real use to know.
+  ticked box or one changed digit does too. A larger clock, or motion that starts after the picture, counts as a change
+  and can be refused. How often it refuses when it should not takes days of real use to know.
 - `nudge`: the person sent a short ask for news ("well?", "any update?") or to carry on ("continue", "keep going").
   `ask` is `status` or `continue`, `words` what they typed, `quietMs` how long the dog had said nothing,
   `sinceAskMs` how long since their previous message, `dogAsked` whether the dog had just asked them a question,
