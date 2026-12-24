@@ -470,8 +470,8 @@
     ]
   },
   "direct+skills+shared+voice+task-table+code-map": {
-    "bytes": 60798,
-    "sha256": "c95cec36b34aa54fd5fbb76c3b382a741e284747b5faa5d0c7fca828ddaf3a06",
+    "bytes": 60852,
+    "sha256": "a888d2493488be315827d16eaecb3345ac912b01d68794464897f35a3478008a",
     "tools": [
       "execution_advice",
       "tool_result_read",

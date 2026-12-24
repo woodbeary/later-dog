@@ -1011,7 +1011,7 @@ const TOOL_DEFINITIONS = [
   {
     name: "table_create",
     description:
-      "Make a shared task table for work you lead, when it is split between several dogs or helpers; for your own checklist use set_plan. Helpers claim its tasks one at a time and the person sees one progress row in this chat. Name in helpers the other dogs that may work on it, as list_bots prints them; your own helpers and tasks started from this chat need not be named. Then start them with coordinate_bots, start_tasks or your own helpers and give them the table id. The table is finished only after its final check.",
+      "Make a shared task table for work you lead, when it is split between several dogs or helpers; for your own checklist use set_plan. Helpers claim its tasks one at a time and the person sees one progress row in this chat. Name in helpers the other dogs that may work on it, as list_bots prints them; your own helpers and tasks started from this chat need not be named. Then start them with coordinate_bots, start_tasks or your own helpers and give them the table id. The table is finished only after its final check, which you take yourself.",
     inputSchema: { type: "object", additionalProperties: false, required: ["goal", "tasks"], properties: {
       goal: { type: "string", minLength: 1, maxLength: 400 },
       tasks: { type: "array", minItems: 1, maxItems: 100, items: { type: "object", additionalProperties: false, required: ["title"], properties: {
@@ -1026,7 +1026,7 @@ const TOOL_DEFINITIONS = [
   {
     name: "table_claim",
     description:
-      "Take a task from a shared table before working on it. It is yours until the lease ends, and no one else can hold it meanwhile. With no arguments, takes the next open task on a table you may work on; once every task is in, it hands out the final check. To keep a task longer, call it again with your claim_id before the lease ends.",
+      "Take a task from a shared table before working on it. It is yours until the lease ends, and no one else can hold it meanwhile. With no arguments, takes the next open task on a table you may work on; once every task is in, the conversation that made the table gets the final check. To keep a task longer, call it again with your claim_id before the lease ends.",
     inputSchema: { type: "object", additionalProperties: false, properties: {
       table_id: { type: "string" },
       task_id: { type: "string", description: "A certain task, such as t3, or check. Needs table_id when you can work on more than one table." },
