@@ -32,6 +32,7 @@ const ENTRY_POINTS = [
   "pair-cli.ts",
   "workspace-backup.worker.ts",
   "laterdog/disk-walk.ts",
+  "laterdog/code-map-indexer.ts",
   "cloud-home-start.ts",
   "server-launcher.ts",
   "proxy-paths.ts",

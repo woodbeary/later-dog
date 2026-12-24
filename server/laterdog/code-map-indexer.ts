@@ -241,8 +241,9 @@ function extendedBy(config: Source, listed: Set<string>): string[] {
   });
 }
 
-export function collectRepository(folder: string, limits: IndexLimits = INDEX_LIMITS): Collected {
+export function collectRepository(folder: string, limits: IndexLimits = INDEX_LIMITS, exact = false): Collected {
   const root = realpathSync(folder);
+  if (exact && root !== folder) throw new Error("the folder now leads somewhere else");
   const inGit = isGitTree(root);
   let commit: string | null = null;
   if (inGit) {
@@ -719,9 +720,9 @@ function resolveSpec(from: string, spec: string, files: Set<string>, resolver: R
   return based ?? packageFile(spec, files, resolver.packages);
 }
 
-export function buildCodeMap(folder: string, options: { previous?: CodeMap | null; limits?: IndexLimits } = {}): { map: CodeMap; stats: IndexStats } {
+export function buildCodeMap(folder: string, options: { previous?: CodeMap | null; limits?: IndexLimits; exact?: boolean } = {}): { map: CodeMap; stats: IndexStats } {
   const limits = options.limits ?? INDEX_LIMITS;
-  const { state, sources, configs, skipped, truncated } = collectRepository(folder, limits);
+  const { state, sources, configs, skipped, truncated } = collectRepository(folder, limits, options.exact);
   const previous = options.previous?.version === CODE_MAP_VERSION ? options.previous.files : {};
   const files: Record<string, CodeFile> = {};
   let symbols = 0;
@@ -797,12 +798,13 @@ export function runIndexer(args: string[]): Record<string, unknown> {
   if (command !== "index" || !folder || !out) throw new Error(USAGE);
   const started = Date.now();
   const previous = readPrevious(flag("--previous") ?? out);
+  const exact = rest.includes("--exact");
   let built;
   try {
-    built = buildCodeMap(folder, { previous });
+    built = buildCodeMap(folder, { previous, exact });
   } catch (error) {
     if (!previous) throw error;
-    built = buildCodeMap(folder);
+    built = buildCodeMap(folder, { exact });
   }
   const bytes = writeMap(out, built.map);
   const { commit, dirty, tree, truncated } = built.map;

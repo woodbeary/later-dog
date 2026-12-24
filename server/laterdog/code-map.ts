@@ -32,6 +32,7 @@ export interface QueryInput extends RepositoryRef {
 
 export interface IndexInput extends RepositoryRef {
   root: string;
+  exact?: boolean;
   timeoutMs?: number;
   signal?: AbortSignal;
 }
@@ -162,7 +163,7 @@ export function indexRepository(input: IndexInput): Promise<IndexReport> {
     const incoming = incomingFile(input);
     const previous = snapshotFiles(input)[0];
     try {
-      const answer = await runScript(["index", input.root, "--out", incoming, ...(previous ? ["--previous", previous] : [])], {
+      const answer = await runScript(["index", input.root, "--out", incoming, ...(previous ? ["--previous", previous] : []), ...(input.exact ? ["--exact"] : [])], {
         timeoutMs: input.timeoutMs ?? INDEX_TIMEOUT_MS, signal: input.signal,
       });
       const { commit, dirty, tree, files, symbols, calls, truncated, parsed, reused, skipped } = answer as unknown as Required<IndexReport>;
