@@ -266,6 +266,8 @@ const featureConfigSchema = z.object({
   voiceNoteButton: z.boolean().optional(),
   callButton: z.boolean().optional(),
   neverAskOnFullAccess: z.boolean().optional(),
+  codeMap: z.boolean().optional(),
+  taskTable: z.boolean().optional(),
 });
 const onboardingConfigSchema = z.object({
   completedAt: z.string().trim().max(40).optional(),
@@ -514,7 +516,7 @@ export interface AppConfig {
   context?: { rebuildBytes?: number; compactAt?: number; autoCompact?: boolean; harnessCompaction?: boolean };
   memory?: { captureQuietMs?: number; tidyHour?: number };
   localVm?: { mode?: "shared" | "per-bot" | "pool"; maxInstances?: number; idleTimeoutMinutes?: number };
-  features?: { skillAuthoring?: boolean; showToolCalls?: boolean; stepUpdates?: boolean; browser?: boolean; pageTools?: boolean; settledInputs?: boolean; clickWatch?: boolean; sharedComputers?: boolean; claudeUserMcp?: boolean; llmThreadTitles?: boolean; autoRecall?: boolean; skillsLibrary?: boolean; cloudDictation?: boolean; typingSuggestions?: boolean; smarterSuggestions?: boolean; autoReview?: boolean; voiceNoteButton?: boolean; callButton?: boolean; neverAskOnFullAccess?: boolean };
+  features?: { skillAuthoring?: boolean; showToolCalls?: boolean; stepUpdates?: boolean; browser?: boolean; pageTools?: boolean; settledInputs?: boolean; clickWatch?: boolean; sharedComputers?: boolean; claudeUserMcp?: boolean; llmThreadTitles?: boolean; autoRecall?: boolean; skillsLibrary?: boolean; cloudDictation?: boolean; typingSuggestions?: boolean; smarterSuggestions?: boolean; autoReview?: boolean; voiceNoteButton?: boolean; callButton?: boolean; neverAskOnFullAccess?: boolean; codeMap?: boolean; taskTable?: boolean };
   onboarding?: { completedAt?: string; version?: number; reelSeen?: boolean; hintsSeen?: string[]; firstTurnAt?: string };
   browserProfiles?: BrowserProfile[];
   browserEngine?: { attachCdpUrl?: string };
@@ -710,6 +712,14 @@ export function settledInputsEnabled(cfg: AppConfig): boolean {
 
 export function clickWatchEnabled(cfg: AppConfig): boolean {
   return cfg.features?.clickWatch !== false;
+}
+
+export function codeMapEnabled(cfg: AppConfig): boolean {
+  return cfg.features?.codeMap === true;
+}
+
+export function taskTableEnabled(cfg: AppConfig): boolean {
+  return cfg.features?.taskTable === true;
 }
 
 export function sharedComputersEnabled(cfg: AppConfig): boolean {

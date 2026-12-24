@@ -19,6 +19,7 @@ export interface CatalogProfile {
   insideTask?: boolean;
   swarm?: boolean;
   poolFolder?: boolean;
+  taskTable?: boolean;
   botId: string;
 }
 
@@ -33,6 +34,7 @@ export function catalogProfileFromEnv(env: NodeJS.ProcessEnv): CatalogProfile {
     insideTask: env.LATERDOG_IN_TASK === "1",
     swarm: env.LATERDOG_SWARM === "1",
     poolFolder: env.LATERDOG_POOL_FOLDER === "1",
+    taskTable: env.LATERDOG_TASK_TABLE === "1",
     memoryEnabled: env.LATERDOG_MEMORY_ENABLED !== "0",
     botId: env.LATERDOG_BOT_ID ?? "",
   };
@@ -1004,6 +1006,48 @@ const TOOL_DEFINITIONS = [
       required: ["name"],
     },
   },
+  {
+    name: "table_create",
+    description:
+      "Make a shared task table for work you lead, when it is split between several dogs or helpers; for your own checklist use set_plan. Helpers claim its tasks one at a time and the person sees one progress row in this chat. Name in helpers the other dogs that may work on it, as list_bots prints them; your own helpers and tasks started from this chat need not be named. Then start them with coordinate_bots, start_tasks or your own helpers and give them the table id. The table is finished only after its final check.",
+    inputSchema: { type: "object", additionalProperties: false, required: ["goal", "tasks"], properties: {
+      goal: { type: "string", minLength: 1, maxLength: 400 },
+      tasks: { type: "array", minItems: 1, maxItems: 100, items: { type: "object", additionalProperties: false, required: ["title"], properties: {
+        title: { type: "string", minLength: 1, maxLength: 80 },
+        detail: { type: "string", maxLength: 4000, description: "Everything a helper needs: it sees only this." },
+      } } },
+      check: { type: "string", minLength: 1, maxLength: 2000, description: "What the final check must verify before the table is finished." },
+      helpers: { type: "array", maxItems: 20, items: { type: "string", minLength: 1, maxLength: 200 } },
+      lease_minutes: { type: "integer", minimum: 1, maximum: 120, description: "How long a claim lasts before the task reopens; default 15." },
+    } },
+  },
+  {
+    name: "table_claim",
+    description:
+      "Take a task from a shared table before working on it. It is yours until the lease ends, and no one else can hold it meanwhile. With no arguments, takes the next open task on a table you may work on; once every task is in, it hands out the final check. To keep a task longer, call it again with your claim_id before the lease ends.",
+    inputSchema: { type: "object", additionalProperties: false, properties: {
+      table_id: { type: "string" },
+      task_id: { type: "string", description: "A certain task, such as t3, or check. Needs table_id when you can work on more than one table." },
+      claim_id: { type: "string", description: "Only to keep a task you already hold." },
+    } },
+  },
+  {
+    name: "table_finish",
+    description:
+      "Report a task you claimed: what came of it, and the evidence that shows it (command output, file, link or line you checked). A claim whose lease has ended is refused and nothing is written. For the final check also give passed; with passed false, reopen lists tasks to be done again.",
+    inputSchema: { type: "object", additionalProperties: false, required: ["claim_id", "result", "evidence"], properties: {
+      claim_id: { type: "string" },
+      result: { type: "string", minLength: 1, maxLength: 4000 },
+      evidence: { type: "string", minLength: 1, maxLength: 4000 },
+      passed: { type: "boolean", description: "Final check only." },
+      reopen: { type: "array", maxItems: 100, items: { type: "string" }, description: "Final check only, with passed false." },
+    } },
+  },
+  {
+    name: "table_show",
+    description: "Read a shared table: every task, who holds it and what was reported. Without table_id, lists the tables you may work on.",
+    inputSchema: { type: "object", additionalProperties: false, properties: { table_id: { type: "string" } } },
+  },
 ].map((tool) => {
   const annotations = agentToolAnnotations(tool.name);
   return annotations ? { ...tool, annotations } : tool;
@@ -1016,6 +1060,7 @@ const EMAIL_TOOL_NAMES = new Set(["email_me"]);
 const PHONE_TOOL_NAMES = new Set(["read_phone", "add_to_phone", "change_on_phone", "nearby_places"]);
 const VOICE_TOOL_NAMES = new Set(["send_voice_note"]);
 const WATCHER_TOOL_NAMES = new Set(["create_options_card"]);
+export const PACK_TABLE_TOOL_NAMES: ReadonlySet<string> = new Set(["table_create", "table_claim", "table_finish", "table_show"]);
 
 const CLOUD_HOME_SURFACE = {
   type: "string", enum: ["auto", "cloud", "mac"],
@@ -1070,7 +1115,8 @@ function catalogTools(profile: CatalogProfile) {
     (profile.memoryEnabled !== false || (tool.name !== "memory_update" && tool.name !== "memory_log")) &&
     (profile.insideTask !== true || tool.name !== "start_tasks") &&
     (profile.swarm === true || tool.name !== "start_swarm") &&
-    (profile.poolFolder === true || tool.name !== "folder"));
+    (profile.poolFolder === true || tool.name !== "folder") &&
+    (profile.taskTable === true || !PACK_TABLE_TOOL_NAMES.has(tool.name)));
   const AUTHORING_TOOLS = profile.skillAuthoring
     ? BOT_SCOPED_TOOLS
     : BOT_SCOPED_TOOLS.filter((tool) => !SKILL_TOOL_NAMES.has(tool.name));

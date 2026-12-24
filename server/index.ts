@@ -148,6 +148,7 @@ import { installSwarm, swarmOn } from "./laterdog/swarm-wiring.ts";
 import { briefStep, pageViewOf, SHOWN_PAGE_ROW_CAP, shownPageReached, shownPageStart, type PageView } from "./message-pages.ts";
 import { requestedPageSize, snapshotPageSize } from "./laterdog/snapshot-page.ts";
 import { helperSelection, startedFromTask } from "./laterdog/dog-tasks.ts";
+import { installPackTable } from "./laterdog/pack-table-tools.ts";
 import { createSharedJoins } from "./laterdog/shared-join.ts";
 import { configuredSpeechKey, SpeechCache } from "./laterdog/speech-cache.ts";
 import { mp3DurationMs } from "./laterdog/mp3-duration.ts";
@@ -295,6 +296,7 @@ import {
   openCodeProviderKeys,
   settledInputsEnabled,
   clickWatchEnabled,
+  taskTableEnabled,
 } from "./config.ts";
 import { sweepThreadEventLogs, type ThreadLogRetentionCandidate } from "./thread-retention.ts";
 import { ComputerControl } from "./computer-control.ts";
@@ -3351,6 +3353,7 @@ function agentsIntegration(
       LATERDOG_SHARED_COMPUTERS_ENABLED: lendingEnabled() ? "1" : "0",
       LATERDOG_CLOUD_HOME: CLOUD_HOME ? "1" : "0",
       LATERDOG_POOL_FOLDER: CLOUD_HOME && poolChosen(DATA_DIR, botId) ? "1" : "0",
+      ...(taskTableEnabled(cfg) ? { LATERDOG_TASK_TABLE: "1" } : {}),
       LATERDOG_EMAIL_ME: CLOUD_HOME && deliverOwnerEmail ? "1" : "0",
       LATERDOG_PHONE: phoneToolsEnabled() ? "1" : "0",
       LATERDOG_IN_TASK: startedFromTask(store.taskByThread(botId, threadId)?.openedBy, botId) ? "1" : "0",
@@ -14942,6 +14945,7 @@ INTERNAL_ROUTES.push(createStopAllRoute({
   active: (capability) => internalCapabilityIsActive(capability as InternalCapability),
   stop: (dog, threadId) => stopChildren(childStop, dog, threadId, "dog"),
 }));
+INTERNAL_ROUTES.push(installPackTable({ dataDir: DATA_DIR, store, enabled: () => taskTableEnabled(cfg), active: (capability) => internalCapabilityIsActive(capability as InternalCapability), guestDriven: cloudGuestDriven }).route);
 function accountUsageInputs(): AccountUsageInput[] {
   const plans = new Map(planAccountsFromInstances(instanceConfigs(cfg)).map((account) => [account.id, account]));
   const accounts = batteryAccounts();
