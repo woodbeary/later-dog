@@ -5,6 +5,7 @@ import { dirname } from "node:path";
 import { BOT_PROFILE_LIMITS } from "../../shared/bot-profile.ts";
 import { lineDiff, soulDiffLines } from "../../shared/line-diff.ts";
 import { isSkillName, parseSkillMd } from "../../shared/skill-md.ts";
+import { isSpecializeCard, SPECIALIZE_CARD } from "../../shared/quiet-card.ts";
 import type { OptionCardData } from "../../shared/wire.ts";
 import { writeFileAtomic } from "../atomic.ts";
 import { asksToCloseQuestion } from "./close-question.ts";
@@ -19,13 +20,14 @@ import {
 } from "./specialize-mine.ts";
 import { fenced, jsonObject, scoreArm, scoreLine, strictlyBetter, worse, type Guidance, type Score, type Writer } from "./specialize-score.ts";
 
-const CARD = "specialize-";
-const UNDO_CARD = "specialize-undo-";
+const UNDO_CARD = `${SPECIALIZE_CARD}undo-`;
 const ENABLE = "Enable";
 const NOT_NOW = "Not now";
 const UNDO = "Undo";
 const KEEP = "Keep";
 const KEPT_RECORDS = 20;
+const SCORE_CALLS = 2 * 2 * MAX_HELD;
+const PROPOSE_CALLS = 2;
 const WRITE_TIMEOUT_MS = 180_000;
 const SKILL_BODY_CHARS = 8_000;
 const SKILL_DESCRIPTION_CHARS = 300;
@@ -119,13 +121,14 @@ export interface SpecializeAsk {
   sendId?: string;
   replyToId?: string;
   sender?: Message["sender"];
+  answeredBy?: OptionCardData["answeredBy"];
   busy: boolean;
   fromOwner: (message: Message) => boolean;
 }
 
 export type SpecializeReply = { status: number; body: Record<string, unknown> };
 
-export const isSpecializeCard = (requestId: string): boolean => requestId.startsWith(CARD);
+export { isSpecializeCard };
 
 export function changeDigest(change: SpecializeChange): string {
   const parts = change.kind === "soul"
@@ -250,8 +253,10 @@ export function changeDiff(change: SpecializeChange): string[] {
 
 const skillDigest = (skillMd: string) => createHash("sha256").update(skillMd).digest("hex");
 
+const TRICK_READ = "The test had the trick read in full; in real chats the dog reads it only when it chooses to.";
+
 const scoreGist = (current: Score, candidate: Score): string =>
-  `On ${current.total} newer turns: now ${scoreLine(current)}; with this trick ${scoreLine(candidate)}. Scored by this dog's own writing model.`;
+  `On ${current.total} newer turns: now ${scoreLine(current)}; with this trick ${scoreLine(candidate)}. Scored by this dog's own writing model. ${TRICK_READ}`;
 
 const comparison = (current: Score, candidate: Score): string[] => [
   `On ${current.total} newer turns it did not learn from:`,
@@ -297,7 +302,7 @@ export class Specialize {
     const message = this.deps.store.appendMessage(ask.threadId, {
       role: "user", kind: "text", text: ask.text, replyToId: ask.replyToId, sendId: ask.sendId, sender: ask.sender,
     });
-    this.start(botId, ask.threadId, request, ask.fromOwner);
+    this.start(botId, ask.threadId, request, ask.fromOwner, ask.answeredBy);
     return { status: 202, body: { ok: true, threadId: ask.threadId, message } };
   }
 
@@ -349,9 +354,9 @@ export class Specialize {
     });
   }
 
-  private start(botId: string, threadId: string, request: SpecializeRequest, fromOwner: (message: Message) => boolean): void {
+  private start(botId: string, threadId: string, request: SpecializeRequest, fromOwner: (message: Message) => boolean, answeredBy?: OptionCardData["answeredBy"]): void {
     if (request === "undo") {
-      void this.serial(botId, () => this.undoLatest(botId, threadId)).catch((error: unknown) => this.report(botId, threadId, error));
+      void this.serial(botId, () => this.undoLatest(botId, threadId, answeredBy)).catch((error: unknown) => this.report(botId, threadId, error));
       return;
     }
     if (this.running.has(botId)) {
@@ -370,9 +375,11 @@ export class Specialize {
       this.say(threadId, "There is no applied change to re-check.");
       return;
     }
+    const calls = request === "check" ? SCORE_CALLS : PROPOSE_CALLS + SCORE_CALLS * (this.latestApplied(botId) ? 2 : 1);
+    const cost = `This can take a few minutes and up to ${calls} model calls on your account.`;
     this.say(threadId, request === "check"
-      ? "Re-checking the last change on newer turns. This can take a few minutes."
-      : "Looking over what you accepted and corrected. This can take a few minutes.");
+      ? `Re-checking the last change on newer turns. ${cost}`
+      : `Looking over what you accepted and corrected. ${cost}`);
     this.running.set(botId, this.work(botId, threadId, request, fromOwner)
       .catch((error: unknown) => this.report(botId, threadId, error))
       .finally(() => this.running.delete(botId)));
@@ -472,7 +479,7 @@ export class Specialize {
     let requestId: string;
     let messageId: string;
     if (change.kind === "soul") {
-      requestId = `${CARD}${randomUUID().slice(0, 8)}-${changeDigest(change)}`;
+      requestId = `${SPECIALIZE_CARD}${randomUUID().slice(0, 8)}-${changeDigest(change)}`;
       messageId = this.post(threadId, {
         title: `Specialize ${dog.name}?`,
         subtitle: [...comparison(current, candidate), "", diff].join("\n"),
@@ -493,6 +500,7 @@ export class Specialize {
         "A trick did better on newer turns. Nothing changes unless you turn it on with the card below.",
         "",
         ...comparison(current, candidate),
+        TRICK_READ,
         "",
         diff,
       ].join("\n"));
@@ -585,7 +593,7 @@ export class Specialize {
     const undoRequestId = `${UNDO_CARD}${randomUUID()}`;
     const posted = this.post(record.threadId, {
       title: change.kind === "soul" ? "Instructions updated" : `Trick "${change.name}" is on`,
-      subtitle: `${UNDO} puts back the previous version exactly. You can also say /specialize undo later, or /specialize check once there are newer chats.`,
+      subtitle: `${UNDO} puts back the previous version exactly, and you can also say /specialize undo later. ${KEEP} does not lock it in: /specialize check, or the next run, scores it on newer chats and puts the previous version back without asking if this change does worse.`,
       options: [UNDO, KEEP],
       requestId: undoRequestId,
     });
@@ -607,9 +615,9 @@ export class Specialize {
     return { error: "stale" in undone ? "That skill has been edited since, so I left it as it is." : undone.error };
   }
 
-  private async undo(botId: string, record: SpecializeRecord, threadId: string): Promise<SpecializeReply> {
+  private async undo(botId: string, record: SpecializeRecord, threadId: string, answeredBy?: OptionCardData["answeredBy"]): Promise<SpecializeReply> {
     const settle = (answered: string) => {
-      if (record.undoMessageId && this.open(record, record.undoMessageId)) this.settle(record.threadId, record.undoMessageId, { answered });
+      if (record.undoMessageId && this.open(record, record.undoMessageId)) this.settle(record.threadId, record.undoMessageId, { answered, ...(answeredBy ? { answeredBy } : {}) });
     };
     if (record.stage !== "applied") {
       settle(UNDO);
@@ -626,13 +634,13 @@ export class Specialize {
     return { status: 200, body: { ok: true, outcome: "answered" } };
   }
 
-  private async undoLatest(botId: string, threadId: string): Promise<void> {
+  private async undoLatest(botId: string, threadId: string, answeredBy?: OptionCardData["answeredBy"]): Promise<void> {
     const record = this.latestApplied(botId);
     if (!record) {
       this.say(threadId, "There is no applied change to undo.");
       return;
     }
-    await this.undo(botId, record, threadId);
+    await this.undo(botId, record, threadId, answeredBy);
   }
 
   private latestApplied(botId: string): SpecializeRecord | undefined {

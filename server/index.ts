@@ -6366,9 +6366,9 @@ async function respondToCard(input: {
   if (!bot) return { ok: false, status: 404, error: "The chat is gone." };
   const cardMessage = store.messagesFor(threadId).find((candidate) => candidate.card?.requestId === requestId);
   const card = cardMessage?.card;
+  if (isSpecializeCard(requestId)) return { ok: false, status: 409, error: "Answer this one on screen." };
   const refused = liveDecisionRefusal(card);
   if (refused) return { ok: false, status: 409, error: refused };
-  if (isSpecializeCard(requestId)) return { ok: false, status: 409, error: "Answer this one on screen." };
   let result: CardRespondResult = { ok: true };
   await answeringCardAs(auth, threadId, requestId, async () => {
     if (card && resolvePeerComms(approvalBus, requestId, behavior)) return;
@@ -7145,17 +7145,20 @@ const specialize = new Specialize({
 store.onChange((change) => specialize.noteChange(change));
 const specializeOwner = (auth: RequestAuth) =>
   sendsCommands({ scopes: auth.scopes, fromLocalTools: fromLocalTools(auth) }) && !(CLOUD_HOME && auth.kind === "session" && !cloudOwnerSession(auth));
-const specializeExchange = (auth: RequestAuth, botId: string, ask: Omit<SpecializeAsk, "fromOwner" | "busy">) => {
+const specializeExchange = (auth: RequestAuth, botId: string, ask: Omit<SpecializeAsk, "fromOwner" | "busy" | "answeredBy">) => {
   if (!specializeOwner(auth)) return null;
   const asker = auth.kind === "session" ? actorKey(auth) : undefined;
-  return specialize.exchange(botId, { ...ask, busy: threadBusy(botId, ask.threadId), fromOwner: (message) => !message.sender ||
+  return specialize.exchange(botId, { ...ask, answeredBy: cardAnswererFor(auth), busy: threadBusy(botId, ask.threadId), fromOwner: (message) => !message.sender ||
     (CLOUD_HOME ? cloudProvenOwnerPerson(message.sender.id) : !sharedMembership() || message.sender.id === asker) });
 };
 const answerSpecialize = async (res: ServerResponse, auth: RequestAuth, threadId: string, requestId: string, body: { message?: unknown; dismiss?: unknown }) => {
   if (!specializeOwner(auth)) return json(res, 403, { error: "Only the owner can answer this." });
   const bot = store.botByThread(threadId);
   if (!bot) return json(res, 404, { error: "no such bot" });
-  const reply = await specialize.answer(bot.id, threadId, requestId, body);
+  let reply!: Awaited<ReturnType<Specialize["answer"]>>;
+  await answeringCardAs(auth, threadId, requestId, async () => {
+    reply = await specialize.answer(bot.id, threadId, requestId, body);
+  });
   return json(res, reply.status, reply.body);
 };
 

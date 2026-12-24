@@ -135,8 +135,9 @@ function examplesIn(chat: MineChat, input: MineInput): Example[] {
     const replies = chat.messages.slice(start + 1, asks[position + 1] ?? chat.messages.length).filter((message) => isReply(message, input.botId));
     const reply = replies.map((message) => message.text!.trim()).join("\n\n");
     const context = before;
-    before = reply && !specializeRequest(ask.text ?? "") ? `Ask: ${clean(ask.text ?? "", BEFORE_CHARS / 2)}\nReply: ${clean(reply, BEFORE_CHARS / 2)}` : "";
-    if (!reply || !isOwnerTurn(ask, input.fromOwner)) continue;
+    const owned = isOwnerTurn(ask, input.fromOwner);
+    before = reply && owned ? `Ask: ${clean(ask.text ?? "", BEFORE_CHARS / 2)}\nReply: ${clean(reply, BEFORE_CHARS / 2)}` : "";
+    if (!reply || !owned) continue;
     const followUp = next && isOwnerTurn(next, input.fromOwner) ? next : undefined;
     const decisions = input.decisions.filter((row) => {
       const at = Date.parse(row.at);

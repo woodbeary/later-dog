@@ -276,6 +276,34 @@ describe("mining the owner's turns", () => {
   });
 });
 
+describe("another person's words", () => {
+  it("are never the earlier exchange of an owner's turn", () => {
+    const h = harness();
+    h.chats.ask("shared", "Guest wording about the offsite", "Guest reply.", { sender: { id: "guest", name: "G" } as never });
+    h.chats.ask("shared", "Draft the weekly note", "A long note.");
+    h.chats.ask("shared", "no, shorter", "Short note.");
+    const examples = mineExamples({
+      botId: h.botId, dogIds: new Set([h.botId]), chats: [{ threadId: "shared", messages: h.chats.messagesFor("shared") }],
+      decisions: [], fromOwner: (message) => message.sender?.id !== "guest", scrub: scrubber([]),
+    });
+    expect(examples.map((example) => example.ask)).toEqual(["Draft the weekly note"]);
+    expect(JSON.stringify(examples)).not.toContain("Guest");
+  });
+});
+
+describe("what a run says first", () => {
+  it("names how many model calls it can take, and that a kept change can still be put back", async () => {
+    const h = harness();
+    enoughChats(h);
+    const [first] = await say(h, "/specialize");
+    expect(first).toContain("up to 50 model calls");
+    await choose(h, lastCard(h).requestId!, "Enable");
+    expect(lastCard(h).subtitle).toContain("puts the previous version back without asking");
+    const [again] = await say(h, "/specialize");
+    expect(again).toContain("up to 98 model calls");
+  });
+});
+
 describe("what the models and the chat are shown", () => {
   const password = "correct-horse-battery";
   const key = "sk-ant-api03-abcdefghijklmnopqrstuvwxyz012345";
@@ -541,6 +569,8 @@ describe("a trick change", () => {
     expect(card.skillRequest).toMatchObject({ name: "short-notes", suggested: true });
     expect(card.subtitle).toContain("6/6 passed");
     expect(h.chats.messagesFor("main").at(-2)!.text).toContain(`+${RULE}`);
+    expect(card.subtitle).toContain("read in full");
+    expect(h.chats.messagesFor("main").at(-2)!.text).toContain("read in full");
     expect(readSkillFile(h.botId, "short-notes")).toBeNull();
     await enable(h, card);
     expect(readSkillFile(h.botId, "short-notes")).toBe(skillMd(RULE));

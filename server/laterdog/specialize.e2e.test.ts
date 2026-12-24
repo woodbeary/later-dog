@@ -78,11 +78,14 @@ describe("specializing on the fake engine", () => {
 
       await respond(bot.threadId, offer.requestId!, "Enable");
       expect(await soul()).toContain(RULE);
+      expect((await cards(bot.threadId))[0]!.card!.answeredBy).toMatchObject({ kind: "loopback" });
       const undo = (await cards(bot.threadId))[1]!.card!;
       expect(undo.options).toEqual(["Undo", "Keep"]);
 
-      await respond(bot.threadId, undo.requestId!, "Undo");
-      expect(await soul()).toBe(SOUL);
+      await send(bot.threadId, "/specialize undo");
+      await expect.poll(soul, { timeout: 10_000 }).toBe(SOUL);
+      await expect.poll(async () => (await cards(bot.threadId))[1]!.card!.answeredBy, { timeout: 10_000 }).toMatchObject({ kind: "loopback" });
+      expect((await cards(bot.threadId))[1]!.card).toMatchObject({ requestId: undo.requestId, answered: "Undo" });
       expect(booked()).toBe(25);
     } finally {
       await fixture.close();

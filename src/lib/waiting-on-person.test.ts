@@ -22,4 +22,10 @@ describe("waiting on the person", () => {
     expect(pendingApprovals([suggested, approval]).map(isSuggestion)).toEqual([false, true]);
     expect(pendingApprovals([suggested]).map(isSuggestion)).toEqual([true]);
   });
+
+  it("is not waiting on a specialize offer or its Undo card", () => {
+    for (const requestId of ["specialize-1a2b3c4d-digest", "specialize-undo-1a2b3c4d"]) {
+      expect(waitingOnPerson({ messages: [card({ requestId })], activeLeafId: undefined }), requestId).toBe(false);
+    }
+  });
 });
