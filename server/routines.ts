@@ -265,6 +265,7 @@ export interface RoutineManagerOptions {
   objectOwned?: (botId: string) => boolean;
   beforeStart?: (run: RoutineRun) => Promise<boolean>;
   runCheck?: (run: RoutineRun, command: string, threadId: string, signal: AbortSignal) => Promise<RoutineCheckResult> | null;
+  automaticHeld?: () => boolean;
 }
 
 export interface ObjectOccurrence {
@@ -670,9 +671,11 @@ export class RoutineManager {
 
   wakeHold(horizonMs = WAKE_HORIZON_MS): { hold: boolean; reason?: "running" | "due"; at?: number } {
     const now = this.now();
-    if (this.runs.some((run) => ["queued", "running", "waiting"].includes(run.status))) return { hold: true, reason: "running" };
+    const held = this.options.automaticHeld?.() === true;
+    const stuck = (run: RoutineRun) => held && run.status === "queued" && (run.triggerSource ?? (run.manual ? "manual" : "schedule")) !== "manual";
+    if (this.runs.some((run) => ["queued", "running", "waiting"].includes(run.status) && !stuck(run))) return { hold: true, reason: "running" };
     const due = this.routines
-      .filter((routine) => routine.enabled && routine.nextRunAt != null && routine.nextRunAt <= now + horizonMs)
+      .filter((routine) => routine.enabled && routine.nextRunAt != null && routine.nextRunAt <= now + horizonMs && !(held && routine.nextRunAt <= now))
       .map((routine) => routine.nextRunAt!)
       .sort((a, b) => a - b)[0];
     return due === undefined ? { hold: false } : { hold: true, reason: "due", at: due };
@@ -1207,7 +1210,8 @@ export class RoutineManager {
           await this.options.interruptTurn?.(run.botId, threadId, cloneRun(run)).catch(() => {});
         }
       }
-      const dueRoutines = this.routines.filter(
+      const held = this.options.automaticHeld?.() === true;
+      const dueRoutines = held ? [] : this.routines.filter(
         (routine) => routine.enabled && routine.nextRunAt != null && routine.nextRunAt <= now && !this.options.objectOwned?.(routine.botId),
       );
       const scheduledRuns: RoutineRun[] = [];
@@ -1232,6 +1236,7 @@ export class RoutineManager {
         const run = this.runs.find((candidate) => candidate.id === id);
         if (!run || run.status !== "queued" || this.checks.has(run.id)) continue;
         const triggerSource = run.triggerSource ?? (run.manual ? "manual" : "schedule");
+        if (held && triggerSource !== "manual") continue;
         if (triggerSource === "schedule") {
           if (scheduledStarts >= ROUTINE_STARTS_PER_TICK) continue;
           if (dueTogether(run) > ROUTINE_STARTS_PER_TICK && now < run.scheduledFor + routineSpreadMs(run.id)) continue;

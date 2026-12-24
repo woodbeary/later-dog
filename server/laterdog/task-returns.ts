@@ -34,6 +34,7 @@ export interface TaskReturnDeps {
   dogExists(botId: string): boolean;
   resume(botId: string, parentThreadId: string, text: string, line: string, settled: () => void): Promise<unknown>;
   note?(line: string): void;
+  held?(startedAt: number): boolean;
   now?: () => number;
   every?: (run: () => void, ms: number) => { stop(): void };
   after?: (run: () => void, ms: number) => void;
@@ -99,7 +100,7 @@ export function installTaskReturns(deps: TaskReturnDeps) {
   };
 
   const settle = (record: TaskReturn, quietCheck: boolean): boolean => {
-    if (record.state !== "running") return false;
+    if (record.state !== "running" || deps.held?.(record.startedAt)) return false;
     if (!deps.dogExists(record.botId)) { end(record, "dropped", { returnedAt: now() }); return false; }
     if (deps.busy(record.botId, record.threadId)) {
       if (record.quietSince !== undefined) { delete record.quietSince; save(); }
@@ -118,7 +119,7 @@ export function installTaskReturns(deps: TaskReturnDeps) {
   };
 
   const passBack = () => {
-    const due = load().filter((record) => record.returnedAt === undefined && record.state !== "running" && record.state !== "dropped");
+    const due = load().filter((record) => record.returnedAt === undefined && record.state !== "running" && record.state !== "dropped" && !deps.held?.(record.startedAt));
     const byParent = new Map<string, TaskReturn[]>();
     for (const record of due) {
       const key = `${record.botId}\0${record.parentThreadId}`;
