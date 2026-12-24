@@ -42,7 +42,7 @@ export default defineConfig({
       ],
       setupFiles: ["server/testing/setup.ts"],
       fileParallelism: false,
-      sequence: { sequencer: DurationSequencer },
+      sequence: process.env.LATERDOG_CLOCK_AHEAD_DAYS ? {} : { sequencer: DurationSequencer },
       testTimeout: 20_000,
       hookTimeout: 30_000,
     },

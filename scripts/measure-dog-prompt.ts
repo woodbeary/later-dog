@@ -1,6 +1,8 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { AppConfig } from "../server/config.ts";
+import { isAmbientLaterDogKey } from "../server/testing/laterdog-env.ts";
 
 type Engine = "claude" | "codex";
 type DogKind = "main" | "helpers" | "group" | "started";
@@ -11,18 +13,52 @@ export const ENGINE_MODELS: Readonly<Record<Engine, string>> = { claude: "claude
 
 export type Measured = { stableBytes: number; volatileBytes: number; firstNoteBytes: number; stableTokens: number; volatileTokens: number; totalTokens: number; resentNoteBytes?: number };
 export type Measurement = Record<string, Measured>;
+export interface PromptGrowth { key: string; part: "stableBytes" | "firstNoteBytes"; before: number; now: number }
 
+export const BASELINE_PATH = join(import.meta.dirname, "dog-prompt-baseline.json");
+export const RECORD_BASELINE = "node --experimental-strip-types scripts/measure-dog-prompt.ts --save scripts/dog-prompt-baseline.json";
+const COUNTED_DATA_DIR = "/home/sam/.laterdog";
+const COUNTED_TIME_ZONE = "America/Los_Angeles";
 const SIMULATED_TURNS = 100;
+export const COUNTED_PROFILE = { aboutMe: "Sam runs a small online shop and is not a programmer.", askFirst: ["spending money"] };
 
 const tokens = (bytes: number) => Math.ceil(bytes / 4);
-const bytesOf = (text: string) => Buffer.byteLength(text, "utf8");
 
-async function measure(dumpDir?: string): Promise<Measurement> {
-  const home = mkdtempSync(join(tmpdir(), "laterdog-measure-"));
+export function readBaseline(path = BASELINE_PATH): Measurement {
+  return JSON.parse(readFileSync(path, "utf8")) as Measurement;
+}
+
+export function promptGrowth(current: Measurement, baseline: Measurement): PromptGrowth[] {
+  return Object.entries(current).flatMap(([key, now]) => (["stableBytes", "firstNoteBytes"] as const).flatMap((part) => {
+    const before = baseline[key]?.[part] ?? 0;
+    return now[part] > before ? [{ key, part, before, now: now[part] }] : [];
+  }));
+}
+
+function quietEnvironment(home: string): () => void {
+  const was = { ...process.env };
+  for (const name of Object.keys(process.env)) if (isAmbientLaterDogKey(name)) delete process.env[name];
   process.env.LATERDOG_HOME = home;
+  process.env.TZ = COUNTED_TIME_ZONE;
+  return () => {
+    for (const name of Object.keys(process.env)) if (!(name in was)) delete process.env[name];
+    Object.assign(process.env, was);
+  };
+}
+
+export async function measure(dumpDir?: string): Promise<Measurement> {
+  const home = mkdtempSync(join(tmpdir(), "laterdog-measure-"));
+  const restoreEnvironment = quietEnvironment(home);
   try {
+    const { DATA_DIR } = await import("../server/config.ts");
+    const portable = (text: string) => text.replaceAll(DATA_DIR, COUNTED_DATA_DIR);
+    const bytesOf = (text: string) => Buffer.byteLength(portable(text), "utf8");
     const sp = await import("../server/system-prompt.ts");
+    const config = await import("../server/config.ts");
+    const pages = await import("../server/laterdog/page-tools.ts");
+    const cloudComputer = { pageTools: pages.pageToolsEnabled({} as AppConfig), settledInputs: config.settledInputsEnabled({} as AppConfig) };
     const ws = await import("../server/workspace.ts");
+    const skills = await import("../server/skills.ts");
     const surface = await import("../server/surface.ts");
     const work = await import("../server/laterdog/work-updates.ts");
     const recent = await import("../server/recent-work.ts");
@@ -32,7 +68,6 @@ async function measure(dumpDir?: string): Promise<Measurement> {
     const crossRecall = await import("../server/laterdog/cross-dog-recall.ts");
     const google = await import("../server/laterdog/google.ts");
     const mainDog = await import("../server/laterdog/main-dog-prompt.ts");
-    const skills = await import("../server/skills.ts");
     const room = await import("../server/laterdog/room-prompt.ts");
     const sections = await import("../server/laterdog/volatile-sections.ts");
     const guide = await import("../server/laterdog/dog-guidance.ts").catch(() => null);
@@ -48,10 +83,13 @@ async function measure(dumpDir?: string): Promise<Measurement> {
     for (const topic of ["deploys", "taxes", "garden"]) {
       writeFileSync(join(dir, "memory", topic + ".md"), `---\ntitle: ${topic}\ndescription: notes about ${topic}\n---\nbody`);
     }
+    for (const { name } of skills.listSkills(dogId)) skills.removeSkill(dogId, name);
     for (let i = 0; i < 12; i++) {
-      const skillDir = join(dir, "skills", "skill-" + i);
-      mkdirSync(skillDir, { recursive: true });
-      writeFileSync(join(skillDir, "SKILL.md"), `---\nname: skill-${i}\ndescription: Does reusable task number ${i}, such as publishing a site or writing release notes.\n---\nBody`);
+      const name = "skill-" + i;
+      const content = `---\nname: ${name}\ndescription: Does reusable task number ${i}, such as publishing a site or writing release notes.\n---\nBody`;
+      for (const outcome of [skills.installSkill(dogId, "fixture", [{ path: "SKILL.md", content }]), skills.setSkillEnabled(dogId, name, true)]) {
+        if ("error" in outcome) throw new Error(`the fixture skill ${name} was not installed: ${outcome.error}`);
+      }
     }
     const now = Date.parse("2026-11-12T18:00:00Z");
     const recentAt = (said: string) => Array.from({ length: 6 }, (_, i) => ({
@@ -68,7 +106,7 @@ async function measure(dumpDir?: string): Promise<Measurement> {
     const soul = "Keep answers short. Ask before spending money. ".repeat(6);
     const owned = "Sam";
     const memory = (readOnly: boolean) => ws.memorySystemPrompt(dogId, { managedWrites: true, fileTools: true, readOnly });
-    const timeZone = "America/Los_Angeles";
+    const timeZone = COUNTED_TIME_ZONE;
     const today = sp.todayPrompt(timeZone, new Date(now));
     const guideParts = (engine: Engine, main: boolean) => guide
       ? (guide.guidanceParts ?? ((input: Parameters<typeof guide.guidancePart>[0]) => [guide.guidancePart(input)]))({ engine, agents: true, model: ENGINE_MODELS[engine], role: { main, title: "Research dog" }, background: true, conversation: "Can you look into why the shop's checkout page is slow and fix it?", kit: { cloudHome: true, ownComputer: true, vault: true, github: true, google: main, mac: true } })
@@ -82,10 +120,10 @@ async function measure(dumpDir?: string): Promise<Measurement> {
       const computer = kind === "started" ? null : "box";
       return sp.buildSystemPrompt(persona(main ? "Scout" : kind === "helpers" ? "Builder" : "Runner"), soul, [
         ...guideParts(engine, main),
-        { id: "user-profile", label: "About the user", text: sp.userProfileSystemPrompt({ aboutMe: "Sam runs a small online shop and is not a programmer.", askFirst: ["spending money"] }) },
+        ...sp.profileParts(COUNTED_PROFILE),
         { id: "owner-grant", label: "Owner's standing grant", text: owner.ownerGrantPrompt(owned) },
         { id: "files", label: "File locations", text: ws.workspaceLocationsPrompt(dogId, join(dir, "chat"), undefined) },
-        { id: "computer", label: "Computer", text: sp.computerPrompt(computer) },
+        { id: "computer", label: "Computer", text: sp.computerPrompt(computer, cloudComputer) },
         { id: "plan", label: "Surface", text: surface.surfacePrompt({ computer: computer ? "cloud" : null, browser: true }, { cloudHome: true }) },
         { id: "cloud-home", label: "My Cloud", text: sp.cloudHomePrompt(true, engine) },
         { id: "today", label: "Today", text: today },
@@ -130,14 +168,14 @@ async function measure(dumpDir?: string): Promise<Measurement> {
       const roomTeam = "\nTo get another dog's help, here or in another group chat, use coordinate_bots (list_bots has the ids) instead of a native helper, then end your turn; their results resume you. Plain @mentions are only for conversational replies in this room.";
       return sp.buildSystemPrompt(identity, soul, [
         ...guideParts(engine, false),
-        { id: "user-profile", label: "About the user", text: sp.userProfileSystemPrompt({ aboutMe: "Sam runs a small online shop and is not a programmer.", askFirst: ["spending money"] }) },
+        ...sp.profileParts(COUNTED_PROFILE),
         { id: "owner-grant", label: "Owner's standing grant", text: owner.ownerGrantPrompt(owned) },
         { id: "coordination", label: "Team", text: guide?.ROOM_TEAM_PROMPT ? `\n${guide.ROOM_TEAM_PROMPT}` : roomTeam },
         { id: "credential", label: "Credentials", text: `\n${credentialFor(true).trim()}` },
         { id: "routine", label: "Routines", text: `\n${sp.ROUTINE_PROMPT.trim()}` },
         { id: "profile", label: "Profile changes", text: `\n${sp.PROFILE_PROMPT.trim()}` },
         { id: "files", label: "File locations", text: ws.workspaceLocationsPrompt(dogId, join(dir, "chat"), undefined) },
-        { id: "computer", label: "Computer", text: sp.computerPrompt("box") },
+        { id: "computer", label: "Computer", text: sp.computerPrompt("box", cloudComputer) },
         { id: "plan", label: "Surface", text: surface.surfacePrompt({ computer: "cloud", browser: true }, { cloudHome: true }) },
         { id: "cloud-home", label: "My Cloud", text: sp.cloudHomePrompt(true, engine) },
         { id: "today", label: "Today", text: today },
@@ -169,14 +207,15 @@ async function measure(dumpDir?: string): Promise<Measurement> {
         };
         if (dumpDir) {
           mkdirSync(dumpDir, { recursive: true });
-          writeFileSync(join(dumpDir, `${kind}-${engine}.stable.txt`), built.stable);
-          writeFileSync(join(dumpDir, `${kind}-${engine}.first-note.txt`), firstNote);
-          writeFileSync(join(dumpDir, `${kind}-${engine}.sections.json`), JSON.stringify(built.sections.map(({ id, bytes }) => ({ id, bytes })), null, 1));
+          writeFileSync(join(dumpDir, `${kind}-${engine}.stable.txt`), portable(built.stable));
+          writeFileSync(join(dumpDir, `${kind}-${engine}.first-note.txt`), portable(firstNote));
+          writeFileSync(join(dumpDir, `${kind}-${engine}.sections.json`), JSON.stringify(built.sections.map(({ id, text }) => ({ id, bytes: bytesOf(text) })), null, 1));
         }
       }
     }
     return out;
   } finally {
+    restoreEnvironment();
     rmSync(home, { recursive: true, force: true });
   }
 }
@@ -196,20 +235,22 @@ function table(current: Measurement, baseline: Measurement | null): string {
   return ["dog/engine | before (stable + first note) | now (stable + first note) | saved", ...rows].join("\n");
 }
 
-const args = process.argv.slice(2);
-const flag = (name: string) => {
-  const at = args.indexOf(name);
-  return at >= 0 ? args[at + 1] : undefined;
-};
-const baselinePath = flag("--baseline") ?? join(import.meta.dirname, "dog-prompt-baseline.json");
-const current = await measure(flag("--dump"));
-const saveTo = flag("--save");
-if (saveTo) writeFileSync(saveTo, JSON.stringify(current, null, 1) + "\n");
-let baseline: Measurement | null = null;
-try {
-  baseline = JSON.parse(readFileSync(baselinePath, "utf8")) as Measurement;
-} catch {
-  baseline = null;
+async function main(args: string[]): Promise<void> {
+  const flag = (name: string) => {
+    const at = args.indexOf(name);
+    return at >= 0 ? args[at + 1] : undefined;
+  };
+  const current = await measure(flag("--dump"));
+  const saveTo = flag("--save");
+  let baseline: Measurement | null = null;
+  try {
+    baseline = readBaseline(flag("--baseline"));
+  } catch {
+    baseline = null;
+  }
+  if (saveTo) writeFileSync(saveTo, JSON.stringify(current, null, 1) + "\n");
+  console.log("Measured on an invented fixture home; tokens are estimated as bytes / 4.");
+  console.log(table(current, baseline));
 }
-console.log("Measured on an invented fixture home; tokens are estimated as bytes / 4.");
-console.log(table(current, baseline));
+
+if (import.meta.main) await main(process.argv.slice(2));

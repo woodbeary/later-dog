@@ -1,68 +1,68 @@
 {
  "main/claude": {
-  "stableBytes": 22890,
-  "volatileBytes": 7236,
-  "firstNoteBytes": 7592,
-  "stableTokens": 5723,
-  "volatileTokens": 1898,
-  "totalTokens": 7621,
-  "resentNoteBytes": 16326
+  "stableBytes": 27354,
+  "volatileBytes": 6132,
+  "firstNoteBytes": 6499,
+  "stableTokens": 6839,
+  "volatileTokens": 1625,
+  "totalTokens": 8464,
+  "resentNoteBytes": 15233
  },
  "helpers/claude": {
-  "stableBytes": 20233,
-  "volatileBytes": 7185,
-  "firstNoteBytes": 7541,
-  "stableTokens": 5059,
-  "volatileTokens": 1886,
-  "totalTokens": 6944
+  "stableBytes": 27202,
+  "volatileBytes": 6081,
+  "firstNoteBytes": 6448,
+  "stableTokens": 6801,
+  "volatileTokens": 1612,
+  "totalTokens": 8413
  },
  "group/claude": {
-  "stableBytes": 19321,
-  "volatileBytes": 7185,
-  "firstNoteBytes": 7541,
-  "stableTokens": 4831,
-  "volatileTokens": 1886,
-  "totalTokens": 6716
+  "stableBytes": 26345,
+  "volatileBytes": 6081,
+  "firstNoteBytes": 6448,
+  "stableTokens": 6587,
+  "volatileTokens": 1612,
+  "totalTokens": 8199
  },
  "started/claude": {
-  "stableBytes": 20357,
-  "volatileBytes": 7185,
-  "firstNoteBytes": 7541,
-  "stableTokens": 5090,
-  "volatileTokens": 1886,
-  "totalTokens": 6975
+  "stableBytes": 25773,
+  "volatileBytes": 6750,
+  "firstNoteBytes": 7134,
+  "stableTokens": 6444,
+  "volatileTokens": 1784,
+  "totalTokens": 8227
  },
  "main/codex": {
-  "stableBytes": 22462,
-  "volatileBytes": 7236,
-  "firstNoteBytes": 7555,
-  "stableTokens": 5616,
-  "volatileTokens": 1889,
-  "totalTokens": 7505,
-  "resentNoteBytes": 15956
+  "stableBytes": 27707,
+  "volatileBytes": 6132,
+  "firstNoteBytes": 6462,
+  "stableTokens": 6927,
+  "volatileTokens": 1616,
+  "totalTokens": 8543,
+  "resentNoteBytes": 14863
  },
  "helpers/codex": {
-  "stableBytes": 20827,
-  "volatileBytes": 7185,
-  "firstNoteBytes": 7504,
-  "stableTokens": 5207,
-  "volatileTokens": 1876,
-  "totalTokens": 7083
+  "stableBytes": 27555,
+  "volatileBytes": 6081,
+  "firstNoteBytes": 6411,
+  "stableTokens": 6889,
+  "volatileTokens": 1603,
+  "totalTokens": 8492
  },
  "group/codex": {
-  "stableBytes": 19915,
-  "volatileBytes": 7185,
-  "firstNoteBytes": 7504,
-  "stableTokens": 4979,
-  "volatileTokens": 1876,
-  "totalTokens": 6855
+  "stableBytes": 26698,
+  "volatileBytes": 6081,
+  "firstNoteBytes": 6411,
+  "stableTokens": 6675,
+  "volatileTokens": 1603,
+  "totalTokens": 8278
  },
  "started/codex": {
-  "stableBytes": 20951,
-  "volatileBytes": 7185,
-  "firstNoteBytes": 7504,
-  "stableTokens": 5238,
-  "volatileTokens": 1876,
-  "totalTokens": 7114
+  "stableBytes": 26126,
+  "volatileBytes": 6750,
+  "firstNoteBytes": 7097,
+  "stableTokens": 6532,
+  "volatileTokens": 1775,
+  "totalTokens": 8306
  }
 }

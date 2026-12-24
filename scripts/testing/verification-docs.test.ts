@@ -70,8 +70,11 @@ describe("docs/verification recipes cite things that exist", () => {
 
 
   it("are all reachable from README.md", () => {
-    const linked = new Set([...text("README.md").matchAll(/\]\(([^)#\s]+\.md)/g)].map((match) => match[1]!));
-    expect(recipes.filter((recipe) => recipe !== "README.md" && !linked.has(recipe))).toEqual([]);
+    const linked = new Set(["README.md"]);
+    for (const page of linked) {
+      for (const [, link] of text(page).matchAll(/\]\(([^)#\s]+\.md)/g)) if (recipes.includes(link!)) linked.add(link!);
+    }
+    expect(recipes.filter((recipe) => !linked.has(recipe))).toEqual([]);
   });
 
   it("link to files and headings that exist", () => {

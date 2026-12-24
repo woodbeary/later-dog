@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterAll, afterEach } from "vitest";
 
 import { removeTempDir } from "./cleanup.ts";
+import { installClockAhead } from "./clock-ahead.ts";
 import { releasePortLeases } from "./ports.ts";
 
 const INHERITED_FROM_A_RUNNING_APP = [
@@ -23,6 +24,8 @@ const INHERITED_FROM_A_RUNNING_APP = [
   "LATERDOG_USER_DATA",
   "LATERDOG_WEBHOOK_PORT",
 ];
+
+installClockAhead();
 
 const home = mkdtempSync(join(tmpdir(), "laterdog-test-home-"));
 process.env.HOME = home;

@@ -56,9 +56,9 @@
       "measure": "counted.typing.rendered",
       "label": "Typing 119 keys: components redrawn",
       "kind": "count",
-      "budget": 2780,
+      "budget": 2220,
       "target": 0,
-      "tolerance": 20
+      "tolerance": 90
     },
     {
       "measure": "timed.working.longTasks",
