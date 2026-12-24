@@ -1,11 +1,12 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { expect, it } from "vitest";
 import { launchVerificationServer, runControlLaterDog } from "../scripts/control-laterdog.ts";
 import { waitForExit } from "./testing/cleanup.ts";
 import { agentsToken } from "./testing/comms-token.ts";
+import { readDiagnostics } from "./laterdog/diagnostics-journal.ts";
 
 it("bounds a real roster, retrieves its tail, isolates owners and expires stopped capabilities", async () => {
   const fixture = await launchVerificationServer({ FAKE_CLAUDE_MODE: "hang" });
@@ -65,6 +66,9 @@ it("bounds a real roster, retrieves its tail, isolates owners and expires stoppe
     expect(preview.length).toBeLessThan(17_000);
     const id = /id "(r-[0-9a-f-]{36})"/.exec(preview)?.[1];
     expect(id).toBeTruthy();
+    expect(readdirSync(join(fixture.info.dataDir, "tool-results", "handles"))).toEqual([`${id}.json`]);
+    await expect.poll(async () => (await readDiagnostics(fixture.info.dataDir, { since: 0, limit: 10, kind: "context.shortened" })).map(entry => entry.fields))
+      .toEqual([{ at: "agent-result", before: expect.any(Number), after: expect.any(Number) }]);
     const read = await first.tool("tool_result_read", { id, offset: 16_000 });
     expect(read.isError).toBeFalsy();
     expect(read.content[0].text.length).toBeLessThan(17_000);

@@ -24,6 +24,13 @@ export const CORE_AGENT_TOOLS: readonly string[] = [
   "list_bots",
   "create_options_card",
   "folder",
+  "table_create",
+  "table_claim",
+  "table_finish",
+  "table_show",
+  "cg_symbol",
+  "cg_callers",
+  "cg_impact",
 ];
 
 export const RARE_AGENT_TOOLS: readonly string[] = [

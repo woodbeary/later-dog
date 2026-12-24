@@ -15,7 +15,7 @@ const KEY = /^hr_[A-Za-z0-9_-]{43}$/;
 
 export interface HealthReaderDeps {
   dir(): string | null;
-  health(): Promise<{ pid: number; cloudHomeBuild?: unknown }>;
+  health(): Promise<{ pid: number; safeMode?: boolean; cloudHomeBuild?: unknown }>;
   now?(): number;
 }
 
@@ -86,7 +86,7 @@ export function createHealthReader(deps: HealthReaderDeps) {
       }
       if (path === "/api/health") {
         const health = await deps.health();
-        json(res, 200, { app: "laterdog", pid: health.pid, ...(health.cloudHomeBuild ? { cloudHomeBuild: health.cloudHomeBuild } : {}), refusedBundles: await refusedBundles(dir) });
+        json(res, 200, { app: "laterdog", pid: health.pid, ...(health.safeMode === undefined ? {} : { safeMode: health.safeMode }), ...(health.cloudHomeBuild ? { cloudHomeBuild: health.cloudHomeBuild } : {}), refusedBundles: await refusedBundles(dir) });
         return true;
       }
       const query = parseDiagnosticsQuery(url.searchParams, deps.now?.() ?? Date.now());

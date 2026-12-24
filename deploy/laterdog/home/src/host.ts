@@ -20,6 +20,7 @@ import type { MachineContext, MachineWait } from "./machine-host.ts";
 import { cloudHomeListed, mutationHost } from "./home-routing.ts";
 import { mergedTimes, mergedById, type HandoverReport, type PortableHome } from "./home-move.ts";
 import { homeNamespace, largeHomeAccounts, otherSize, type HomeSize } from "./size.ts";
+import { liveStatusKey, type LiveStatusKeyEnv } from "./live-status.ts";
 import { fetchThroughRestart } from "./connect-retry.ts";
 import { authorizedState, EMAIL_HOST, forgetHomeState, handleState, STATE_HOST, stateOwner } from "./state.ts";
 import { devCodeOn, handleDevCode } from "./dev-code.ts";
@@ -404,6 +405,7 @@ abstract class HomeHost extends base {
       ...(record.includedKey ? { LATERDOG_INCLUDED_KEY: record.includedKey, LATERDOG_INCLUDED_API: this.env.INCLUDED_API } : {}),
       ...(largeHomeAccounts(this.env.CODEX_ARCHIVE_ACCOUNTS).includes(record.accountId) ? { LATERDOG_ARCHIVE_CODEX_SESSIONS: "1" } : {}),
       ...(devCodeOn(this.env.DEV_CODE, record.accountId) ? { LATERDOG_DEV_CODE: "1" } : {}),
+      ...liveStatusKey(this.env as typeof this.env & LiveStatusKeyEnv, record.accountId),
       ...(personAwayMs ? { LATERDOG_PERSON_AWAY_MS: personAwayMs } : {}),
       ...composioEnvironment(
         await composioRoute(this.env.HOME_SECRET, record.accountId, this.env.COMPOSIO_BROKER_URL),

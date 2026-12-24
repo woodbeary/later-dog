@@ -9,4 +9,5 @@ export interface RoutineRunCardData {
   executionThreadId?: string;
   summary?: string;
   error?: string;
+  notWoken?: true;
 }

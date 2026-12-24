@@ -7,6 +7,8 @@ import { createInterface } from "node:readline";
 import { once } from "node:events";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
+import { DIAGNOSTICS_MONTH_BYTES, readDiagnostics } from "./laterdog/diagnostics-journal.ts";
+import { GATE_MONTH_BYTES } from "./laterdog/gate-journal.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
 import { readJsonLines } from "./testing/json-lines.ts";
 
@@ -169,6 +171,16 @@ describe("mcp-gate", () => {
     const kept = JSON.parse(text.slice(0, text.indexOf("\n\n[later.dog")));
     expect(kept.products[0]).toEqual(products[0]);
     expect(kept.nextOffset).toBe("1");
+  });
+
+  it("journals the characters before and after a trim in the data folder, and no content", async () => {
+    const full = "secret-plan ".repeat(5_000);
+    start({ content: [{ type: "text", text: full }] }, { LATERDOG_GATE_SPILL_DIR: join(scratch, "tool-results", "chat-9") });
+    const text = (await call("search_products")).result.content[0].text;
+    const entries = await readDiagnostics(scratch, { since: 0, limit: 10, kind: "context.shortened" });
+    expect(entries).toEqual([expect.objectContaining({ source: "home", threadId: "chat-9", fields: { at: "tool-gate", before: full.length, after: text.length } })]);
+    expect(JSON.stringify(entries)).not.toContain("secret-plan");
+    expect(GATE_MONTH_BYTES).toBe(DIAGNOSTICS_MONTH_BYTES);
   });
 
   it("trims structuredContent alongside the text it duplicates", async () => {

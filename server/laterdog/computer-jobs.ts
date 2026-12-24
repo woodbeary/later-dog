@@ -30,7 +30,13 @@ export function commandWords(command: string): string {
 
 export const JOB_CHECK_MS = 30_000;
 export const UNREADABLE_MS = 10 * 60_000;
-export type JobComputer = { state: "running"; box: RunBox } | { state: "asleep" | "gone" | "unsure" };
+export type JobComputer = { state: "running"; box: RunBox; unplaced?: true } | { state: "asleep" | "gone" | "unsure" };
+export const COMPUTER_UNCHECKED_TEXT = "later.dog could not check which computer this job is on, so nothing was done with it. Try again in a minute.";
+
+export function computerForJob(computer: JobComputer, job: Pick<ComputerJob, "computerId">): JobComputer {
+  if (computer.state !== "running" || !computer.unplaced || !job.computerId) return computer;
+  return job.computerId === computer.box.computerId ? computer : { state: "unsure" };
+}
 
 export interface ComputerJobProbe {
   computer(botId: string): Promise<JobComputer>;
@@ -223,7 +229,7 @@ export class ComputerJobs implements ComputerJobLedger {
       let sighting: Sighting | undefined;
       let readable = false;
       try {
-        const computer = await probe.computer(job.botId);
+        const computer = computerForJob(await probe.computer(job.botId), job);
         if (computer.state === "asleep" || computer.state === "gone") sighting = computer.state;
         if (computer.state === "running" && job.computerId && job.computerId !== computer.box.computerId) sighting = "gone";
         else if (computer.state === "running") {
