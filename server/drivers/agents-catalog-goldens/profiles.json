@@ -1,7 +1,7 @@
 {
   "direct": {
-    "bytes": 47143,
-    "sha256": "40786d106448469fd209dca89c8724b3fd1b34632ccad2ccf3af52e5cb9081c7",
+    "bytes": 47126,
+    "sha256": "37498a61e29b56238e7641caa4dd552b8d31f12d8878a751ae6b5f786a9bbc64",
     "tools": [
       "execution_advice",
       "tool_result_read",
@@ -42,8 +42,8 @@
     ]
   },
   "direct+voice": {
-    "bytes": 48026,
-    "sha256": "ec03352a8b1aca1f187d0f8c03a4c2fb4f610d03a545d9882f491efeb8bb2428",
+    "bytes": 48009,
+    "sha256": "cd7ada81bff365a8c2c642797fe87953c2cfdaed62c7d11633fcaf128e0f331b",
     "tools": [
       "execution_advice",
       "tool_result_read",
@@ -85,8 +85,8 @@
     ]
   },
   "direct+shared": {
-    "bytes": 52566,
-    "sha256": "ab920d68282c45db8e24b70e4c9c99e5b636ef51dd109b289997b2c7ef5fb990",
+    "bytes": 52549,
+    "sha256": "fe8b89e67286215a53efa79c1013091f293e2f905496838b50aa9adc111350a6",
     "tools": [
       "execution_advice",
       "tool_result_read",
@@ -129,8 +129,8 @@
     ]
   },
   "direct+shared+voice": {
-    "bytes": 53449,
-    "sha256": "a2392704f11b69fd2ce32c4e849d4932efedf1a90f8267f2e05ab5df13373406",
+    "bytes": 53432,
+    "sha256": "e3e7bc7b3aba659403525e64cecc012b0a0f8d0888e90399356abeb19e746597",
     "tools": [
       "execution_advice",
       "tool_result_read",
@@ -174,8 +174,8 @@
     ]
   },
   "direct+skills": {
-    "bytes": 49007,
-    "sha256": "f123e06e803b4827db09fa11c7085da2e0fa58733b1afcabe22651fc83e83231",
+    "bytes": 48990,
+    "sha256": "6071610a95d47da99754bf00d77efc7e314429a1c77860528c1b43e2b9070f94",
     "tools": [
       "execution_advice",
       "tool_result_read",
@@ -218,8 +218,8 @@
     ]
   },
   "direct+skills+voice": {
-    "bytes": 49890,
-    "sha256": "4b723600562f803274facbf8e705ed6c5ba4f8ad5b3eeea9591625c64c7ef513",
+    "bytes": 49873,
+    "sha256": "62a116c99daded0da5d801962319ba35f9ac7045c496f6ad2bfb63543afdb057",
     "tools": [
       "execution_advice",
       "tool_result_read",
@@ -263,8 +263,8 @@
     ]
   },
   "direct+skills+shared": {
-    "bytes": 54430,
-    "sha256": "c0f9a92f0dbcab1e8cb564ac35bf7fc6c56ee943293719c833cccba58f768d1b",
+    "bytes": 54413,
+    "sha256": "78472b791360b16a4cbc5b2524f8e36646de65376c492243b6889f75b25df833",
     "tools": [
       "execution_advice",
       "tool_result_read",
@@ -309,8 +309,8 @@
     ]
   },
   "direct+skills+shared+voice": {
-    "bytes": 55313,
-    "sha256": "3518f5afba60727926363450b895a0eab04479fe3d756f41ff016e43962e6aef",
+    "bytes": 55296,
+    "sha256": "9dff204b2f5a397e485fe9e6bdcf1ca2771f8315e2f00f381c56dda1bfbe44c8",
     "tools": [
       "execution_advice",
       "tool_result_read",
@@ -356,8 +356,8 @@
     ]
   },
   "direct+skills+shared+voice+cloud-home": {
-    "bytes": 63276,
-    "sha256": "c54debf362da83aaf9f2559fb02bd9c97c446b914fedff2cafc754aa60fd6011",
+    "bytes": 63259,
+    "sha256": "c7ff1a9a6eea9a9d6c0a7a8676dbc07512b67d20c4cb1530fcb5235fd7ef8baf",
     "tools": [
       "execution_advice",
       "tool_result_read",
@@ -411,8 +411,8 @@
     ]
   },
   "direct+skills+shared+voice+cloud-home+phone": {
-    "bytes": 67306,
-    "sha256": "17ce8c0cd5fc0f82537e97a34db5a3401ca3690cadff8ff404285d6fcf73d3cb",
+    "bytes": 67289,
+    "sha256": "e28af1590052af688d028a5afccb80d88576b3c71c7f79b40d9baa464f9405c6",
     "tools": [
       "execution_advice",
       "tool_result_read",

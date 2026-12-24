@@ -32,8 +32,9 @@ describe("new-session brief", () => {
     const { brief, baseline, keep } = build(context);
     const text = joined(brief);
     expect(brief[0]!.text).toContain('session_read with thread_id "chat-1"');
-    for (let n = 0; n < 8; n++) expect(text).toContain(`[Whole message: message_id "m${n}"]`);
-    expect(brief.find((item) => item.id === "m0")!.text.length).toBeLessThan(brief.find((item) => item.id === "m7")!.text.length / 3);
+    for (let n = 0; n < 4; n++) expect(text).toContain(`[Whole message: message_id "m${n}"]`);
+    for (let n = 4; n < 8; n++) expect(brief.find((item) => item.id === `m${n}`)!.text).toBe(context[n]!.text);
+    expect(brief.find((item) => item.id === "m0")!.text.length).toBeLessThan(context[0]!.text.length / 3);
     expect(text).toContain("MESSAGE0 ");
     expect(text).toContain("END_MESSAGE0");
     expect(Buffer.byteLength(text)).toBeLessThan(Buffer.byteLength(joined(baseline)));
@@ -77,7 +78,7 @@ describe("new-session brief", () => {
   });
 
   it("uses a saved handle when session_read would cut the message or return something else", () => {
-    const context = [entry("cut", long("CUT", 2_000)), entry("wrapped", long("WRAPPED", 300)), entry("z", "now")];
+    const context = [entry("cut", long("CUT", 2_000)), entry("wrapped", long("WRAPPED", 500)), entry("z", "now")];
     const { brief, keep } = build(context, { stored: (id) => id === "cut" ? context[0]!.text : id === "wrapped" ? "short" : null });
     expect(keep).toHaveBeenCalledTimes(2);
     expect(joined(brief)).not.toContain('message_id "cut"');

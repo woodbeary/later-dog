@@ -57,7 +57,7 @@ export class ToolResults {
     for (const [, result] of found) this.evict(result);
   }
 
-  private persist(id: string, { bytes: _, ...saved }: SavedResult): void {
+  private persist(id: string, saved: SavedResult): void {
     if (!this.dir) return;
     try {
       mkdirSync(this.dir, { recursive: true, mode: 0o700 });
