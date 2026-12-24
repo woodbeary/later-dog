@@ -236,6 +236,15 @@ describe("Codex summaries while a chat is idle, and tool servers that did not st
     expect(toolServerLines(second.turnId).map((line) => line.label)).toEqual(["MCP server vault: failed"]);
   });
 
+  it("hears a tool server that fails while the engine summarizes, and says so on its next turn", async () => {
+    await create({ FAKE_CODEX_MCP_FAIL_COMPACTING: "vault" });
+    const first = await turn("chat");
+    await expect(summarize("chat")).resolves.toMatchObject({ kind: "compacted" });
+    const second = await turn("chat", { resumeCursor: first.session });
+    expect(enginePids()).toHaveLength(1);
+    expect(toolServerLines(second.turnId).map((line) => line.label)).toEqual(["MCP server vault: failed"]);
+  });
+
   it("says which tool server did not start, by the name later.dog gave it, on each turn of the engine that lacks it", async () => {
     await create({ FAKE_CODEX_MCP_FAIL: "laterdog_connectors" });
     const first = await turn("chat", { integrations: { composio: connectors.composio } });

@@ -138,6 +138,25 @@ it("summarizes a resting computer engine and saves the summary's checkpoint", as
   expect(dog.opened).toHaveLength(1);
 }, 60_000);
 
+it("saves no checkpoint for a stopped summary on a computer, which has no completed turn to save", async () => {
+  onTestFinished(() => rmSync(join(DATA_DIR, "config.json"), { force: true }));
+  const dog = await computerDog(() => null, { FAKE_CODEX_IDLE_COMPACT: "hang" });
+  writeFileSync(join(DATA_DIR, "config.json"), JSON.stringify({ features: { codexIdleCompaction: true } }));
+  const first = await dog.send("One");
+  expect(first.completed).toMatchObject({ ok: true });
+
+  const abort = new AbortController();
+  const running = dog.instance.adapter.compactIdle!("computer-chat", abort.signal);
+  await dog.recorder.until((event) => event.type === "session.compacting", 30_000);
+  abort.abort();
+  await expect(running).resolves.toEqual({ kind: "failed", why: "stopped" });
+
+  expect(computer.planned[0]!.publish).toHaveBeenCalledTimes(1);
+  const second = await dog.send("Two", "codex-thread-1");
+  expect(second.completed).toMatchObject({ ok: true });
+  expect(second.seen.pid).toBe(first.seen.pid);
+}, 60_000);
+
 it("starts a new computer engine when the resting one can no longer be trusted to stay warm", async () => {
   let reason: string | null = null;
   const dog = await computerDog(() => reason);

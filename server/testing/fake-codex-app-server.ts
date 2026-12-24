@@ -91,12 +91,15 @@ const reportToolServers = () => {
   }
 };
 
+const reportToolServerExit = (name: string, error: string) =>
+  out({ jsonrpc: "2.0", method: "mcpServer/startupStatus/updated", params: { threadId: nativeThreadId, name, status: "failed", error, failureReason: null } });
+
 const reportToolServerAtRest = () => {
   const name = process.env.FAKE_CODEX_MCP_FAIL_RESTING;
   if (!name) return;
   delete process.env.FAKE_CODEX_MCP_FAIL_RESTING;
   setTimeout(() => {
-    out({ jsonrpc: "2.0", method: "mcpServer/startupStatus/updated", params: { threadId: nativeThreadId, name, status: "failed", error: "fixture tool server exited while the engine rested", failureReason: null } });
+    reportToolServerExit(name, "fixture tool server exited while the engine rested");
     writeFileSync(process.env.FAKE_CODEX_MCP_RESTED_MARK!, name);
   }, 100);
 };
@@ -114,6 +117,8 @@ const compact = (msg: any) => {
   out({ jsonrpc: "2.0", id: msg.id, result: {} });
   notify("turn/started", { turn: { id: turnId, status: "inProgress" } });
   scoped("item/started", { item: { id: "c-idle", type: "contextCompaction" } });
+  const dropped = process.env.FAKE_CODEX_MCP_FAIL_COMPACTING;
+  if (dropped) reportToolServerExit(dropped, "fixture tool server exited during the summary");
   if (process.env.FAKE_CODEX_IDLE_COMPACT_SPENDS) {
     scoped("thread/tokenUsage/updated", { tokenUsage: { total: { inputTokens: 207, cachedInputTokens: 4, outputTokens: 53 } } });
   }

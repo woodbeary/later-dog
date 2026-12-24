@@ -1908,7 +1908,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
           lastContextTokens = result.contextTokens ?? lastContextTokens;
           if (result.outcome.kind === "compacted") forgetDeliveredContext(threadId, engine.session);
           if (!result.engineFree) await (parkedAs === engine ? engine.close("its idle summary did not stop") : terminate());
-          if (result.engineFree || !remote) await saveCompacted(engine.session, result.nativeTurnId);
+          if (!remote || (result.engineFree && result.outcome.kind === "compacted")) await saveCompacted(engine.session, result.nativeTurnId);
           compaction = undefined;
           if (parkedAs === engine) rest(engine);
           return result.outcome;
