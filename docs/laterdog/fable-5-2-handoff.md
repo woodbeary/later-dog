@@ -68,13 +68,13 @@ You have full authority over code structure, module decomposition, types, tests,
 
 ## 2. Authoritative Ground Truth Snapshot (Proven vs. Remaining)
 
-### 2.0 Where the work stands (24 December, about 5:25 AM Pacific; `origin/main` at `7fd9cfe46`, plus the pull request that carries this section)
+### 2.0 Where the work stands (24 December, about 5:45 AM Pacific; `origin/main` at `7fd9cfe46`, plus the pull request that carries this section)
 
 Update this section after anything lands, deploys or publishes.
 
 **Landed 23 and 24 December**
 
-- #665, #667, #670 to #681, #683 to #701 and #703: page and screen tools, exact Mac approvals, the
+- #632, #633, #665, #667, #669 to #681, #683 to #701 and #703: page and screen tools, exact Mac approvals, the
   click guard, a desktop app reader, a code map, a task table, safe mode, routine checks, quiet
   wakes, a private screen memory on the Mac, "Specialize this dog", skill suggestions, offline
   evals, Claude Opus 5.6 and Sonnet 5.6, and the Codex limit reset.
@@ -91,10 +91,10 @@ Update this section after anything lands, deploys or publishes.
   losing the run.
 - #709: a Cloud home that is refused its message queue now waits longer between tries, up to 10
   minutes. It asked again every tenth of a second, so `test-prove1` (the test Worker has no queue)
-  sent about 900 requests a minute to itself. That was not what kept the home awake: half an hour
+  sent about 900 requests a minute to itself. That was not what kept the home awake: 48 minutes
   after the fix it was still awake, with its dogs idle and no routine holding it. The cause is not
   found.
-- Phone (`later-dog-phone`): #369, #371, #374 and #375.
+- Phone (`later-dog-phone`): #367 to #369, #371, #374 and #375.
 
 **Live on 24 December**
 
@@ -104,12 +104,13 @@ Update this section after anything lands, deploys or publishes.
   of 6 on both. Over 24 hours (read 5:20 AM) the person's home failed 2 of 8 checks: Grok is signed
   out, and the server had 22 holds of 1 s or more, none while a turn started, longest 3 s (limit:
   fewer than 20 a day). The journal does not say what held it.
-- Mac desktop 0.3.53 is published and marked latest. The person's own Mac had not updated yet
-  (0.3.50), so the menu bar item and Ctrl and Command letters are not on it.
+- Mac desktop 0.3.53 is published and marked latest. It was built from `2140926fa`, so #702 and
+  #706 are not in it. The person's own Mac had not updated yet (0.3.50), so the menu bar item and
+  Ctrl and Command letters are not on it.
 - The phone's beta channel serves update group `44964461`, published from phone main `fd65e70cf`
-  (phone main has only tooling on top of it). It was not checked on a device, because the cloud
-  iPhone minutes are used up on both accounts (they reset 3 January and 19 January), and the
-  person's iPhone had not loaded it yet.
+  (phone main has only tooling on top of it). The person's iPhone was running it at 4:58 AM. It was
+  not checked on a cloud iPhone, because those minutes are used up on both accounts (they reset
+  3 January and 19 January).
 - The computers service runs Worker version `bd59ba5a` from `main`, deployed as Worker code only.
   No computer image has been built and pinned since the box image of 21 December (pool:
   8 December; desktop and task: 28 November), so merged changes to files inside an image are not on
@@ -136,8 +137,9 @@ Update this section after anything lands, deploys or publishes.
 
 **Not proven or not checked**
 
-- No feature above was proven live, so no default changed. The test homes had spent the day's free
-  model quota (it resets at 4 PM Pacific) and hold no Claude or ChatGPT sign-in.
+- #674 turned `pageTools`, `settledInputs` and `clickWatch` on by default after a partial live
+  check. No other switch was proven live, so no other default changed. The test homes had spent the
+  day's free model quota (it resets at 4 PM Pacific) and hold no Claude or ChatGPT sign-in.
 - Page tools and the settled screen have only a small same-model comparison, 6 runs an arm: page
   tools looked better, the settled screen saved nothing.
 - The offline scorecard (`pnpm eval`) uses a scripted model, so none of its numbers is about a
@@ -172,20 +174,22 @@ apply. Never deploy a computers build from before #641.
 **The person's to decide or do**
 
 1. Update the Mac app: the update icon at the bottom of its sidebar, then Restart to update.
-2. Open the phone app twice, so it loads the latest update.
-3. Sign Grok in again on the Cloud home.
-4. Anthropic first for included AI: in the Secrets Store, alias `LATERDOG_ANTHROPIC` to
+2. Sign Grok in again on the Cloud home.
+3. Anthropic first for included AI: in the Secrets Store, alias `LATERDOG_ANTHROPIC` to
    `laterdog_anthropic_default`, then set `ANTHROPIC_FIRST` to `"1"`. Keep the AI Gateway cap of
-   $16 a day.
-5. The price, $20 or $10 a month. Then Square, and publish the site with a pricing section
+   $16 a day. This path has been tested only against a fake upstream: run `pnpm run eval:haiku` in
+   `deploy/laterdog/computers` first.
+4. The price, $20 or $10 a month (the computers service is set to $10 today,
+   `PLAN_PRICE_CENTS`). Then Square, and publish the site with a pricing section
    (`later-dog-site` `main` has had none since 15 October; do not restore the old "Coming soon" one
-   unchanged) and without the old "Kimi K2.6" mentions (9 lines in 6 files).
-6. Sign a Claude or ChatGPT test account into a test home, for the live proofs and the 5.6
+   unchanged) and without the old "Kimi K2.6" mentions (9 lines in 6 files; its draft #7 removes
+   them, but says its build failed).
+5. Sign a Claude or ChatGPT test account into a test home, for the live proofs and the 5.6
    rare-tool check.
-7. Allow a computer image build and pin. It restarts computers.
-8. Whether Auto-review should be on by default. It is off, and with it off the offline
+6. Allow a computer image build and pin. It restarts computers.
+7. Whether Auto-review should be on by default. It is off, and with it off the offline
    planted-instruction track passes none of its four attack cases (`docs/approval-levels.md`).
-9. Whether the settled screen stays on.
+8. Whether the settled screen stays on.
 
 The security and billing work has its own private handoff,
 `/Volumes/fable-work/HANDOFF-12-21/SECURITY-BILLING-HANDOFF.md`; leave that work to its session
