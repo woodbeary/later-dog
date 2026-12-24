@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { spawnSync } from "node:child_process";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 
 export const DEFAULT_DAYS = [7, 30];
 const USAGE = "node scripts/clock-ahead.mjs [--days 7,30] [--seed N] [test files or vitest options]";
@@ -50,4 +50,4 @@ function main(argv) {
   return results.some((result) => result.code !== 0) ? 1 : 0;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) process.exit(main(process.argv.slice(2)));
+if (import.meta.main) process.exit(main(process.argv.slice(2)));
