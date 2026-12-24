@@ -8,6 +8,7 @@ import { SkillRequestPreview } from "@/components/SkillRequestPreview";
 import { toolLabel } from "./ApprovalCard";
 import { outboundSummary } from "@/lib/approval-summary";
 import { reviewedSkillSha256 } from "../../shared/skill-request";
+import { routineRequestCheck } from "../../shared/routine-request";
 import { DELETE_OUTSIDE_WORKSPACE_ALLOW_KEY, MAC_ALLOW_KEY } from "../../shared/cloud-home";
 import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
 import { LASTING_WHY_WORDS, type LastingOffer } from "../../shared/lasting-allows";
@@ -119,6 +120,8 @@ export const PendingApprovalPanel = memo(function PendingApprovalPanel({
   const outbound = pending.message.card ? outboundSummary(pending.message.card) : undefined;
   const reviewed = isSkillApproval(pending) || isRoutineApproval(pending) || isProfileApproval(pending) || Boolean(pending.message.card?.modelRequest);
   const command = pending.commandAllowlist?.command ?? pending.detail;
+  const routine = pending.message.card?.routineRequest;
+  const check = routine ? routineRequestCheck(routine.operation) : undefined;
   const showCovers = () => {
     const covers = coversId ? document.getElementById(coversId) : null;
     if (covers instanceof HTMLDetailsElement) covers.open = !covers.open;
@@ -142,7 +145,7 @@ export const PendingApprovalPanel = memo(function PendingApprovalPanel({
               ? t("approval.aria.reviewProfile")
               : t("approval.aria.reviewDetails")
       }
-      className="approval-parity-command"
+      className={cn("approval-parity-command", check && "max-h-[40vh]!")}
     >
       {command}
     </pre>
@@ -172,7 +175,7 @@ export const PendingApprovalPanel = memo(function PendingApprovalPanel({
         )}
       </div>
       {reviewed ? (
-        <details className="group mt-1.5 text-[13px] text-ink-secondary">
+        <details open={check ? true : undefined} className="group mt-1.5 text-[13px] text-ink-secondary">
           <summary className="flex w-fit cursor-pointer list-none items-center gap-1 hover:text-ink">{t("approval.viewDetails")}<ChevronRight size={13} className="transition-transform group-open:rotate-90" aria-hidden="true" /></summary>
           {details}
         </details>

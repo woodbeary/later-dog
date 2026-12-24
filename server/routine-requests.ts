@@ -19,6 +19,7 @@ import {
   type RoutineSchedule,
   type RoutineScheduleInput,
 } from "./routines.ts";
+import { ROUTINE_CHECK_COMMAND_CHARS, ROUTINE_CHECK_NOT_HERE, ROUTINE_CHECK_OFF, cleanRoutineCheck } from "./laterdog/routine-check.ts";
 import type {
   RoutineRequestCardData,
   RoutineRequestChanges,
@@ -30,6 +31,7 @@ import type {
   RoutineRequestSnapshot,
   RoutineRequestUndo,
 } from "../shared/routine-request.ts";
+import { routineRequestCheck } from "../shared/routine-request.ts";
 
 const WEEKDAY_NUMBER = {
   sunday: 0,
@@ -89,12 +91,13 @@ const routineToolDefinitionSchema = z.object({
   timeoutMinutes: z.number().nullable().optional(),
   continuity: z.boolean().optional(),
   overlap: z.enum(["skip", "queue"]).optional(),
+  check: z.object({ command: z.string().max(ROUTINE_CHECK_COMMAND_CHARS) }).strict().optional(),
 }).strict();
 
 const routineToolChangesSchema = routineToolDefinitionSchema
-  .omit({ timeoutMinutes: true })
+  .omit({ timeoutMinutes: true, check: true })
   .partial()
-  .extend({ timeoutMinutes: z.number().nullable().optional() })
+  .extend({ timeoutMinutes: z.number().nullable().optional(), check: routineToolDefinitionSchema.shape.check.nullable() })
   .strict()
   .refine(
   (changes) => Object.values(changes).some((value) => value !== undefined),
@@ -214,11 +217,13 @@ const storedDefinitionSchema = z.object({
   timeoutMinutes: z.number().int().min(5).max(240).optional(),
   continuity: z.boolean().optional(),
   overlap: z.enum(["skip", "queue"]).optional(),
+  check: z.object({ command: z.string().min(1).max(ROUTINE_CHECK_COMMAND_CHARS) }).strict().optional(),
 }).strict();
 const storedChangesSchema = storedDefinitionSchema
-  .omit({ schedule: true, timeoutMinutes: true })
+  .omit({ schedule: true, timeoutMinutes: true, check: true })
   .partial()
   .extend({
+    check: storedDefinitionSchema.shape.check.nullable(),
     schedule: storedScheduleChangesSchema.optional(),
     timeoutMinutes: z.number().int().min(5).max(240).nullable().optional(),
   })
@@ -322,6 +327,7 @@ export interface RoutineRequestServiceOptions {
     opensCard: boolean,
   ) => { ok: true } | { ok: false; status: number; error: string };
   validateTarget?: (proposerBotId: string, target: { botId: string; name: string }) => string | null;
+  checkRefusal?: (botId: string) => string | null;
 }
 
 export interface ProposeRoutineRequestArgs {
@@ -561,6 +567,14 @@ function normalizeScheduleChanges(
   };
 }
 
+function requestCheck(value: unknown) {
+  try {
+    return cleanRoutineCheck(value);
+  } catch (error) {
+    throw new RoutineRequestError(error instanceof Error ? error.message : "Invalid check");
+  }
+}
+
 function normalizeDefinition(input: RoutineToolDefinitionInput, now: number): RoutineRequestDefinition {
   const timeoutMinutes = timeout(input.timeoutMinutes);
   return {
@@ -572,6 +586,7 @@ function normalizeDefinition(input: RoutineToolDefinitionInput, now: number): Ro
     ...(timeoutMinutes == null ? {} : { timeoutMinutes }),
     ...(input.continuity === true ? { continuity: true } : {}),
     ...(input.overlap === "queue" ? { overlap: "queue" as const } : {}),
+    ...(input.check ? { check: requestCheck(input.check) } : {}),
   };
 }
 
@@ -585,6 +600,7 @@ function normalizeChanges(input: RoutineToolChangesInput, now: number): RoutineR
   if (input.timeoutMinutes !== undefined) changes.timeoutMinutes = timeout(input.timeoutMinutes);
   if (input.continuity !== undefined) changes.continuity = input.continuity === true;
   if (input.overlap !== undefined) changes.overlap = input.overlap;
+  if (input.check !== undefined) changes.check = requestCheck(input.check) ?? null;
   return changes;
 }
 
@@ -802,9 +818,10 @@ function effectiveDefinition(operation: RoutineRequestOperation, manager: Routin
     ...(existing.timeoutMinutes === undefined ? {} : { timeoutMinutes: existing.timeoutMinutes }),
     ...(existing.continuity ? { continuity: true } : {}),
     ...(existing.overlap ? { overlap: existing.overlap } : {}),
+    ...(existing.check ? { check: { ...existing.check } } : {}),
   };
   if (operation.action !== "update") return base;
-  const { schedule, timeoutMinutes, ...changes } = operation.changes;
+  const { schedule, timeoutMinutes, check, ...changes } = operation.changes;
   const merged: RoutineRequestDefinition = {
     ...base,
     ...changes,
@@ -812,6 +829,8 @@ function effectiveDefinition(operation: RoutineRequestOperation, manager: Routin
   };
   if (timeoutMinutes === null) delete merged.timeoutMinutes;
   else if (timeoutMinutes !== undefined) merged.timeoutMinutes = timeoutMinutes;
+  if (check === null) delete merged.check;
+  else if (check !== undefined) merged.check = check;
   return merged;
 }
 
@@ -827,7 +846,7 @@ function cardCopy(
   const name = redactSecretsInText(definition?.name ?? "routine");
   const forBot = operation.forBot;
   const forSuffix = forBot ? ` for @${redactSecretsInText(forBot.name)}` : "";
-  const title = `${actionLabel} “${name}”${forSuffix}?`;
+  const title = `${actionLabel} “${name}”${forSuffix}${definition?.check ? " with a check command" : ""}?`;
   if (!definition) {
     return {
       title,
@@ -874,6 +893,9 @@ function cardCopy(
       `Action: ${actionCopy.detail}`,
       `Name: ${name}`,
       ...(forBot ? [`For: @${redactSecretsInText(forBot.name)} — each run uses that dog's engine and permissions`] : []),
+      ...(definition.check
+        ? ['Check command (runs before each run without asking again; a last line of {"wakeAgent":false} skips the run):', definition.check.command]
+        : operation.action === "update" && operation.changes.check === null ? ["Check command: removed"] : []),
       `Schedule: ${when}`,
       `Next run: ${nextDescription}`,
       ...(definition.schedule.type === "cron" && nextRunAt !== null && operation.action !== "run_now"
@@ -907,6 +929,7 @@ function inputFromDefinition(definition: RoutineRequestDefinition, botId: string
     ...(definition.timeoutMinutes === undefined ? {} : { timeoutMinutes: definition.timeoutMinutes }),
     ...(definition.continuity ? { continuity: true } : {}),
     ...(definition.overlap === "queue" ? { overlap: "queue" as const } : {}),
+    ...(definition.check ? { check: definition.check } : {}),
   };
 }
 
@@ -924,6 +947,7 @@ function updateFromChanges(
   if (changes.timeoutMinutes !== undefined) patch.timeoutMinutes = changes.timeoutMinutes;
   if (changes.continuity !== undefined) patch.continuity = changes.continuity;
   if (changes.overlap !== undefined) patch.overlap = changes.overlap;
+  if (changes.check !== undefined) patch.check = changes.check;
   return patch;
 }
 
@@ -996,6 +1020,7 @@ function revalidateOperation(operation: RoutineRequestOperation, manager: Routin
         || routine.timeoutMinutes !== definition.timeoutMinutes
         || Boolean(routine.continuity) !== Boolean(definition.continuity)
         || (routine.overlap ?? "skip") !== (definition.overlap ?? "skip")
+        || routine.check?.command !== definition.check?.command
         || (routine.attachments?.length ?? 0) > 0) return false;
       const candidate = schedule.type === "interval" && routine.schedule.type === "interval"
         && definition.schedule.type === "interval" && definition.schedule.anchorAt === undefined
@@ -1080,6 +1105,7 @@ function routineSnapshot(routine: Routine): RoutineRequestSnapshot | undefined {
     ...(routine.timeoutMinutes === undefined ? {} : { timeoutMinutes: routine.timeoutMinutes }),
     ...(routine.continuity ? { continuity: true } : {}),
     ...(routine.overlap === "queue" ? { overlap: "queue" as const } : {}),
+    ...(routine.check ? { check: { ...routine.check } } : {}),
     enabled: routine.enabled,
     ...(routine.target === "room-goal" ? { target: "room-goal" as const } : {}),
     ...(routine.groupId ? { groupId: routine.groupId } : {}),
@@ -1100,6 +1126,7 @@ function restorePatch(before: RoutineRequestSnapshot, now: number): Partial<Rout
     timeoutMinutes: before.timeoutMinutes ?? null,
     continuity: before.continuity === true,
     overlap: before.overlap ?? "skip",
+    check: before.check ?? null,
   };
 }
 
@@ -1112,6 +1139,7 @@ export class RoutineRequestService {
   private readonly canPersist?: RoutineRequestServiceOptions["canPersist"];
   private readonly validateTarget?: RoutineRequestServiceOptions["validateTarget"];
   private readonly autoApply?: RoutineRequestServiceOptions["autoApply"];
+  private readonly checkRefusal?: RoutineRequestServiceOptions["checkRefusal"];
 
   constructor(options: RoutineRequestServiceOptions) {
     this.store = options.store;
@@ -1122,6 +1150,7 @@ export class RoutineRequestService {
     this.canPersist = options.canPersist;
     this.validateTarget = options.validateTarget;
     this.autoApply = options.autoApply;
+    this.checkRefusal = options.checkRefusal;
   }
 
   async propose(args: ProposeRoutineRequestArgs): Promise<RoutineProposalResult> {
@@ -1149,6 +1178,7 @@ export class RoutineRequestService {
       const refusal = this.validateTarget(botId, operation.forBot);
       if (refusal) throw new RoutineRequestError(refusal, 403);
     }
+    this.requireCheckPlace(operation, botId);
     await this.requireCloudReadiness(operation, botId);
     const cardAt = this.now();
     revalidateOperation(operation, this.routines, botId, cardAt);
@@ -1178,7 +1208,8 @@ export class RoutineRequestService {
     };
     if (args.from) messageInput.from = args.from;
     const owner = operation.forBot?.botId ?? botId;
-    const grant = submitted ? this.autoApply?.(botId, threadId, owner) ?? null : null;
+    const granted = submitted ? this.autoApply?.(botId, threadId, owner) ?? null : null;
+    const grant = routineRequestCheck(operation) && (granted !== "full-access" || owner !== botId) ? null : granted;
     const automatic = grant !== null;
     const persistence = this.canPersist?.(botId, threadId, !automatic);
     if (persistence && !persistence.ok) {
@@ -1323,6 +1354,7 @@ export class RoutineRequestService {
             ...(before.timeoutMinutes === undefined ? {} : { timeoutMinutes: before.timeoutMinutes }),
             ...(before.continuity ? { continuity: true } : {}),
             ...(before.overlap === "queue" ? { overlap: "queue" as const } : {}),
+            ...(before.check ? { check: before.check } : {}),
           }).id;
           break;
         }
@@ -1341,6 +1373,16 @@ export class RoutineRequestService {
       ...(restoredId ? { restoredId } : {}),
       ...(undo?.ownersBefore !== undefined ? { ownersBefore: undo.ownersBefore } : {}),
     };
+  }
+
+  private requireCheckPlace(operation: RoutineRequestOperation, proposerBotId: string): void {
+    if (operation.action !== "create" && operation.action !== "update") return;
+    const definition = effectiveDefinition(operation, this.routines);
+    if (!definition?.check) return;
+    if (definition.runOn !== "dog") throw new RoutineRequestError(ROUTINE_CHECK_NOT_HERE, 409);
+    if (!routineRequestCheck(operation)) return;
+    const refusal = this.checkRefusal ? this.checkRefusal(operation.forBot?.botId ?? proposerBotId) : ROUTINE_CHECK_OFF;
+    if (refusal) throw new RoutineRequestError(refusal, 409);
   }
 
   private async requireCloudReadiness(operation: RoutineRequestOperation, proposerBotId: string): Promise<void> {
@@ -1458,6 +1500,7 @@ export class RoutineRequestService {
         this.store.patchMessage(args.threadId, message.id, { card: { ...card, answered: "deny", held: undefined } });
         return { claimed: true, state: "denied" };
       }
+      this.requireCheckPlace(payload.operation, payload.botId);
       revalidateOperation(payload.operation, this.routines, payload.botId, this.now());
       if (payload.operation.forBot && this.validateTarget) {
         const refusal = this.validateTarget(payload.botId, payload.operation.forBot);

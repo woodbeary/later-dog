@@ -279,6 +279,9 @@ function routineFields(args: Json): { fields: Json; error?: string } {
   else if (timeoutMinutes != null) fields.timeoutMinutes = timeoutMinutes;
   if (typeof args.continuity === "boolean") fields.continuity = args.continuity;
   if (args.overlap !== undefined) fields.overlap = args.overlap;
+  if (args.clear_check === true && args.check !== undefined) return { fields, error: "Choose check or clear_check, not both." };
+  if (args.clear_check === true) fields.check = null;
+  else if (args.check !== undefined) fields.check = args.check;
   return { fields };
 }
 

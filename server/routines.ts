@@ -25,6 +25,7 @@ import {
 import { isRoutineProblemRun, type RoutineGoalStatus } from "../shared/routines.ts";
 import { ROUTINE_PARTS, type PartPair, type RoutinePart } from "./package-parts.ts";
 import { readOwnedJson } from "./laterdog/owned-file.ts";
+import { ROUTINE_CHECK_NOT_HERE, ROUTINE_CHECK_STAYS, checkOutputBlock, cleanRoutineCheck, loadRoutineCheck, type RoutineCheck, type RoutineCheckResult } from "./laterdog/routine-check.ts";
 import type { DamagedData } from "../shared/damaged-data.ts";
 
 export {
@@ -77,6 +78,7 @@ export interface Routine {
   attachments?: RoutineContextAttachment[];
   continuity?: boolean;
   overlap?: "skip" | "queue";
+  check?: RoutineCheck;
   skippedRuns?: number;
   lastSkippedAt?: number;
   failureStreak?: number;
@@ -136,6 +138,8 @@ export interface RoutineRun {
   output?: string;
   attention?: string;
   error?: string;
+  check?: RoutineCheck;
+  quiet?: boolean;
   cost?: number | null;
   denials?: string[];
   createdAt: number;
@@ -187,6 +191,7 @@ export interface RoutineInput {
   attachments?: RoutineContextAttachment[];
   continuity?: boolean;
   overlap?: "skip" | "queue";
+  check?: RoutineCheck | null;
 }
 
 interface RoutineFile {
@@ -195,6 +200,7 @@ interface RoutineFile {
   runs: RoutineRun[];
   routineRequestReceipts?: RoutineRequestReceipt[];
   webhookRunReceipts?: WebhookRunReceipt[];
+  checkNews?: Record<string, string>;
 }
 
 const webhookRunReceiptSchema = z.object({
@@ -258,6 +264,7 @@ export interface RoutineManagerOptions {
   turnBelongsToRun?: (run: RoutineRun) => boolean;
   objectOwned?: (botId: string) => boolean;
   beforeStart?: (run: RoutineRun) => Promise<boolean>;
+  runCheck?: (run: RoutineRun, command: string, threadId: string, signal: AbortSignal) => Promise<RoutineCheckResult> | null;
 }
 
 export interface ObjectOccurrence {
@@ -421,8 +428,10 @@ function composeExecutionPrompt(
   prompt: string,
   attachments: readonly RoutineContextAttachment[] | undefined,
   carry?: RoutineContinuityCarry | null,
+  checked?: string,
 ): string {
   const parts = [prompt];
+  if (checked !== undefined) parts.push(checkOutputBlock(checked));
   if (carry) {
     parts.push(
       [
@@ -480,6 +489,8 @@ function sanitizeInput(input: RoutineInput, after: number): Omit<Routine, "id" |
   if (continuity && target === "room-goal") {
     throw new Error("Room goals do not carry continuity yet");
   }
+  const check = cleanRoutineCheck(input.check);
+  if (check && (target !== "bot" || runOn !== "dog")) throw new Error(ROUTINE_CHECK_NOT_HERE);
   return {
     name,
     prompt,
@@ -494,6 +505,7 @@ function sanitizeInput(input: RoutineInput, after: number): Omit<Routine, "id" |
     attachments,
     ...(continuity ? { continuity: true } : {}),
     ...(input.overlap === "queue" ? { overlap: "queue" as const } : {}),
+    ...(check ? { check } : {}),
   };
 }
 
@@ -507,6 +519,8 @@ export class RoutineManager {
   private webhookRunReceipts: WebhookRunReceipt[] = [];
   private timer: ReturnType<typeof setInterval> | null = null;
   private ticking = false;
+  private readonly checks = new Map<string, AbortController>();
+  private readonly checkNews = new Map<string, string>();
   damaged: DamagedData | null = null;
 
   constructor(options: RoutineManagerOptions) {
@@ -535,7 +549,9 @@ export class RoutineManager {
               skippedRuns: Number.isSafeInteger(routine.skippedRuns) && routine.skippedRuns! > 0 ? routine.skippedRuns : undefined,
               lastSkippedAt: Number.isSafeInteger(routine.lastSkippedAt) && routine.lastSkippedAt! >= 0 && routine.lastSkippedAt! <= MAX_DATE_MS ? routine.lastSkippedAt : undefined,
               installedPackage: loadInstalledPackage(routine.installedPackage),
+              check: loadRoutineCheck(routine.check),
             };
+            if (loaded.check === undefined) delete loaded.check;
             if (loaded.timeoutMinutes === undefined) delete loaded.timeoutMinutes;
             if (loaded.installedPackage === undefined) delete loaded.installedPackage;
             delete loaded.failureStreak;
@@ -554,7 +570,9 @@ export class RoutineManager {
               timeoutMinutes: loadTimeoutMinutes(run.timeoutMinutes),
               attachments: loadAttachments(run.attachments),
               sourceThreadId: persistedSourceThreadId.parse(run.sourceThreadId),
+              check: loadRoutineCheck(run.check),
             };
+            if (loaded.check === undefined) delete loaded.check;
             if (loaded.timeoutMinutes === undefined) delete loaded.timeoutMinutes;
             delete (loaded as RoutineRun & { resultsThreadId?: string }).resultsThreadId;
             return loaded;
@@ -579,6 +597,10 @@ export class RoutineManager {
             return parsed.success ? [parsed.data] : [];
           })
         : [];
+      for (const run of this.runs) {
+        const news = run.status === "queued" && run.check ? disk.checkNews?.[run.id] : undefined;
+        if (typeof news === "string") this.checkNews.set(run.id, news);
+      }
       const known = new Set(this.webhookRunReceipts.map((r) => JSON.stringify([r.webhookId, r.deliveryId])));
       for (const run of this.runs) {
         if (!run.webhookId || !run.deliveryId || run.createdAt < this.now() - WEBHOOK_RETRY_WINDOW_MS) continue;
@@ -759,8 +781,9 @@ export class RoutineManager {
   }
 
   activeRunForThread(threadId: string): RoutineRun | null {
-    const run = this.threadRuns(threadId).findLast((candidate) => candidate.threadId === threadId);
-    return run && (run.status === "running" || run.status === "waiting") ? cloneRun(run) : null;
+    const run = this.threadRuns(threadId).findLast((candidate) => candidate.threadId === threadId &&
+      (candidate.status === "running" || candidate.status === "waiting"));
+    return run ? cloneRun(run) : null;
   }
 
   legacyResultsThreadId(routineId: string): string | undefined {
@@ -835,7 +858,9 @@ export class RoutineManager {
       attachments: patch.attachments ?? routine.attachments,
       continuity: patch.continuity ?? routine.continuity,
       overlap: Object.hasOwn(patch, "overlap") ? patch.overlap : routine.overlap,
+      check: Object.hasOwn(patch, "check") ? patch.check : routine.check,
     }, now);
+    if (clean.check && clean.botId !== routine.botId && !Object.hasOwn(patch, "check")) throw new Error(ROUTINE_CHECK_STAYS);
     if (this.targetState(clean) === "missing") throw new Error(this.missingTargetMessage(clean.target));
     const scheduleChanged = JSON.stringify(clean.schedule) !== JSON.stringify(routine.schedule);
     const enabledChanged = clean.enabled !== routine.enabled;
@@ -846,6 +871,7 @@ export class RoutineManager {
       throw new Error("This interval has no future runs. Choose a later end date or turn it off.");
     }
     const cancelledRuns: RoutineRun[] = [];
+    const rechecked: RoutineRun[] = [];
     this.commitMutation(() => {
       Object.assign(routine, clean, {
         nextRunAt,
@@ -853,6 +879,7 @@ export class RoutineManager {
       });
       if (!clean.continuity) delete routine.continuity;
       if (clean.overlap !== "queue") delete routine.overlap;
+      if (!clean.check) delete routine.check;
       if (Object.hasOwn(patch, "timeoutMinutes") && patch.timeoutMinutes == null) {
         delete routine.timeoutMinutes;
       }
@@ -866,9 +893,16 @@ export class RoutineManager {
           cancelledRuns.push(run);
         }
       }
+      for (const run of this.runs) {
+        if (run.routineId !== routine.id || run.status !== "queued" || run.check?.command === clean.check?.command) continue;
+        if (clean.check) run.check = { ...clean.check };
+        else delete run.check;
+        this.dropCheck(run.id);
+        rechecked.push(run);
+      }
       if (request) this.rememberRoutineRequest(request, routine.id, now);
     });
-    for (const run of cancelledRuns) this.emitRun(run);
+    for (const run of [...cancelledRuns, ...rechecked]) this.emitRun(run);
     this.emitRoutine(routine);
     return this.routineWithHealth(routine);
   }
@@ -1131,7 +1165,7 @@ export class RoutineManager {
     return updated.map(cloneRun);
   }
 
-  get isTicking(): boolean { return this.ticking; }
+  get isTicking(): boolean { return this.ticking || this.checks.size > 0; }
 
   start() {
     if (this.timer) return;
@@ -1143,6 +1177,8 @@ export class RoutineManager {
   stop() {
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
+    for (const check of this.checks.values()) check.abort();
+    this.checks.clear();
   }
 
   async tick(): Promise<void> {
@@ -1194,7 +1230,7 @@ export class RoutineManager {
         Math.abs(other.scheduledFor - run.scheduledFor) < ROUTINE_SPREAD_MS).length;
       for (const id of this.runs.map((run) => run.id)) {
         const run = this.runs.find((candidate) => candidate.id === id);
-        if (!run || run.status !== "queued") continue;
+        if (!run || run.status !== "queued" || this.checks.has(run.id)) continue;
         const triggerSource = run.triggerSource ?? (run.manual ? "manual" : "schedule");
         if (triggerSource === "schedule") {
           if (scheduledStarts >= ROUTINE_STARTS_PER_TICK) continue;
@@ -1222,7 +1258,7 @@ export class RoutineManager {
           }
         }
         const sameRoutineWorking = triggerSource === "schedule" && this.runs.some(other =>
-          other.id !== run.id && other.routineId === run.routineId && ["running", "waiting"].includes(other.status));
+          other.id !== run.id && other.routineId === run.routineId && (["running", "waiting"].includes(other.status) || this.checks.has(other.id)));
         const state = sameRoutineWorking ? "busy" : this.targetState(run);
         if (state === "busy") {
           if (run.deferredAt == null) {
@@ -1256,9 +1292,12 @@ export class RoutineManager {
         }
         const threadId = conversation;
         if (triggerSource === "schedule") scheduledStarts += 1;
+        const checked = this.checkNews.get(run.id);
+        if (run.check && checked === undefined && this.startCheck(run, run.check.command, threadId)) continue;
         run.threadId = threadId;
         run.startedAt = startedAt;
         run.status = "running";
+        this.checkNews.delete(run.id);
         this.save();
         this.emitRun(run);
         try {
@@ -1285,7 +1324,7 @@ export class RoutineManager {
             await this.options.startTurn(
               run.botId,
               threadId,
-              composeExecutionPrompt(prompt, run.attachments, this.continuityCarry(run)),
+              composeExecutionPrompt(prompt, run.attachments, this.continuityCarry(run), checked),
               run.runOn ?? "dog",
               triggerSource,
               (message) => this.failStartedRun(run.id, message),
@@ -1299,6 +1338,42 @@ export class RoutineManager {
     } finally {
       this.ticking = false;
     }
+  }
+
+  private startCheck(run: RoutineRun, command: string, threadId: string): boolean {
+    const controller = new AbortController();
+    const pending = this.options.runCheck?.(cloneRun(run), command, threadId, controller.signal);
+    if (!pending) return false;
+    this.checks.set(run.id, controller);
+    void this.settleCheck(run.id, threadId, pending, controller.signal);
+    return true;
+  }
+
+  private async settleCheck(runId: string, threadId: string, pending: Promise<RoutineCheckResult>, signal: AbortSignal) {
+    const result = await pending.catch((error: unknown): RoutineCheckResult =>
+      ({ kind: "failed", reason: error instanceof Error ? error.message : String(error) }));
+    if (signal.aborted) return;
+    this.checks.delete(runId);
+    const run = this.runs.find((candidate) => candidate.id === runId && candidate.status === "queued");
+    if (!run) return;
+    if (result.kind === "news") {
+      this.checkNews.set(runId, result.output);
+      this.save();
+    } else {
+      run.threadId = threadId;
+      run.startedAt = this.now();
+      if (result.kind === "quiet") {
+        run.status = "completed";
+        run.quiet = true;
+        run.finishedAt = run.startedAt;
+        this.save();
+        this.emitRun(run);
+      } else {
+        run.status = "running";
+        this.failStartedRun(runId, `The check failed. ${result.reason}`);
+      }
+    }
+    await this.tick();
   }
 
   private activeRunForTurn(threadId: string): RoutineRun | undefined {
@@ -1499,7 +1574,7 @@ export class RoutineManager {
     const overlapping = routine.schedule.type !== "once" && this.runs.some(
       (run) => run.routineId === routine.id && ["queued", "running", "waiting"].includes(run.status),
     );
-    const scheduledQueued = this.runs.some(run => run.routineId === routine.id && run.status === "queued" &&
+    const scheduledQueued = this.runs.some(run => run.routineId === routine.id && run.status === "queued" && !this.checks.has(run.id) &&
       (run.triggerSource ?? (run.manual ? "manual" : "schedule")) === "schedule");
     let run: RoutineRun | null = null;
     if (!overlapping || (routine.overlap === "queue" && !scheduledQueued)) {
@@ -1557,6 +1632,7 @@ export class RoutineManager {
       durationMinutes: routine.durationMinutes,
       ...(routine.timeoutMinutes === undefined ? {} : { timeoutMinutes: routine.timeoutMinutes }),
       attachments: cloneAttachments(routine.attachments),
+      ...(routine.check ? { check: { ...routine.check } } : {}),
       target: routine.target,
       groupId: routine.groupId,
       botId: routine.botId,
@@ -1572,11 +1648,18 @@ export class RoutineManager {
     return run;
   }
 
+  private dropCheck(runId: string) {
+    this.checkNews.delete(runId);
+    this.checks.get(runId)?.abort();
+    this.checks.delete(runId);
+  }
+
   private emitRoutine(routine: Routine) {
     this.options.emit?.({ kind: "routine", routine: this.routineWithHealth(routine) });
   }
 
   private emitRun(run: RoutineRun) {
+    if (run.status !== "queued") this.dropCheck(run.id);
     this.options.emit?.({ kind: "routine.run", run: cloneRun(run) });
     this.notifyRunChanged(run);
     if (run.status === "completed" || run.status === "failed") {
@@ -1642,13 +1725,15 @@ export class RoutineManager {
   private save() {
     this.saves += 1;
     let excess = this.runs.length - MAX_RUNS;
-    for (let index = 0; index < this.runs.length && excess > 0;) {
-      if (["queued", "running", "waiting"].includes(this.runs[index]!.status)) {
-        index += 1;
-        continue;
+    for (const quietOnly of [true, false]) {
+      for (let index = 0; index < this.runs.length && excess > 0;) {
+        if (["queued", "running", "waiting"].includes(this.runs[index]!.status) || (quietOnly && !this.runs[index]!.quiet)) {
+          index += 1;
+          continue;
+        }
+        this.runs.splice(index, 1);
+        excess -= 1;
       }
-      this.runs.splice(index, 1);
-      excess -= 1;
     }
     mkdirSync(dirname(this.file), { recursive: true });
     writeFileAtomic(this.file, JSON.stringify({
@@ -1657,6 +1742,7 @@ export class RoutineManager {
       runs: this.runs,
       routineRequestReceipts: this.routineRequestReceipts,
       webhookRunReceipts: this.webhookRunReceipts,
+      ...(this.checkNews.size ? { checkNews: Object.fromEntries(this.checkNews) } : {}),
     } satisfies RoutineFile, null, 2), { mode: 0o600 });
   }
 }

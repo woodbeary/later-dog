@@ -263,6 +263,7 @@ import {
   showToolCallsEnabled,
   claudeUserMcpEnabled,
   skillAuthoringEnabled,
+  routineChecksEnabled,
   autoRecallEnabled,
   captureQuietMs,
   tidyHour,
@@ -650,6 +651,7 @@ import {
 import { createScreenFrameSource, type ScreenCapture } from "./screen-frame-source.ts";
 import { screenFrameHash, screenSurfaceForTool, screenTouchingTool, settledFrameIsNews } from "./screen-frame-gate.ts";
 import { asSchedule, RoutineRequestService } from "./routine-requests.ts";
+import { ROUTINE_CHECK_NOT_BY_HAND, checkCardHeld, routineCheckRefusal, runRoutineCheck, setsCheckByHand, type RoutineCheckHost } from "./laterdog/routine-check.ts";
 import { directApply, ownerModelApply, routineApply, UNDO_STALE, type DirectApply } from "./direct-apply.ts";
 import { createOptionsCard } from "./options-card.ts";
 import { buildBotOverview, type BotOverview, connectedAppsFacts } from "./bot-overview.ts";
@@ -3353,6 +3355,7 @@ function agentsIntegration(
       LATERDOG_POOL_FOLDER: CLOUD_HOME && poolChosen(DATA_DIR, botId) ? "1" : "0",
       LATERDOG_EMAIL_ME: CLOUD_HOME && deliverOwnerEmail ? "1" : "0",
       LATERDOG_PHONE: phoneToolsEnabled() ? "1" : "0",
+      LATERDOG_ROUTINE_CHECKS: routineChecksEnabled(cfg) ? "1" : "0",
       LATERDOG_IN_TASK: startedFromTask(store.taskByThread(botId, threadId)?.openedBy, botId) ? "1" : "0",
       LATERDOG_SWARM: swarmOn(DATA_DIR, botId, startedFromTask(store.taskByThread(botId, threadId)?.openedBy, botId)) ? "1" : "0",
       LATERDOG_VOICE_NOTES: (() => {
@@ -11272,6 +11275,7 @@ function syncRoutineRunToSource(run: RoutineRun): string | null {
   const source = routineSourceOwner(run);
   if (!source) return null;
   if (run.target === "room-goal") return source.threadId;
+  if (checkCardHeld(run, routineChecksEnabled(cfg)) && !routineCardIn(source.bot.id, run.id, [source.threadId])) return source.threadId;
   const placed = routineCardIn(source.bot.id, run.id, [routineCardThreads.get(run.id), source.threadId, run.sourceThreadId, source.bot.threadId]);
   const threadId = placed?.threadId ?? source.threadId;
   const card = routineRunCard(run);
@@ -11349,8 +11353,29 @@ async function stopBotForEmergencyApprovalDowngrade(botId: string): Promise<void
   await directStop;
 }
 
+const routineCheckHost: RoutineCheckHost = {
+  enabled: () => routineChecksEnabled(cfg),
+  cloudHome: () => Boolean(CLOUD_HOME),
+  dog: (botId, threadId) => {
+    const projected = store.projectBotForTask(botId, threadId);
+    const selection = turnSelection(botId, threadId);
+    if (!projected || !selection) return null;
+    const bot = { ...projected, modelSelection: selection };
+    return { adapter: registry.get(selection.instanceId)?.adapter, computer: turnSurfacePlan(bot, undefined, threadId).computer, toolScope: bot.toolScope };
+  },
+  otherComputer: (botId) => remoteEngineChoice(DATA_DIR, botId).computer || poolChosen(DATA_DIR, botId),
+  guest: (threadId) => cloudGuestDriven(threadId) || cloudGuestOpened(threadId),
+  folder: async (botId, threadId) => {
+    const own = await ensureTaskWorkspaceReady(botId, threadId);
+    return assignedCwd(mountedFolderLayout, DATA_DIR, botId, store.pinTaskCwd(botId, threadId, own)) ?? homedir();
+  },
+};
+
 startPhases.mark("boot", "turn handling setup");
 routines = new RoutineManager({
+  runCheck: (run, command, threadId, signal) => routineChecksEnabled(cfg)
+    ? runRoutineCheck(routineCheckHost, run.botId, threadId, command, signal)
+    : null,
   emit: (payload) => {
     broadcast(payload);
     if (!objectRoutines) return;
@@ -11544,6 +11569,7 @@ const routineRequests = new RoutineRequestService({
   routines,
   autoApply: routineAppliesDirectly,
   cloudReady: cloudRoutineReadiness,
+  checkRefusal: (botId) => routineCheckRefusal(routineCheckHost, botId, store.bot(botId)?.threadId ?? ""),
   canPersist: proposalPersistence,
   validateTarget: (proposerBotId, target) => {
     const proposer = store.bot(proposerBotId);
@@ -11867,6 +11893,7 @@ const agentRoutine = (
     instructionsTruncated: safeInstructions.length > 2_000,
     continuity: routine.continuity === true,
     overlap: routine.overlap ?? "skip",
+    ...(routine.check ? { check: routine.check } : {}),
     skippedRuns: routine.skippedRuns ?? 0,
     lastSkippedAt: routineTimestamp(routine.lastSkippedAt),
     failureStreak: routine.failureStreak ?? 0,
@@ -17597,6 +17624,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise
       const hidden = hiddenRoutineTarget(body, visible);
       if (hidden) return json(res, 404, { error: hidden });
       const writer = auth.kind === "session" ? actorKey(auth) : CLOUD_NOBODY_KEY;
+      if (setsCheckByHand(body)) return json(res, 400, { error: ROUTINE_CHECK_NOT_BY_HAND });
       const routine = routines!.create(body);
       if (cloudRoutineAuthors && cloudOwnerSession(auth)) cloudRoutineAuthors.record(routine.id, routine);
       cloudRoutineAuthors?.wrote(routine.id, writer);
@@ -17616,6 +17644,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise
       const body = await readBody(req);
       const hidden = hiddenRoutineTarget(body, visible);
       if (hidden) return json(res, 404, { error: hidden });
+      if (setsCheckByHand(body)) return json(res, 400, { error: ROUTINE_CHECK_NOT_BY_HAND });
       const before = cloudRoutineAuthors ? routines!.listRoutines().find((candidate) => candidate.id === routineMatch![1]) : undefined;
       const wasOwners = Boolean(before && cloudRoutineAuthors?.authored(before.id, before));
       const previous = cloudRoutineAuthors?.writer(routineMatch[1]);
