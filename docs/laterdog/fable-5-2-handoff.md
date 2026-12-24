@@ -90,6 +90,9 @@ Update this section after anything lands, deploys or publishes.
 - #707: the Kaggle completion task counts a report it cannot read as a failed case instead of
   losing the run. It and this section change no code a home runs, so the homes were not released
   again for them.
+- #709: a Cloud home that is refused its message queue now waits longer between tries, up to 10
+  minutes. It asked again every tenth of a second, so `test-prove1` (the test Worker has no queue)
+  sent about 900 requests a minute to itself and could not sleep.
 - Phone (`later-dog-phone`): #369, #371, #374 and #375.
 
 **Live on 24 December**
