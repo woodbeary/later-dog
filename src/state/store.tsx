@@ -1191,6 +1191,10 @@ function patchGroupCard(state: AppState, groupId: string, messageId: string, pat
   };
 }
 
+function isMorningNoteButton(card: OptionCardData | undefined, answer: string): boolean {
+  return Boolean(card?.morningNote && card.options.some((option) => option.toLowerCase() === answer.trim().toLowerCase()));
+}
+
 function openOnboardingCard(bot: Bot): Message | undefined {
   return bot.messages.find(
     (message) => message.kind === "options" && message.card && !message.card.requestId && !message.card.morningNote && !message.card.dismissed,
@@ -1529,6 +1533,7 @@ function baseReducer(state: AppState, action: Action): AppState {
       if (card?.requestId) {
         return withMascotMotion(patchCard(state, action.botId, action.messageId, { answered: action.answer }), action.botId, "working");
       }
+      if (isMorningNoteButton(card, action.answer)) return patchCard(state, action.botId, action.messageId, { pendingAnswer: action.answer });
       const waiting = withMascotMotion(
         patchCard(state, action.botId, action.messageId, { pendingAnswer: action.answer }),
         action.botId,
@@ -3001,6 +3006,20 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         }
         case "answerCard": {
           const { host, card } = cardTarget(action);
+          if (isMorningNoteButton(card, action.answer)) {
+            const threadId = action.threadId ?? host?.threadId;
+            const note = { botId: action.botId, messageId: action.messageId };
+            void api(`/api/bots/${action.botId}/cards/${action.messageId}`, {
+              method: "PATCH",
+              body: JSON.stringify({ answered: action.answer, dismissed: true, threadId }),
+            })
+              .then(() => rawDispatch({ type: "cardAnswered", ...note, answer: action.answer }))
+              .catch((error) => {
+                rawDispatch({ type: "cardAnswerFailed", ...note });
+                failIn(botChat(action.botId, threadId))(error);
+              });
+            break;
+          }
           if (!(card?.requestId && host)) {
             const threadId = action.threadId ?? host?.threadId;
             sendOutbox().send({

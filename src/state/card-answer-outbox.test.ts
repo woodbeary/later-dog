@@ -109,6 +109,21 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+describe("Not now on the morning note", () => {
+  it("is saved on the card without sending a message, even after the conversation moved on", async () => {
+    const note = { id: "card-1", role: "bot", kind: "options", at: 1, card: { title: "Morning check", subtitle: "The routine “Digest” failed last time.", options: ["Not now"], morningNote: true } };
+    const later = { id: "later", role: "bot", kind: "text", text: "Done.", at: 2, parentId: "card-1" };
+    const { posts, saved, savedPaths } = await mount({ chats: chats([note, later]), held: { held: [], dropped: [] }, receipt: () => new Response("{}") });
+    flushSync(() => dispatch({ type: "answerCard", botId: "bot", threadId: "thread", messageId: "card-1", answer: "Not now" }));
+    await settle();
+    expect(posts()).toEqual([]);
+    expect(savedPaths()).toEqual(["/api/bots/bot/cards/card-1"]);
+    expect(saved()).toEqual([{ answered: "Not now", dismissed: true, threadId: "thread" }]);
+    expect(card()).toMatchObject({ answered: "Not now", dismissed: true });
+    expect(card().pendingAnswer).toBeUndefined();
+  });
+});
+
 describe("answering a card goes through the device outbox", () => {
   it("sends the answer with a send id, shows the card as waiting, and marks it answered only when the home's receipt arrives", async () => {
     let receipt!: (response: Response) => void;

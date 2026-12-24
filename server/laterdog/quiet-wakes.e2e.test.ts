@@ -181,7 +181,7 @@ describe("quiet wakes", () => {
     }
   }, 120_000);
 
-  it("posts one morning note for a failed routine and takes Not now without a turn", async () => {
+  it("posts one morning note for a failed routine, keeps it open under a reply and takes Not now without a turn", async () => {
     const offset = 12 - new Date().getUTCHours();
     const zone = offset === 0 ? "UTC" : `Etc/GMT${offset > 0 ? "-" : "+"}${Math.abs(offset)}`;
     const { fixture, api, turns, messages, dog, plan, finished } = await scripted({ ...process.env, TZ: zone, LATERDOG_MORNING_CHECK_MS: "300" });
@@ -212,16 +212,21 @@ describe("quiet wakes", () => {
       expect(note.card.subtitle).toContain("The routine “Nightly digest” failed last time.");
       const owner = (await api("GET", "/api/bots")).bots.find((candidate: any) => candidate.tasks.some((task: any) => task.threadId === note.threadId));
       expect(note.card.subtitle).not.toContain("Salary run");
-      const before = turns(bot.id) + turns(owner.id);
       await api("PATCH", `/api/bots/${owner.id}/cards/${note.id}`, { threadId: note.threadId, dismissed: true });
       expect(readTapLabels(fixture.info.dataDir)).toEqual([]);
       await api("PATCH", `/api/bots/${owner.id}/cards/${note.id}`, { threadId: note.threadId, dismissed: false });
 
-      await api("POST", `/api/bots/${owner.id}/messages`, { threadId: note.threadId, text: "Not now" }, 202);
+      const before = turns(owner.id);
+      await api("POST", `/api/bots/${owner.id}/messages`, { threadId: note.threadId, text: "why did it fail?" }, 202);
+      await expect.poll(() => turns(owner.id), { timeout: 20_000 }).toBe(before + 1);
       await pause(1_500);
-      expect(turns(bot.id) + turns(owner.id)).toBe(before);
+      expect((await messages(note.threadId)).find((message) => message.id === note.id).card.dismissed).toBe(false);
+      const replied = turns(bot.id) + turns(owner.id);
+      await api("PATCH", `/api/bots/${owner.id}/cards/${note.id}`, { threadId: note.threadId, answered: "Not now", dismissed: true });
+      await pause(1_500);
+      expect(turns(bot.id) + turns(owner.id)).toBe(replied);
       const after = await messages(note.threadId);
-      expect(after.at(-1)).toMatchObject({ role: "user", text: "Not now" });
+      expect(after.filter((message) => message.role === "user").map((message) => message.text)).toEqual(["why did it fail?"]);
       expect(after.find((message) => message.id === note.id).card).toMatchObject({ answered: "Not now", dismissed: true });
       expect(readTapLabels(fixture.info.dataDir)).toMatchObject([{ answer: "not-now", kind: "morning-check", threadId: note.threadId }]);
     } finally {
