@@ -1,7 +1,6 @@
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 
 import { selectReplay, type ReplayEntry } from "../server/context-rebuild.ts";
 import { boundedAgentResult } from "../server/drivers/agents-result.ts";
@@ -112,7 +111,7 @@ function table(rows: readonly Measured[]): string[] {
   ];
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (import.meta.main) {
   const found = await measure();
   console.log("Invented fixtures, no model. Tokens are estimated as characters / 4.\n");
   console.log(["New-session replay: today's replay against the pointer brief", ...table(found.conversations), "",

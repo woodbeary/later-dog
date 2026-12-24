@@ -30,8 +30,9 @@ it("leaves no caller that writes a dog's memory or history to the driver's small
   const source = readFileSync(new URL("../index.ts", import.meta.url), "utf8");
   const reads = source.split("\n").map((line, index) => ({ line: line.trim(), at: index + 1 }))
     .filter(({ line }) => /\bgenerateText\b/.test(line));
-  const unnamed = reads.filter(({ line }) => !/dogWriter\(|[Tt]itle|provider\.generateText|provider: \{ generateText|generateText: async \(prompt, options\)/.test(line));
+  const unnamed = reads.filter(({ line }) => !/dogWriter\(|upkeepEngine\(|[Tt]itle|provider\.generateText|provider: \{ generateText|generateText: async \(prompt, options\)/.test(line));
   expect(unnamed, "every one-shot model call in server/index.ts that is not a chat title must go through dogWriter").toEqual([]);
-  expect(source).toMatch(/memoryUpkeep = createMemoryUpkeep\([\s\S]{0,600}dogWriter\(instance, memoryWriterModel\(instance\.driverKind, bot\.modelSelection\.model,/);
+  expect(source).toMatch(/function upkeepEngine\([\s\S]{0,700}dogWriter\(instance, memoryWriterModel\(instance\.driverKind, bot\.modelSelection\.model,/);
+  expect(source).toMatch(/memoryUpkeep = createMemoryUpkeep\([\s\S]{0,300}upkeepEngine\(botId, "memory"\)/);
   expect(source).toMatch(/writeHistorySummary\([^)]*write: reportingUsage\(dogWriter\(instance, model, bot\.id\)/);
 });

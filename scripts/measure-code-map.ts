@@ -206,7 +206,7 @@ function print({ index, definitionTokens, runs }: Awaited<ReturnType<typeof meas
   console.log(`Failed runs: ${runs.filter((run) => run.missing.length > 0).length} of ${runs.length}.`);
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (import.meta.main) {
   const result = await measureCodeMap();
   if (process.argv.includes("--json")) console.log(JSON.stringify(result, null, 2));
   else print(result);
