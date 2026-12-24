@@ -6,7 +6,7 @@ import { CommandAllowlistStore } from "../command-allowlist.ts";
 import type { RequestOutcome } from "../contracts.ts";
 import { peerProvenanceAuthor, peerProvenanceNote } from "../peer-provenance.ts";
 import {
-  claudeReviewerGrant, ownerAuthority, ownerAutoAnswers, ownerCoordinationRequestNote, ownerGrantApplies,
+  claudeReviewerGrant, turnReviewerGrant, waitsForTheOwner, ownerAuthority, ownerAutoAnswers, ownerCoordinationRequestNote, ownerGrantApplies,
   ownerGrantPrompt, ownerSendsWithoutAsking, reviewerMissingNotice, type OwnerAutoScope,
 } from "./owner-auto.ts";
 import { settleOwnerAutoPermission, type OwnerAutoPermissionDeps } from "./owner-auto-request.ts";
@@ -36,14 +36,36 @@ describe("whose authority a dog's turn carries", () => {
   });
 
   it("lets the owner's dogs in the Cloud send through his connected apps without asking while Auto-review is off, and Full access always", () => {
-    expect(ownerSendsWithoutAsking("auto", owner)).toBe(true);
-    expect(ownerSendsWithoutAsking("full", owner)).toBe(true);
-    expect(ownerSendsWithoutAsking("auto", { ...owner, autoReview: true })).toBe(false);
-    expect(ownerSendsWithoutAsking("full", { ...owner, autoReview: true })).toBe(true);
-    for (const mode of ["ask", "edits", "custom"] as const) expect(ownerSendsWithoutAsking(mode, owner), mode).toBe(false);
-    expect(ownerSendsWithoutAsking("auto", { ...owner, cloudHome: false })).toBe(false);
-    expect(ownerSendsWithoutAsking("full", { ...owner, guestDriven: true })).toBe(false);
-    expect(ownerSendsWithoutAsking("auto", { ...owner, sharedWorkspace: true })).toBe(false);
+    expect(ownerSendsWithoutAsking("auto", owner, false)).toBe(true);
+    expect(ownerSendsWithoutAsking("full", owner, false)).toBe(true);
+    expect(ownerSendsWithoutAsking("auto", { ...owner, autoReview: true }, false)).toBe(false);
+    expect(ownerSendsWithoutAsking("full", { ...owner, autoReview: true }, false)).toBe(true);
+    for (const mode of ["ask", "edits", "custom"] as const) expect(ownerSendsWithoutAsking(mode, owner, false), mode).toBe(false);
+    expect(ownerSendsWithoutAsking("auto", { ...owner, cloudHome: false }, false)).toBe(false);
+    expect(ownerSendsWithoutAsking("full", { ...owner, guestDriven: true }, false)).toBe(false);
+    expect(ownerSendsWithoutAsking("auto", { ...owner, sharedWorkspace: true }, false)).toBe(false);
+  });
+});
+
+describe("work a webhook started", () => {
+  it("is not answered for the owner: no send without asking, except for a Full access dog", () => {
+    expect(ownerSendsWithoutAsking("auto", owner, true)).toBe(false);
+    expect(ownerSendsWithoutAsking("full", owner, true)).toBe(true);
+  });
+
+  it("waits for the owner, as does a request to leave the sandbox", () => {
+    expect(waitsForTheOwner({ unattended: true })).toBe(true);
+    expect(waitsForTheOwner({ unattended: false, requiresExplicitApproval: true })).toBe(true);
+    expect(waitsForTheOwner({ unattended: false })).toBe(false);
+  });
+
+  it("gets no standing grant, and keeps the ask-first rules for the reviewer", () => {
+    expect(turnReviewerGrant("Jacob", [], false)).toEqual(claudeReviewerGrant("Jacob"));
+    expect(turnReviewerGrant("Jacob", [], true)).toBeUndefined();
+    const ruled = turnReviewerGrant("Jacob", ["Buying anything"], true)!;
+    expect(ruled.environment).toEqual(["$defaults"]);
+    expect(ruled.allow).toEqual(["$defaults"]);
+    expect(ruled.soft_deny).toEqual(claudeReviewerGrant("Jacob", ["Buying anything"]).soft_deny);
   });
 });
 

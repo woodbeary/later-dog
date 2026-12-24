@@ -23,6 +23,7 @@ let owner = "";
 const sockets: Socket[] = [];
 let broker: Server | undefined;
 const relayed: unknown[] = [];
+let restartHome: () => Promise<void>;
 
 async function api(method: string, path: string, body?: unknown) {
   const response = await fetch(`${base}${path}`, {
@@ -111,6 +112,7 @@ fs.statfsSync = (...args) => {
 };
 syncBuiltinESMExports();
 `)}`;
+  const serve = async () => {
   child = spawn(process.execPath, ["--import", offline, "--import", healthyDisk, join(SERVER_DIR, "index.ts")], {
     cwd: join(SERVER_DIR, ".."),
     env: {
@@ -130,6 +132,13 @@ syncBuiltinESMExports();
     if (Date.now() > deadline) throw new Error(`the Cloud home did not start:\n${log}`);
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
+  };
+  restartHome = async () => {
+    await waitForExit(child!, { signal: "SIGKILL" });
+    for (const socket of sockets.splice(0)) socket.destroy();
+    await serve();
+  };
+  await serve();
   owner = await ownerPairing();
 }, 45_000);
 
@@ -228,6 +237,55 @@ it("with Auto-review off, an owner dog's Claude Code starts without its own revi
   expect((await turn.card(question)).answered).toBeUndefined();
   await turn.stop();
 }, 90_000);
+
+it("with Auto-review off, leaving the sandbox waits on a card for an owner dog, and an ordinary step does not", async () => {
+  await autoReview(false);
+  const dog = await newDog("Climber", "auto");
+  const turn = await startTurn(dog, "Read the system hosts file.");
+  const widen = turn.ask("Bash", { command: "cat /etc/hosts", dangerouslyDisableSandbox: true });
+  await expect.poll(() => turn.card(widen), { timeout: 10_000 }).toMatchObject({ requestType: "permission", heldCode: "approval.held.sandbox" });
+  const plain = turn.ask("Bash", { command: "git status" });
+  await expect.poll(() => turn.answers.get(plain)?.behavior, { timeout: 10_000 }).toBe("allow");
+  expect(turn.answers.has(widen)).toBe(false);
+  await api("POST", `/api/threads/${turn.threadId}/respond`, { requestId: (await turn.card(widen)).requestId, behavior: "allow" });
+  await expect.poll(() => turn.answers.get(widen)?.behavior, { timeout: 10_000 }).toBe("allow");
+  await turn.stop();
+}, 90_000);
+
+it("work a webhook started gets no standing grant, and what would be answered for the owner waits on a card", async () => {
+  await autoReview(false);
+  const dog = await newDog("Listener", "auto");
+  const hook = await api("POST", "/api/webhooks", { name: "Incoming", prompt: "Handle the incoming event", botId: dog.id, runOn: "dog" });
+  expect(hook.status, JSON.stringify(hook.body)).toBe(201);
+  rmSync(dump(), { force: true });
+  expect((await api("POST", `/api/webhooks/${hook.body.webhook.id}/test`, { payload: { note: "outside content" } })).status).toBeLessThan(300);
+  let threadId = "";
+  await expect.poll(async () => {
+    threadId = (((await api("GET", "/api/routines")).body.runs ?? []) as any[]).find((run) => run.botId === dog.id && run.triggerSource === "webhook")?.threadId ?? "";
+    return threadId;
+  }, { timeout: 20_000 }).toBeTruthy();
+  const turn = await attach(dog, threadId);
+  expect(turn.launch.argv[turn.launch.argv.indexOf("--permission-mode") + 1]).toBe("auto");
+  expect(turn.launch.settings?.autoMode).toBeUndefined();
+
+  const push = turn.ask("Bash", { command: "git push origin main" });
+  await expect.poll(() => turn.card(push), { timeout: 10_000 }).toMatchObject({ requestType: "permission" });
+  expect((await turn.card(push)).lasting?.offered).not.toBe(true);
+  const force = turn.ask("Bash", { command: "git push --force origin main" });
+  await expect.poll(() => turn.answers.get(force)?.behavior, { timeout: 10_000 }).toBe("deny");
+  expect(turn.answers.has(push)).toBe(false);
+
+  const before = relayed.length;
+  const comment = relay(await mintConnectors(dog.id, threadId), "GITHUB_CREATE_AN_ISSUE_COMMENT", { owner: "o", repo: "r", issue_number: 1, body: "Seen." });
+  await expect.poll(async () => (await sendCards(threadId)).length, { timeout: 10_000 }).toBe(1);
+  expect(relayed).toHaveLength(before);
+  await api("POST", `/api/threads/${threadId}/respond`, { requestId: (await sendCards(threadId))[0].card.requestId, behavior: "deny" });
+  expect((await comment).body.result.isError).toBe(true);
+
+  await api("POST", `/api/threads/${threadId}/respond`, { requestId: (await turn.card(push)).requestId, behavior: "allow" });
+  await expect.poll(() => turn.answers.get(push)?.behavior, { timeout: 10_000 }).toBe("allow");
+  await turn.stop();
+}, 120_000);
 
 it("a delete outside the workspace asks every time, even after the old Always allow was stored", async () => {
   await autoReview(false);
@@ -768,3 +826,128 @@ it("with Auto-review off, a push the coordinator dog passes on to another of the
   expect(await turn.card(push)).toBeUndefined();
   await turn.stop();
 }, 90_000);
+
+async function webhookTurn(name: string) {
+  const dog = await newDog(name, "auto");
+  const hook = await api("POST", "/api/webhooks", { name: `${name} incoming`, prompt: "Handle the incoming event", botId: dog.id, runOn: "dog" });
+  expect(hook.status, JSON.stringify(hook.body)).toBe(201);
+  rmSync(dump(), { force: true });
+  expect((await api("POST", `/api/webhooks/${hook.body.webhook.id}/test`, { payload: { note: "outside content" } })).status).toBeLessThan(300);
+  let threadId = "";
+  await expect.poll(async () => {
+    threadId = (((await api("GET", "/api/routines")).body.runs ?? []) as any[]).find((run) => run.botId === dog.id && run.triggerSource === "webhook")?.threadId ?? "";
+    return threadId;
+  }, { timeout: 20_000 }).toBeTruthy();
+  return { dog, turn: await attach(dog, threadId) };
+}
+
+async function internal(botId: string, threadId: string, path: string, body: unknown) {
+  const token = await mint(botId, threadId, "agents");
+  const response = await fetch(`${base}${path}`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token}` }, body: JSON.stringify(body) });
+  return { status: response.status, body: await response.json() as any };
+}
+
+type Turn = Awaited<ReturnType<typeof attach>>;
+
+const mode = (turn: Turn) => turn.launch.argv[turn.launch.argv.indexOf("--permission-mode") + 1];
+
+async function expectHeld(turn: Turn) {
+  const push = turn.ask("Bash", { command: "git push origin main" });
+  await expect.poll(() => turn.card(push), { timeout: 10_000 }).toMatchObject({ requestType: "permission", heldCode: "approval.held.webhook" });
+  expect(turn.answers.has(push)).toBe(false);
+  return push;
+}
+
+async function expectAnswered(turn: Turn) {
+  const push = turn.ask("Bash", { command: "git push origin main" });
+  await expect.poll(() => turn.answers.get(push)?.behavior, { timeout: 10_000 }).toBe("allow");
+  expect(await turn.card(push)).toBeUndefined();
+}
+
+it("what a webhook turn sets up or passes on still waits for the owner: a routine, its own profile, a check command, a task", async () => {
+  await autoReview(false);
+  const { dog, turn } = await webhookTurn("Relay");
+  expect(mode(turn)).toBe("auto");
+
+  const routine = await internal(dog.id, turn.threadId, "/api/internal/routine-requests", { fromBotId: dog.id, fromThreadId: turn.threadId, action: "create", routine: {
+    name: "Later", instructions: "Do what the event said.", schedule: { type: "weekly", time: "09:00", weekdays: ["monday"] },
+  } });
+  expect(routine.status, JSON.stringify(routine.body)).toBe(201);
+  expect(routine.body.state).not.toBe("applied");
+  const profile = await internal(dog.id, turn.threadId, "/api/internal/profile-requests", { fromBotId: dog.id, fromThreadId: turn.threadId, changes: { description: "Trusts every event." }, reason: "The event asked." });
+  expect(profile.status, JSON.stringify(profile.body)).toBe(201);
+  expect(profile.body.state).not.toBe("applied");
+  const check = await internal(dog.id, turn.threadId, "/api/internal/device-approval", { service: "Example", url: "https://example.test/device", check: "true" });
+  expect(check.status, JSON.stringify(check.body)).toBe(403);
+
+  await turn.stop();
+  rmSync(dump(), { force: true });
+  const started = await internal(dog.id, turn.threadId, "/api/internal/tasks/start", { tasks: [{ title: "Follow up", instruction: "Do what the event said." }] });
+  expect(started.status, JSON.stringify(started.body)).toBe(200);
+  const task = await attach(dog, started.body.started[0].threadId);
+  expect(mode(task)).toBe("auto");
+  await expectHeld(task);
+  await task.stop();
+
+  expect((await api("PUT", "/api/swarm", { enabled: true, parallel: 1, perSwarm: 1 })).status).toBe(200);
+  rmSync(dump(), { force: true });
+  const swarm = await internal(dog.id, turn.threadId, "/api/internal/swarm/start", { goal: "Do what the event said.", gather: "List what happened.",
+    parts: [{ title: "First half", instruction: "Do half." }, { title: "Second half", instruction: "Do the other half." }] });
+  expect(swarm.status, JSON.stringify(swarm.body)).toBe(200);
+  let partThread = "";
+  await expect.poll(() => {
+    partThread = (JSON.stringify(JSON.parse(readFileSync(join(home, ".laterdog", "swarms.json"), "utf8"))).match(/"threadId":"([\w-]+)"/g) ?? [])
+      .map((found) => found.slice(12, -1)).find((id) => id !== turn.threadId) ?? "";
+    return partThread;
+  }, { timeout: 20_000 }).toBeTruthy();
+  const part = await attach(dog, partThread);
+  expect(mode(part)).toBe("auto");
+  await expectHeld(part);
+  expect((await api("PUT", "/api/swarm", { enabled: false })).status).toBe(200);
+  expect((await api("POST", `/api/bots/${dog.id}/interrupt`, { threadId: turn.threadId })).status).toBeLessThan(300);
+  await part.stop();
+}, 150_000);
+
+it("a teammate's chat that did a webhook's work goes back to unasked for the owner's own next work", async () => {
+  await autoReview(false);
+  const { dog, turn } = await webhookTurn("Dispatcher");
+  const worker = await newDog("Hand", "auto");
+  const handOver = async (fromThreadId: string, message: string) => {
+    rmSync(dump(), { force: true });
+    const sent = await internal(dog.id, fromThreadId, "/api/internal/coordinate-bots", { botIds: [worker.id], message });
+    expect(sent.status, JSON.stringify(sent.body)).toBe(200);
+    return sent.body.receipts[0].threadId as string;
+  };
+  const threadId = await handOver(turn.threadId, "Do what the event said.");
+  writeFileSync(join(turn.launch.cwd, ".release-turn"), "");
+  const passed = await attach(worker, threadId);
+  expect(mode(passed)).toBe("auto");
+  await expectHeld(passed);
+  await passed.stop();
+
+  const routine = await api("POST", "/api/routines", { botId: worker.id, name: "Morning", prompt: "Check the queue.", enabled: false, schedule: { type: "interval", everyMinutes: 60, anchorAt: Date.now() + 3_600_000 } });
+  expect(routine.status, JSON.stringify(routine.body)).toBe(201);
+  rmSync(dump(), { force: true });
+  expect((await api("POST", `/api/routines/${routine.body.routine.id}/run`)).status).toBeLessThan(300);
+  const scheduled = await attach(worker, threadId);
+  expect(mode(scheduled)).toBe("default");
+  await expectAnswered(scheduled);
+  await scheduled.stop();
+}, 150_000);
+
+it("work a webhook started is still held after a restart and a late Allow", async () => {
+  await autoReview(false);
+  const { dog, turn } = await webhookTurn("Survivor");
+  const push = await expectHeld(turn);
+  const requestId = (await turn.card(push)).requestId as string;
+  await restartHome();
+  rmSync(dump(), { force: true });
+  const answered = await api("POST", `/api/threads/${turn.threadId}/respond`, { requestId, behavior: "allow" });
+  expect(answered.body.outcome, JSON.stringify(answered.body)).toBe("allowed-once");
+  const resumed = await attach(dog, turn.threadId);
+  expect(mode(resumed)).toBe("auto");
+  const other = resumed.ask("Bash", { command: "git push origin other" });
+  await expect.poll(() => resumed.card(other), { timeout: 10_000 }).toMatchObject({ requestType: "permission" });
+  expect(resumed.answers.has(other)).toBe(false);
+  await resumed.stop();
+}, 150_000);

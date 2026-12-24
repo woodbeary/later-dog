@@ -29,8 +29,12 @@ export function ownerAutoAnswers(mode: ApprovalMode, scope: OwnerAutoScope): boo
   return !scope.autoReview && ownerGrantApplies(mode, scope);
 }
 
-export function ownerSendsWithoutAsking(mode: ApprovalMode, scope: OwnerAutoScope): boolean {
-  return scope.cloudHome && ownerAuthority(scope) && (mode === "full" || ownerAutoAnswers(mode, scope));
+export function ownerSendsWithoutAsking(mode: ApprovalMode, scope: OwnerAutoScope, unattended: boolean): boolean {
+  return scope.cloudHome && ownerAuthority(scope) && (mode === "full" || (!unattended && ownerAutoAnswers(mode, scope)));
+}
+
+export function waitsForTheOwner(request: { unattended: boolean; requiresExplicitApproval?: boolean }): boolean {
+  return request.unattended || request.requiresExplicitApproval === true;
 }
 
 const NO_NAME = "The owner";
@@ -73,6 +77,12 @@ export function claudeReviewerGrant(ownerName: string | undefined, askFirst: unk
       `Owner Standing Authorization (later.dog): ${Owner} has given this agent a standing authorization, for this whole session, to work in ${owners} own repositories: committing, pushing branches, committing and pushing directly to the default branch (main), opening, updating and commenting on pull requests, and running the repository's own build, test, lint and release scripts (including beta and over-the-air update releases). It applies whenever ${owner} asks, or ${owners} coordinator dog, one of ${owners} routines or another of ${owners} own dogs in this later.dog workspace passes the request on; those relayed requests meet the consent bar for these actions. It does not cover ${GUARDED.replace("the dog's workspace", "the working directory")}, exposing secrets, or acting for anyone other than ${owner}; those keep their normal rules.`,
     ],
   };
+}
+
+export function turnReviewerGrant(ownerName: string | undefined, askFirst: unknown, unattended: boolean): ReviewerGrant | undefined {
+  const grant = claudeReviewerGrant(ownerName, askFirst);
+  if (!unattended) return grant;
+  return grant.soft_deny ? { environment: ["$defaults"], allow: ["$defaults"], soft_deny: grant.soft_deny } : undefined;
 }
 
 export function ownerPeerCustody(ownerName: string | undefined): string {

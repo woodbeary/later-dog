@@ -16,6 +16,7 @@ export interface OwnerAutoPermissionDeps {
   allow(): Promise<RequestOutcome | "failed">;
   deny(message: string): Promise<RequestOutcome | "failed">;
   hold?: (question: string, refusal: OwnerGuardRefusal) => void;
+  holdForOwner?: () => void;
   holdAlways?: (hit: AlwaysAsk) => void;
   refusedAlways?: (hit: AlwaysAsk) => void;
   ownerAllows?: (refusal: OwnerGuardRefusal) => boolean;
@@ -54,6 +55,11 @@ export async function settleOwnerAutoPermission(
     if (!deps.isCurrent()) return "stale";
     deps.refusedAlways?.(always);
     return "refused";
+  }
+  if (deps.holdForOwner) {
+    if (!deps.isCurrent()) return "stale";
+    deps.holdForOwner();
+    return "held";
   }
   const outcome = await deps.allow();
   if (!deps.isCurrent()) return "stale";
