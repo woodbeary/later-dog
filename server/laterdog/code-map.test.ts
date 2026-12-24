@@ -2,14 +2,16 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { gzipSync } from "node:zlib";
-import { build } from "esbuild";
+import { build, type BuildOptions } from "esbuild";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { removeTempDir } from "../testing/cleanup.ts";
 import { buildCodeMap, readTreeState } from "./code-map-indexer.ts";
 import { decodeMap, loadMap, prune, repositoryFolder, saveMap, snapshotFiles, STORE_LIMITS } from "./code-map-store.ts";
 import {
+  CUT_NOTE,
   importRepositoryMap,
   indexRepository,
   mapCallers,
@@ -256,6 +258,25 @@ describe("what the map reads", () => {
     expect(existsSync(proof)).toBe(false);
   });
 
+  it("hides each long literal in a signature, whatever quotes come before it", () => {
+    const secret = "FAKE-value-".repeat(4);
+    const root = repository({
+      "a.ts": [
+        `export function f(a = "x", someLongParameterName: string = "${secret}") {}`,
+        `export function g(a = 'it', b = \`${secret}\n\${a} tail\`, c = "y") {}`,
+        `export type T = "a" | "b" | "somewhere in the middle of it" | "${secret}";`,
+        "",
+      ].join("\n"),
+    });
+    const signatures = buildCodeMap(root).map.files["a.ts"]!.symbols.map((symbol) => symbol.signature);
+    expect(signatures.join(" ")).not.toContain("FAKE-value-");
+    expect(signatures).toEqual([
+      'export function f(a = "x", someLongParameterName: string = "…")',
+      'export function g(a = \'it\', b = `…`, c = "y")',
+      'export type T = "a" | "b" | "…" | "…"',
+    ]);
+  });
+
   it("hides long strings in signatures and reads commonjs", () => {
     const root = repository({
       "a.js": 'const { b } = require("./b");\nfunction run(token = "abcdefghijklmnopqrstuvwxyz0123456789") { return b(); }\nmodule.exports = { run };\n',
@@ -352,21 +373,165 @@ describe("answers", () => {
   });
 });
 
+describe("what a change reaches", () => {
+  const indexed = async (files: Record<string, string>) => {
+    const ref = { home: folder("home"), repository: "reach" };
+    await indexRepository({ ...ref, root: repository(files) });
+    return ref;
+  };
+
+  it("walks out from a symbol that only its own file calls", async () => {
+    const ref = await indexed({
+      "lib.ts": "function helper() {}\nfunction middle() {\n  helper();\n}\nexport function api() {\n  middle();\n}\n",
+      "user.ts": 'import { api } from "./lib";\nexport const use = () => api();\n',
+      "user.spec.ts": 'import { api } from "./lib";\napi();\n',
+    });
+    expect(await mapImpact({ ...ref, symbols: ["helper"] })).toMatchObject({
+      changed: ["lib.ts"],
+      files: [{ file: "user.ts", distance: 1 }],
+      tests: ["user.spec.ts"],
+      exports: ["lib.ts: api"],
+    });
+  });
+
+  it("follows a symbol a barrel imports and then exports", async () => {
+    const ref = await indexed({
+      "greet.ts": "export function greet() {}\n",
+      "index.ts": 'import { greet } from "./greet";\nimport { greet as hello } from "./greet";\nexport { greet, hello as salute };\n',
+      "main.ts": 'import { greet } from "./greet";\nexport default greet;\n',
+      "use.ts": 'import { greet, salute } from "./index";\nimport welcome from "./main";\nexport function named() {\n  greet();\n}\nexport function renamed() {\n  salute();\n}\nexport function byDefault() {\n  welcome();\n}\n',
+    });
+    expect(await callerNames(ref, "greet.ts#greet")).toEqual(["1 use.ts#byDefault likely", "1 use.ts#named likely", "1 use.ts#renamed likely"]);
+  });
+
+  it("lists the barrels a symbol passes through without taking in everyone who imports them", async () => {
+    const ref = await indexed({
+      "core.ts": "export function one() {}\nexport function two() {}\n",
+      "barrel.ts": 'export * from "./core";\n',
+      "space.ts": 'export * as core from "./core";\n',
+      "uses-one.ts": 'import { one } from "./barrel";\none();\n',
+      "uses-two.ts": 'import { two } from "./barrel";\ntwo();\n',
+      "uses-space.ts": 'import { core } from "./space";\ncore.one();\n',
+    });
+    const answer = await mapImpact({ ...ref, symbols: ["one"] });
+    expect(answer.found && answer.files).toEqual([
+      { file: "barrel.ts", distance: 1 },
+      { file: "space.ts", distance: 1 },
+      { file: "uses-one.ts", distance: 1 },
+      { file: "uses-space.ts", distance: 2 },
+    ]);
+  });
+
+  it("goes the whole length of an import chain and takes every file it is asked about", async () => {
+    const files: Record<string, string> = { "step-0.ts": "export const step0 = 0;\n" };
+    for (let index = 1; index <= 9; index += 1) files[`step-${index}.ts`] = `import { step${index - 1} } from "./step-${index - 1}";\nexport const step${index} = step${index - 1};\n`;
+    files["end.spec.ts"] = 'import { step9 } from "./step-9";\n';
+    const ref = await indexed(files);
+    const chain = await mapImpact({ ...ref, files: ["step-0.ts"] });
+    expect(chain).toMatchObject({ totalFiles: 9, totalTests: 1, tests: ["end.spec.ts"] });
+    expect(chain).not.toHaveProperty("capped");
+
+    const asked = [...Array.from({ length: 250 }, (_, index) => `gone-${index}.ts`), "step-9.ts"];
+    const long = await mapImpact({ ...ref, files: asked });
+    expect(long).toMatchObject({ changed: ["step-9.ts"], totalUnknown: 250, totalTests: 1 });
+  });
+
+  it("says when it stopped early", async () => {
+    const files: Record<string, string> = { "core.ts": "export function core() {}\n" };
+    for (let index = 0; index < 1_005; index += 1) files[`user-${index}.ts`] = 'import "./core";\n';
+    const ref = await indexed(files);
+    expect(await mapImpact({ ...ref, files: ["core.ts"] })).toMatchObject({ totalFiles: 1_000, capped: true, note: CUT_NOTE });
+    const symbols = await mapImpact({ ...ref, symbols: [...Array.from({ length: 200 }, (_, index) => `absent${index}`), "core"] });
+    expect(symbols).toMatchObject({ totalUnknown: 200, changed: [], capped: true, note: CUT_NOTE });
+  });
+
+  it("gives every list a total and pages through all of it", async () => {
+    const files: Record<string, string> = {};
+    for (let index = 0; index < 90; index += 1) {
+      files[`part-${index}.ts`] = "export function same() {}\n";
+      files[`user-${index}.ts`] = 'import "./hub";\n';
+    }
+    files["hub.ts"] = `${Array.from({ length: 90 }, (_, index) => `import "./part-${index}";`).join("\n")}\n${Array.from({ length: 90 }, (_, index) => `export const value${index} = 1;`).join("\n")}\n`;
+    const ref = await indexed(files);
+
+    const collect = async <A>(ask: (page: number) => Promise<A>, lists: ((answer: A) => unknown[])[]) => {
+      const seen = lists.map(() => new Set<string>());
+      for (let page = 1; page <= 20; page += 1) {
+        const answer = await ask(page);
+        lists.forEach((list, at) => list(answer).forEach((item) => seen[at]!.add(JSON.stringify(item))));
+        if (!(answer as { more: boolean }).more) break;
+      }
+      return seen.map((items) => items.size);
+    };
+    const found = <A>(answer: A | { found: false }) => answer as Exclude<A, { found: false }>;
+
+    const hub = async (page: number) => found(await mapSymbol({ ...ref, file: "hub.ts", page }));
+    expect(await hub(1)).toMatchObject({ total: 90, totalImports: 90, totalImportedBy: 90, more: true });
+    expect(await collect(hub, [(a) => a.matches, (a) => a.imports!, (a) => a.importedBy!])).toEqual([90, 90, 90]);
+
+    const same = async (page: number) => found(await mapCallers({ ...ref, symbol: "same", page }));
+    expect(await same(1)).toMatchObject({ totalDefinitions: 90, more: true });
+    expect(await collect(same, [(a) => a.definitions])).toEqual([90]);
+
+    const asked = [...Array.from({ length: 90 }, (_, index) => `gone-${index}.ts`), ...Array.from({ length: 90 }, (_, index) => `part-${index}.ts`), "hub.ts"];
+    const impact = async (page: number) => found(await mapImpact({ ...ref, files: asked, page }));
+    expect(await impact(1)).toMatchObject({ totalChanged: 91, totalUnknown: 90, totalExports: 180, more: true });
+    expect(await collect(impact, [(a) => a.changed, (a) => a.unknown, (a) => a.exports, (a) => a.files])).toEqual([91, 90, 180, 90]);
+  });
+});
+
+describe("a map that lacks part of the tree", () => {
+  const asked = async (files: Record<string, string>, name: string) => {
+    const ref = { home: folder("home"), repository: "cut" };
+    await indexRepository({ ...ref, root: repository(files) });
+    return mapSymbol({ ...ref, name });
+  };
+
+  it("says so when one file was cut or left out", async () => {
+    const many = Array.from({ length: 520 }, (_, index) => `export function g${index}() {}`).join("\n");
+    expect(await asked({ "many.ts": many }, "g519")).toMatchObject({ total: 0, partial: true });
+    const huge = `export const big = 1;\n${"// filler\n".repeat(420_000)}`;
+    expect(await asked({ "huge.ts": huge, "a.ts": "export const a = 1;\n" }, "big")).toMatchObject({ total: 0, partial: true });
+    expect(await asked({ "a.ts": "export const a = 1;\n" }, "a")).not.toHaveProperty("partial");
+  });
+});
+
+describe("imports that are not written as paths", () => {
+  it("follows aliases a base config adds, names under a base folder and workspace packages", async () => {
+    const root = repository({
+      "config/shared.json": '{ "compilerOptions": { "paths": { "~/*": ["../src/*"] } } }\n',
+      "tsconfig.base.json": '{ "extends": "./config/shared" }\n',
+      "tsconfig.json": '{ "extends": "./tsconfig.base.json" }\n',
+      "src/core.ts": "export function core() {}\n",
+      "src/aliased.ts": 'import { core } from "~/core";\nexport const aliased = () => core();\n',
+      "app/jsconfig.json": '{ "compilerOptions": { "baseUrl": "lib" } }\n',
+      "app/lib/tool.js": "export function tool() {}\n",
+      "app/main.js": 'import { tool } from "tool";\nexport const main = () => tool();\n',
+      "packages/kit/package.json": '{ "name": "@pack/kit", "main": "./dist/index.js", "exports": { ".": "./dist/index.js", "./extra/*": "./source/*.ts" } }\n',
+      "packages/kit/src/index.ts": "export function kit() {}\n",
+      "packages/kit/source/more.ts": "export function more() {}\n",
+      "packages/web/use.spec.ts": 'import { kit } from "@pack/kit";\nimport { more } from "@pack/kit/extra/more";\nexport function spec() {\n  kit();\n  more();\n}\n',
+    });
+    const ref = { home: folder("home"), repository: "aliases" };
+    await indexRepository({ ...ref, root });
+    expect(await callerNames(ref, "core")).toEqual(["1 src/aliased.ts#aliased likely"]);
+    expect(await callerNames(ref, "tool")).toEqual(["1 app/main.js#main likely"]);
+    expect(await callerNames(ref, "kit")).toEqual(["1 packages/web/use.spec.ts#spec likely"]);
+    expect(await callerNames(ref, "more")).toEqual(["1 packages/web/use.spec.ts#spec likely"]);
+    write(root, { "config/shared.json": '{ "compilerOptions": {} }\n' });
+    expect(await mapSymbol({ ...ref, at: { root }, name: "core" })).toMatchObject({ stale: true });
+  });
+});
+
 describe("the indexer as one script on a computer", () => {
   it("runs from a folder with no packages, prints short JSON and hands over its map", async () => {
     const computer = folder("computer");
-    const script = join(computer, "code-map-indexer.mjs");
-    await build({
-      entryPoints: [join(import.meta.dirname, "code-map-indexer.ts")],
-      outfile: script,
-      bundle: true,
-      platform: "node",
-      format: "esm",
-      target: "node24",
-      minify: true,
-      banner: { js: 'import { createRequire as __laterdogCreateRequire } from "node:module"; const require = __laterdogCreateRequire(import.meta.url);' },
-      logLevel: "silent",
-    });
+    const scripts = join(import.meta.dirname, "../../scripts");
+    expect(readFileSync(join(scripts, "bundle-server.mjs"), "utf8").match(/const ENTRY_POINTS = \[([\s\S]*?)\];/)?.[1])
+      .toContain('"laterdog/code-map-indexer.ts"');
+    const { nodeEsmBuild } = (await import(pathToFileURL(join(scripts, "node-esm-build.mjs")).href)) as { nodeEsmBuild: BuildOptions };
+    const script = join(computer, "code-map-indexer.js");
+    await build({ ...nodeEsmBuild, entryPoints: [join(import.meta.dirname, "code-map-indexer.ts")], outfile: script, logLevel: "silent" });
     expect(readFileSync(script).length).toBeLessThan(16 * 1024 * 1024);
     const moved = join(folder("elsewhere"), "code-map-indexer.mjs");
     copyFileSync(script, moved);

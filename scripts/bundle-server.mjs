@@ -4,6 +4,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { ARCHIVE_CAPABILITY, MESSAGES_LATER_CAPABILITY, MESSAGES_REBUILD_CAPABILITY, WORK_FOLDER_PROGRAMS } from "../deploy/laterdog/home/runtime/archive-capability.mjs";
+import { nodeEsmBuild } from "./node-esm-build.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const server = join(root, "server");
@@ -14,18 +15,6 @@ const yamlEsmPlugin = {
     build.onResolve({ filter: /^yaml$/ }, () => ({
       path: join(root, "node_modules", "yaml", "browser", "index.js"),
     }));
-  },
-};
-
-const nodeEsmBuild = {
-  bundle: true,
-  platform: "node",
-  target: "node20",
-  format: "esm",
-  allowOverwrite: true,
-  logLevel: "info",
-  banner: {
-    js: 'import { createRequire as __laterdogCreateRequire } from "node:module"; const require = __laterdogCreateRequire(import.meta.url);',
   },
 };
 
@@ -65,6 +54,7 @@ const ENTRY_POINTS = [
   "laterdog/engine-proxy.ts",
   "laterdog/egress-local.ts",
   "laterdog/provider-guest.ts",
+  "laterdog/code-map-indexer.ts",
 ];
 
 await build({

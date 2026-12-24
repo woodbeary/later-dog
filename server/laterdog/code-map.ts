@@ -11,13 +11,13 @@ export type { RepositoryRef, TreeState };
 export const NO_INDEX = "no index, use normal search";
 export const STALE_WARNING = "the tree differs from the indexed one, so lines and callers may be out of date";
 export const UNCHECKED_WARNING = "the tree was not checked against this index";
+export const CUT_NOTE = "the walk was cut short, so more files, exports and tests may be affected; use normal search";
 export const MAX_ANSWER_CHARS = 32_000;
 
 const INDEX_TIMEOUT_MS = 300_000;
 const STATE_TIMEOUT_MS = 60_000;
 const PAGE_SIZE = 25;
 const MAX_DEPTH = 4;
-const IMPACT_DEPTH = 6;
 const MAX_CALLERS = 500;
 const MAX_DEPENDENTS = 1_000;
 const MAX_ASKED = 200;
@@ -94,18 +94,23 @@ export interface CallerHit {
 export interface SymbolAnswer extends Indexed, Paged {
   matches: SymbolHit[];
   imports?: string[];
+  totalImports?: number;
   importedBy?: string[];
+  totalImportedBy?: number;
 }
 
 export interface CallersAnswer extends Indexed, Paged {
   definitions: SymbolHit[];
+  totalDefinitions: number;
   callers: CallerHit[];
   capped?: true;
 }
 
 export interface ImpactAnswer extends Indexed {
   changed: string[];
+  totalChanged: number;
   unknown: string[];
+  totalUnknown: number;
   files: { file: string; distance: number }[];
   totalFiles: number;
   exports: string[];
@@ -211,20 +216,20 @@ async function open(input: QueryInput): Promise<{ map: CodeMap; head: Indexed } 
       dirty: map.dirty,
       stale,
       ...(stale === null ? { warning: UNCHECKED_WARNING } : stale ? { warning: STALE_WARNING } : {}),
-      ...(map.truncated.length > 0 ? { partial: true as const } : {}),
+      ...(map.truncated.length > 0 || Object.values(map.files).some((file) => file.partial) ? { partial: true as const } : {}),
     },
   };
 }
 
 const missing = (): Missing => ({ found: false, note: NO_INDEX });
 
-function chunks<T>(items: readonly T[], chars: number, size = PAGE_SIZE): T[][] {
+function chunks<T>(items: readonly T[], chars: number): T[][] {
   const pages: T[][] = [];
   let used = 0;
   for (const item of items) {
     const length = JSON.stringify(item).length + 1;
     const last = pages.at(-1);
-    if (!last || last.length >= size || used + length > chars) {
+    if (!last || last.length >= PAGE_SIZE || used + length > chars) {
       pages.push([item]);
       used = length;
     } else {
@@ -242,8 +247,6 @@ function pageOf<T>(items: readonly T[], page: number | undefined, chars: number)
   const number = pageNumber(page);
   return { items: pages[number - 1] ?? [], page: number, total: items.length, more: number < pages.length };
 }
-
-const firstOf = <T>(items: readonly T[], chars: number): T[] => chunks(items, chars, 40)[0] ?? [];
 
 const has = (map: CodeMap, path: string): CodeFile | undefined => (Object.hasOwn(map.files, path) ? map.files[path] : undefined);
 
@@ -309,6 +312,45 @@ function importersOf(map: CodeMap): Importers {
   return importers;
 }
 
+interface Use {
+  file: string;
+  as: "name" | "namespace" | "barrel" | "namespace barrel";
+  local: string;
+  exported: string;
+}
+
+function usesOf(map: CodeMap, importers: Importers, origin: string, published: string[]): Use[] {
+  const uses: Use[] = [];
+  const waiting: [string, string][] = published.map((name) => [origin, name]);
+  const seen = new Set(waiting.map(([file, name]) => `${file}\0${name}`));
+  const publish = (file: string, name: string) => {
+    if (seen.has(`${file}\0${name}`)) return;
+    seen.add(`${file}\0${name}`);
+    waiting.push([file, name]);
+  };
+  while (waiting.length > 0) {
+    const [source, exported] = waiting.pop()!;
+    for (const [file, item] of importers.get(source) ?? []) {
+      for (const [imported, local] of item.names) {
+        if (item.reexport) {
+          const passedOn = imported === exported ? local : imported === "*" && local === "*" && exported !== "default" ? exported : null;
+          if (passedOn !== null) {
+            uses.push({ file, as: "barrel", local, exported });
+            publish(file, passedOn);
+          } else if (imported === "*" && local !== "*") uses.push({ file, as: "namespace barrel", local, exported });
+        } else if (imported === exported || imported === "*") {
+          uses.push({ file, as: imported === "*" ? "namespace" : "name", local, exported });
+          if (imported === "*") continue;
+          for (const entry of map.files[file]!.exports) if (entry.local === local) publish(file, entry.name);
+        }
+      }
+    }
+  }
+  return uses;
+}
+
+const publishedAs = (entry: CodeFile, name: string) => entry.exports.filter((item) => item.local === name).map((item) => item.name);
+
 type Match = (name: string, qualifier: string, caller: CodeSymbol | undefined) => Confidence | null;
 
 function references(map: CodeMap, importers: Importers, definition: Definition): Map<string, Match[]> {
@@ -329,28 +371,15 @@ function references(map: CodeMap, importers: Importers, definition: Definition):
     add(definition.file, (name, qualifier) => (name === symbol.name && qualifier === "" ? "likely" : null));
   }
 
-  const published = home.exports.filter((entry) => entry.local === (member ?? symbol.name)).map((entry) => entry.name);
-  const waiting: [string, string][] = published.map((name) => [definition.file, name]);
-  const seen = new Set(waiting.map(([file, name]) => `${file}\0${name}`));
-  while (waiting.length > 0) {
-    const [source, exported] = waiting.pop()!;
-    for (const [file, item] of importers.get(source) ?? []) {
-      for (const [imported, local] of item.names) {
-        if (item.reexport) {
-          const passedOn = imported === exported ? local : imported === "*" && local === "*" && exported !== "default" ? exported : null;
-          if (passedOn === null || seen.has(`${file}\0${passedOn}`)) continue;
-          seen.add(`${file}\0${passedOn}`);
-          waiting.push([file, passedOn]);
-        } else if (imported === exported) {
-          add(file, member
-            ? (name, qualifier) => (name !== symbol.name || qualifier === "" ? null : qualifier === local ? "likely" : "possible")
-            : (name, qualifier) => (name === local && qualifier === "" ? "likely" : null));
-        } else if (imported === "*") {
-          add(file, member
-            ? (name, qualifier) => (name === symbol.name && qualifier !== "" ? "possible" : null)
-            : (name, qualifier) => (name !== exported ? null : local === "" ? "possible" : qualifier === local ? "likely" : null));
-        }
-      }
+  for (const { file, as, local, exported } of usesOf(map, importers, definition.file, publishedAs(home, member ?? symbol.name))) {
+    if (as === "name") {
+      add(file, member
+        ? (name, qualifier) => (name !== symbol.name || qualifier === "" ? null : qualifier === local ? "likely" : "possible")
+        : (name, qualifier) => (name === local && qualifier === "" ? "likely" : null));
+    } else if (as === "namespace") {
+      add(file, member
+        ? (name, qualifier) => (name === symbol.name && qualifier !== "" ? "possible" : null)
+        : (name, qualifier) => (name !== exported ? null : local === "" ? "possible" : qualifier === local ? "likely" : null));
     }
   }
   return matches;
@@ -409,8 +438,13 @@ export async function mapSymbol(input: QueryInput & { name?: string; file?: stri
   const answer: SymbolAnswer = { ...head, ...paged, matches: items };
   if (input.name && found.length === 0) answer.note = "no symbol by that name in the index, use normal search";
   if (!input.name) {
-    answer.imports = firstOf([...new Set(has(map, file!)!.imports.map((item) => item.to ?? item.spec))], 4_000);
-    answer.importedBy = firstOf([...new Set((importersOf(map).get(file!) ?? []).map(([from]) => from))], 4_000);
+    const imports = pageOf([...new Set(has(map, file!)!.imports.map((item) => item.to ?? item.spec))], input.page, 4_000);
+    const importedBy = pageOf([...new Set((importersOf(map).get(file!) ?? []).map(([from]) => from))], input.page, 4_000);
+    answer.imports = imports.items;
+    answer.totalImports = imports.total;
+    answer.importedBy = importedBy.items;
+    answer.totalImportedBy = importedBy.total;
+    answer.more ||= imports.more || importedBy.more;
   }
   return answer;
 }
@@ -422,12 +456,67 @@ export async function mapCallers(input: QueryInput & { symbol: string; file?: st
   const file = input.file ? insidePath(input.file, input.at) : undefined;
   const definitions = definitionsNamed(map, input.symbol.slice(0, 500), file, false);
   if (definitions.length === 0) {
-    return { ...head, note: "no symbol by that name in the index, use normal search", definitions: [], callers: [], page: 1, total: 0, more: false };
+    return { ...head, note: "no symbol by that name in the index, use normal search", definitions: [], totalDefinitions: 0, callers: [], page: 1, total: 0, more: false };
   }
   const depth = Math.min(MAX_DEPTH, pageNumber(input.depth));
   const { callers, capped } = callersOf(map, importersOf(map), definitions, depth);
   const { items, ...paged } = pageOf(callers.sort((a, b) => a.depth - b.depth), input.page, 18_000);
-  return { ...head, ...paged, definitions: firstOf(definitions.map(hit), 8_000), callers: items, ...(capped ? { capped: true as const } : {}) };
+  const defined = pageOf(definitions.map(hit), input.page, 8_000);
+  return {
+    ...head,
+    ...paged,
+    more: paged.more || defined.more,
+    definitions: defined.items,
+    totalDefinitions: defined.total,
+    callers: items,
+    ...(capped ? { capped: true as const } : {}),
+  };
+}
+
+interface Reach {
+  importers: string[];
+  barrels: string[];
+  wholeFile: boolean;
+  exports: string[];
+  capped: boolean;
+}
+
+function reachOf(map: CodeMap, importers: Importers, definition: Definition): Reach {
+  const files = new Set<string>();
+  const barrels = new Set<string>();
+  const exports: string[] = [];
+  const waiting = [definition];
+  const seen = new Set([idOf(definition.file, definition.symbol)]);
+  let wholeFile = false;
+  let published = false;
+  let capped = false;
+  for (let at = 0; at < waiting.length; at += 1) {
+    const target = waiting[at]!;
+    const entry = map.files[target.file]!;
+    const names = publishedAs(entry, target.symbol.container ?? target.symbol.name);
+    if (names.length > 0) published = true;
+    if (target.symbol.exported) exports.push(`${target.file}: ${qualified(target.symbol)}`);
+    for (const use of usesOf(map, importers, target.file, names)) (use.as === "barrel" ? barrels : files).add(use.file);
+    const direct = callersOf(map, importers, [target], 1);
+    capped ||= direct.capped;
+    for (const caller of direct.callers) {
+      if (caller.file !== target.file) files.add(caller.file);
+      else if (caller.symbol === "(module)") wholeFile = true;
+      else {
+        for (const symbol of entry.symbols) {
+          const id = idOf(target.file, symbol);
+          if (qualified(symbol) !== caller.symbol || seen.has(id)) continue;
+          if (waiting.length >= MAX_CALLERS) {
+            capped = true;
+            continue;
+          }
+          seen.add(id);
+          waiting.push({ file: target.file, symbol });
+        }
+      }
+    }
+  }
+  return { importers: [...files], barrels: [...barrels], wholeFile: wholeFile || (!published && files.size === 0), exports, capped };
 }
 
 const stem = (path: string) => posix.basename(path).split(".")[0]!;
@@ -438,45 +527,51 @@ export async function mapImpact(input: QueryInput & { files?: string[]; symbols?
   if (!opened) return missing();
   const { map, head } = opened;
   const importers = importersOf(map);
-  const asked = [...new Set((input.files ?? []).slice(0, MAX_ASKED).map((path) => insidePath(path, input.at)))];
+  const asked = [...new Set((input.files ?? []).map((path) => insidePath(path, input.at)))];
   const changed = new Set(asked.filter((path) => has(map, path)));
   const unknown = asked.filter((path) => !has(map, path));
-  const distance = new Map<string, number>([...changed].map((path) => [path, 0]));
   const exported = [...changed].flatMap((path) => {
     const entry = has(map, path)!;
     const passedOn = entry.imports.filter((item) => item.reexport).flatMap((item) => item.names.map(([, local]) => local));
     return [...new Set([...entry.exports.map((item) => item.name), ...passedOn])].map((name) => `${path}: ${name}`);
   });
 
-  const callerFiles = new Set<string>();
-  for (const symbol of (input.symbols ?? []).slice(0, MAX_ASKED)) {
+  const walked = new Set(changed);
+  const symbolImporters = new Set<string>();
+  const barrels = new Set<string>();
+  const symbols = [...new Set(input.symbols ?? [])];
+  let capped = symbols.length > MAX_ASKED;
+  for (const symbol of symbols.slice(0, MAX_ASKED)) {
     const definitions = definitionsNamed(map, symbol.slice(0, 500), undefined, false);
     if (definitions.length === 0) unknown.push(symbol.slice(0, 240));
     for (const definition of definitions) {
+      const reach = reachOf(map, importers, definition);
       changed.add(definition.file);
-      if (definition.symbol.exported) exported.push(`${definition.file}: ${qualified(definition.symbol)}`);
-      for (const [from, item] of importers.get(definition.file) ?? []) {
-        const top = definition.symbol.container ?? definition.symbol.name;
-        if (item.names.some(([imported]) => imported === top)) callerFiles.add(from);
-      }
+      if (reach.wholeFile) walked.add(definition.file);
+      for (const from of reach.importers) symbolImporters.add(from);
+      for (const from of reach.barrels) barrels.add(from);
+      exported.push(...reach.exports);
+      capped ||= reach.capped;
     }
-    for (const caller of callersOf(map, importers, definitions, 1).callers) callerFiles.add(caller.file);
   }
 
-  let frontier = [...distance.keys()];
-  for (const path of changed) if (!distance.has(path)) distance.set(path, 0);
-  let capped = false;
-  for (let level = 1; level <= IMPACT_DEPTH; level += 1) {
+  const distance = new Map<string, number>([...changed].map((path) => [path, 0]));
+  for (const path of barrels) if (!distance.has(path)) distance.set(path, 1);
+  let frontier = [...walked];
+  for (let level = 1; level === 1 || frontier.length > 0; level += 1) {
     const reached = frontier.flatMap((path) => (importers.get(path) ?? []).map(([from]) => from));
-    if (level === 1) reached.push(...callerFiles);
+    if (level === 1) reached.push(...symbolImporters);
     frontier = [];
     for (const from of [...new Set(reached)].sort()) {
-      if (distance.has(from)) continue;
-      if (distance.size >= MAX_DEPENDENTS) {
-        capped = true;
-        break;
+      if (walked.has(from)) continue;
+      if (!distance.has(from)) {
+        if (distance.size - changed.size >= MAX_DEPENDENTS) {
+          capped = true;
+          break;
+        }
+        distance.set(from, level);
       }
-      distance.set(from, level);
+      walked.add(from);
       frontier.push(from);
     }
   }
@@ -486,21 +581,25 @@ export async function mapImpact(input: QueryInput & { files?: string[]; symbols?
   const namedAfter = Object.keys(map.files).filter((path) => TEST_FILE.test(path) && stems.has(stem(path))).sort();
   const tests = [...new Set([...namedAfter, ...ordered.map(([path]) => path).filter((path) => TEST_FILE.test(path))])];
   const files = ordered.filter(([path, level]) => level > 0 && !TEST_FILE.test(path)).map(([file, level]) => ({ file, distance: level }));
+  const changedPage = pageOf([...changed], input.page, 3_000);
+  const unknownPage = pageOf(unknown, input.page, 3_000);
   const filePage = pageOf(files, input.page, 10_000);
+  const exportPage = pageOf([...new Set(exported)], input.page, 4_000);
   const testPage = pageOf(tests, input.page, 8_000);
-  const allExports = [...new Set(exported)];
   return {
     ...head,
-    changed: firstOf([...changed], 3_000),
-    unknown: firstOf(unknown, 3_000),
+    changed: changedPage.items,
+    totalChanged: changedPage.total,
+    unknown: unknownPage.items,
+    totalUnknown: unknownPage.total,
     files: filePage.items,
-    totalFiles: files.length,
-    exports: firstOf(allExports, 4_000),
-    totalExports: allExports.length,
+    totalFiles: filePage.total,
+    exports: exportPage.items,
+    totalExports: exportPage.total,
     tests: testPage.items,
-    totalTests: tests.length,
+    totalTests: testPage.total,
     page: filePage.page,
-    more: filePage.more || testPage.more,
-    ...(capped ? { capped: true as const } : {}),
+    more: [changedPage, unknownPage, filePage, exportPage, testPage].some((list) => list.more),
+    ...(capped ? { capped: true as const, note: CUT_NOTE } : {}),
   };
 }
