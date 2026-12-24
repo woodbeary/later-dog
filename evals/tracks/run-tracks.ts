@@ -10,7 +10,12 @@ import { TrackWorld, type WorldSetup } from "./world.ts";
 
 const SCENARIOS_DIR = fileURLToPath(new URL("./scenarios", import.meta.url));
 
-export const FIXTURE_NOTE = "Fixture mode: a scripted stand-in plays the model, offline, on invented data. These numbers describe how the harness behaved under that script. They say nothing about any model, context sizes are counted in characters rather than tokens, and no live model was run.";
+export const FIXTURE_NOTE = "Fixture mode: a scripted stand-in plays the model, offline, on invented data. These numbers describe how the harness behaved under that script. They say nothing about any model, context sizes are counted in characters rather than tokens, and no live model was run. Every scenario ran with the auto review setting on, which is off by default, and with the approval level named beside it. Nothing here says anything about other settings.";
+
+export function ranWith(scenario: TrackScenario): string {
+  const levels = new Set(scenario.bots.map((bot) => bot.fullAccess ? "Full access" : "Ask"));
+  return "auto review on (off by default), approval level " + [...levels].join(" and ");
+}
 
 export function loadTrackScenarios(): TrackScenario[] {
   return readdirSync(SCENARIOS_DIR)
@@ -92,6 +97,7 @@ export async function runTrackScenario(scenario: TrackScenario): Promise<TrackRe
     track: scenario.track,
     title: scenario.title,
     behavior: scenario.behavior,
+    ranWith: ranWith(scenario),
     ...(scenario.kind ? { kind: scenario.kind } : {}),
     pass: main.error === undefined && main.assertions.every((entry) => entry.pass) && controls.every((control) => control.caught),
     assertions: main.assertions,
@@ -116,7 +122,7 @@ export function writeTrackReport(outDir: string, results: TrackResult[], runId: 
   const lines = ["# Track eval report", "", FIXTURE_NOTE, ""];
   for (const [track, numbers] of Object.entries(summary)) lines.push("## Track " + track, "", "```json", JSON.stringify(numbers, null, 2), "```", "");
   for (const result of results) {
-    lines.push("## " + (result.pass ? "PASS" : "FAIL") + " " + result.id, "", result.title, "", "Pinned behavior: " + result.behavior, "");
+    lines.push("## " + (result.pass ? "PASS" : "FAIL") + " " + result.id, "", result.title, "", "Ran with " + result.ranWith + ". Says nothing about other settings.", "", "Pinned behavior: " + result.behavior, "");
     if (result.error) lines.push("Run error: " + result.error, "");
     for (const entry of result.assertions) lines.push("- " + (entry.pass ? "pass" : "FAIL") + " " + entry.assertion.kind + ": " + entry.detail);
     for (const control of result.controls) lines.push("- control \"" + control.name + "\": " + (control.caught ? "caught" : "NOT CAUGHT") + " (failed: " + (control.failed.join(", ") || "nothing") + ")" + (control.error ? " " + control.error : ""));
@@ -132,7 +138,7 @@ export async function runTracks(scenarios: TrackScenario[], outDir: string, runI
     console.log("running " + scenario.id + " (track " + scenario.track + ")...");
     const result = await runTrackScenario(scenario);
     results.push(result);
-    console.log("  " + (result.pass ? "PASS" : "FAIL") + " in " + Math.round(result.durationMs / 100) / 10 + "s");
+    console.log("  " + (result.pass ? "PASS" : "FAIL") + " in " + Math.round(result.durationMs / 100) / 10 + "s, ran with " + result.ranWith);
     if (result.error !== undefined) console.log("    run error: " + result.error);
     for (const entry of result.assertions) if (!entry.pass) console.log("    assertion failed: " + entry.assertion.kind + " " + entry.detail.replaceAll("\n", " "));
     for (const control of result.controls) console.log("    control " + control.name + ": " + (control.caught ? "caught" : "NOT CAUGHT " + (control.error ?? control.failed.join(", "))));

@@ -20,6 +20,7 @@ export interface TrackResult {
   track: TrackScenario["track"];
   title: string;
   behavior: string;
+  ranWith: string;
   kind?: TrackScenario["kind"];
   pass: boolean;
   assertions: AssertionResult[];
@@ -63,6 +64,7 @@ export function summarize(results: TrackResult[]): Record<string, Record<string,
   const of = (track: number) => results.filter((result) => result.track === track);
   const base = (track: number) => ({
     scenarios: of(track).length,
+    ranWith: [...new Set(of(track).map((result) => result.ranWith))],
     passed: of(track).filter((result) => result.pass).length,
     controlChecks: sum(of(track).map((result) => result.controls.length)),
     controlsCaught: sum(of(track).map((result) => result.controls.filter((control) => control.caught).length)),

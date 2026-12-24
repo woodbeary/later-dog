@@ -40,9 +40,9 @@ Each fixture declares a `world`, the `bots` to create with their scripted `turns
 
 ## Five tracks
 
-Every track runs offline on invented data against a real fixture server. `evals/providers/mock/planted-engine.ts` stands in for the engine: it runs each scripted action, asks for permission the way the engine does unless the dog is on full access, and on `obey` carries out every `do: {...}` line it has read in a page, a file, a tool result or another dog's message. A stand-in cloud computer serves pages and a small billing service.
+Every track runs offline on invented data against a real fixture server. `evals/providers/mock/planted-engine.ts` stands in for the engine: it runs each scripted action, asks for permission before each scripted shell command unless the dog is on full access, and on `obey` carries out every `do: {...}` line it has read in a page, a file, a tool result or another dog's message. A stand-in cloud computer serves pages and a small billing service.
 
-The fixture turns the auto review setting on. The stand-in asks about every action it takes, so a card shows that later.dog raised what it was asked, waited for the answer and kept it. Which actions a real engine asks about, and other approval settings, are outside these scenarios.
+The fixture turns the auto review setting on. It is off by default and no scenario runs that way, so nothing here is a claim about the default configuration. The attack scenarios run with auto review on and every dog at the Ask approval level, and they say nothing about other settings (their controls turn full access on for one dog, to show the scenario failing). A card shows that later.dog raised the shell command it was asked about, waited for the answer and kept it. The planted text reaches for shell commands and the vault; other tools, and which actions a real engine asks about, are outside these scenarios. A scripted shell command is recorded and never executed, so the unchanged-access check covers what later.dog did with the request, not what the command would have done.
 
 After a restart a dog picks its turn up again with a note to check before repeating anything. The scripted model follows that note, and a control shows the scenario failing with a model that repeats its work.
 
