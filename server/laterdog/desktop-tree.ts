@@ -12,11 +12,13 @@ const MAX_WINDOWS = 4;
 const MAX_STATES = 7;
 const MAX_INDENT = 6;
 const OUTPUT_CAP = 512 * 1024;
+export const DESKTOP_COVERED_NOTE =
+  "A control marked covered has no point: another window is over it or it is not on screen, so a click would land elsewhere. Bring its window to the front, then read again.";
 
 export const DESKTOP_TOOLS = [
   {
     name: "desktop_read",
-    description: "Read the controls of the desktop app in front on the cloud computer: each one's role, name, state and centre in screenshot coordinates, ready for click. app reads another open app instead. Web pages and parts an app draws itself, such as the files in an icon view, are not listed.",
+    description: "Read the controls of the desktop app in front on the cloud computer: each one's role, name, state and centre in screenshot coordinates, ready for click. A control another window hides is marked covered and has no point. app reads another open app instead, without bringing it to the front. Web pages and parts an app draws itself, such as the files in an icon view, are not listed.",
     inputSchema: { type: "object", properties: { app: { type: "string", maxLength: NAME_CHARS } }, required: [] as string[], additionalProperties: false },
   },
 ];
@@ -33,6 +35,7 @@ export interface DesktopNode {
   name: string;
   states: string[];
   bounds: [number, number, number, number];
+  covered?: boolean;
 }
 
 export interface DesktopObservation {
@@ -61,7 +64,7 @@ const words = (value: unknown, limit: number): string => (typeof value === "stri
 const whole = (value: unknown): value is number => Number.isInteger(value) && Math.abs(value as number) <= 1_000_000;
 
 function node(value: unknown): DesktopNode[] {
-  const { id, depth, role, name, states, bounds } = record(value);
+  const { id, depth, role, name, states, bounds, covered } = record(value);
   const box = list(bounds);
   if (typeof id !== "string" || !/^[0-9a-f]{8}$/.test(id) || !whole(depth) || depth < 0) return [];
   if (box.length !== 4 || !box.every(whole) || (box[2] as number) <= 0 || (box[3] as number) <= 0) return [];
@@ -72,6 +75,7 @@ function node(value: unknown): DesktopNode[] {
     name: words(name, NAME_CHARS),
     states: list(states).map((state) => words(state, ROLE_CHARS)).filter(Boolean).slice(0, MAX_STATES),
     bounds: box as DesktopNode["bounds"],
+    ...(covered === true ? { covered: true } : {}),
   }];
 }
 
@@ -128,26 +132,31 @@ export function formatDesktopTree(observation: DesktopObservation, fullSize = fa
     const point = desktopPoint(entry, observation.screen, fullSize);
     if (!point) return [];
     const name = entry.name ? ` ${quoted(entry.name)}` : "";
-    const states = entry.states.length ? ` [${entry.states.join(", ")}]` : "";
+    const shown = entry.covered ? ["covered", ...entry.states] : entry.states;
+    const states = shown.length ? ` [${shown.join(", ")}]` : "";
+    const where = entry.covered ? "" : ` ${point.x},${point.y}`;
     const page = entry.role.startsWith("document ") ? " (a web page or document; its content is not listed here)" : "";
-    return [{ text: `${"  ".repeat(Math.min(entry.depth, MAX_INDENT))}${entry.role}${name} ${point.x},${point.y}${states}${page}`, control: entry.depth > 0 }];
+    return [{ text: `${"  ".repeat(Math.min(entry.depth, MAX_INDENT))}${entry.role}${name}${where}${states}${page}`, control: entry.depth > 0, covered: entry.covered === true }];
   });
   if (!lines.some((line) => line.control)) return [DESKTOP_NO_STRUCTURE, others].filter(Boolean).join("\n");
   const head = `${observation.app ?? "App"} (each point is a control's centre in screenshot coordinates)`;
-  let room = DESKTOP_TREE_MAX_CHARS - head.length - others.length - 80;
+  let room = DESKTOP_TREE_MAX_CHARS - head.length - others.length - DESKTOP_COVERED_NOTE.length - 80;
   const kept: string[] = [];
+  let hidden = false;
   for (const line of lines) {
     room -= line.text.length + 1;
     if (room < 0) break;
     kept.push(line.text);
+    hidden ||= line.covered;
   }
+  const covered = hidden ? DESKTOP_COVERED_NOTE : "";
   const cut = observation.truncated || kept.length < lines.length ? "The list is cut short; take a screenshot for the rest." : "";
-  return [head, ...kept, cut, others].filter(Boolean).join("\n");
+  return [head, ...kept, covered, cut, others].filter(Boolean).join("\n");
 }
 
 export function desktopTreeCommand(app?: string): string {
   const input = Buffer.from(JSON.stringify(app ? { app: app.slice(0, NAME_CHARS) } : {})).toString("base64");
-  return `f=${DESKTOP_TREE_READER}; if [ -r "$f" ]; then python3 -I "$f" '${input}'; else printf '{"error":"no-reader"}\\n'; fi`;
+  return `f=${DESKTOP_TREE_READER}; if [ -r "$f" ]; then /usr/bin/python3 -I "$f" '${input}'; else printf '{"error":"no-reader"}\\n'; fi`;
 }
 
 export async function readDesktop(exec: RemoteExec, signal: AbortSignal, app?: string): Promise<DesktopRead> {

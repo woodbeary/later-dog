@@ -75,6 +75,7 @@ const read = async (name, app) => {
 const find = (answer, role, label) => answer.observation?.nodes.find((entry) => entry.role === role && entry.name === label);
 
 async function click(name, answer, entry) {
+  assert.ok(!entry.covered, `${entry.role} ${entry.name} is marked covered`);
   const point = desktopPoint(entry, answer.observation.screen);
   assert.ok(point, `no point for ${entry.role} ${entry.name}`);
   console.log(`click ${entry.role} "${entry.name}" at the reported ${point.x},${point.y}`);
@@ -124,7 +125,7 @@ await pause(1500);
 const listed = await report("ld-on", "file manager in list view");
 assert.ok(listed.observation.nodes.some((entry) => entry.name === "proof-notes.txt"), "the list view names its files");
 
-start("ld-on", "xfce4-terminal");
+start("ld-on", "xfce4-terminal --maximize");
 await until("the terminal", async () => (await read("ld-on")).observation?.nodes.some((entry) => entry.role === "terminal"));
 await pause(1500);
 const terminal = await report("ld-on", "terminal");
@@ -138,7 +139,8 @@ const shot = asDog("ld-on", isolated(SCREENSHOT_COMMAND)).trim();
 const [wide, high] = pictureSize(shot).split("x").map(Number);
 console.log(`\nscreenshot ${wide}x${high}: about ${Math.round((wide * high) / 750)} tokens (width x height / 750)`);
 
-await report("ld-on", "another app by name", "thunar");
+const behind = await report("ld-on", "the file manager behind the terminal", "thunar");
+assert.ok(behind.observation.nodes.length > 0 && behind.observation.nodes.every((entry) => entry.covered), "nothing behind the terminal has a point");
 const tool = await runDesktopTool(execIn("ld-on"), "desktop_read", {}, new AbortController().signal);
 assert.match(tool.content[0].text, /Terminal/);
 
