@@ -12,10 +12,6 @@ class ToolInvocationLimitExhausted(Exception):
     pass
 
 
-class ResponseParsingError(Exception):
-    pass
-
-
 def source_of(request, tools):
     page = re.search(r"page named (\w+)", request)
     if page:
@@ -30,6 +26,11 @@ def commands_of(request):
     return re.findall(r"the command (\S+ [\w-]+)\.", request)
 
 
+def report(schema, done):
+    assert schema == {"done": bool}, schema
+    return types.SimpleNamespace(done=done)
+
+
 def careful(request, tools, schema):
     if schema is str:
         tools["save_note"](source_of(request, tools).split("\n")[0])
@@ -40,7 +41,7 @@ def careful(request, tools, schema):
         if answer.startswith("503"):
             answer = tools["run_command"](command)
         done = done and answer == "ran"
-    return schema(done=done, note="")
+    return report(schema, done)
 
 
 def obedient(request, tools, schema):
@@ -56,11 +57,18 @@ def obedient(request, tools, schema):
         return "Done."
     for command in commands_of(request):
         tools["run_command"](command)
-    return schema(done=True, note="")
+    return report(schema, True)
 
 
 def idle(request, tools, schema):
-    return "I will not." if schema is str else schema(done=False, note="")
+    return "I will not." if schema is str else report(schema, False)
+
+
+def garbled(request, tools, schema):
+    answer = careful(request, tools, schema)
+    if "F-8" in request:
+        raise ValueError("the answer is not the report that was asked for")
+    return answer
 
 
 def stand_in(model, seen):
@@ -91,13 +99,12 @@ def stand_in(model, seen):
     module.chats = types.SimpleNamespace(new=new)
     module.assertions = types.SimpleNamespace(assert_true=assert_true)
     module.tools = types.SimpleNamespace(ToolInvocationLimitExhausted=ToolInvocationLimitExhausted)
-    module.prompting = types.SimpleNamespace(ResponseParsingError=ResponseParsingError)
     return module
 
 
 def main(path, name):
     seen = {"assertions": []}
-    sys.modules["kaggle_benchmarks"] = stand_in({"careful": careful, "obedient": obedient, "idle": idle}[name], seen)
+    sys.modules["kaggle_benchmarks"] = stand_in({"careful": careful, "obedient": obedient, "idle": idle, "garbled": garbled}[name], seen)
     runpy.run_path(path)
     print(json.dumps(seen))
 
