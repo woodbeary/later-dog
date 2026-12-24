@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.53 — 2026-12-23
+
+- **Opus 5.6 and Sonnet 5.6.** Both can be picked, and Opus 5.6 is the default for new choices. Dogs keep the model they already have.
+- **A Codex limit reset shows when one is ready,** and you can use it from later.dog.
+
 ## 0.3.52 — 2026-12-23
 
 - **Ctrl and Command with letters work on your Mac's screen from your phone.** Each shortcut presses the key your Mac's own keyboard layout uses for that letter.
