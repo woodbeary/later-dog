@@ -265,6 +265,7 @@ import {
   claudeUserMcpEnabled,
   skillAuthoringEnabled,
   skillSuggestionsEnabled,
+  specializeEnabled,
   autoRecallEnabled,
   captureQuietMs,
   tidyHour,
@@ -594,7 +595,7 @@ import { botSkillTemplateSchema, newBotDefaultsOrBuiltIn, newBotDefaultsSchema, 
 import { learnSource } from "./skill-learn.ts";
 import { createSkillRequests, sendSkillResolution, stagedSkillListing } from "./laterdog/skill-requests.ts";
 import { createCardResumes, credentialDesktopHandoff, phoneSecretSubmissionKey } from "./laterdog/card-resumes.ts";
-import { checkSoulDrift, readSoulDrift, soulFile, writeSoulMirror } from "./bot-folder.ts";
+import { botFolder, checkSoulDrift, readSoulDrift, soulFile, writeSoulMirror } from "./bot-folder.ts";
 import {
   buildSystemPrompt,
   profileParts,
@@ -989,7 +990,9 @@ import { createAlwaysAllowedRoutes } from "./routes/always-allowed.ts";
 import { createSidebarSectionOrderRoutes } from "./routes/sidebar-section-order.ts";
 import { createPinOrderRoutes } from "./routes/pin-order.ts";
 import { createSlashCommandRoutes } from "./routes/slash-commands.ts";
-import { commandSend, dogCommands, SavedCommands, tricksInIndex, type DogTrick } from "./laterdog/slash-commands.ts";
+import { commandSend, dogCommands, SavedCommands, sendsCommands, tricksInIndex, type DogTrick } from "./laterdog/slash-commands.ts";
+import { dogSkills, isSpecializeCard, Specialize, type SpecializeAsk } from "./laterdog/specialize.ts";
+import { configSecrets } from "./laterdog/specialize-mine.ts";
 import { createBotMemoryRoutes } from "./routes/bot-memory.ts";
 import { createDeciderRoutes } from "./routes/decider.ts";
 import { createTypingWiring } from "./laterdog/typing-wiring.ts";
@@ -6365,6 +6368,7 @@ async function respondToCard(input: {
   const card = cardMessage?.card;
   const refused = liveDecisionRefusal(card);
   if (refused) return { ok: false, status: 409, error: refused };
+  if (isSpecializeCard(requestId)) return { ok: false, status: 409, error: "Answer this one on screen." };
   let result: CardRespondResult = { ok: true };
   await answeringCardAs(auth, threadId, requestId, async () => {
     if (card && resolvePeerComms(approvalBus, requestId, behavior)) return;
@@ -7020,7 +7024,7 @@ bus.subscribe((event: RuntimeEvent) => {
   }
 });
 
-function upkeepEngine(botId: string, purpose: "memory" | "skill"): UpkeepEngine | null {
+function upkeepEngine(botId: string, purpose: "memory" | "skill" | "specialize"): UpkeepEngine | null {
   const bot = store.bot(botId);
   const instance = bot ? registry.get(bot.modelSelection.instanceId) : undefined;
   if (!bot || !instance || policyModelRefusal(instance)) return null;
@@ -7042,6 +7046,7 @@ function upkeepEngine(botId: string, purpose: "memory" | "skill"): UpkeepEngine 
         ...(usage.cachedInput !== undefined ? { cachedInput: usage.cachedInput } : {}),
         costUsd: usage.costUsd ?? null,
         trigger: { kind: "bot", botId: bot.id },
+        ...(purpose === "specialize" ? { purpose } : {}),
       }, usage.input !== undefined && usage.output !== undefined, bot.threadId) });
     },
   } : {};
@@ -7104,6 +7109,55 @@ const memoryUpkeep = createMemoryUpkeep({
   shows: (threadId, ask) => offPath.shows(threadId, ask),
   taught: (batch, changes) => taughtNotes.taughtChanges(batch.botId, { threadId: batch.threadId, asks: batch.turns.map((turn) => turn.ask), via: "capture", changes }),
 });
+
+const specialize = new Specialize({
+  file: (botId) => join(botFolder(botId), "specialize.json"),
+  enabled: () => specializeEnabled(cfg),
+  store,
+  dog: (botId) => {
+    const bot = store.bot(botId);
+    return bot ? { id: bot.id, name: bot.name, soul: bot.soul ?? "",
+      threads: [bot.threadId, ...store.tasks(bot.id).filter((task) => !task.openedBy).map((task) => task.threadId)] } : undefined;
+  },
+  dogIds: () => new Set(store.bots.map((bot) => bot.id)),
+  decisions: () => readDecisions(DATA_DIR, 5_000),
+  secrets: () => [...vaultStore.values(), ...configSecrets(cfg)],
+  engine: (botId) => {
+    const write = upkeepEngine(botId, "specialize")?.generateText;
+    const bot = store.bot(botId);
+    const instance = bot ? registry.get(bot.modelSelection.instanceId) : undefined;
+    return write && instance ? { write, files: skillAuthoringEnabled(cfg) && supportsWorkspaceFiles(instance.driverKind) } : null;
+  },
+  saveSoul: (botId, next) => {
+    const bot = store.bot(botId);
+    if (!bot) return { error: "no such bot" };
+    if (checkSoulDrift(bot.id, bot.soul ?? "", bot.soulHash ?? "").drift) return { error: "SOUL.md was edited outside the app. Apply or discard that edit first." };
+    const before = profileSnapshot(bot);
+    const updated = store.patchBotProfile(botId, { soul: next });
+    if (!updated) return { error: "no such bot" };
+    recordProfileChange(botId, "user", "specialize", before, profileSnapshot(updated));
+    broadcast({ kind: "bot", bot: wireBot(updated) });
+    return null;
+  },
+  skills: dogSkills(skillsCall, (args) => appendSkillRequestCard(args)),
+  log: (line) => console.log(line),
+});
+store.onChange((change) => specialize.noteChange(change));
+const specializeOwner = (auth: RequestAuth) =>
+  sendsCommands({ scopes: auth.scopes, fromLocalTools: fromLocalTools(auth) }) && !(CLOUD_HOME && auth.kind === "session" && !cloudOwnerSession(auth));
+const specializeExchange = (auth: RequestAuth, botId: string, ask: Omit<SpecializeAsk, "fromOwner" | "busy">) => {
+  if (!specializeOwner(auth)) return null;
+  const asker = auth.kind === "session" ? actorKey(auth) : undefined;
+  return specialize.exchange(botId, { ...ask, busy: threadBusy(botId, ask.threadId), fromOwner: (message) => !message.sender ||
+    (CLOUD_HOME ? cloudProvenOwnerPerson(message.sender.id) : !sharedMembership() || message.sender.id === asker) });
+};
+const answerSpecialize = async (res: ServerResponse, auth: RequestAuth, threadId: string, requestId: string, body: { message?: unknown; dismiss?: unknown }) => {
+  if (!specializeOwner(auth)) return json(res, 403, { error: "Only the owner can answer this." });
+  const bot = store.botByThread(threadId);
+  if (!bot) return json(res, 404, { error: "no such bot" });
+  const reply = await specialize.answer(bot.id, threadId, requestId, body);
+  return json(res, reply.status, reply.body);
+};
 
 bus.subscribe((event: RuntimeEvent) => {
   if (!CLOUD_HOME || event.type !== "turn.completed" || shouldIgnoreProviderEvent(event)) return;
@@ -20301,6 +20355,8 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise
       const replyTo = resolveReplyTarget(threadId, replyToId);
       const sender = messageSender(auth);
       if (auth.kind === "session") personAround.heard();
+      const specialized = expanded || guarded ? null : specializeExchange(auth, bot.id, { threadId, text, sendId, replyToId: replyTo?.id, sender });
+      if (specialized) return json(res, specialized.status, specialized.body);
       const deskReply = deskVerify && !guarded && !expanded ? deskReplyFrom({ verify: deskVerify, headers: req.headers, path, sendId, reply: body.deskReply }) : null;
       if (deskReply && sendId) return json(res, 202, recordDeskExchange(store, { threadId, text, sendId, replyToId: replyTo?.id, sender, reply: deskReply }, (before) => { if (auth.kind === "session" && !fromLocalTools(auth)) noteNudge({ botId: bot.id, threadId, text, messages: before, turnRunning: threadBusy(bot.id, threadId), helpersRunning: helpersWorkingIn(threadId) }); }));
       const deliver = z.enum(SEND_DELIVERIES).optional().safeParse(body.deliver);
@@ -20479,6 +20535,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise
       if (!behavior) return json(res, 400, { error: "behavior must be allow, deny, or answer" });
       const refusal = cardAnswerRefusal(auth, bot.threadId, String(body.requestId), behavior);
       if (refusal) return json(res, 403, { error: refusal });
+      if (isSpecializeCard(String(body.requestId))) return await answerSpecialize(res, auth, bot.threadId, String(body.requestId), body);
       return await answeringCardAs(auth, bot.threadId, String(body.requestId), async () => {
         recordAnswerScope(store, bot.threadId, String(body.requestId), behavior, body, answerGrants);
         if (resolveAndSendTrust(res, bot.threadId, String(body.requestId), behavior)) return;
@@ -20565,6 +20622,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise
       const requestId = String(body.requestId);
       const refusal = cardAnswerRefusal(auth, threadId, requestId, behavior);
       if (refusal) return json(res, 403, { error: refusal });
+      if (isSpecializeCard(requestId)) return await answerSpecialize(res, auth, threadId, requestId, body);
       return await answeringCardAs(auth, threadId, requestId, async () => {
         recordAnswerScope(store, threadId, requestId, behavior, body, answerGrants);
         if (resolveAndSendTrust(res, threadId, requestId, behavior)) return;

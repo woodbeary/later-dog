@@ -279,6 +279,14 @@ export class VaultStore {
     return this.logins().filter((login) => login.kind === "secret");
   }
 
+  values(): string[] {
+    return [
+      ...this.savedValues(),
+      ...[...this.metas.values()].flatMap((meta) => [meta.kind === "secret" ? undefined : meta.username, meta.note]),
+      ...Object.values(this.shownDetails),
+    ].filter((value): value is string => Boolean(value));
+  }
+
   save(input: LoginInput, options: { worked?: boolean } = {}): { login: VaultLogin; replaced: boolean } {
     const key = this.writable();
     const meta: LoginMeta = { site: cleanSite(input.site), username: cleanUsername(input.username) };
