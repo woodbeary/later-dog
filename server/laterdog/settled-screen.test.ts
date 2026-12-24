@@ -447,6 +447,13 @@ describe("an input that was never answered stays held until the dog has really s
     expect((await call("click", click)).isError).toBe(false);
     expect(sent).toHaveLength(3);
   });
+
+  it("lets it through once a run's closing picture reached a model that sees", async () => {
+    const { call, sent } = await lose();
+    await call("run_actions", { steps: [{ action: "type", text: "pay" }], reading: "screenshot" });
+    expect((await call("click", click)).isError).toBe(false);
+    expect(sent).toHaveLength(4);
+  });
 });
 
 describe("what a turn is counted as having seen", () => {
