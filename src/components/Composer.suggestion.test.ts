@@ -60,12 +60,12 @@ afterEach(async () => {
 });
 
 describe("a trick card in the composer", () => {
-  it("leaves the person typing when the trick was only suggested, with Enable and Deny still there", async () => {
+  it("leaves the person typing when the trick was only suggested, with both answers still there", async () => {
     const suggested = await show(trickCard(true));
     expect(suggested.field.disabled).toBe(false);
-    expect(suggested.buttons).toEqual(expect.arrayContaining(["Enable", "Deny"]));
+    expect(suggested.buttons).toEqual(expect.arrayContaining(["Enable", "Don't allow"]));
     const asked = await show(trickCard(false));
     expect(asked.field.disabled).toBe(true);
-    expect(asked.buttons).toEqual(expect.arrayContaining(["Enable", "Deny"]));
+    expect(asked.buttons).toEqual(expect.arrayContaining(["Enable", "Don't allow"]));
   });
 });
