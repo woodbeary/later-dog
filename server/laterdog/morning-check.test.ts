@@ -71,7 +71,7 @@ describe("morning check", () => {
       "Scout has been waiting more than a day for you: Send the report?",
       "The routine “Digest” failed last time.",
       "Claude is signed out.",
-      "Your Cloud is low on disk space.",
+      "My Cloud is low on disk space.",
     ]);
     world.now += HOUR;
     expect(await check.tick()).toBe(false);

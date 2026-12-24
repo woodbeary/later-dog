@@ -58,7 +58,7 @@ export function morningFindings(facts: MorningFacts, now: number): Finding[] {
     ...facts.routines.filter((run) => run.status === "failed" || run.status === "missed")
       .map((run) => ({ key: `routine:${run.routineId}`, line: `The routine “${short(run.name)}” ${run.status === "missed" ? "was missed" : "failed"} last time` })),
     ...facts.signedOut.map((account) => ({ key: `account:${account.id}`, line: `${account.name} is signed out` })),
-    ...(facts.lowDisk ? [{ key: "disk", line: facts.lowDisk === "cloud" ? "Your Cloud is low on disk space" : "This computer is low on disk space" }] : []),
+    ...(facts.lowDisk ? [{ key: "disk", line: facts.lowDisk === "cloud" ? "My Cloud is low on disk space" : "This computer is low on disk space" }] : []),
   ];
 }
 
