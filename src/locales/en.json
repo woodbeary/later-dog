@@ -3319,5 +3319,12 @@
   "settings.dictationLanguage.title": "Dictation language",
   "settings.dictationLanguage.hint": "Shared by your devices. English helps keep dictated notes in English.",
   "settings.dictationLanguage.english": "English",
-  "settings.dictationLanguage.auto": "Auto-detect"
+  "settings.dictationLanguage.auto": "Auto-detect",
+  "billing.why.macOff": "later.dog Cloud keeps your dogs working while your Mac is off.",
+  "billing.why.phone": "You can reach them from your iPhone.",
+  "billing.why.computer": "Each dog there gets a cloud computer that sleeps when idle, with voice, dictation and included AI under a daily allowance.",
+  "vm.plan.renews": "Renews {date}",
+  "vm.plan.meter.time": "Computer time",
+  "vm.plan.meter.week": "This week",
+  "vm.plan.meter.storage": "Storage"
 }

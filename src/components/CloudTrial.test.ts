@@ -23,7 +23,8 @@ vi.mock("@/state/store", () => ({
 }));
 vi.mock("@/lib/app-links", () => ({ openExternalLink: fixture.open }));
 
-const { CloudTrialRow, trialSubtitle } = await import("./CloudTrial");
+const { CloudTrialRow, trialSubtitle, useCloudTrial } = await import("./CloudTrial");
+const Row = () => createElement(CloudTrialRow, { trial: useCloudTrial() });
 
 const PAGE = `https://trial.example.test/trial?claim=${"a".repeat(64)}`;
 const offered: TrialStatus = { state: "offered", minutes: 30, days: 7 };
@@ -34,7 +35,7 @@ let root: Root | null = null;
 const flush = async () => {
   for (let i = 0; i < 20; i++) await vi.advanceTimersByTimeAsync(0);
 };
-const mount = async (element: ReactElement = createElement(CloudTrialRow)) => {
+const mount = async (element: ReactElement = createElement(Row)) => {
   const container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
@@ -48,13 +49,20 @@ const click = async (label: string) => {
   await flush();
 };
 const gets = () => fixture.calls.filter((method) => method === "GET").length;
+const meter = (id: string) => document.querySelector(`[data-plan-meter="${id}"]`);
+const left = (id: string) => meter(id)?.querySelector("[role=meter]")?.getAttribute("aria-valuenow");
+const paid = (over: Record<string, unknown> = {}) => ({
+  state: "active", minutes: 1000, minutesLeft: 750, expiresAt: "2026-11-20T12:00:00.000Z",
+  plan: { status: "active", periodEnd: "2026-11-17T12:00:00.000Z" }, ...over,
+}) as TrialStatus;
 const wait = async (ms: number) => {
   await vi.advanceTimersByTimeAsync(ms);
   await flush();
 };
 
 beforeEach(() => {
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  vi.setSystemTime(new Date("2026-10-10T12:00:00.000Z"));
   fixture.serve = () => ({ state: "none" });
   fixture.calls = [];
   fixture.confirm = true;
@@ -205,5 +213,83 @@ describe("the free trial row", () => {
     await mount();
     expect(button("Start free trial")).not.toBeNull();
     expect(button("Keep going for $10/month")).not.toBeNull();
+  });
+});
+
+describe("the computer time meter", () => {
+  it("shows what is left of the server's own minutes and when the plan renews", async () => {
+    fixture.serve = () => paid();
+    await mount();
+    expect(left("time")).toBe("75");
+    expect(meter("time")?.textContent).toBe("Computer time75% leftRenews Nov 17");
+    expect(meter("time")?.querySelector("[role=meter]")?.getAttribute("aria-label")).toBe("Computer time");
+    expect(text()).toContain("12 hours left this month");
+  });
+
+  it("reads as fully used when the minutes are used up", async () => {
+    fixture.serve = () => ({ state: "used_up", minutes: 1000, expiresAt: "2026-11-20T12:00:00.000Z", plan: { status: "active", periodEnd: "2026-11-17T12:00:00.000Z" } });
+    await mount();
+    expect(left("time")).toBe("0");
+    expect(meter("time")?.textContent).toContain("Renews Nov 17");
+  });
+
+  it("never reads as empty while a minute is left", async () => {
+    fixture.serve = () => paid({ minutesLeft: 1 });
+    await mount();
+    expect(left("time")).toBe("1");
+  });
+
+  it("says until when a cancelled plan works instead of when it renews", async () => {
+    fixture.serve = () => paid({ plan: { status: "canceled", periodEnd: "2026-11-17T12:00:00.000Z" } });
+    await mount();
+    expect(left("time")).toBe("75");
+    expect(text()).toContain("Cancelled. Works until Nov 17");
+    expect(text()).not.toContain("Renews");
+  });
+
+  it("leaves the renewal line out when the server names no date", async () => {
+    fixture.serve = () => paid({ plan: { status: "active" } });
+    await mount();
+    expect(left("time")).toBe("75");
+    expect(text()).not.toContain("Renews");
+  });
+
+  it("names no renewal once the date the server holds has passed", async () => {
+    fixture.serve = () => paid({ plan: { status: "active", periodEnd: "2026-10-09T12:00:00.000Z" } });
+    await mount();
+    expect(left("time")).toBe("75");
+    expect(text()).not.toContain("Renews");
+  });
+
+  it("has no meter for a trial with no plan", async () => {
+    fixture.serve = () => ({ ...active(12), planOffered: true });
+    await mount();
+    expect(document.querySelector("[role=meter]")).toBeNull();
+  });
+
+  it("has no week or storage meter until the server sends them", async () => {
+    fixture.serve = () => paid();
+    await mount();
+    expect(meter("week")).toBeNull();
+    expect(meter("storage")).toBeNull();
+    expect(document.querySelectorAll("[role=meter]")).toHaveLength(1);
+  });
+
+  it("draws the week and storage limits the server sends", async () => {
+    vi.setSystemTime(new Date("2026-11-01T12:00:00.000Z"));
+    fixture.serve = () => paid({ week: { used: 30, limit: 120, resetsAt: "2026-11-04T12:00:00.000Z" }, storage: { used: 9, limit: 10 } });
+    await mount();
+    expect(left("week")).toBe("75");
+    expect(meter("week")?.textContent).toBe("This week75% leftresets in 3d");
+    expect(left("storage")).toBe("10");
+    expect(meter("storage")?.textContent).toBe("Storage10% left");
+  });
+
+  it("skips a limit of nothing and a reset time that has passed", async () => {
+    vi.setSystemTime(new Date("2026-11-01T12:00:00.000Z"));
+    fixture.serve = () => paid({ week: { used: 30, limit: 120, resetsAt: "2026-10-01T12:00:00.000Z" }, storage: { used: 0, limit: 0 } });
+    await mount();
+    expect(meter("week")?.textContent).toBe("This week75% left");
+    expect(meter("storage")).toBeNull();
   });
 });
