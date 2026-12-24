@@ -87,6 +87,7 @@ declare global {
     POOL_BUDGET_PERCENT?: string;
     POOL_CUT_SECONDS?: string;
     BOX_DOGS_PER_BOX?: string;
+    DESKTOP_TREE?: string;
   }
 }
 
