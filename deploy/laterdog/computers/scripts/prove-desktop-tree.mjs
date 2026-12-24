@@ -22,6 +22,16 @@ label.set_mnemonic_widget(entry)
 grid.attach(label, 0, 0, 1, 1)
 grid.attach(entry, 1, 0, 1, 1)
 grid.attach(Gtk.Button(label="Continue"), 1, 1, 1, 1)
+row = Gtk.Box()
+grow = Gtk.Button(label="Add a row")
+def added(clicked):
+    extra = Gtk.Button(label="Added first")
+    row.pack_start(extra, False, False, 0)
+    row.reorder_child(extra, 0)
+    extra.show()
+grow.connect("clicked", added)
+row.pack_start(grow, False, False, 0)
+grid.attach(row, 1, 2, 1, 1)
 entry.connect("changed", lambda changed: open("/tmp/typed", "w").write(changed.get_text()))
 window.add(grid)
 window.show_all()
@@ -132,8 +142,20 @@ const terminal = await report("ld-on", "terminal");
 for (const label of ["File", "Edit", "View", "Terminal", "Tabs", "Help"]) assert.ok(find(terminal, "menu", label), `terminal menu ${label}`);
 await click("ld-on", terminal, find(terminal, "menu", "Help"));
 const menu = await report("ld-on", "terminal with Help open");
-assert.ok(menu.observation.nodes.some((entry) => entry.role.endsWith("menu item") && entry.name === "About"), "Help opened");
-asDog("ld-on", "xdotool key Escape");
+const about = menu.observation.nodes.find((entry) => entry.role.endsWith("menu item") && entry.name === "About");
+assert.ok(about, "Help opened");
+await click("ld-on", menu, about);
+const close = await until("the About window", async () => {
+  const answer = await read("ld-on");
+  return find(answer, "button", "Close") && answer;
+});
+await pause(1000);
+const dialog = await report("ld-on", "the terminal under its About window");
+assert.ok(dialog.observation.nodes.find((entry) => entry.role === "terminal").covered, "the terminal under the dialog has no point");
+assert.ok(!find(dialog, "button", "Close").covered, "the dialog's own button keeps its point");
+await click("ld-on", dialog, find(dialog, "button", "Close") ?? find(close, "button", "Close"));
+const cleared = await read("ld-on");
+assert.ok(!cleared.observation.nodes.find((entry) => entry.role === "terminal").covered, "the terminal has its point again");
 
 const shot = asDog("ld-on", isolated(SCREENSHOT_COMMAND)).trim();
 const [wide, high] = pictureSize(shot).split("x").map(Number);
@@ -155,6 +177,14 @@ assert.ok(find(signIn, "button", "Continue"));
 assert.equal(asDog("ld-on", "cat /tmp/typed"), SECRET, "the field holds the password");
 assert.ok(!signIn.raw.includes(SECRET) && !signIn.raw.includes("correct-horse"), "the password text must not be read");
 console.log("the typed password is not in the reader's answer");
+
+const kept = find(signIn, "button", "Continue").id;
+await click("ld-on", signIn, find(signIn, "button", "Add a row"));
+const grown = await read("ld-on");
+assert.ok(find(grown, "button", "Added first"), "a control was added ahead of the others");
+assert.equal(find(grown, "button", "Add a row").id, find(signIn, "button", "Add a row").id, "the pushed control keeps its id");
+assert.equal(find(grown, "button", "Continue").id, kept, "another control keeps its id");
+console.log("ids held when a control was added ahead of another");
 
 await boot("ld-off", []);
 start("ld-off", "thunar /home/dog");
