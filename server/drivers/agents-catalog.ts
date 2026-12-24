@@ -20,6 +20,7 @@ export interface CatalogProfile {
   swarm?: boolean;
   poolFolder?: boolean;
   taskTable?: boolean;
+  codeMap?: boolean;
   botId: string;
 }
 
@@ -35,6 +36,7 @@ export function catalogProfileFromEnv(env: NodeJS.ProcessEnv): CatalogProfile {
     swarm: env.LATERDOG_SWARM === "1",
     poolFolder: env.LATERDOG_POOL_FOLDER === "1",
     taskTable: env.LATERDOG_TASK_TABLE === "1",
+    codeMap: env.LATERDOG_CODE_MAP === "1",
     memoryEnabled: env.LATERDOG_MEMORY_ENABLED !== "0",
     botId: env.LATERDOG_BOT_ID ?? "",
   };
@@ -1048,6 +1050,46 @@ const TOOL_DEFINITIONS = [
     description: "Read a shared table: every task, who holds it and what was reported. Without table_id, lists the tables you may work on.",
     inputSchema: { type: "object", additionalProperties: false, properties: { table_id: { type: "string" } } },
   },
+  {
+    name: "cg_symbol",
+    description: "Where a function, class, method or type is defined in a repository in your folders, from its code map: name it for its definitions, or give a file for what that file defines, imports and is imported by. The map is built on first use. When it says no index, use normal search.",
+    inputSchema: {
+      type: "object", additionalProperties: false,
+      properties: {
+        name: { type: "string", description: "Symbol name, or Class.method." },
+        file: { type: "string", description: "Path from the repository root, or absolute." },
+        folder: { type: "string", description: "Repository folder. Default: your working folder." },
+        page: { type: "integer", minimum: 1 },
+      },
+    },
+  },
+  {
+    name: "cg_callers",
+    description: "Who calls a symbol, from the code map of a repository in your folders. Calls are matched by name and imports, so check the ones marked possible.",
+    inputSchema: {
+      type: "object", additionalProperties: false, required: ["symbol"],
+      properties: {
+        symbol: { type: "string", description: "Symbol name, Class.method, or an id like src/a.ts#name." },
+        file: { type: "string", description: "The file that defines it, to tell same names apart." },
+        depth: { type: "integer", minimum: 1, maximum: 4, description: "Also follow callers of callers. Default 1." },
+        folder: { type: "string", description: "Repository folder. Default: your working folder." },
+        page: { type: "integer", minimum: 1 },
+      },
+    },
+  },
+  {
+    name: "cg_impact",
+    description: "What a change reaches, from the code map of a repository in your folders: give changed files or symbols for the files that depend on them, the exports touched and the tests to run.",
+    inputSchema: {
+      type: "object", additionalProperties: false,
+      properties: {
+        files: { type: "array", items: { type: "string" }, maxItems: 100 },
+        symbols: { type: "array", items: { type: "string" }, maxItems: 100 },
+        folder: { type: "string", description: "Repository folder. Default: your working folder." },
+        page: { type: "integer", minimum: 1 },
+      },
+    },
+  },
 ].map((tool) => {
   const annotations = agentToolAnnotations(tool.name);
   return annotations ? { ...tool, annotations } : tool;
@@ -1061,6 +1103,7 @@ const PHONE_TOOL_NAMES = new Set(["read_phone", "add_to_phone", "change_on_phone
 const VOICE_TOOL_NAMES = new Set(["send_voice_note"]);
 const WATCHER_TOOL_NAMES = new Set(["create_options_card"]);
 export const PACK_TABLE_TOOL_NAMES: ReadonlySet<string> = new Set(["table_create", "table_claim", "table_finish", "table_show"]);
+export const CODE_MAP_TOOL_NAMES: ReadonlySet<string> = new Set(["cg_symbol", "cg_callers", "cg_impact"]);
 
 const CLOUD_HOME_SURFACE = {
   type: "string", enum: ["auto", "cloud", "mac"],
@@ -1116,7 +1159,8 @@ function catalogTools(profile: CatalogProfile) {
     (profile.insideTask !== true || tool.name !== "start_tasks") &&
     (profile.swarm === true || tool.name !== "start_swarm") &&
     (profile.poolFolder === true || tool.name !== "folder") &&
-    (profile.taskTable === true || !PACK_TABLE_TOOL_NAMES.has(tool.name)));
+    (profile.taskTable === true || !PACK_TABLE_TOOL_NAMES.has(tool.name)) &&
+    (profile.codeMap === true || !CODE_MAP_TOOL_NAMES.has(tool.name)));
   const AUTHORING_TOOLS = profile.skillAuthoring
     ? BOT_SCOPED_TOOLS
     : BOT_SCOPED_TOOLS.filter((tool) => !SKILL_TOOL_NAMES.has(tool.name));

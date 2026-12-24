@@ -9,7 +9,7 @@ import { stepOnMac, stepOutcome } from "./step-subject.ts";
 
 const everything: CatalogProfile = {
   skillAuthoring: true, sharedComputers: true, voiceNotes: true, cloudHome: true, emailMe: true, phone: true,
-  memoryEnabled: true, insideTask: false, swarm: true, poolFolder: true, taskTable: true, botId: WATCHER_OPTIONS_CARD_BOT_ID,
+  memoryEnabled: true, insideTask: false, swarm: true, poolFolder: true, taskTable: true, codeMap: true, botId: WATCHER_OPTIONS_CARD_BOT_ID,
 };
 
 const names = new Set([

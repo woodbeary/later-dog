@@ -40,6 +40,7 @@ function profiles(): Record<string, Profile> {
   }
   all["direct+skills+shared+voice+cloud-home"] = { family: "direct", env: { ...all["direct+skills+shared+voice"]!.env, LATERDOG_CLOUD_HOME: "1" } };
   all["direct+skills+shared+voice+cloud-home+phone"] = { family: "direct", env: { ...all["direct+skills+shared+voice+cloud-home"]!.env, LATERDOG_PHONE: "1" } };
+  all["direct+skills+shared+voice+task-table+code-map"] = { family: "direct", env: { ...all["direct+skills+shared+voice"]!.env, LATERDOG_TASK_TABLE: "1", LATERDOG_CODE_MAP: "1" } };
   return all;
 }
 
@@ -50,6 +51,8 @@ const FULL = { direct: "direct+skills+shared+voice" } as const;
 const PHONE_TOOLS = ["read_phone", "add_to_phone", "change_on_phone", "nearby_places"];
 const MAC_MESSAGE_TOOLS = ["send_text", "read_texts", "send_email"];
 const CLOUD_HOME_ONLY = [...MAC_MESSAGE_TOOLS, "run_on_computer", "connect_google", "gmail_search", "gmail_read", "gmail_code_to_vault"];
+
+const SWITCHED_TOOLS = ["table_create", "table_claim", "table_finish", "table_show", "cg_symbol", "cg_callers", "cg_impact"];
 
 const CLOUD_HOME_RESHAPED = ["select_computer", "run_on_computer", "shared_computer"];
 
@@ -64,6 +67,7 @@ const BUDGET_BASELINE: Record<string, number> = {
   "direct+skills+shared+voice": 54426,
   "direct+skills+shared+voice+cloud-home": 62118,
   "direct+skills+shared+voice+cloud-home+phone": 66148,
+  "direct+skills+shared+voice+task-table+code-map": 60798,
 };
 
 const RPC_PREFIX = '{"jsonrpc":"2.0","id":1,"result":';
@@ -152,8 +156,20 @@ describe("agents proxy tools/list golden", () => {
         if (profile.env.LATERDOG_CLOUD_HOME === "1" && CLOUD_HOME_RESHAPED.includes(tool.name)) continue;
         if (profile.env.LATERDOG_PHONE === "1" && PHONE_TOOLS.includes(tool.name)) continue;
         if (profile.env.LATERDOG_CLOUD_HOME === "1" && CLOUD_HOME_ONLY.includes(tool.name)) continue;
+        if (profile.env.LATERDOG_TASK_TABLE === "1" && SWITCHED_TOOLS.includes(tool.name)) continue;
         expect(JSON.stringify(tool), `${name}: ${tool.name}`).toBe(full.get(tool.name));
       }
+    }
+  });
+
+  it("adds the switched tools only where their switch is on, and changes no other tool", () => {
+    const off = toolsOf(wires[FULL.direct]!);
+    const on = toolsOf(wires["direct+skills+shared+voice+task-table+code-map"]!);
+    expect(on.map((tool) => tool.name).filter((name) => SWITCHED_TOOLS.includes(name))).toEqual(SWITCHED_TOOLS);
+    expect(JSON.stringify(on.filter((tool) => !SWITCHED_TOOLS.includes(tool.name)))).toBe(JSON.stringify(off));
+    for (const [name, profile] of Object.entries(PROFILES)) {
+      if (profile.env.LATERDOG_TASK_TABLE === "1") continue;
+      expect(toolsOf(wires[name]!).map((tool) => tool.name).filter((tool) => SWITCHED_TOOLS.includes(tool)), name).toEqual([]);
     }
   });
 

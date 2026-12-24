@@ -58,7 +58,7 @@ export function installPackTable(deps: PackTableDeps) {
   };
 
   const showRows = () => {
-    for (const table of [...book.list()]) {
+    for (const table of book.list()) {
       try { showRow(table); }
       catch (error) { console.error(`[task-table] the progress row for ${table.id} could not be shown`, error); }
     }

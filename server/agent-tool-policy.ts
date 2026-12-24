@@ -12,6 +12,9 @@ export const READ_ONLY_AGENT_TOOL_NAMES: ReadonlySet<string> = new Set([
   "list_routines",
   "skills_list",
   "table_show",
+  "cg_symbol",
+  "cg_callers",
+  "cg_impact",
 ]);
 
 export const OPEN_WORLD_READ_TOOL_NAMES: ReadonlySet<string> = new Set(["nearby_places", "gmail_search", "gmail_read"]);

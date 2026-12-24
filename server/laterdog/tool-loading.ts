@@ -28,6 +28,9 @@ export const CORE_AGENT_TOOLS: readonly string[] = [
   "table_claim",
   "table_finish",
   "table_show",
+  "cg_symbol",
+  "cg_callers",
+  "cg_impact",
 ];
 
 export const RARE_AGENT_TOOLS: readonly string[] = [
