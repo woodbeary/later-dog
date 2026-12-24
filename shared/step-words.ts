@@ -122,6 +122,7 @@ const TOOL_WORDS: ReadonlyMap<string, Words> = new Map(Object.entries({
   create_options_card: { one: "gave you some choices", several: "gave you choices # times" },
   delegate_cloud_job: { one: "started a cloud task", several: "started # cloud tasks" },
   delete_bot: { one: "removed a dog", several: "removed # dogs" },
+  desktop_read: { one: "read an app window", several: "read app windows # times" },
   dog_accounts: { one: "checked the dogs' accounts", several: "checked the dogs' accounts # times" },
   email_me: { one: "emailed you", several: "emailed you # times" },
   execution_advice: { one: "looked back at past work", several: "looked back at past work # times" },

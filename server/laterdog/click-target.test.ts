@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { cloudComputerRpc, type CloudComputerResult } from "../cloud-computer-tools.ts";
 import type { AppConfig } from "../config.ts";
-import { clickCheck, clickWatch, keptShot } from "./click-target.ts";
+import { clickCheck, clickWatch, keptShot, keyCheck } from "./click-target.ts";
 import { TABS_BEFORE_MARKER, TABS_MARKER, withTabListing } from "./cloud-tabs.ts";
 import { bindDiagnostics, flushDiagnostics, readDiagnostics } from "./diagnostics-journal.ts";
 import { keyPressCommand } from "./key-names.ts";
@@ -32,6 +32,10 @@ const checkOf = (command: string) => {
   return found ? { id: found[1]!, x: Number(found[2]), y: Number(found[3]), mark: found[4]! } : null;
 };
 const keepOf = (command: string) => /python3 -I - keep ([0-9a-f]+) /.exec(command)?.[1] ?? null;
+const keysOf = (command: string) => {
+  const found = /python3 -I - keys ([0-9a-f]+) "\$ld_t" ([0-9a-f]+)/.exec(command);
+  return found ? { id: found[1]!, mark: found[2]! } : null;
+};
 const screenMarkOf = (command: string) => /@@laterdog-screen ([0-9a-f]+)@@/.exec(command)?.[1] ?? null;
 
 interface Reply {
@@ -188,8 +192,9 @@ describe("with click watch on", () => {
     await on.call("click", at);
     await on.call("click", { ...at, button: "right" });
     expect((await on.lines()).map((fields) => fields!.inputs)).toEqual([3, 4]);
-    expect(on.sent[1]).toBe(`printf %s '${Buffer.from("pay").toString("base64")}' | base64 -d | xclip -selection clipboard && xdotool key --clearmodifiers ctrl+v`);
-    expect(on.sent[2]).toBe(keyPressCommand("Tab"));
+    const [typed, pressed] = [keysOf(on.sent[1]!)!, keysOf(on.sent[2]!)!];
+    expect(on.sent[1]).toBe(`${keyCheck(typed.id, typed.mark)}\nprintf %s '${Buffer.from("pay").toString("base64")}' | base64 -d | xclip -selection clipboard && xdotool key --clearmodifiers ctrl+v`);
+    expect(on.sent[2]).toBe(`${keyCheck(pressed.id, pressed.mark)}\n${keyPressCommand("Tab")}`);
     expect(on.sent[4]).toBe(zoomCommand({ x: 1, y: 2, width: 40, height: 30 }));
   });
 

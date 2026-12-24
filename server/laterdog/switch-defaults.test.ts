@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { cloudComputerRpc, CLOUD_COMPUTER_TOOLS } from "../cloud-computer-tools.ts";
-import { clickWatchEnabled, settledInputsEnabled, type AppConfig } from "../config.ts";
+import { clickGuardEnabled, clickWatchEnabled, desktopToolsEnabled, parseConfigPatch, settledInputsEnabled, type AppConfig } from "../config.ts";
 import { computerPrompt, SETTLED_INPUTS_PROMPT } from "../system-prompt.ts";
 import { PAGE_FIRST_PROMPT, PAGE_TOOLS, pageToolsEnabled, type ExecResult } from "./page-tools.ts";
 import { pointerTo, scaled } from "./screen-scale.ts";
@@ -44,6 +44,19 @@ describe.each(switches)("the %s switch", (name, enabled) => {
     for (const [other] of switches.filter(([other]) => other !== name)) {
       expect(enabled({ features: { [other]: false } } as AppConfig)).toBe(true);
     }
+  });
+});
+
+describe.each([
+  ["clickGuard", clickGuardEnabled],
+  ["desktopTools", desktopToolsEnabled],
+] as const)("the %s switch", (name, enabled) => {
+  it("stays off until it is set to true", () => {
+    for (const cfg of [{}, { features: {} }, { features: { [name]: false } }, { features: { [name]: "true" } }, { features: { [name]: 1 } }, { features: { clickWatch: true } }]) {
+      expect(enabled(cfg as AppConfig)).toBe(false);
+    }
+    expect(enabled({ features: { [name]: true } } as AppConfig)).toBe(true);
+    expect(parseConfigPatch({ features: { [name]: true } }).features).toEqual({ [name]: true });
   });
 });
 

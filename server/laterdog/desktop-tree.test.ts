@@ -1,8 +1,11 @@
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { cloudComputerRpc, type CloudComputerResult } from "../cloud-computer-tools.ts";
+import type { AppConfig } from "../config.ts";
+import { computerPrompt } from "../system-prompt.ts";
 import {
-  DESKTOP_NO_STRUCTURE, DESKTOP_TOOLS, DESKTOP_TREE_MAX_CHARS, DESKTOP_TREE_MAX_NODES, DESKTOP_TREE_READER, desktopPoint, desktopTreeCommand,
+  DESKTOP_FIRST_PROMPT, DESKTOP_NO_STRUCTURE, DESKTOP_TOOLS, DESKTOP_TREE_MAX_CHARS, DESKTOP_TREE_MAX_NODES, DESKTOP_TREE_READER, desktopPoint, desktopTreeCommand,
   formatDesktopTree, parseDesktopTree, runDesktopTool, type DesktopNode, type DesktopObservation,
 } from "./desktop-tree.ts";
 import type { ExecResult, RemoteExec } from "./page-tools.ts";
@@ -113,6 +116,71 @@ describe("the desktop_read tool", () => {
     const { exec, commands } = replying({});
     expect((await runDesktopTool(exec, "desktop_click", {}, new AbortController().signal)).isError).toBe(true);
     expect(commands).toEqual([]);
+  });
+});
+
+function computer(features: AppConfig["features"], { held = false, stdout = wire(), threadId = "desk-1" } = {}) {
+  const sent: string[] = [];
+  const rpc = async (method: string, params: Record<string, unknown> = {}) => await cloudComputerRpc({ method, params }, {
+    cfg: { features } as AppConfig,
+    boxId: () => "bx_23456789",
+    signal: new AbortController().signal,
+    gate: async () => held ? { held: true, blockedReason: "They have the controls." } : { held: false },
+    assertActive: () => {},
+    chat: { threadId, botId: "dog-1" },
+    screen: async (command) => { sent.push(command); return { ok: true, exitCode: 0, stdout, stderr: "" }; },
+  });
+  const listed = async () => (await rpc("tools/list") as { tools: Array<{ name: string }> }).tools.map((tool) => tool.name);
+  const call = async (name: string, args: Record<string, unknown> = {}) => await rpc("tools/call", { name, arguments: args }) as CloudComputerResult;
+  return { sent, listed, call };
+}
+
+describe("desktop_read in a conversation", () => {
+  it.each<[string, AppConfig["features"]]>([["left unsaid", {}], ["set to false", { desktopTools: false }], ["set to anything but true", { desktopTools: "true" as unknown as boolean }]])(
+    "is neither offered nor run with the switch %s", async (_name, features) => {
+      const off = computer(features);
+      expect(await off.listed()).not.toContain("desktop_read");
+      const reply = await off.call("desktop_read");
+      expect(reply).toEqual({ isError: true, content: [{ type: "text", text: "Unknown cloud computer tool. Use one of the advertised computer tools." }] });
+      expect(off.sent).toEqual([]);
+    });
+
+  it("is offered beside the other tools and reads with one command once the switch is true", async () => {
+    const on = computer({ desktopTools: true, clickWatch: false });
+    const off = computer({ clickWatch: false });
+    expect(await on.listed()).toEqual([...await off.listed(), "desktop_read"]);
+    const reply = await on.call("desktop_read", { app: "Thunar" });
+    expect(on.sent).toEqual([desktopTreeCommand("Thunar")]);
+    expect(reply).toEqual({ content: [{ type: "text", text: formatDesktopTree(observed()) }] });
+    expect((await on.call("desktop_read", { app: 5 })).isError).toBe(true);
+    expect(on.sent).toHaveLength(1);
+  });
+
+  it("does not read while the person has the controls", async () => {
+    const held = computer({ desktopTools: true }, { held: true });
+    expect(await held.call("desktop_read")).toEqual({ isError: true, content: [{ type: "text", text: "They have the controls." }] });
+    expect(held.sent).toEqual([]);
+  });
+
+  it("counts as the dog's look while the click guard is on, unless it showed nothing", async () => {
+    const features = { desktopTools: true, clickGuard: true, settledInputs: false };
+    const read = computer(features, { threadId: "desk-look" });
+    await read.call("desktop_read");
+    const kept = /python3 -I - keep ([0-9a-f]+) /.exec(read.sent[0]!)![1]!;
+    expect(read.sent[0]).toContain(desktopTreeCommand());
+    await read.call("click", { x: 96, y: 48 });
+    expect(read.sent[1]).toMatch(new RegExp(`python3 -I - guard [0-9a-f]+ ${kept} "\\$ld_t" [0-9a-f]+ 96 48 `));
+
+    const nothing = computer(features, { threadId: "desk-nothing", stdout: '{"error":"off"}\n' });
+    expect((await nothing.call("desktop_read")).content).toEqual([{ type: "text", text: `${DESKTOP_NO_STRUCTURE} (desktop reading is off on this computer)` }]);
+    await nothing.call("click", { x: 96, y: 48 });
+    expect(nothing.sent[1]).not.toContain("laterdog-refused");
+  });
+
+  it("is named to a dog on a cloud computer only when it is there", () => {
+    expect(computerPrompt("box", { desktopTools: true })).toContain(DESKTOP_FIRST_PROMPT);
+    expect(computerPrompt("box", { desktopTools: false })).toBe(computerPrompt("box"));
+    expect(computerPrompt("local", { desktopTools: true })).toBe(computerPrompt("local"));
   });
 });
 

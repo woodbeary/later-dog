@@ -2,6 +2,7 @@ import { soulSystemPrompt } from "./bot-folder.ts";
 import { DOG_CREATION_PROMPT } from "./laterdog/dog-creation.ts";
 import { RICH_REPLIES_PROMPT } from "./laterdog/rich-replies.ts";
 import { SECURE_FORM_PROMPT } from "./laterdog/secure-form.ts";
+import { DESKTOP_FIRST_PROMPT } from "./laterdog/desktop-tree.ts";
 import { PAGE_FIRST_PROMPT } from "./laterdog/page-tools.ts";
 import { isTimeZone } from "./laterdog/time-zone.ts";
 import { askFirstRules } from "../shared/ask-first.ts";
@@ -82,9 +83,9 @@ const COMPUTER_PARAGRAPH: Record<ComputerPromptKind, string> = {
 
 export const SETTLED_INPUTS_PROMPT = " Clicks, keys, scrolls, drags and opened pages answer with what the screen did; don't take a screenshot after one.";
 
-export function computerPrompt(kind: ComputerPromptKind | null, options: { pageTools?: boolean; settledInputs?: boolean } = {}): string {
+export function computerPrompt(kind: ComputerPromptKind | null, options: { pageTools?: boolean; settledInputs?: boolean; desktopTools?: boolean } = {}): string {
   if (!kind) return "";
-  return COMPUTER_PARAGRAPH[kind] + (kind === "box" ? (options.settledInputs ? SETTLED_INPUTS_PROMPT : "") + KEEP_SERVING + (options.pageTools ? PAGE_FIRST_PROMPT : "") + SECURE_FORM_PROMPT : SIGN_IN_PROMPT);
+  return COMPUTER_PARAGRAPH[kind] + (kind === "box" ? (options.settledInputs ? SETTLED_INPUTS_PROMPT : "") + KEEP_SERVING + (options.pageTools ? PAGE_FIRST_PROMPT : "") + (options.desktopTools ? DESKTOP_FIRST_PROMPT : "") + SECURE_FORM_PROMPT : SIGN_IN_PROMPT);
 }
 
 export const CLOUD_HOME_PLACE = "the user's My Cloud, their always-on later.dog in the cloud, not on their own computer";
