@@ -1,5 +1,5 @@
 import { execFile, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -65,6 +65,7 @@ if [ "$1" = "-I" ] && [ "\${2##*/}" = "watch.py" ]; then
   : > "$3/ready"
   while [ ! -e "$3/go" ] && [ ! -e "$3/stop" ]; do sleep 0.02; done
   printf '{"state":"changed","ms":10}' > "$3/verdict"
+  : > "$3/picture"
   : > "$3/done"
   exit 0
 fi
@@ -112,23 +113,24 @@ describe.skipIf(!python || !base64)("an input sent after the screen changed", ()
     rmSync(root, { recursive: true, force: true });
   });
 
-  function computer(features: AppConfig["features"] = { clickGuard: true, settledInputs: false }) {
+  function computer(features: AppConfig["features"] = { clickGuard: true, settledInputs: false }, shared?: string) {
     const threadId = `guard-${++threads}`;
-    const state = join(root, threadId);
-    mkdirSync(state);
+    const state = shared ?? join(root, threadId);
+    mkdirSync(state, { recursive: true });
     writeFileSync(join(state, "harness.py"), HARNESS);
     const put = (name: string, body: Buffer | string) => writeFileSync(join(state, name), body);
     const read = (name: string) => existsSync(join(state, name)) ? readFileSync(join(state, name), "utf8") : "";
     const show = (...rects: Rect[]) => put("frame", frame(...rects));
     put("frame", PAGE);
     put("window", "41\n");
-    const person = { epoch: "0" };
+    const person = { epoch: "0", held: false, takesOverDuringNext: false };
     const commands: string[] = [];
 
     const screen = (command: string) => new Promise<ExecResult>((resolve) => {
       commands.push(command);
       const env = { PATH: `${join(root, "bin")}:/usr/bin:/bin`, STATE: state, DISPLAY: ":7", HOME: state, TMPDIR: root };
       execFile("bash", ["-c", command], { env, timeout: 30_000, maxBuffer: 16 * 1024 * 1024 }, (error, stdout, stderr) => {
+        if (person.takesOverDuringNext) Object.assign(person, { held: true, takesOverDuringNext: false });
         resolve({ ok: !error, exitCode: error ? Number(error.code ?? 1) : 0, stdout: String(stdout), stderr: String(stderr) });
       });
     });
@@ -137,7 +139,7 @@ describe.skipIf(!python || !base64)("an input sent after the screen changed", ()
       cfg: { features } as AppConfig,
       boxId: () => "bx_23456789",
       signal: new AbortController().signal,
-      gate: async () => ({ held: false }),
+      gate: async () => ({ held: person.held }),
       assertActive: () => {},
       screen,
       controlEpoch: () => person.epoch,
@@ -294,6 +296,55 @@ describe.skipIf(!python || !base64)("an input sent after the screen changed", ()
     expect((await on.lines()).map((line) => line.guard)).toEqual(["refused", "refused", "repeat"]);
   });
 
+  it("counts refusals afresh once a person has used the computer", async () => {
+    const on = computer();
+    await on.call("screenshot");
+    for (const value of [90, 130]) {
+      on.show([288, 284, 64, 32, value]);
+      expect((await on.call("click", at)).isError).toBe(true);
+    }
+    on.person.epoch = "1";
+    on.show([288, 284, 64, 32, 170]);
+    expect((await on.call("click", at)).isError).toBe(true);
+    expect(on.sent()).toEqual([]);
+    expect((await on.lines()).map((line) => line.guard)).toEqual(["refused", "refused", "refused"]);
+  });
+
+  it("still compares after a person took control while the settled picture was being taken", async () => {
+    const on = computer({ clickGuard: true });
+    await on.call("screenshot");
+    on.person.takesOverDuringNext = true;
+    expect(words(await on.call("click", at)).join(" ")).toContain("A person then took control");
+    Object.assign(on.person, { held: false, epoch: "1" });
+    on.show(DIALOG, COVERED);
+    expect((await on.call("key_press", { key: "Return" })).isError).toBe(true);
+    expect(on.sent().filter((line) => line.startsWith("key "))).toEqual([]);
+  });
+
+  it("still compares after other conversations on the computer looked, and holds four pictures at most", async () => {
+    const first = computer();
+    await first.call("screenshot");
+    for (let others = 0; others < 3; others += 1) await computer(undefined, first.state).call("screenshot");
+    first.show(COVERED);
+    expect((await first.call("click", at)).isError).toBe(true);
+    expect(first.sent()).toEqual([]);
+    for (let others = 0; others < 3; others += 1) await computer(undefined, first.state).call("screenshot");
+    expect(readdirSync(first.state).filter((name) => name.startsWith("laterdog-click-"))).toHaveLength(4);
+  });
+
+  it("asks which window is in front only with the guard or the key watch on", async () => {
+    const asked = async (features: AppConfig["features"]) => {
+      const on = computer(features);
+      await on.call("screenshot");
+      await on.call("click", at);
+      await on.call("type_text", { text: "pay" });
+      expect(readdirSync(on.state).filter((name) => name.startsWith("laterdog-click-"))).toHaveLength(1);
+      return readFileSync(join(on.state, "xdotool.log"), "utf8").includes("getactivewindow");
+    };
+    expect(await asked({ settledInputs: false })).toBe(false);
+    expect(await asked({ settledInputs: false, keyWatch: true })).toBe(true);
+  });
+
   it.each(["python-broken", "screen-broken"])("sends the input when the check cannot run: %s", async (broken) => {
     const on = computer();
     await on.call("screenshot");
@@ -336,7 +387,7 @@ describe.skipIf(!python || !base64)("an input sent after the screen changed", ()
   });
 
   it.each<[string, unknown]>([["left unsaid", undefined], ["set to false", false], ["set to anything but true", "true"]])("sends the input and only writes it down with the guard %s", async (_name, clickGuard) => {
-    const on = computer({ settledInputs: false, ...(clickGuard === undefined ? {} : { clickGuard: clickGuard as boolean }) });
+    const on = computer({ settledInputs: false, keyWatch: true, ...(clickGuard === undefined ? {} : { clickGuard: clickGuard as boolean }) });
     await on.call("screenshot");
     on.show(DIALOG, COVERED);
     expect((await on.call("click", at)).isError).toBe(false);

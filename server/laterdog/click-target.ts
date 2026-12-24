@@ -41,8 +41,10 @@ export const guardedCheck = (following: string, picture: string, mark: string, p
   "fi",
 ].join("\n");
 
-export const keptAround = (picture: string, command: string): string => [
-  `${python(`keep ${picture}`)} >/dev/null 2>&1 &`,
+export type Keeping = "" | "front" | "guard";
+
+export const keptAround = (picture: string, command: string, keeping: Keeping = ""): string => [
+  `${python(`keep ${picture}${keeping && ` ${keeping}`}`)} >/dev/null 2>&1 &`,
   "ld_k=$!",
   "(",
   command,
@@ -52,7 +54,7 @@ export const keptAround = (picture: string, command: string): string => [
   '(exit "$ld_s")',
 ].join("\n");
 
-export const keptShot = (picture: string): string => keptAround(picture, SCREENSHOT_COMMAND);
+export const keptShot = (picture: string, keeping: Keeping = ""): string => keptAround(picture, SCREENSHOT_COMMAND, keeping);
 
 export interface ClickChat {
   threadId: string;
@@ -62,6 +64,7 @@ export interface ClickChat {
 export interface WatchSwitches {
   watch: boolean;
   guard: boolean;
+  keys: boolean;
 }
 
 interface Look {
@@ -90,7 +93,7 @@ export class InputRefused extends Error {
 }
 
 const looks = new Map<string, Look>();
-const refusals = new Map<string, number>();
+const refusals = new Map<string, { count: number; epoch: string }>();
 
 function hold<V>(held: Map<string, V>, key: string, value: V): void {
   held.delete(key);
@@ -142,8 +145,10 @@ interface Reply {
   isError?: boolean;
 }
 
-export function clickWatch(chat: ClickChat, computer: string, epoch: () => string, switches: WatchSwitches = { watch: true, guard: false }) {
+export function clickWatch(chat: ClickChat, computer: string, epoch: () => string, switches: WatchSwitches = { watch: true, guard: false, keys: false }) {
   const key = `${chat.threadId}\0${computer}`;
+  const keeping: Keeping = switches.guard ? "guard" : switches.keys ? "front" : "";
+  const guardingKeys = switches.guard && switches.watch;
   return (name: string, args: Record<string, unknown>, inRun = false) => {
     const picture = newExecMark();
     let sentAt: string | null = null;
@@ -156,9 +161,12 @@ export function clickWatch(chat: ClickChat, computer: string, epoch: () => strin
       const since = look ? { ageS: Math.round((Date.now() - look.at) / 100) / 10, inputs: look.inputs } : { ageS: null, inputs: null };
       const person = look !== undefined && look.epoch !== now;
       const own = look !== undefined && look.inputs > 0 && !person;
-      const inARow = refusals.get(key) ?? 0;
+      const refusal = refusals.get(key);
+      const inARow = refusal?.epoch === now ? refusal.count : 0;
       const guarded = switches.guard && look !== undefined && !own && inARow < REFUSALS_IN_A_ROW;
-      const watched = !guarded && switches.watch && look !== undefined && !person;
+      const watching = keys ? (switches.keys || guardingKeys) && !own : switches.watch;
+      const watched = !guarded && watching && look !== undefined && !person;
+      const noted = guarded || (keys ? guardingKeys || switches.keys && !own : switches.watch);
       if (look) look.inputs += 1;
       const mark = newExecMark();
       const following = newExecMark();
@@ -170,7 +178,7 @@ export function clickWatch(chat: ClickChat, computer: string, epoch: () => strin
       const { stdout, line } = withoutLine(raw.stdout, mark);
       const refused = guarded ? refusedPicture(stdout, mark) : null;
       const seen = found(line, keys);
-      if (raw.ok && (switches.watch || guarded)) {
+      if (raw.ok && noted) {
         const outcome = guarded ? refused ? "refused" : "passed" : !look ? "no-look" : own ? "own-input" : "repeat";
         noteDiagnostic(keys ? KEY_TARGET_KIND : CLICK_TARGET_KIND, {
           botId: chat.botId, threadId: chat.threadId,
@@ -179,7 +187,7 @@ export function clickWatch(chat: ClickChat, computer: string, epoch: () => strin
       }
       if (refused) {
         if (look) look.inputs -= 1;
-        hold(refusals, key, inARow + 1);
+        hold(refusals, key, { count: inARow + 1, epoch: now });
         if (refused.picture && !inRun) hold(looks, key, { picture: following, at: Date.now(), epoch: now, inputs: 0 });
         throw new InputRefused(refusalContent(name, seen.window === true, refused.picture, inRun));
       }
@@ -190,7 +198,7 @@ export function clickWatch(chat: ClickChat, computer: string, epoch: () => strin
     return {
       through: (exec: RemoteExec): RemoteExec => (command, signal) => {
         const parts = command.split(SCREENSHOT_COMMAND);
-        const sent = parts.join(keptShot(picture));
+        const sent = parts.join(keptShot(picture, keeping));
         pictured ||= parts.length > 1;
         if (sentAt !== null) return exec(sent, signal);
         sentAt = epoch();
@@ -198,7 +206,7 @@ export function clickWatch(chat: ClickChat, computer: string, epoch: () => strin
         const look = looks.get(key);
         if (look && INPUT_TOOLS.has(name)) look.inputs += 1;
         reading = switches.guard && !pictured && READ_TOOLS.has(name);
-        return exec(reading ? keptAround(picture, sent) : sent, signal);
+        return exec(reading ? keptAround(picture, sent, keeping) : sent, signal);
       },
       done<R extends Reply>(reply: R): R {
         const shown = pictured && reply.content.some((part) => part.type === "image");

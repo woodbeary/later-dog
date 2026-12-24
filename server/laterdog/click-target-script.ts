@@ -16,6 +16,7 @@ export const CLICK_TARGET = {
   clockHigh: 16,
   keysShare: 0.05,
   refusedExit: 3,
+  picturesHeld: 4,
 } as const;
 
 export const CLICK_TARGET_SCRIPT = String.raw`import json
@@ -42,6 +43,7 @@ CLOCK_WIDE = ${CLICK_TARGET.clockWide}
 CLOCK_HIGH = ${CLICK_TARGET.clockHigh}
 KEYS_SHARE = ${CLICK_TARGET.keysShare}
 REFUSED = ${CLICK_TARGET.refusedExit}
+PICTURES_HELD = ${CLICK_TARGET.picturesHeld}
 SHOT_WIDTH = ${SCREENSHOT_MAX_WIDTH}
 FOLDER = "/tmp"
 
@@ -55,8 +57,8 @@ ${X_SCREEN}
 ${WATCHDOG}
 
 
-def kept_path():
-    return os.path.join(FOLDER, "laterdog-click-%d" % os.getuid())
+def kept_path(age=0):
+    return os.path.join(FOLDER, "laterdog-click-%d" % os.getuid()) + (".%d" % age if age else "")
 
 
 def front():
@@ -69,8 +71,9 @@ def front():
 
 
 def other_front(header):
-    before, window = header.get("front"), front()
-    return window if before is not None and window is not None and window != before else None
+    before = header.get("front")
+    window = None if before is None else front()
+    return window if window is not None and window != before else None
 
 
 def covers(window, across, down):
@@ -104,9 +107,9 @@ def raised_over(header, across, down):
         return False
 
 
-def keep(picture):
+def keep(picture, wanted=""):
     size, grab = x_screen()
-    window = front()
+    window = front() if wanted else None
     first = grab()
     room = os.statvfs(FOLDER)
     if room.f_bavail * room.f_frsize < ROOM_FOR * len(first):
@@ -114,6 +117,11 @@ def keep(picture):
     time.sleep(KEEP_GAP)
     restless = sorted(moving_tiles(first, grab(), size))
     header = {"picture": picture, "display": os.environ.get("DISPLAY", ""), "wide": size[0], "high": size[1], "restless": restless, "front": window}
+    for age in range(PICTURES_HELD - 1 if wanted == "guard" else 0, 0, -1):
+        try:
+            os.replace(kept_path(age - 1), kept_path(age))
+        except OSError:
+            pass
     path = kept_path()
     try:
         os.unlink(path)
@@ -125,14 +133,19 @@ def keep(picture):
 
 
 def read_kept(picture):
-    with open(kept_path(), "rb") as source:
-        if os.fstat(source.fileno()).st_uid != os.getuid():
-            return None
-        header = json.loads(source.readline())
-        if (header["picture"], header["display"]) != (picture, os.environ.get("DISPLAY", "")):
-            return None
-        pixels = source.read()
-    return (header, pixels) if len(pixels) == header["wide"] * header["high"] * 4 else None
+    for age in range(PICTURES_HELD):
+        try:
+            with open(kept_path(age), "rb") as source:
+                if os.fstat(source.fileno()).st_uid != os.getuid():
+                    continue
+                header = json.loads(source.readline())
+                if (header["picture"], header["display"]) != (picture, os.environ.get("DISPLAY", "")):
+                    continue
+                pixels = source.read()
+        except FileNotFoundError:
+            continue
+        return (header, pixels) if len(pixels) == header["wide"] * header["high"] * 4 else None
+    return None
 
 
 def crop(frame, left, top, wide, high, stride):
@@ -241,7 +254,7 @@ def main(arguments):
     try:
         mode, rest = arguments[0], arguments[1:]
         if mode == "keep":
-            keep(rest[0])
+            keep(*rest)
             return 0
         following = None
         if mode == "guard":
@@ -263,7 +276,7 @@ def main(arguments):
         limit.daemon = True
         limit.start()
         try:
-            keep(following)
+            keep(following, "guard")
         except Exception:
             pass
         return REFUSED

@@ -1,6 +1,6 @@
 import type { ValidateFunction } from "ajv";
 import { isolatedRemoteCommand, runCommand, screenshotBoat, servedByComputers } from "./computers.ts";
-import { clickGuardEnabled, clickWatchEnabled, desktopToolsEnabled, settledInputsEnabled, type AppConfig } from "./config.ts";
+import { clickGuardEnabled, clickWatchEnabled, desktopToolsEnabled, keyWatchEnabled, settledInputsEnabled, type AppConfig } from "./config.ts";
 import { CONTROL_REFUSAL_PLAIN } from "./control-client.ts";
 import { compileToolSchema, schemaProblems } from "./mcp-schema-validator.ts";
 import { COMPUTER_COMMAND_MAX_CHARS } from "./laterdog/computer-command.ts";
@@ -369,7 +369,8 @@ export async function cloudComputerRpc(
   const look: ScreenLook | undefined = settledInputsEnabled(deps.cfg) && (Boolean(onScreen) || servedByComputers(boxId))
     ? { sight: deps.sight?.() ?? "unsure", epoch: () => deps.controlEpoch?.(Boolean(onScreen)) ?? "", held: async () => await checkpoint() !== null }
     : undefined;
-  const switches = { watch: clickWatchEnabled(deps.cfg), guard: clickGuardEnabled(deps.cfg) };
+  const watching = clickWatchEnabled(deps.cfg);
+  const switches = { watch: watching, guard: clickGuardEnabled(deps.cfg), keys: watching && keyWatchEnabled(deps.cfg) };
   const clicks = (switches.watch || switches.guard) && deps.chat && (Boolean(onScreen) || servedByComputers(boxId))
     ? clickWatch(deps.chat, onScreen ? BOX_SCREEN : boxId, () => deps.controlEpoch?.(Boolean(onScreen)) ?? "", switches)
     : undefined;

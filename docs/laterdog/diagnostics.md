@@ -155,11 +155,14 @@ part signs in with wrangler's own sign-in; `--no-cloud` skips it, and a part it 
   (only a thin bar differs); `restless` (only what was already moving at that picture differs); `tick` (what differs is
   at most 20 by 20 pixels, or at most 48 by 16 in the top or bottom 32 pixels of the screen: a clock or a counter);
   `changed`; or `no-look` (no picture to compare with, a person has used the computer since, or the check did not
-  answer). `window` is `true` when another window has come to the front over that point, which is `changed` however
-  it looks. `share` is the part of the patch that differs, `shiftY` how far up (negative) or down the old patch was
+  answer). With the guard or `features.keyWatch` on, `window` is `true` when another window has come to the front over
+  that point, which is `changed` however it looks. `share` is the part of the patch that differs, `shiftY` how far up (negative) or down the old patch was
   found, up to 200 screen pixels, `ageS` the age of the picture, `inputs` what was sent since it and `ms` what the check
   added. No pixels leave the computer.
-- `computer.key-target` (on and off with the line above): the same for `type_text` and `key_press`, named in `tool`.
+- `computer.key-target` (off unless `features.keyWatch` is exactly `true` and the line above is on, or the guard below
+  is on): the same for `type_text` and `key_press`, named in `tool`. The check runs before the key is sent and adds
+  its `ms` to it, so with both switches off keys are sent as they are. `features.keyWatch` checks only the first input
+  after a picture: what follows would read the dog's own change.
   Keys have no point, so the whole screen is compared: `window` says another window is in front, `share` is the part of
   the screen that changed beyond what was already moving, and `verdict` is `same`, `caret`, `restless`, `small` (under
   a twentieth of the screen), `changed` (more, or another window in front) or `no-look`.
@@ -167,8 +170,11 @@ part signs in with wrangler's own sign-in; `--no-cloud` skips it, and a part it 
   keys typed at a `changed` screen, are not sent. The dog is told so in plain words and given the screen as it is now,
   and a `run_actions` run stops at that step. Both lines then carry `guard`: `refused`; `passed`; or why it could not
   refuse: `no-look` (nothing to compare with yet), `own-input` (the dog has acted since its picture and no person has,
-  so the change may be its own) or `repeat` (two refusals with no click or key sent between them, so the next one goes
-  through). The input is sent
+  so the change may be its own) or `repeat` (two refusals with no click or key sent between them and no person using
+  the computer, so the next one goes through). A `run_actions` run takes no picture between its steps, so once one of
+  its inputs has been sent the later ones are `own-input`: a dialog that opens in the middle of a run still gets them.
+  With the guard on the computer holds the last four raw screens in its `/tmp`, so a picture the dog was never shown, or one another
+  conversation took, does not replace the one an input is compared with. The input is sent
   whenever the check cannot run. With the guard on, a person using the computer since the picture does not turn a line
   into `no-look`, and `desktop_read`, `page_read` and `page_text` count as the dog looking. Drags, scrolls, pointer
   moves, the page tools and filling a secure field are not guarded. A change no larger than a tick goes through, so a

@@ -181,8 +181,39 @@ describe("with click watch on", () => {
     expect(await on.lines()).toEqual([{ ...found, ageS: expect.any(Number), inputs: 0 }]);
   });
 
+  it.each<[string, AppConfig["features"]]>([
+    ["no switch saved", { settledInputs: false }],
+    ["only the click watch on", { clickWatch: true, settledInputs: false }],
+    ["the key watch set to anything but true", { keyWatch: "true" as unknown as boolean, settledInputs: false }],
+    ["the key watch on under a click watch that is off", { keyWatch: true, clickWatch: false, settledInputs: false }],
+  ])("sends typing and key presses as they are, and writes nothing down, with %s", async (_case, features) => {
+    const on = computer(features);
+    const off = computer({ clickWatch: false, settledInputs: false });
+    for (const each of [on, off]) {
+      await each.call("screenshot");
+      await each.call("type_text", { text: "pay" });
+      await each.call("screenshot");
+      await each.call("key_press", { key: "Tab" });
+    }
+    expect([on.sent[1], on.sent[3]]).toEqual([off.sent[1], off.sent[3]]);
+    expect(on.sent.some((command) => / front | guard /.test(command))).toBe(false);
+    await flushDiagnostics(data);
+    expect((await readDiagnostics(data, { since: 0, limit: 500, threadId: on.threadId })).map((entry) => entry.kind)).toEqual([]);
+  });
+
+  it("checks only the first key after a look when the key watch is on", async () => {
+    const on = computer({ keyWatch: true, settledInputs: false });
+    await on.call("screenshot");
+    await on.call("run_actions", { steps: [{ action: "key", key: "Tab" }, { action: "key", key: "Tab" }, { action: "type", text: "pay" }], reading: "screenshot" });
+    expect(on.sent.filter((command) => keysOf(command))).toEqual([on.sent[1]]);
+    expect(on.sent[0]).toBe(keptShot(keepOf(on.sent[0]!)!, "front"));
+    await flushDiagnostics(data);
+    const written = await readDiagnostics(data, { since: 0, limit: 500, kind: "computer.key-target", threadId: on.threadId });
+    expect(written.map((entry) => entry.fields?.inputs)).toEqual([0]);
+  });
+
   it("counts what was sent since the picture", async () => {
-    const on = computer();
+    const on = computer({ clickWatch: true, keyWatch: true, settledInputs: false });
     await on.call("screenshot");
     await on.call("type_text", { text: "pay" });
     await on.call("key_press", { key: "Tab" });
@@ -192,9 +223,9 @@ describe("with click watch on", () => {
     await on.call("click", at);
     await on.call("click", { ...at, button: "right" });
     expect((await on.lines()).map((fields) => fields!.inputs)).toEqual([3, 4]);
-    const [typed, pressed] = [keysOf(on.sent[1]!)!, keysOf(on.sent[2]!)!];
+    const typed = keysOf(on.sent[1]!)!;
     expect(on.sent[1]).toBe(`${keyCheck(typed.id, typed.mark)}\nprintf %s '${Buffer.from("pay").toString("base64")}' | base64 -d | xclip -selection clipboard && xdotool key --clearmodifiers ctrl+v`);
-    expect(on.sent[2]).toBe(`${keyCheck(pressed.id, pressed.mark)}\n${keyPressCommand("Tab")}`);
+    expect(on.sent[2]).toBe(keyPressCommand("Tab"));
     expect(on.sent[4]).toBe(zoomCommand({ x: 1, y: 2, width: 40, height: 30 }));
   });
 

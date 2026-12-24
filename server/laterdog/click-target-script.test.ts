@@ -63,7 +63,7 @@ def button(frame, x, y, seed=1, size=SIZE):
 
 def look(*frames, size=SIZE, kept="aa"):
     screen["size"], screen["frames"] = size, list(frames)
-    click.keep(kept)
+    click.keep(kept, "front")
 
 def judge(now, x=320, y=300, size=SIZE, kept="aa"):
     screen["size"], screen["frames"] = size, [now]
@@ -233,7 +233,8 @@ def one_grab():
     return x_screen_once
 
 cases["guard: refused though the new picture cannot be kept"] = guarded(PAGE, OTHER, during=one_grab())
-os.remove(click.kept_path())
+for name in os.listdir(FOLDER):
+    os.remove(os.path.join(FOLDER, name))
 screen["frames"] = [OTHER]
 cases["guard: nothing kept"] = {"code": exit_code(["guard", "bb", "aa", "", "m5", "320", "300"])}
 print(json.dumps(cases))
@@ -272,7 +273,7 @@ if sys.argv[3] == "while judging":
     click.x_screen = lambda: time.sleep(30)
 else:
     click.x_screen = lambda: (size, lambda: changed)
-    click.keep = lambda picture: time.sleep(30)
+    click.keep = lambda *picture: time.sleep(30)
 sys.exit(click.main(["guard", "bb", "aa", "", "m1", "1", "1"]))
 `;
 
