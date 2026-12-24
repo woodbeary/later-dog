@@ -3,16 +3,19 @@ import { chmodSync, linkSync, mkdirSync, mkdtempSync, readFileSync, statSync, sy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { removeTempDir } from "../testing/cleanup.ts";
 import { BREAKDOWN_FILE, breakdownLine, createDiskBreakdown, movedMeaningfully, planBreakdown, walkerEnvironment, type DiskBreakdown } from "./disk-breakdown.ts";
 import { InodeSet, stopWhenOrphaned, walkState, walkTree } from "./disk-walk.ts";
 import { BUILD_OUTPUT_DIRS } from "./janitor.ts";
 
 const MB = 1024 * 1024;
 const SLACK = 512 * 1024;
+const roots: string[] = [];
 const locked: string[] = [];
 
-afterEach(() => {
+afterEach(async () => {
   for (const dir of locked.splice(0)) chmodSync(dir, 0o700);
+  for (const root of roots.splice(0)) await removeTempDir(root);
 });
 
 function file(path: string, bytes: number): void {
@@ -22,6 +25,7 @@ function file(path: string, bytes: number): void {
 
 function tree() {
   const root = mkdtempSync(join(tmpdir(), "disk-breakdown-"));
+  roots.push(root);
   const home = join(root, "home");
   const data = join(home, ".laterdog");
   const outside = join(root, "outside");
