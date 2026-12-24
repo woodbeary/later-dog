@@ -138,7 +138,7 @@ import { useCanWriteIn } from "@/lib/cloud-guest";
 import { latestReply, type TranscriptSnapshot } from "@/lib/transcript-announcer";
 import { openQuestion } from "@/lib/open-question";
 import { useWarmWhileOpen } from "@/lib/warm-on-open";
-import { pendingApprovals } from "./PendingApproval";
+import { isSuggestion, pendingApprovals } from "./PendingApproval";
 import { TranscriptAnnouncer } from "./TranscriptAnnouncer";
 import { tabForSection } from "./bot-settings/sections";
 
@@ -1139,7 +1139,7 @@ export function ChatView({ bot: profile }: { bot: Bot }) {
     return { id: `${bot.threadId}:${anchor?.id ?? startedAt}:${kind}`, kind, startedAt, lastActivityAt: startedAt };
   }, [bot.busy, sentWaiting, bot.threadId, bot.turnStartedAt, lastMessage]);
   const announcement = useMemo((): TranscriptSnapshot => {
-    const approval = pendingApprovals(messages)[0];
+    const approval = pendingApprovals(messages).find((pending) => !isSuggestion(pending));
     const question = openQuestion(messages);
     return {
       busy: Boolean(bot.busy),

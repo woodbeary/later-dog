@@ -9,6 +9,7 @@ import { toolLabel } from "./ApprovalCard";
 import { outboundSummary } from "@/lib/approval-summary";
 import { reviewedSkillSha256 } from "../../shared/skill-request";
 import { routineRequestCheck } from "../../shared/routine-request";
+import { isSuggestedSkillCard, reviewedSkillSha256 } from "../../shared/skill-request";
 import { DELETE_OUTSIDE_WORKSPACE_ALLOW_KEY, MAC_ALLOW_KEY } from "../../shared/cloud-home";
 import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
 import { LASTING_WHY_WORDS, type LastingOffer } from "../../shared/lasting-allows";
@@ -38,9 +39,14 @@ export function isProfileApproval(pending: Pending): boolean {
   return Boolean(pending.message.card?.profileRequest);
 }
 
+export function isSuggestion(pending: Pending): boolean {
+  return isSuggestedSkillCard(pending.message.card);
+}
+
 export function pendingApprovals(messages: Message[]): Pending[] {
   return messages
     .filter((m) => m.kind === "options" && m.card?.requestId && m.card.tool && !m.card.answered && !m.card.dismissed && !m.card.expired)
+    .sort((a, b) => Number(isSuggestedSkillCard(a.card)) - Number(isSuggestedSkillCard(b.card)))
     .map((m) => ({
       message: m,
       requestId: m.card!.requestId!,

@@ -1,4 +1,5 @@
 import type { PlanItem } from "../../shared/dog-plan.ts";
+import { isSuggestedSkillCard } from "../../shared/skill-request.ts";
 import type { WireMessage } from "../../shared/wire.ts";
 import { boundedContextText, type ReplayEntry } from "../context-rebuild.ts";
 import { oneLine, personAsk } from "./asks-person.ts";
@@ -71,7 +72,7 @@ export function personOwes(messages: readonly ChatRow[]): string[] {
   const waiting: string[] = [];
   for (const message of messages) {
     const card = message.card;
-    if (message.kind === "options" && card && card.answered === undefined && !card.dismissed && !card.expired) {
+    if (message.kind === "options" && card && card.answered === undefined && !card.dismissed && !card.expired && !isSuggestedSkillCard(card)) {
       waiting.push(oneLine(`${card.requestType === "permission" ? "Permission" : "Question"}: ${card.title}`));
     }
     if (message.needsYou?.status === "waiting") waiting.push(oneLine(`${message.needsYou.botName} needs the person: ${message.needsYou.label}`));

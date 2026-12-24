@@ -65,7 +65,7 @@ import {
 import { admitPictures, joinNotices, PICTURES_PER_MESSAGE } from "@/lib/picture-limit";
 import { useTextWrapped } from "@/lib/composer-expand";
 import { groupComposerHint, jevRoomRoutingOn, roomRespondersForComposer } from "@/lib/group-routing";
-import { PendingApprovalActions, PendingApprovalPanel, pendingApprovals } from "./PendingApproval";
+import { isSuggestion, PendingApprovalActions, PendingApprovalPanel, pendingApprovals } from "./PendingApproval";
 import { CallButton } from "./CallView";
 import { AddAccountSheet } from "./AccountsPanel";
 import { ComposerPlusMenu } from "./ComposerPlusMenu";
@@ -158,6 +158,7 @@ export function Composer({
   const errorPane = threadId ? chatPane(threadId) : undefined;
   const approvals = pendingApprovals(group ? group.messages : bot ? visibleMessages(bot) : []);
   const approval = approvals[0];
+  const blocking = approval && !isSuggestion(approval) ? approval : undefined;
   const approvalBot = group
     ? members?.find((member) => member.id === approval?.message.from?.botId) ??
       members?.find((member) => member.id === group.busyBotId)
@@ -409,7 +410,7 @@ export function Composer({
     recording,
     listening,
     locked,
-    approval: Boolean(approval),
+    approval: Boolean(blocking),
     picker: commandPickerOpen || mentionPickerOpen,
     edit: editText,
     moveCaret: (at) => {
@@ -492,7 +493,7 @@ export function Composer({
     busy,
     locked,
     pendingCount,
-    Boolean(approval),
+    Boolean(blocking),
   );
   const [steering, setSteering] = useState(false);
   const interruptTurn = () => {
@@ -1256,12 +1257,12 @@ export function Composer({
               send();
             }
           }}
-          disabled={Boolean(approval) || locked}
+          disabled={Boolean(blocking) || locked}
           aria-busy={bot?.awaitingThreadSnapshot || undefined}
           placeholder={
             typedAnswer
               ? t("composer.placeholder.answer")
-              : approval
+              : blocking
               ? t("composer.placeholder.approval")
               : attachmentPending
               ? t("composer.placeholder.attaching")
