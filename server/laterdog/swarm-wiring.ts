@@ -29,6 +29,7 @@ export interface SwarmWiring {
   openerFrom: (threadId: string) => string | undefined;
   startTurn: (botId: string, text: string, opts: { threadId: string; onTurnSettled?: () => void; cardContinuation?: boolean }) => Promise<unknown>;
   threadBusy: (botId: string, threadId: string) => boolean;
+  report?: (botId: string, threadId: string, start: () => Promise<unknown>) => Promise<unknown>;
   markInternalTurn: (threadId: string) => void;
   capabilityActive: (capability: unknown) => boolean;
   dogThreadLimit: () => number;

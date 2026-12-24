@@ -59,10 +59,13 @@ async function decisionService(chance: number) {
 describe("quiet wakes", () => {
   it("wakes as before with the switch off, and with it on runs no turn for a run with nothing new", async () => {
     const service = await decisionService(0.02);
-    const { fixture, api, cli, turns, messages, dog, finished, soon } = await scripted();
+    const { fixture, api, cli, turns, messages, dog, plan, finished, soon } = await scripted();
     try {
-      await api("PUT", "/api/config", { decider: { key: "fixture-key", baseUrl: service.url, enabled: true } });
+      await api("PUT", "/api/config", { decider: { baseUrl: service.url } });
+      await api("PUT", "/api/config", { decider: { key: "fixture-key" } });
+      const gated = () => service.asked.filter((body) => body.state?.job_name !== undefined);
       const bot = await dog("Digest");
+      plan({ [bot.id]: { reply: "Here is the digest." } });
       const { routine } = await api("POST", "/api/routines", { name: "Chat digest", prompt: "Summarize new messages in this chat.", botId: bot.id, schedule: soon() }, 201);
       const again = async (count: number) => {
         await api("PATCH", `/api/routines/${routine.id}`, { schedule: soon(), enabled: true });
@@ -73,15 +76,15 @@ describe("quiet wakes", () => {
 
       expect((await again(2)).status).toBe("completed");
       expect(turns(bot.id)).toBe(2);
-      expect(service.asked).toHaveLength(0);
+      expect(gated()).toHaveLength(0);
 
       await api("PUT", "/api/config", { features: { wakeGate: true } });
       const skipped = await again(3);
       expect(skipped.status).toBe("completed");
       expect(skipped.output).toBeUndefined();
       expect(turns(bot.id)).toBe(2);
-      expect(service.asked).toHaveLength(1);
-      expect(service.asked[0].state).toEqual({ job_name: "Chat digest", instructions: "Summarize new messages in this chat." });
+      expect(gated()).toHaveLength(1);
+      expect(gated()[0].state).toEqual({ job_name: "Chat digest", instructions: "Summarize new messages in this chat." });
       const card = (await messages(bot.thread)).find((message) => message.routineRun?.runId === skipped.id);
       expect(card.routineRun.summary).toBe("Nothing new since the last run, so the dog was not woken.");
 
@@ -92,7 +95,7 @@ describe("quiet wakes", () => {
       await api("POST", `/api/routines/${routine.id}/run`, undefined, 201);
       await finished(routine.id, 5);
       expect(turns(bot.id)).toBe(5);
-      expect(service.asked).toHaveLength(1);
+      expect(gated()).toHaveLength(1);
 
       await expect.poll(() => readWakeRows(fixture.info.dataDir).length, { timeout: 10_000 }).toBe(5);
       expect(readWakeRows(fixture.info.dataDir).map((row) => [row.source, row.verdict, row.rule, row.result])).toEqual([
