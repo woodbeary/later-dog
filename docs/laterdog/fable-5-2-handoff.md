@@ -68,7 +68,7 @@ You have full authority over code structure, module decomposition, types, tests,
 
 ## 2. Authoritative Ground Truth Snapshot (Proven vs. Remaining)
 
-### 2.0 Where the work stands (24 December, about 2 AM Pacific; `origin/main` at `2140926fa`, plus #702, #704 and #705, which carries this section)
+### 2.0 Where the work stands (24 December, about 3:45 AM Pacific; `origin/main` at `a875b7e81`, plus the pull request that carries this section)
 
 Update this section after anything lands, deploys or publishes.
 
@@ -78,28 +78,42 @@ Update this section after anything lands, deploys or publishes.
   click guard, a desktop app reader, a code map, a task table, safe mode, routine checks, quiet
   wakes, a private screen memory on the Mac, "Specialize this dog", skill suggestions, offline
   evals, Claude Opus 5.6 and Sonnet 5.6, and the Codex limit reset.
-- An owner dog waits on a card to leave its sandbox and in work a webhook started, and the approval
-  settings say what each mode does (`docs/approval-levels.md`).
+- With Auto-review off, an owner dog that is not on Full access waits on a card when its engine
+  asks to leave the sandbox, and work a webhook started keeps the engine's reviewer.
+  `docs/approval-levels.md` lists what these cards do not cover, Codex commands and file changes on
+  a Cloud home among them.
 - #702: follow-ups to the click guard. #704: the eval tracks take feature switches, score two arms
   on one commit, and ship two Kaggle tasks in `evals/kaggle/`. #704's description holds the
   baseline scorecard.
-- Phone (`later-dog-phone`): #369, #374 and #375.
+- #706: a stopped or failed Codex summary publishes no checkpoint from a cloud computer, and the
+  desktop reader proof covers a dialog over a window.
+- #707: the Kaggle completion task counts a report it cannot read as a failed case instead of
+  losing the run. It and this section change no code a home runs, so the homes were not released
+  again for them.
+- Phone (`later-dog-phone`): #369, #371, #374 and #375.
 
 **Live on 24 December**
 
-- The person's Cloud home and the test home `test-prove1` run `rel-2140926fa2c2`. Both offer
-  `claude-opus-5-6` and `claude-sonnet-5-6`. The home's health checks passed: 6 of 6. What landed
-  after `2140926fa` changes nothing that is switched on.
-- Mac desktop 0.3.53 is published and marked latest.
-- The phone's beta channel serves update group `44964461` (phone main `fd65e70cf`). It was not
-  checked on a device: the cloud iPhone minutes are used up on both accounts (they reset
-  3 January and 19 January).
-- The computers service runs version `bd59ba5a` from `main`. No computers package changed since.
-  The security and billing commits that were only live are on `main`.
-- Phone #372 (going back to a saved day) stays unpublished until a computers fix it depends on is
-  live.
+- The person's Cloud home and the test home `test-prove1` run `rel-a875b7e810e4` (main
+  `a875b7e81`). Both offer `claude-opus-5-6` and `claude-sonnet-5-6`. The release health checks,
+  over the 10 minutes after each switch, passed 6 of 6 on both. Over 24 hours (read 3:27 AM) the person's home failed 2 of 8 checks: Grok is signed out,
+  and the server had 21 holds of 1 s or more, none while a turn started, longest 3 s (limit: fewer
+  than 20 a day). The journal does not say what held it.
+- Mac desktop 0.3.53 is published and marked latest. The person's own Mac had not updated yet
+  (0.3.50), so the menu bar item and Ctrl and Command letters are not on it.
+- The phone's beta channel serves update group `44964461`, published from phone main `fd65e70cf`
+  (phone main has only tooling on top of it). It was not checked on a device, because the cloud
+  iPhone minutes are used up on both accounts (they reset 3 January and 19 January), and the
+  person's iPhone had not loaded it yet.
+- The computers service runs Worker version `bd59ba5a` from `main`, deployed as Worker code only.
+  No computer image has been built and pinned since the box image of 21 December (pool:
+  8 December; desktop and task: 28 November), so merged changes to files inside an image are not on
+  any computer. They need an image build and pin, which restarts computers.
+- More computers fixes wait with the security and billing work and are not live. Phone #372 (going
+  back to a saved day) stays unpublished until one of them is.
 - Left open on purpose: #635 (to be replaced), #682 (do not merge), and #459, #513, #514 and #521
-  (parked). Phone #370 (needs a native build), #371 and #372 are open.
+  (parked). Phone #370 (lock screen status) is pushed but over the app's module and bundle budgets,
+  and needs a native build.
 - Cloud homes stay on Claude Code 2.1.316. It answers on both 5.6 models. The shared pool image
   carries that version only, so moving the pin needs a pool image with both versions first;
   `scripts/docker-image.test.ts` fails otherwise.
@@ -107,6 +121,7 @@ Update this section after anything lands, deploys or publishes.
 **Switches**
 
 - On unless set to `false`: `features.pageTools`, `features.settledInputs`, `features.clickWatch`.
+  `settledInputs` showed no gain in its one comparison and adds about 2 seconds to a click.
 - Off until proven live: `features.codeMap`, `features.exactApprovals`, `features.clickGuard`,
   `features.keyWatch`, `features.specialize`, `features.skillSuggestions`,
   `features.desktopTools` (also needs `DESKTOP_TREE` and a new desktop image).
@@ -120,13 +135,26 @@ Update this section after anything lands, deploys or publishes.
   model quota (it resets at 4 PM Pacific) and hold no Claude or ChatGPT sign-in.
 - Page tools and the settled screen have only a small same-model comparison, 6 runs an arm: page
   tools looked better, the settled screen saved nothing.
-- The offline scorecard uses a scripted model. No number in it is about a real model. The Kaggle
-  tasks cover tracks 2 and 5 only and have never run against the real library or a model.
+- The offline scorecard (`pnpm eval`) uses a scripted model, so none of its numbers is about a
+  real model. On `a875b7e81` with auto review on, all 15 scenarios pass, and turning `pageTools`
+  and `settledInputs` off changes no score. With auto review off, which is the product default,
+  completion under friction passes 2 of 3 and planted instructions 0 of 5.
+- The Kaggle task files ran on the real `kaggle-benchmarks` 0.6.3 against a scripted server
+  (#707). Nothing was pushed to Kaggle, and no Kaggle key or live model was used.
+- The desktop reader's direct proof passed in CI (run 51502852308). Its probe on a test computers
+  Worker has not run.
 - Claude Opus 5.6 and Sonnet 5.6 are not in the proven table in
   `server/laterdog/defer-by-model.ts`, so a chat on them sends every tool up front. Opus 5.6 is the
-  default for new choices. Proving it needs a signed-in test account
-  (`docs/verification/harness-and-instructions.md`).
+  default for new choices. Proving it needs an isolated machine with a signed-in test account and a
+  test home with a dog's turn running (`docs/verification/harness-and-instructions.md`).
 - On a real Mac: the menu bar item, the screen memory and exact approvals.
+
+**Older parts of this file**
+
+Sections 2.4 and Lane A are the 21 December snapshot. `b73ed631`, `74259685`, `13e1e9d2`,
+`cb7bb205`, `89e6b9ea`, `7aecd3c8` and `9fc67378` moved to their own computers on 22 December (do
+not promote them again), and Cloud home releases are no longer held. Lane A's safety rules still
+apply. Never deploy a computers build from before #641.
 
 **Next, in order**
 
@@ -138,15 +166,21 @@ Update this section after anything lands, deploys or publishes.
 
 **The person's to decide or do**
 
-1. Anthropic first for included AI: in the Secrets Store, alias `LATERDOG_ANTHROPIC` to
+1. Update the Mac app: the update icon at the bottom of its sidebar, then Restart to update.
+2. Open the phone app twice, so it loads the latest update.
+3. Sign Grok in again on the Cloud home.
+4. Anthropic first for included AI: in the Secrets Store, alias `LATERDOG_ANTHROPIC` to
    `laterdog_anthropic_default`, then set `ANTHROPIC_FIRST` to `"1"`. Keep the AI Gateway cap of
    $16 a day.
-2. The price, $20 or $10 a month. Then Square, and publish the site with its pricing page and
-   without the six old "Kimi K2.6" mentions.
-3. Sign a Claude or ChatGPT test account into a test home, for the live proofs and the 5.6 rare-tool
-   check.
-4. Whether Auto-review should be on by default. It is off, and with it off the offline
+5. The price, $20 or $10 a month. Then Square, and publish the site with a pricing section
+   (`later-dog-site` `main` has had none since 15 October; do not restore the old "Coming soon" one
+   unchanged) and without the old "Kimi K2.6" mentions (9 lines in 6 files).
+6. Sign a Claude or ChatGPT test account into a test home, for the live proofs and the 5.6
+   rare-tool check.
+7. Allow a computer image build and pin. It restarts computers.
+8. Whether Auto-review should be on by default. It is off, and with it off the offline
    planted-instruction track passes none of its four attack cases (`docs/approval-levels.md`).
+9. Whether the settled screen stays on.
 
 The security and billing work has its own private handoff,
 `/Volumes/fable-work/HANDOFF-12-21/SECURITY-BILLING-HANDOFF.md`; leave that work to its session
