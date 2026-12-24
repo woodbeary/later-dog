@@ -5,6 +5,8 @@ export const nodeEsmBuild = {
   format: "esm",
   allowOverwrite: true,
   logLevel: "info",
+  metafile: true,
+  define: { "process.env.WS_NO_BUFFER_UTIL": '"1"', "process.env.WS_NO_UTF_8_VALIDATE": '"1"' },
   banner: {
     js: 'import { createRequire as __laterdogCreateRequire } from "node:module"; const require = __laterdogCreateRequire(import.meta.url);',
   },

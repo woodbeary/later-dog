@@ -462,7 +462,9 @@ environment (`DOG_ENV` in `src/computer.ts`) for that one command. Children it s
 - at most 32 entries;
 - each value is a string of at most 16 KiB (16384 bytes of UTF-8), without NUL;
 - `HOME`, `USER`, `LOGNAME`, `PATH`, `SHELL`, `DISPLAY`, `XDG_RUNTIME_DIR` and `DBUS_SESSION_BUS_ADDRESS` cannot be
-  set. `LANG`, `TZ` and `NO_AT_BRIDGE` can.
+  set, and neither can a name that changes how a shell or a program starts: `ENV`, `SHELLOPTS`, `PS4`, `IFS`,
+  `GCONV_PATH`, `LOCPATH`, `NLSPATH`, `GLIBC_TUNABLES`, `SHLVL`, `SSH_CLIENT`, `SSH2_CLIENT`, or one that starts with `LD_`, `BASH`, `LIBMOUNT_` or
+  `LIBBLKID_`. A command can still set any of them itself. `LANG`, `TZ` and `NO_AT_BRIDGE` can be set.
 
 The Worker never stores the values, never logs them, and never puts them in an error. Error messages do not repeat
 names that were refused either, only the reserved list. If the container refuses the command, each value is replaced
