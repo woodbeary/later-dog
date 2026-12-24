@@ -92,7 +92,8 @@ Update this section after anything lands, deploys or publishes.
   again for them.
 - #709: a Cloud home that is refused its message queue now waits longer between tries, up to 10
   minutes. It asked again every tenth of a second, so `test-prove1` (the test Worker has no queue)
-  sent about 900 requests a minute to itself and could not sleep.
+  sent about 900 requests a minute to itself. Whether those requests are also why that home
+  stayed awake is not shown.
 - Phone (`later-dog-phone`): #369, #371, #374 and #375.
 
 **Live on 24 December**
