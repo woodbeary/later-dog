@@ -7,6 +7,7 @@ import { createInterface } from "node:readline";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { cloudPairingSignature } from "./cloud-home.ts";
+import { UNANSWERED_MAC_INPUT_TEXT, UNANSWERED_MAC_TYPED_TEXT } from "./laterdog/mac-exact.ts";
 import { MAC_MESSAGES_WORDS } from "./laterdog/mac-messages.ts";
 import { UNANSWERED_MAC_COMMAND_TEXT } from "./laterdog/mac-unanswered.ts";
 import { SHARED_ACTIONS } from "./shared-computers.ts";
@@ -47,7 +48,8 @@ async function mac(path: string, body: unknown = {}, headers: Record<string, str
   return answered.body;
 }
 
-const connect = () => mac("connect", { id: macId, name: "Jo's MacBook Air", environmentId, folders: [], terminal: true, computer: false },
+let lendsScreen = false;
+const connect = () => mac("connect", { id: macId, name: "Jo's MacBook Air", environmentId, folders: [], terminal: true, computer: lendsScreen },
   { "x-laterdog-computer-actions": SHARED_ACTIONS.join(","), "x-laterdog-computer-confirms": "1" });
 
 async function take(action: string): Promise<string> {
@@ -213,4 +215,48 @@ it("a Cloud home holds a command that always asks back once without asking the p
   expect(await run()).toMatchObject({ isError: true, content: [{ type: "text", text: UNANSWERED_MAC_COMMAND_TEXT }] });
   expect(await openCards()).toHaveLength(0);
   expect((await goesThrough(() => answer("run_command", { command_id: randomUUID(), running: true, output: "" }))).isError).toBeFalsy();
+}, 60_000);
+
+async function turnOnExactApprovals() {
+  const patched = await api("PATCH", "/api/config", { features: { exactApprovals: true } });
+  expect(patched.status, JSON.stringify(patched.body)).toBe(200);
+}
+
+it("with exact approvals on, an Allow covers the command it showed and no other", async () => {
+  await turnOnExactApprovals();
+  expect((await api("PUT", "/api/mac-access", { computers: { [macId]: "ask" } })).status).toBe(200);
+  await startDog("Exact runner", "ask");
+  const run = (command: string) => tool("shared_computer", { action: "run_command", command });
+  const goesThrough = async (command: string) => {
+    const through = run(command);
+    await allowTheCard();
+    await answer("run_command", { command_id: randomUUID(), running: true, output: "" });
+    expect((await through).isError).toBeFalsy();
+  };
+  await goesThrough("ls ~/Downloads");
+  const again = run("ls ~/Downloads");
+  await answer("run_command", { command_id: randomUUID(), running: true, output: "" });
+  expect((await again).isError).toBeFalsy();
+  await goesThrough("ls ~/Desktop");
+}, 60_000);
+
+it("with exact approvals on, input to a command and a click are each held back once after a lost answer", async () => {
+  lendsScreen = true;
+  await connect();
+  expect((await api("PUT", "/api/mac-access", { computers: { [macId]: "always" } })).status).toBe(200);
+  await startDog("Exact clicker");
+  const command_id = randomUUID();
+  for (const [args, action, refusal] of [
+    [{ action: "command_input", command_id, input: "yes\n" }, "command_input", UNANSWERED_MAC_TYPED_TEXT],
+    [{ action: "computer_call", tool_name: "click", arguments: { x: 10, y: 20 } }, "computer_call", UNANSWERED_MAC_INPUT_TEXT],
+  ] as const) {
+    const send = () => tool("shared_computer", args);
+    const lost = send();
+    await dropTheLine(action);
+    expect((await lost).isError).toBe(true);
+    expect(await send()).toMatchObject({ isError: true, content: [{ type: "text", text: refusal }] });
+    const through = send();
+    await answer(action, { running: true, output: "" });
+    expect((await through).isError).toBeFalsy();
+  }
 }, 60_000);

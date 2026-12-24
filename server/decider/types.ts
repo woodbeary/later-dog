@@ -4,7 +4,7 @@ export type DeciderProvider = "jev";
 export type DeciderJob = "roomRouting";
 export const DECIDER_JOBS: readonly DeciderJob[] = ["roomRouting"];
 
-export type DeciderSeam = DeciderJob | "keyCheck";
+export type DeciderSeam = DeciderJob | "keyCheck" | "wakeGate";
 
 export type DeciderFailure =
   | "disabled"

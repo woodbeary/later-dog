@@ -46,10 +46,10 @@ const inputs: Array<[string, Record<string, unknown>, string]> = [
   ["scroll", { x: 10, y: 20, direction: "down" }, scaled(`${pointerTo(10, 20)} && xdotool click --repeat 3 --delay 80 5`)],
 ];
 
-describe.each<[string, AppConfig["features"]]>([
-  ["left out", undefined],
-  ["set to false", { settledInputs: false } as AppConfig["features"]],
-])("with settled inputs %s", (_label, features) => {
+describe.each<[string, AppConfig["features"], boolean]>([
+  ["set to false", { settledInputs: false }, true],
+  ["set to false with the page tools and click watch set to false", { settledInputs: false, pageTools: false, clickWatch: false }, false],
+])("with settled inputs %s", (_label, features, masked) => {
   it.each(inputs)("%s sends today's command once and answers with today's result", async (name, args, command) => {
     const made = await call(features, name, args);
     expect(made.sent).toEqual([command]);
@@ -61,7 +61,7 @@ describe.each<[string, AppConfig["features"]]>([
   it("keeps the wording an opened page had", async () => {
     const answer = () => ran(JSON.stringify({ ok: true, text: "Shop" }));
     const made = await call(features, "open_url", { url: "http://shop.example.test/" }, answer);
-    expect(made.sent).toEqual([openUrlCommand("http://shop.example.test/", undefined, false)]);
+    expect(made.sent).toEqual([openUrlCommand("http://shop.example.test/", undefined, false, masked)]);
     expect(made.result).toEqual({ content: [{ type: "text", text: "Shop. Opened in your tab; take a screenshot to see it before acting." }] });
   });
 
@@ -91,7 +91,7 @@ describe("what surrounds an input when the command tracks tabs", () => {
   it("wraps nothing but the tab listing", async () => {
     const sent: string[] = [];
     await cloudComputerRpc({ method: "tools/call", params: { name: "click", arguments: { x: 10, y: 20 } } }, {
-      cfg: {} as AppConfig,
+      cfg: { features: { settledInputs: false } } as AppConfig,
       boxId: () => "bx_23456789",
       signal: new AbortController().signal,
       gate: async () => ({ held: false }),

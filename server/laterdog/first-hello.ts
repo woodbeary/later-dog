@@ -41,6 +41,7 @@ export interface FirstHelloDeps {
   messages(threadId: string): HelloMessage[];
   patchMessage(threadId: string, messageId: string, patch: { text: string; kind?: "activity" }): void;
   personName(): string | undefined;
+  offerFirstTasks?(botId: string): boolean;
   canRun(instanceId: string): Promise<boolean>;
   start(botId: string, threadId: string, prompt: string, introducedBy?: string): Promise<unknown>;
 }
@@ -55,6 +56,7 @@ export async function sayFirstHello(deps: FirstHelloDeps, botId: string, introdu
   const seed = messages.find((message) => message.role === "bot" && message.kind === "text" && (message.text === personal || SEED_GREETING.test(message.text ?? "")));
   const greeting = seed ? personal : undefined;
   if (seed && seed.text !== personal) deps.patchMessage(bot.threadId, seed.id, { text: personal });
+  if (deps.offerFirstTasks?.(bot.id)) return { greeted: Boolean(seed), asked: true };
   if (messages.length > 1 || !(await deps.canRun(bot.modelSelection.instanceId))) return { greeted: Boolean(seed), asked: false };
   await deps.start(bot.id, bot.threadId, firstHelloPrompt(person, bot.name, bot.title, greeting), introducedBy);
   return { greeted: true, asked: true };

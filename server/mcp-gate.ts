@@ -5,6 +5,7 @@ import { createInterface } from "node:readline";
 import { allowsTool, parseToolScope, type ToolScope } from "../shared/tool-scope.ts";
 
 import { resolveCliSpawn } from "./env-path.ts";
+import { noteGateShortening } from "./laterdog/gate-journal.ts";
 import { directoryCallTarget, isDirectoryTool } from "./mcp-directory.ts";
 import { DEFAULT_RESULT_BUDGET, trimResultText, trimStructured } from "./mcp-trim.ts";
 import { killCliTree } from "./procs.ts";
@@ -137,6 +138,8 @@ function trimCallResult(result: Json, tool: string): boolean {
     block.text = outcome.text;
     trimmed = true;
   }
+
+  if (trimmed) noteGateShortening(SPILL_DIR, total, textBlocks.reduce((sum, block) => sum + block.text.length, 0));
 
   if (trimmed && result.structuredContent && typeof result.structuredContent === "object") {
     const structured = trimStructured(result.structuredContent, BUDGET);

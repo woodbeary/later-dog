@@ -1,0 +1,63 @@
+{
+  "conversations": [
+    {
+      "name": "short chat",
+      "messages": [
+        { "role": "user", "text": "Add oat milk to the Tuesday order." },
+        { "role": "assistant", "text": "Added oat milk to the Tuesday order for Harbour Cafe." },
+        { "role": "user", "text": "Thanks." }
+      ],
+      "facts": ["oat milk", "Harbour Cafe"]
+    },
+    {
+      "name": "site move",
+      "messages": [
+        { "role": "user", "text": "Move the bakery site to port 9001 and keep menu-old.html as it is.", "pad": 40 },
+        { "role": "assistant", "text": "Started Crumb on the menu rewrite. The deploy window is Thursday 06:30.", "pad": 40 },
+        { "role": "user", "text": "Use the warm palette, hex B5651D, for the header.", "pad": 60 },
+        { "role": "assistant", "text": "Header uses B5651D. The staging folder is crumb-preview-7.", "pad": 120 },
+        { "role": "user", "text": "The supplier invoice number is INV-55210.", "pad": 80 },
+        { "role": "assistant", "text": "Logged the invoice.", "pad": 140 },
+        { "role": "user", "text": "Check the opening hours page next.", "pad": 80 },
+        { "role": "assistant", "text": "Opening hours now read 07:00 to 15:00.", "pad": 140 },
+        { "role": "user", "text": "Also translate the menu page.", "pad": 80 },
+        { "role": "assistant", "text": "Translation draft is in menu-fr.html.", "pad": 140 },
+        { "role": "user", "text": "Send me the preview when it is ready.", "pad": 40 },
+        { "role": "assistant", "text": "The preview will be ready after the menu rewrite.", "pad": 40 }
+      ],
+      "facts": ["port 9001", "menu-old.html", "Thursday 06:30", "B5651D", "crumb-preview-7", "INV-55210", "menu-fr.html"]
+    },
+    {
+      "name": "long reports",
+      "messages": [
+        { "role": "user", "text": "Audit the booking pages." },
+        { "role": "assistant", "text": "Audit part one.", "pad": 50, "middle": "The broken form is on page bookings-group.", "padAfter": 50 },
+        { "role": "user", "text": "Now the payment pages." },
+        { "role": "assistant", "text": "Audit part two.", "pad": 50, "middle": "The stale price is 14.50 on the brunch card.", "padAfter": 50 },
+        { "role": "user", "text": "Now the gallery." },
+        { "role": "assistant", "text": "Audit part three.", "pad": 50, "middle": "Image gallery-12 has no description.", "padAfter": 50 },
+        { "role": "user", "text": "Now the footer." },
+        { "role": "assistant", "text": "Audit part four.", "pad": 50, "middle": "The footer still names the year 2019.", "padAfter": 50 },
+        { "role": "user", "text": "Summarise what to fix first." }
+      ],
+      "facts": ["bookings-group", "14.50", "gallery-12", "year 2019"]
+    },
+    {
+      "name": "one huge paste",
+      "messages": [
+        { "role": "user", "text": "Here is the full export.", "pad": 120, "middle": "Row 812: customer code QX-4417.", "padAfter": 120 },
+        { "role": "assistant", "text": "I have read the export." },
+        { "role": "user", "text": "Count the rows." },
+        { "role": "assistant", "text": "There are 1,624 rows." },
+        { "role": "user", "text": "Good." },
+        { "role": "assistant", "text": "Anything else?" }
+      ],
+      "facts": ["QX-4417", "1,624"]
+    }
+  ],
+  "toolResults": [
+    { "name": "roster with the fact near the end", "lines": 500, "line": "Dog entry with a title and a short description of the work it does here.", "factLine": 470, "fact": "Marlow is id b-7f3a" },
+    { "name": "report past what is kept", "lines": 2600, "line": "Log line with a timestamp, a level and a message of ordinary length here.", "factLine": 2590, "fact": "exit code 77 at shutdown" }
+  ],
+  "padSentence": "The work carried on in the usual way with nothing further to decide at this step. "
+}

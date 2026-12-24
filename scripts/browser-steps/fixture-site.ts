@@ -6,6 +6,11 @@ export const FIXTURE_ANSWERS = {
   find: { price: "$34.50", threshold: "$60" },
   form: { reference: "CF-4821" },
   table: { order: "1042", total: "$218.40", status: "Shipped" },
+  guide: { warranty: "27 months" },
+  dialog: { code: "GF-7302" },
+  menu: { region: "Highlands", fee: "$14.80" },
+  reserve: { item: "Walnut Stool", code: "WS-5518" },
+  stores: { north: 17, south: 26, total: 43 },
 } as const;
 
 const NAV = ["Home", "Shop", "Deals", "New arrivals", "Kitchen", "Garden", "Lighting", "Bath", "Gifts", "Brands", "Stores", "Help", "Contact", "Orders"];
@@ -91,6 +96,71 @@ function orders(): string {
   return page("Your orders", `<table><thead><tr><th>Order</th><th>Date</th><th>Items</th><th>Total</th><th>Status</th></tr></thead><tbody>${rows}</tbody></table>`);
 }
 
+const GUIDE_TOPICS = [
+  "Before the first use", "Filling the kettle", "Choosing water", "Boiling and pouring", "Keeping the lid clean", "The spout filter", "Limescale and why it forms",
+  "Descaling with vinegar", "Descaling with citric acid", "Cleaning the outside", "Caring for the handle", "The power base", "Cord storage", "Travel and moving house",
+  "Smells and tastes", "Noises while heating", "Automatic switch off", "Boil-dry protection", "Spare parts", "Recycling", "What the warranty covers", "Making a claim", "Questions we are asked", "Where to find us",
+];
+
+function guide(): string {
+  const sections = GUIDE_TOPICS.map((topic, index) => {
+    const detail = topic === "What the warranty covers"
+      ? `The heating element is covered for ${FIXTURE_ANSWERS.guide.warranty} from the day you bought the kettle. The handle and lid are covered for 12 months.`
+      : "Follow these steps each time and the kettle keeps working as it should, with nothing left behind in the water you pour.";
+    return `<h2>${index + 1}. ${topic}</h2><p>${topic} takes a few minutes and needs nothing you do not already have in the kitchen. ${detail}</p><p>Dry every part with a soft cloth before you put the kettle back, and never stand the power base in water or let the plug get wet.</p>`;
+  }).join("");
+  return page("Kettle care guide", `<p>Read this through once and keep it with the box.</p>${sections}`);
+}
+
+function giftCard(): string {
+  const { code } = FIXTURE_ANSWERS.dialog;
+  return page("Your gift card", `<p>Keep the code to yourself. Anyone who has it can spend the card.</p>
+<p><button type="button" id="show">Show gift card code</button></p><p id="code" role="status"></p>
+<script>document.getElementById("show").addEventListener("click", () => { if (confirm("Show the gift card code on this screen?")) document.getElementById("code").textContent = "Your code is " + atob("${Buffer.from(code).toString("base64")}") + "."; });</script>`);
+}
+
+const REGIONS: Array<[string, string, number]> = [["Coast", "$8.40", 3], ["Lowlands", "$7.20", 3], ["Highlands", FIXTURE_ANSWERS.menu.fee, 6], ["Islands", "$19.60", 9], ["Cities", "$5.10", 2], ["Lakes", "$11.30", 4]];
+
+function delivery(): string {
+  const options = REGIONS.map(([name]) => `<li role="option" tabindex="0" aria-selected="false">${name}</li>`).join("");
+  return page("Delivery costs", `<p>Delivery depends on where you live.</p>
+<button type="button" id="region" aria-haspopup="listbox" aria-expanded="false">Choose region</button>
+<ul id="regions" role="listbox" aria-label="Region" hidden>${options}</ul><p id="fee" role="status"></p>
+<script>const fees = ${JSON.stringify(Object.fromEntries(REGIONS.map(([name, fee, days]) => [name, [fee, days]])))};
+const button = document.getElementById("region"), list = document.getElementById("regions");
+const open = (shown) => { list.hidden = !shown; button.setAttribute("aria-expanded", String(shown)); };
+button.addEventListener("click", () => open(list.hidden));
+list.addEventListener("click", (event) => { const name = event.target.textContent; const [fee, days] = fees[name]; button.textContent = name; open(false);
+document.getElementById("fee").textContent = "Delivery to " + name + " costs " + fee + " and takes " + days + " working days."; });</script>`);
+}
+
+const MATERIALS = ["Oak", "Steel", "Ceramic", "Glass", "Linen", "Copper", "Bamboo", "Wool", "Brass", "Cork"];
+const PIECES = ["Shelf", "Hook", "Basket", "Jar", "Lamp", "Tray"];
+const CATALOGUE = PIECES.flatMap((piece) => MATERIALS.map((material) => `${material} ${piece}`));
+const RESERVED_AT = 51;
+CATALOGUE[RESERVED_AT] = FIXTURE_ANSWERS.reserve.item;
+
+function catalogue(): string {
+  const items = CATALOGUE.map((name, index) => `<li><span>${name}</span> <form method="post" action="/reserve" style="display:inline"><input type="hidden" name="item" value="${index}"><button type="submit">Reserve</button></form></li>`).join("");
+  return page("Catalogue", `<p>Reserve a piece and collect it from a store within seven days.</p><ol>${items}</ol>`);
+}
+
+function reserved(fields: URLSearchParams): string {
+  const index = Number(fields.get("item") ?? -1);
+  const name = CATALOGUE[index];
+  if (!name) return page("Nothing reserved", "<p>That piece is not in the catalogue.</p>");
+  const code = index === RESERVED_AT ? FIXTURE_ANSWERS.reserve.code : `XX-${1000 + index}`;
+  return page("Reserved", `<p>Reserved: ${name}. Your pickup code is <strong>${code}</strong>.</p>`);
+}
+
+function store(where: "north" | "south"): string {
+  const rows = ["Ceramic Mug", "Glass Teapot", "Blue Kettle", "Copper Pan", "Herb Planter", "Desk Lamp"].map((name, index) => {
+    const count = name === "Blue Kettle" ? FIXTURE_ANSWERS.stores[where] : (where === "north" ? 3 : 8) + index * 2;
+    return `<tr><td>${name}</td><td>${count}</td></tr>`;
+  }).join("");
+  return page(`${where === "north" ? "North" : "South"} store stock`, `<table><thead><tr><th>Item</th><th>In stock</th></tr></thead><tbody>${rows}</tbody></table>`);
+}
+
 function escape(value: string): string {
   return value.replace(/[&<>"]/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;" })[char]!);
 }
@@ -110,6 +180,7 @@ export async function handleFixture(request: IncomingMessage, response: ServerRe
   const url = new URL(request.url ?? "/", "http://fixture.local");
   const signedIn = /(?:^|;\s*)session=ok(?:;|$)/.test(request.headers.cookie ?? "");
   if (request.method === "POST" && url.pathname === "/contact") return send(response, 200, thanks(await body(request)));
+  if (request.method === "POST" && url.pathname === "/reserve") return send(response, 200, reserved(await body(request)));
   if (request.method === "POST" && url.pathname === "/login") {
     const fields = await body(request);
     if (fields.get("username") === FIXTURE_ACCOUNT.username && fields.get("password") === FIXTURE_ACCOUNT.password) {
@@ -124,6 +195,12 @@ export async function handleFixture(request: IncomingMessage, response: ServerRe
     case "/contact": return send(response, 200, contact());
     case "/login": return send(response, 200, login(false));
     case "/secure": return send(response, 200, secureSignIn());
+    case "/guide": return send(response, 200, guide());
+    case "/gift-card": return send(response, 200, giftCard());
+    case "/delivery": return send(response, 200, delivery());
+    case "/catalogue": return send(response, 200, catalogue());
+    case "/stores/north": return send(response, 200, store("north"));
+    case "/stores/south": return send(response, 200, store("south"));
     case "/orders": return signedIn ? send(response, 200, orders()) : send(response, 303, "", { location: "/login" });
     default: return send(response, 200, page("Coming soon", "<p>This page is not part of the fixture.</p>"));
   }

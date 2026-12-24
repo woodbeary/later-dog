@@ -156,8 +156,8 @@ computer cannot list processes by the marker, a dead group still removes the job
 of it may still be running". A job on a sleeping computer is left to the watch, which ends it quietly. A job
 whose computer is neither running nor asleep (missing, in an error state, starting, or not answering) ends
 here as stopped, since nothing can be done to it there. If a running computer's stop cannot be confirmed,
-the chat keeps showing the job and says "Scout's command on its computer could not be stopped, so it is
-still running. Press Stop again to try once more.". The two Stop lines are written as failures
+the chat keeps showing the job and says "Scout's command on its computer could not be stopped and may
+still be running. Press Stop again to try once more.". The two Stop lines are written as failures
 (`error:`), the not-woken and no-result lines as `notice:`, so both apps show all four: the desktop shows
 `error:`, `notice:` and `recovery:` rows with step details off (`src/lib/quiet-lines.ts`), and the phone
 at `e5d4cf1` shows `notice:` and `recovery:` as status rows and `error:` as an error row

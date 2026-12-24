@@ -1,4 +1,5 @@
 import type { RoutineCronSchedule } from "./routine-schedule.ts";
+import type { RoutineCheck } from "./routine-request.ts";
 
 export interface RoutineIntervalWindow {
   start: string;
@@ -82,6 +83,7 @@ export interface Routine {
   timeoutMinutes?: number;
   overlap?: "skip" | "queue";
   continuity?: boolean;
+  check?: RoutineCheck;
   skippedRuns?: number;
   lastSkippedAt?: number;
   failureStreak?: number;
@@ -139,4 +141,5 @@ export interface RoutineInput {
   overlap?: "skip" | "queue";
   continuity?: boolean;
   attachments?: RoutineContextAttachment[];
+  check?: RoutineCheck | null;
 }

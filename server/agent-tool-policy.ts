@@ -11,6 +11,10 @@ export const READ_ONLY_AGENT_TOOL_NAMES: ReadonlySet<string> = new Set([
   "tool_result_read",
   "list_routines",
   "skills_list",
+  "table_show",
+  "cg_symbol",
+  "cg_callers",
+  "cg_impact",
 ]);
 
 export const OPEN_WORLD_READ_TOOL_NAMES: ReadonlySet<string> = new Set(["nearby_places", "gmail_search", "gmail_read"]);
@@ -37,7 +41,7 @@ export function asksForItself(name: string): boolean {
   return SELF_ASKING_AGENT_TOOL_NAMES.has(name);
 }
 
-export const CHAT_ONLY_AGENT_TOOL_NAMES: ReadonlySet<string> = new Set(["react", "send_message", "set_plan"]);
+export const CHAT_ONLY_AGENT_TOOL_NAMES: ReadonlySet<string> = new Set(["react", "send_message", "set_plan", "table_create", "table_claim", "table_finish"]);
 
 export function touchesOnlyTheChat(name: string): boolean {
   return CHAT_ONLY_AGENT_TOOL_NAMES.has(name);

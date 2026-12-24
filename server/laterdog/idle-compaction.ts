@@ -7,10 +7,16 @@ export const IDLE_COMPACT_LIMIT_MS = 15 * 60_000;
 export const IDLE_COMPACT_WAITING = 500;
 export const IDLE_COMPACT_TICK_MS = 30_000;
 
+export interface IdleUsage {
+  input: number;
+  output: number;
+  cachedInput?: number;
+}
+
 export type IdleCompaction =
-  | { kind: "compacted"; preTokens?: number; postTokens?: number; costUsd?: number | null; usage?: { input: number; output: number; cachedInput?: number } }
-  | { kind: "skipped"; why: string }
-  | { kind: "failed"; why: string };
+  | { kind: "compacted"; preTokens?: number; postTokens?: number; costUsd?: number | null; usage?: IdleUsage }
+  | { kind: "skipped"; why: string; usage?: IdleUsage }
+  | { kind: "failed"; why: string; usage?: IdleUsage };
 
 export interface IdleChatFacts {
   tokens?: number;

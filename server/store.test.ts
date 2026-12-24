@@ -687,6 +687,27 @@ describe("Store", () => {
     expect(store.messagesFor(bot.threadId).find((m) => m.id === ask.id)?.card?.dismissed).toBeUndefined();
   });
 
+  it("keeps the morning note open when the person writes about it, and still closes the quiz after it", () => {
+    const store = new Store(selection);
+    const bot = store.createBot();
+    const note = store.appendMessage(bot.threadId, {
+      role: "bot",
+      kind: "options",
+      card: { title: "Morning check", subtitle: "The routine “Digest” failed last time.", options: ["Not now"], morningNote: true },
+    });
+    const quiz = store.appendMessage(bot.threadId, {
+      role: "bot",
+      kind: "options",
+      card: { title: "Quick question", subtitle: "", options: ["A", "B"] },
+    });
+
+    store.appendMessage(bot.threadId, { role: "user", kind: "text", text: "why did it fail?" });
+
+    const after = new Store(selection).messagesFor(bot.threadId);
+    expect(after.find((m) => m.id === note.id)?.card?.dismissed).toBeUndefined();
+    expect(after.find((m) => m.id === quiz.id)?.card?.dismissed).toBe(true);
+  });
+
   it("persists a structured question card with its origin and answer across restart", () => {
     const store = new Store(selection);
     const bot = store.createBot();

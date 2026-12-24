@@ -43,6 +43,8 @@ function fixture(root: string): DatabaseSync {
   writeFileSync(join(root, "environment-id"), "source-environment");
   mkdirSync(join(root, "tools"));
   writeFileSync(join(root, "tools", "downloaded"), "reinstallable");
+  mkdirSync(join(root, "code-map"));
+  writeFileSync(join(root, "code-map", "rebuildable"), "derived from project folders");
   mkdirSync(join(root, "decider-log"));
   writeFileSync(join(root, "decider-log", "2026-09.ndjson"), '{"seam":"roomRouting"}\n');
   const db = new DatabaseSync(join(root, "messages.db"));
@@ -153,6 +155,7 @@ describe("encrypted full workspace backups", () => {
       expect(readFileSync(join(result.safetyCopyPath!, "data", "messages.db-wal"), "utf8")).toBe("old database WAL must not enter the new DB");
       expect(existsSync(join(target, "tools"))).toBe(false);
       expect(existsSync(join(target, "decider-log"))).toBe(false);
+      expect(existsSync(join(target, "code-map"))).toBe(false);
       expect(readJson(join(result.safetyCopyPath!, "data", "bots.json"))).toEqual([{ id: "old" }]);
       const restoredDb = new DatabaseSync(join(target, "messages.db"), { readOnly: true });
       try {

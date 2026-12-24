@@ -3,7 +3,7 @@
 Run the permanent checks from a clean checkout:
 
 ```sh
-pnpm exec vitest run server/tool-results.test.ts server/drivers/agents-result.test.ts server/drivers/agents-proxy.test.ts server/agent-tool-policy.test.ts server/tool-results.e2e.test.ts
+pnpm exec vitest run server/tool-results.test.ts server/tool-results-restart.test.ts server/drivers/agents-result.test.ts server/drivers/agents-proxy.test.ts server/agent-tool-policy.test.ts server/tool-results.e2e.test.ts
 ```
 
 The end-to-end test launches the shared `launchVerificationServer` fixture with
@@ -45,8 +45,10 @@ Saved text uses the existing secret-redaction rules and is capped at 128 Ki
 UTF-16 code units; omitted tails are explicitly marked, never described as
 fully saved. Redaction is best-effort, not a guarantee that arbitrary sensitive
 prose can be recognized. Results expire after one hour without read-based
-renewal, on app restart, or earlier under cache pressure. They are ephemeral,
-not another persistent history/backup store. The cache holds at most 128
+renewal, or earlier under cache pressure. They survive a server restart: each
+one is also a private file under `tool-results/handles/` in the data folder,
+read again at start, held to the same age and size limits, and removed with its
+chat. They are not another history or backup store. The cache holds at most 128
 entries and 16 MiB of UTF-8 text total, with at most 16 entries and 2 MiB per
 bot/conversation; expired entries are swept on access. JavaScript string memory
 and bookkeeping can exceed the UTF-8 accounting size, but remain bounded.

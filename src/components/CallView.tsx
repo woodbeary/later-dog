@@ -15,7 +15,7 @@ import { useSpeech } from "@/lib/tts/useSpeech";
 import { usePushToTalk } from "@/lib/push-to-talk";
 import { BotAvatar } from "./Avatar";
 import { liveLineHeldElsewhere } from "./LiveCallBar";
-import { isRoutineApproval, isSkillApproval, pendingApprovals, spokenApprovalPrompt } from "./PendingApproval";
+import { isRoutineApproval, isSkillApproval, isSuggestion, pendingApprovals, spokenApprovalPrompt } from "./PendingApproval";
 import { track } from "@/lib/analytics";
 import { useDesktopCapabilities } from "./DesktopCapabilities";
 import { callSpeechMissing } from "@/lib/call-capability";
@@ -192,7 +192,7 @@ function Call({ bot }: { bot: Bot }) {
   });
 
   const messages = visibleMessages(bot);
-  const approval = pendingApprovals(messages)[0];
+  const approval = pendingApprovals(messages).find((pending) => !isSuggestion(pending));
   const question = messages.find(
     (message) =>
       message.kind === "options" &&
