@@ -300,6 +300,7 @@ import {
   clickWatchEnabled,
   lightSummariesEnabled,
   pointerBriefsEnabled,
+  liveStatusEnabled,
 } from "./config.ts";
 import { sweepThreadEventLogs, type ThreadLogRetentionCandidate } from "./thread-retention.ts";
 import { ComputerControl } from "./computer-control.ts";
@@ -873,6 +874,7 @@ import { createdDogModel } from "./laterdog/created-dog-model.ts";
 import { INCLUDED_AI_INSTANCE, INCLUDED_AI_INSTANCES } from "./laterdog/included-ai.ts";
 import { MERGED_FREE_INSTANCES, freeAccountConfigPatch, onFreeAccount } from "./laterdog/free-account.ts";
 import { createPhonePush } from "./laterdog/phone-push.ts";
+import { createLiveStatusPush } from "./laterdog/live-status-push.ts";
 import { pingReach } from "./laterdog/ping-reach.ts";
 import { cloudEmailDelivery } from "./laterdog/email-me.ts";
 import { cloudGoogleConnection } from "./laterdog/google-shared.ts";
@@ -896,6 +898,7 @@ import { createNearbyPlacesRoute } from "./routes/nearby-places.ts";
 import { createMacMessagesRoute } from "./routes/mac-messages.ts";
 import type { MacAsk, MessagesMac } from "./laterdog/mac-messages.ts";
 import { createPhonePushRoutes } from "./routes/phone-push.ts";
+import { createLiveStatusRoutes } from "./routes/live-status.ts";
 import { startWakeupPull } from "./laterdog/wakeups.ts";
 import { offersPlace } from "../shared/places.ts";
 import { removableAccount, renamableAccount } from "./laterdog/account-edit.ts";
@@ -6263,11 +6266,22 @@ const sseHub = createSseHub({
 function audienceChanged(): void {
   sseHub.audienceChanged();
 }
+const liveStatus = createLiveStatusPush({
+  dataDir: DATA_DIR,
+  enabled: () => liveStatusEnabled(cfg),
+  env: CLOUD_ENV,
+  dog: (botId) => {
+    const bot = store.bot(botId);
+    return bot ? wireBot(bot) : undefined;
+  },
+  note: noteDiagnostic,
+});
 function closeSessionStreams(sessionId: string): void {
   sseHub.closeSessionStreams(sessionId);
 }
 function broadcast(payload: Record<string, unknown>, options?: { adminOnly?: boolean }): void {
   sseHub.broadcast(payload, options);
+  liveStatus.heard(payload);
 }
 sessions.onSessionRevoked((sessionId) => {
   providerAuthSessions.revokeOwner(sessionId);
@@ -14938,6 +14952,7 @@ bus.subscribe((event: RuntimeEvent) => {
 });
 ROUTES.push(createDeviceRoutes({ sessions }));
 ROUTES.push(createPhonePushRoutes({ push: phonePush }));
+ROUTES.push(createLiveStatusRoutes({ push: liveStatus }));
 ROUTES.push(createPhoneDeviceRoutes({ desk: phoneDesk, enabled: phoneToolsEnabled, owner: phoneOwner, gone: requestGone }));
 ROUTES.push(createPhoneCrashRoutes({ crashes: new PhoneCrashes(join(DATA_DIR, "phone-crashes.json")), log: (line) => console.log(line) }));
 ROUTES.push(createDiagnosticsRoutes({ dir: () => DATA_DIR, log: (line) => console.log(line) }));
@@ -23379,6 +23394,7 @@ try {
 startPhases.mark("boot", "interrupted work restored");
 server.listen(PORT, "127.0.0.1", async () => {
   startPhases.end("boot", "listening");
+  liveStatus.resume();
   companyRuntimeReady();
   void connectedRepositories.refresh();
   console.log(`later.dog server on http://127.0.0.1:${PORT}`);
