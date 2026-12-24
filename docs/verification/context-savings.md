@@ -41,7 +41,8 @@ node --experimental-strip-types scripts/context-savings-measure.ts
 Invented conversations and tool results in `scripts/context-savings/fixtures.json`,
 run through the same functions the server calls. No model is involved. The
 character counts are computed, not timed, and five runs on an Apple M1 gave the
-same output. **Tokens are an estimate (characters / 4).**
+same output. The counts are **measured** on these fixtures; the token figures
+below are **ballpark** (characters / 4), and nothing here is a live-model result.
 
 New-session replay, today's against the pointer brief:
 
