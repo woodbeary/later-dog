@@ -18,7 +18,7 @@ describe("modelHasFastMode", () => {
     }
   });
 
-  it("never offers fast mode on Opus 5.6, which does not run it on the API this engine signs in to", () => {
+  it("keeps fast mode off Opus 5.6, which the Claude API runs at standard speed only", () => {
     for (const model of ["claude-opus-5-6", "claude-opus-5-6[1m]", "anthropic/claude-opus-5.6", "Opus 5.6", "us.anthropic.claude-opus-5-6-v1:0"]) {
       expect(modelHasFastMode(model), model).toBe(false);
     }

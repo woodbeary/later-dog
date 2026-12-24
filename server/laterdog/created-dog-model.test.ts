@@ -10,6 +10,7 @@ const creator = (model: string, fields: Partial<DogCreator> = {}): DogCreator =>
 it("gives a dog another dog makes the helper tier one below its maker, on the maker's account", () => {
   expect(createdDogModel(creator("claude-fable-5-2"))).toEqual({ instanceId: "anthony", model: "claude-opus-5-6" });
   expect(createdDogModel(creator("claude-opus-5-5[1m]"))).toEqual({ instanceId: "anthony", model: "claude-sonnet-5-6" });
+  expect(createdDogModel(creator("claude-opus-5-6[1m]"))).toEqual({ instanceId: "anthony", model: "claude-sonnet-5-6" });
   expect(createdDogModel(creator("claude-sonnet-5-5"))).toEqual({ instanceId: "anthony", model: "claude-sonnet-5-5", effort: "high" });
 });
 

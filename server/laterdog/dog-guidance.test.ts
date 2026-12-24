@@ -78,7 +78,7 @@ describe("the guidance every dog gets", () => {
   it("picks the model family from the model id, ignoring a context suffix", () => {
     const cases: Array<[string | undefined, ModelFamily]> = [
       ["claude-fable-5-2", "fable-5-2"], ["claude-mythos-5-2", "fable-5-2"], ["claude-fable-5-1", "fable-5-1"], ["claude-fable-5", "fable-5"],
-      ["claude-opus-5-6", "opus-5-6"], ["claude-opus-5-6[1m]", "opus-5-6"], ["claude-sonnet-5-6", "sonnet-5-6"],
+      ["claude-opus-5-6", "opus-5-6"], ["claude-opus-5-6[1m]", "opus-5-6"], ["claude-sonnet-5-6", "sonnet-5-6"], ["claude-sonnet-5-6[1m]", "sonnet-5-6"],
       ["claude-opus-5-5", "opus-5-5"], ["claude-opus-5-5[1m]", "opus-5-5"], ["claude-opus-5", "opus-5"], ["claude-opus-4-8", "opus-4"],
       ["claude-sonnet-5-5", "sonnet-5-5"], ["claude-sonnet-5-5[1m]", "sonnet-5-5"], ["claude-sonnet-5", "sonnet-5"], ["claude-sonnet-4-6", "sonnet-4-6"],
       ["claude-haiku-5-5", "haiku-5-5"], ["claude-haiku-4-5", "haiku-4-5"], ["gpt-5.6", "gpt"], ["gpt-6.1-sol", "gpt"], ["openai/gpt-5.5-codex", "gpt"],
