@@ -15,6 +15,7 @@ export function needKind(message: WireMessage): NeedKind | undefined {
 export interface NeedsYouDismissDeps {
   message(botId: string, threadId: string, messageId: string): WireMessage | undefined;
   dismiss: Record<NeedKind, (botId: string, threadId: string, message: WireMessage) => boolean>;
+  dismissed?(botId: string, threadId: string, message: WireMessage): void;
 }
 
 export function createNeedsYouDismissRoute(deps: NeedsYouDismissDeps): RouteHandler {
@@ -29,6 +30,7 @@ export function createNeedsYouDismissRoute(deps: NeedsYouDismissDeps): RouteHand
     if (cardNeed(message)?.status !== "waiting") return json(res, 200, { dismissed: true });
     const asker = message.from?.botId ?? m[1]!;
     if (!deps.dismiss[kind](asker, threadId, message)) return json(res, 409, { error: "This can't be closed right now. Open it to answer it." });
+    deps.dismissed?.(asker, threadId, message);
     return json(res, 200, { dismissed: true });
   };
 }

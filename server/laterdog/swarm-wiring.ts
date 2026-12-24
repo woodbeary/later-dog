@@ -29,6 +29,7 @@ export interface SwarmWiring {
   openerFrom: (threadId: string) => string | undefined;
   startTurn: (botId: string, text: string, opts: { threadId: string; onTurnSettled?: () => void; cardContinuation?: boolean }) => Promise<unknown>;
   threadBusy: (botId: string, threadId: string) => boolean;
+  report?: (botId: string, threadId: string, start: () => Promise<unknown>) => Promise<unknown>;
   markInternalTurn: (threadId: string) => void;
   capabilityActive: (capability: unknown) => boolean;
   dogThreadLimit: () => number;
@@ -190,7 +191,8 @@ export function installSwarm(deps: SwarmWiring) {
       store.appendMessage(parentThreadId, { role: "bot", kind: "activity", tool: { name: gatherLine(records), ok: true } });
       deps.markInternalTurn(parentThreadId);
       note(`gathering ${records.map((record) => record.id.slice(0, 8)).join(",")} into ${parentThreadId.slice(0, 8)} (${text.length} chars)`);
-      void deps.startTurn(botId, text, { threadId: parentThreadId, cardContinuation: true })
+      const report = () => deps.startTurn(botId, text, { threadId: parentThreadId, cardContinuation: true });
+      void (deps.report ? deps.report(botId, parentThreadId, report) : report())
         .catch((error: Error) => note(`gather turn for ${parentThreadId.slice(0, 8)} failed: ${error.message}`));
     }
   };

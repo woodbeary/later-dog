@@ -389,6 +389,7 @@ export interface OptionCardData {
   takeoverRequest?: TakeoverRequestCardData;
   deviceApproval?: DeviceApprovalCardData;
   routinePause?: RoutinePauseCardData;
+  morningNote?: true;
   firstTasks?: FirstTasksCardData;
 }
 
