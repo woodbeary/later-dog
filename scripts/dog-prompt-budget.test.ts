@@ -2,7 +2,11 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { DOG_KINDS, ENGINES, RECORD_BASELINE, measure, promptGrowth, readBaseline } from "./measure-dog-prompt.ts";
+import { COUNTED_PROFILE, DOG_KINDS, ENGINES, RECORD_BASELINE, measure, promptGrowth, readBaseline } from "./measure-dog-prompt.ts";
+
+const NOT_COUNTED = ["mcp", "mentions", "routine-execution", "skill-instructions", "webhook"];
+const SHARED_PARTS = ["guidanceParts", "profileParts"];
+const source = (path: string) => readFileSync(join(import.meta.dirname, "..", path), "utf8");
 
 describe("what every dog is told does not grow unnoticed", () => {
   it("is no longer for any kind of dog on either engine than the recorded baseline", async () => {
@@ -42,6 +46,42 @@ describe("what every dog is told does not grow unnoticed", () => {
         expect(told, dog).toContain(PAGE_FIRST_PROMPT.trim());
         expect(told, dog).toContain(SETTLED_INPUTS_PROMPT.trim());
       }
+    } finally {
+      rmSync(dump, { recursive: true, force: true });
+    }
+  });
+
+  it("counts the rules a person asks every dog to check first", async () => {
+    const dump = mkdtempSync(join(tmpdir(), "laterdog-prompt-dump-"));
+    try {
+      await measure(dump);
+      const { askFirstSystemPrompt } = await import("../server/system-prompt.ts");
+      const rules = askFirstSystemPrompt(COUNTED_PROFILE.askFirst).trim();
+      expect(rules).toContain(COUNTED_PROFILE.askFirst[0]);
+      for (const dog of ENGINES.flatMap((engine) => DOG_KINDS.map((kind) => `${kind}-${engine}`))) {
+        expect(readFileSync(join(dump, `${dog}.stable.txt`), "utf8"), dog).toContain(rules);
+      }
+    } finally {
+      rmSync(dump, { recursive: true, force: true });
+    }
+  });
+
+  it("counts every section the server can put in a prompt, or names it as left out", async () => {
+    const builders = [...source("server/index.ts").matchAll(/buildSystemPrompt\([^\n]*\[\n([\s\S]*?)\n\s*\], cfg\.profile\?\.name\);/g)].map((match) => match[1]!);
+    expect(builders).toHaveLength(source("server/index.ts").split("buildSystemPrompt(").length - 1);
+    const spreads = builders.flatMap((body) => [...body.matchAll(/^\s*\.\.\.(\w+)/gm)].map((match) => match[1]!));
+    expect([...new Set(spreads)].sort()).toEqual(SHARED_PARTS);
+    const { profileParts } = await import("../server/system-prompt.ts");
+    const served = new Set([
+      ...builders.flatMap((body) => [...body.matchAll(/\bid: "([^"]+)"/g)].map((match) => match[1]!)),
+      ...profileParts(COUNTED_PROFILE).map((part) => part.id),
+    ]);
+    const dump = mkdtempSync(join(tmpdir(), "laterdog-prompt-dump-"));
+    try {
+      await measure(dump);
+      const counted = new Set(ENGINES.flatMap((engine) => DOG_KINDS.flatMap((kind) =>
+        (JSON.parse(readFileSync(join(dump, `${kind}-${engine}.sections.json`), "utf8")) as Array<{ id: string }>).map((section) => section.id))));
+      expect([...served].filter((id) => !counted.has(id)).sort(), "Add the new section to scripts/measure-dog-prompt.ts, or name it here as left out").toEqual(NOT_COUNTED);
     } finally {
       rmSync(dump, { recursive: true, force: true });
     }

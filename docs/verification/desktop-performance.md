@@ -142,7 +142,7 @@ Budgets are the highest value seen across A1's three baseline runs and this pack
 | Working turn: components redrawn | 5,017 to 5,161 | 5,020 (+150) | 45 |
 | Settings open: commits / components | 18 to 22 / 5,106 to 5,328 | 22 / 5,330 | 1 / 45 |
 | Four other dogs: commits / components | 36 to 51 / 690 to 850 | 51 / 850 | 0 |
-| Typing 119 keys: commits / components | 245 to 247 / 2,775 to 2,779 | 247 (+2) / 2,780 (+20) | 0 |
+| Typing 119 keys: commits / components | 245 to 247 / 2,775 to 2,779; components 2,153 to 2,214 on 2026-12-23 | 247 (+2) / 2,220 (+90) | 0 |
 | Tasks over 50 ms (working, Settings open, other dogs, landing) | 0 | 0 | 0 |
 | Working turn: frames over 25 ms | 0 to 3 | 3 | 0 |
 | Settings open: frames over 25 ms | 18 to 27 | 27 | 0 |
@@ -153,6 +153,8 @@ Budgets are the highest value seen across A1's three baseline runs and this pack
 | Open the long chat p50 / calibration | 0.88 to 1.02 | 1.4 | 0.5 |
 | Open a short chat p50 / calibration | 0.27 to 0.30 | 0.5 | 0.2 |
 | Landing longest task / calibration | 0.17 to 0.25 | 0.4 | 0.1 |
+
+The typing components line was lowered on 2026-12-23. In one set of runs on a task machine the window of that day redrew 2,214 at idle and 2,153 to 2,214 under load, while the window built from `b1f90b97f`, measured by the same script there, redrew 2,777 and 2,779. The +90 keeps one extra component per key (119) over the line.
 
 The working turn redraws 5,017 to 5,019 components when it takes 26 commits and 5,160 when a 27th small commit joins; the +150 covers that, and is small against the 475-component commits a regression adds. The landing pixel lines are 0 px (scrolled up, rows above and rows in view) and 55.5 px (following, rows above). Those are what every later run measured: the nine runs of the unchanged build in this package, and three more on a third computer, twice with this script and once with A1's own script at 5519707 against the same build, each with all cases agreeing. A1's 48 px and 103.5 px (below, marked) were seen only in A1's own three runs, were not reproduced in those 13 later runs on two other computers with either script version, are unexplained, and are superseded by 0 px and 55.5 px. The 55.5 px when following is the one row the full 120-row transcript window drops from the top (`rowsRemovedFromTop` is 1 in those cases): the 118 rows above move by that row's height. The scrolled-up lines have no tolerance because every repetition was exactly 0; the following line has +0.5 because rows in view moved 8 or 8.3 px between repetitions, so a sub-pixel jitter is seen, while the 55.5 itself never moved.
 

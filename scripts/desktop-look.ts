@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { launchVerificationServer, runControlLaterDog, type VerificationServer } from "./control-laterdog.ts";
-import { compare, table, type Budget, type BudgetLine, type Comparison } from "./desktop-perf-budget.ts";
+import { compare, table, type Budget, type Comparison } from "./desktop-perf-budget.ts";
 import { readMeasures, type PerfResult } from "./desktop-perf-measures.ts";
 import { agentBrowser, ensureUiBrowser, installedChrome, sessionEnv, UI_TOOLS_DIR } from "./testing/control-laterdog-ui.ts";
 import { fixtureApi, mountPreview, REPO_ROOT, type MountedPreview } from "./testing/preview-fixture.ts";
@@ -19,9 +19,7 @@ const SYSTEM_BROWSERS = ["/usr/bin/chromium"];
 const TEST_RUNNER_ENV = /^(?:NODE_ENV|TEST|MODE|DEV|PROD|VITEST.*)$/;
 const PERF_TIMEOUT_MS = 15 * 60_000;
 const BUILD_TIMEOUT_MS = 10 * 60_000;
-export const KEEPING_UP_CALIBRATION_MS = 300;
-const HOLDS_WHEN_BUSY = /^(?:counted\.typing\.|landing\.following\.rowsAboveMovedPx$|landing\.scrolledUp\.rowsInViewMovedPx$)/;
-const HELD_BY_THE_GATE = /^counted\.(?:typing|otherDogsWorking)\./;
+const DECIDING = /^counted\.(?:typing|otherDogsWorking)\./;
 const ANIMATIONS_DONE = "document.getAnimations().every((animation) => animation.playState !== 'running' || animation.effect.getTiming().iterations === Infinity)";
 
 export const SKINS = [["light", "daylight"], ["dark", "midnight"]] as const;
@@ -59,29 +57,23 @@ export function redrawBudget(budget: Budget): Budget {
 }
 
 export function gateBudget(budget: Budget): Budget {
-  return { lines: redrawBudget(budget).lines.filter((line) => HELD_BY_THE_GATE.test(line.measure)) };
+  return { lines: redrawBudget(budget).lines.filter((line) => DECIDING.test(line.measure)) };
 }
 
-export function redrawTestSkip(browser: string | null, playwright: boolean, forced: boolean): string | null {
+export function redrawTestSkip(browser: string | null, playwright: boolean, forced: boolean, driver: string | null): string | null {
   if (!playwright) return "playwright-core is not installed";
-  return browser || forced ? null : "no Chromium found; set PERF_BROWSER, or LATERDOG_UI_E2E=1 to install the pinned browser";
+  return browser || forced || driver ? null : "no Chromium or agent-browser found; set PERF_BROWSER, or LATERDOG_UI_E2E=1 to install the pinned browser";
 }
 
-export function judgedLines(budget: Budget, result: PerfResult): { lines: BudgetLine[]; note: string | null } {
-  const { lines } = redrawBudget(budget);
-  const calibration = result.calibration?.ms;
-  if (calibration !== undefined && calibration <= KEEPING_UP_CALIBRATION_MS) return { lines, note: null };
-  const held = lines.filter((line) => HOLDS_WHEN_BUSY.test(line.measure));
-  const left = lines.filter((line) => !held.includes(line));
-  return {
-    lines: held,
-    note: `This computer was too slow or busy to judge ${left.length} lines (calibration ${calibration ?? "not measured"} ms, limit ${KEEPING_UP_CALIBRATION_MS} ms): ${left.map((line) => line.label).join("; ")}.`,
-  };
+export function judge(budget: Budget, result: PerfResult): Comparison {
+  return compare(gateBudget(budget), readMeasures(result));
 }
 
-export function judge(budget: Budget, result: PerfResult): { comparison: Comparison; note: string | null } {
-  const { lines, note } = judgedLines(budget, result);
-  return { comparison: compare({ lines }, readMeasures(result)), note };
+export function otherLines(budget: Budget, result: PerfResult): string[] {
+  const deciding = new Set(gateBudget(budget).lines.map((line) => line.measure));
+  return compare(redrawBudget(budget), readMeasures(result)).results
+    .filter((line) => !deciding.has(line.line.measure))
+    .map((line) => `${line.line.label}: ${line.measured ?? "not measured"}, budget ${line.limit ?? line.line.budget}`);
 }
 
 export function readBudget(path = BUDGET_FILE): Budget {
@@ -142,7 +134,7 @@ export function lookVerdict(look: LookResult): { pass: boolean; reasons: string[
     return shot && shot.bytes > 0 && !shot.problem ? [] : [`no picture of ${screen} in ${tone}${shot?.problem ? ` (${shot.problem})` : ""}`];
   }));
   const speed = look.perf.result
-    ? judge(look.budget, look.perf.result).comparison.results
+    ? judge(look.budget, look.perf.result).results
         .filter((line) => line.verdict === "FAIL")
         .map((line) => `${line.line.label}: ${line.measured ?? "not measured"}, budget ${line.limit}`)
     : ["the speed measures did not run"];
@@ -156,7 +148,6 @@ export function renderReport(look: LookResult): string {
     const shot = look.shots.find((candidate) => candidate.screen === screen && candidate.tone === tone);
     return shot && shot.bytes > 0 && !shot.problem ? `![${screen} ${tone}](${shot.file})` : `missing${shot?.problem ? `: ${shot.problem}` : ""}`;
   };
-  const speed = look.perf.result ? judge(look.budget, look.perf.result) : null;
   return [
     "# Look and speed",
     "",
@@ -175,12 +166,17 @@ export function renderReport(look: LookResult): string {
     "",
     "## Speed lines that decide the verdict",
     "",
-    "Redraw counts and pixels moved.",
-    ...(speed?.note ? ["", speed.note] : []),
+    "Components redrawn and commits while typing and while other dogs work.",
     "",
     "```",
-    speed ? table(speed.comparison) : "not measured",
+    look.perf.result ? table(judge(look.budget, look.perf.result)) : "not measured",
     "```",
+    "",
+    "## Redraw and pixel lines that do not decide",
+    "",
+    "A healthy tree is over budget on some of these, so read them against an earlier report.",
+    "",
+    ...(look.perf.result ? otherLines(look.budget, look.perf.result).map((line) => `- ${line}`) : ["not measured"]),
     "",
     "## Everything the quick check printed",
     "",

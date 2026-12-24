@@ -20,6 +20,7 @@ export const RECORD_BASELINE = "node --experimental-strip-types scripts/measure-
 const COUNTED_DATA_DIR = "/home/sam/.laterdog";
 const COUNTED_TIME_ZONE = "America/Los_Angeles";
 const SIMULATED_TURNS = 100;
+export const COUNTED_PROFILE = { aboutMe: "Sam runs a small online shop and is not a programmer.", askFirst: ["spending money"] };
 
 const tokens = (bytes: number) => Math.ceil(bytes / 4);
 
@@ -57,6 +58,7 @@ export async function measure(dumpDir?: string): Promise<Measurement> {
     const pages = await import("../server/laterdog/page-tools.ts");
     const cloudComputer = { pageTools: pages.pageToolsEnabled({} as AppConfig), settledInputs: config.settledInputsEnabled({} as AppConfig) };
     const ws = await import("../server/workspace.ts");
+    const skills = await import("../server/skills.ts");
     const surface = await import("../server/surface.ts");
     const work = await import("../server/laterdog/work-updates.ts");
     const recent = await import("../server/recent-work.ts");
@@ -66,7 +68,6 @@ export async function measure(dumpDir?: string): Promise<Measurement> {
     const crossRecall = await import("../server/laterdog/cross-dog-recall.ts");
     const google = await import("../server/laterdog/google.ts");
     const mainDog = await import("../server/laterdog/main-dog-prompt.ts");
-    const skills = await import("../server/skills.ts");
     const room = await import("../server/laterdog/room-prompt.ts");
     const sections = await import("../server/laterdog/volatile-sections.ts");
     const guide = await import("../server/laterdog/dog-guidance.ts").catch(() => null);
@@ -82,10 +83,13 @@ export async function measure(dumpDir?: string): Promise<Measurement> {
     for (const topic of ["deploys", "taxes", "garden"]) {
       writeFileSync(join(dir, "memory", topic + ".md"), `---\ntitle: ${topic}\ndescription: notes about ${topic}\n---\nbody`);
     }
+    for (const { name } of skills.listSkills(dogId)) skills.removeSkill(dogId, name);
     for (let i = 0; i < 12; i++) {
-      const skillDir = join(dir, "skills", "skill-" + i);
-      mkdirSync(skillDir, { recursive: true });
-      writeFileSync(join(skillDir, "SKILL.md"), `---\nname: skill-${i}\ndescription: Does reusable task number ${i}, such as publishing a site or writing release notes.\n---\nBody`);
+      const name = "skill-" + i;
+      const content = `---\nname: ${name}\ndescription: Does reusable task number ${i}, such as publishing a site or writing release notes.\n---\nBody`;
+      for (const outcome of [skills.installSkill(dogId, "fixture", [{ path: "SKILL.md", content }]), skills.setSkillEnabled(dogId, name, true)]) {
+        if ("error" in outcome) throw new Error(`the fixture skill ${name} was not installed: ${outcome.error}`);
+      }
     }
     const now = Date.parse("2026-11-12T18:00:00Z");
     const recentAt = (said: string) => Array.from({ length: 6 }, (_, i) => ({
@@ -116,7 +120,7 @@ export async function measure(dumpDir?: string): Promise<Measurement> {
       const computer = kind === "started" ? null : "box";
       return sp.buildSystemPrompt(persona(main ? "Scout" : kind === "helpers" ? "Builder" : "Runner"), soul, [
         ...guideParts(engine, main),
-        { id: "user-profile", label: "About the user", text: sp.userProfileSystemPrompt({ aboutMe: "Sam runs a small online shop and is not a programmer.", askFirst: ["spending money"] }) },
+        ...sp.profileParts(COUNTED_PROFILE),
         { id: "owner-grant", label: "Owner's standing grant", text: owner.ownerGrantPrompt(owned) },
         { id: "files", label: "File locations", text: ws.workspaceLocationsPrompt(dogId, join(dir, "chat"), undefined) },
         { id: "computer", label: "Computer", text: sp.computerPrompt(computer, cloudComputer) },
@@ -164,7 +168,7 @@ export async function measure(dumpDir?: string): Promise<Measurement> {
       const roomTeam = "\nTo get another dog's help, here or in another group chat, use coordinate_bots (list_bots has the ids) instead of a native helper, then end your turn; their results resume you. Plain @mentions are only for conversational replies in this room.";
       return sp.buildSystemPrompt(identity, soul, [
         ...guideParts(engine, false),
-        { id: "user-profile", label: "About the user", text: sp.userProfileSystemPrompt({ aboutMe: "Sam runs a small online shop and is not a programmer.", askFirst: ["spending money"] }) },
+        ...sp.profileParts(COUNTED_PROFILE),
         { id: "owner-grant", label: "Owner's standing grant", text: owner.ownerGrantPrompt(owned) },
         { id: "coordination", label: "Team", text: guide?.ROOM_TEAM_PROMPT ? `\n${guide.ROOM_TEAM_PROMPT}` : roomTeam },
         { id: "credential", label: "Credentials", text: `\n${credentialFor(true).trim()}` },

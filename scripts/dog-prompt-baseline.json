@@ -1,68 +1,68 @@
 {
  "main/claude": {
-  "stableBytes": 24698,
+  "stableBytes": 27354,
   "volatileBytes": 6132,
   "firstNoteBytes": 6499,
-  "stableTokens": 6175,
+  "stableTokens": 6839,
   "volatileTokens": 1625,
-  "totalTokens": 7800,
+  "totalTokens": 8464,
   "resentNoteBytes": 15233
  },
  "helpers/claude": {
-  "stableBytes": 24546,
+  "stableBytes": 27202,
   "volatileBytes": 6081,
   "firstNoteBytes": 6448,
-  "stableTokens": 6137,
+  "stableTokens": 6801,
   "volatileTokens": 1612,
-  "totalTokens": 7749
+  "totalTokens": 8413
  },
  "group/claude": {
-  "stableBytes": 23689,
+  "stableBytes": 26345,
   "volatileBytes": 6081,
   "firstNoteBytes": 6448,
-  "stableTokens": 5923,
+  "stableTokens": 6587,
   "volatileTokens": 1612,
-  "totalTokens": 7535
+  "totalTokens": 8199
  },
  "started/claude": {
-  "stableBytes": 23117,
+  "stableBytes": 25773,
   "volatileBytes": 6750,
   "firstNoteBytes": 7134,
-  "stableTokens": 5780,
+  "stableTokens": 6444,
   "volatileTokens": 1784,
-  "totalTokens": 7563
+  "totalTokens": 8227
  },
  "main/codex": {
-  "stableBytes": 25051,
+  "stableBytes": 27707,
   "volatileBytes": 6132,
   "firstNoteBytes": 6462,
-  "stableTokens": 6263,
+  "stableTokens": 6927,
   "volatileTokens": 1616,
-  "totalTokens": 7879,
+  "totalTokens": 8543,
   "resentNoteBytes": 14863
  },
  "helpers/codex": {
-  "stableBytes": 24899,
+  "stableBytes": 27555,
   "volatileBytes": 6081,
   "firstNoteBytes": 6411,
-  "stableTokens": 6225,
+  "stableTokens": 6889,
   "volatileTokens": 1603,
-  "totalTokens": 7828
+  "totalTokens": 8492
  },
  "group/codex": {
-  "stableBytes": 24042,
+  "stableBytes": 26698,
   "volatileBytes": 6081,
   "firstNoteBytes": 6411,
-  "stableTokens": 6011,
+  "stableTokens": 6675,
   "volatileTokens": 1603,
-  "totalTokens": 7614
+  "totalTokens": 8278
  },
  "started/codex": {
-  "stableBytes": 23470,
+  "stableBytes": 26126,
   "volatileBytes": 6750,
   "firstNoteBytes": 7097,
-  "stableTokens": 5868,
+  "stableTokens": 6532,
   "volatileTokens": 1775,
-  "totalTokens": 7642
+  "totalTokens": 8306
  }
 }
