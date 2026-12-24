@@ -5,7 +5,7 @@ import { cloudPlanBridge, summaryFromCard, useCloudPagePlan, type CloudPlanSumma
 import { t } from "@/lib/i18n";
 import { useStore } from "@/state/store";
 import { planSubtitle } from "./CloudAccountSettings";
-import { CloudPlanMeterRow, CloudTrialRow, onPlan, useCloudTrial } from "./CloudTrial";
+import { CloudPlanMeterRow, CloudTrialRow, mayBuyPlan, onPlan, useCloudTrial } from "./CloudTrial";
 import { SettingRow, SettingsGroup, SettingsRows } from "./SettingsPrimitives";
 
 const PLAN_REASONS = ["billing.why.macOff", "billing.why.phone", "billing.why.computer"] as const;
@@ -40,11 +40,11 @@ function PlanReasons() {
   );
 }
 
-function ThisMacPlan({ bridge, noComputersPlan }: { bridge: CloudAccountBridge; noComputersPlan: boolean }) {
+function ThisMacPlan({ bridge, reasonsFit }: { bridge: CloudAccountBridge; reasonsFit: boolean }) {
   const { account, failed } = useCloudAccount(bridge);
   const card = !failed && account ? cloudCard(account) : null;
   const summary = card ? summaryFromCard(card) : null;
-  const reasons = noComputersPlan && (card?.kind === "signed-out" || lacksPlan(summary));
+  const reasons = reasonsFit && (card?.kind === "signed-out" || lacksPlan(summary));
   const row = summary || failed;
   if (!row && !reasons) return null;
   return (
@@ -55,26 +55,26 @@ function ThisMacPlan({ bridge, noComputersPlan }: { bridge: CloudAccountBridge; 
   );
 }
 
-function CloudPagePlan({ bridge, noComputersPlan }: { bridge: CloudPlanBridge; noComputersPlan: boolean }) {
+function CloudPagePlan({ bridge, reasonsFit }: { bridge: CloudPlanBridge; reasonsFit: boolean }) {
   const { summary, failed } = useCloudPagePlan(bridge);
   return (
     <SettingsGroup label={t("billing.title")} testId="plan">
       <PlanRow summary={summary} failed={failed} manage={() => bridge.manage()} />
-      {noComputersPlan && lacksPlan(summary) && <PlanReasons />}
+      {reasonsFit && lacksPlan(summary) && <PlanReasons />}
     </SettingsGroup>
   );
 }
 
 export function PlanBilling() {
   const { state } = useStore();
-  const trial = useCloudTrial();
-  const noComputersPlan = trial.status !== null && !onPlan(trial.status);
+  const trial = useCloudTrial({ cloudHome: state.config?.cloudHome });
+  const reasonsFit = trial.status !== null && !onPlan(trial.status) && !mayBuyPlan(trial.status);
   const account = cloudAccountBridge();
   const page = account ? undefined : cloudPlanBridge();
   return (
     <>
-      {account ? <ThisMacPlan bridge={account} noComputersPlan={noComputersPlan} />
-        : page ? <CloudPagePlan bridge={page} noComputersPlan={noComputersPlan} /> : null}
+      {account ? <ThisMacPlan bridge={account} reasonsFit={reasonsFit} />
+        : page ? <CloudPagePlan bridge={page} reasonsFit={reasonsFit} /> : null}
       {state.config?.cloudHome ? <CloudPlanMeterRow status={trial.status} /> : (
         <SettingsRows data-cloud-trial-rows="" className="empty:hidden">
           <CloudTrialRow trial={trial} />

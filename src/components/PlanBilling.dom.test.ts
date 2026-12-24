@@ -5,12 +5,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CloudAccountState } from "../../electron/cloud-account.mjs";
 import { setLocale } from "@/lib/i18n";
 
-const fixture = vi.hoisted(() => ({ cloudHome: false, trial: { state: "none" } as unknown }));
+const fixture = vi.hoisted(() => ({ cloudHome: false, trial: { state: "none" } as unknown, asked: 0 }));
 vi.mock("@/state/store", async (original) => ({
   ...await original<typeof import("@/state/store")>(),
   useStore: () => ({ state: { config: { cloudHome: fixture.cloudHome } }, dispatch: vi.fn() }),
   api: async (path: string) => {
     if (path !== "/api/computers/trial") throw new Error(`unexpected ${path}`);
+    fixture.asked += 1;
     if (fixture.trial instanceof Error) throw fixture.trial;
     return fixture.trial;
   },
@@ -40,6 +41,7 @@ beforeEach(() => {
   setLocale("en");
   fixture.cloudHome = false;
   fixture.trial = { state: "none" };
+  fixture.asked = 0;
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -145,6 +147,32 @@ describe("Usage & Billing, why later.dog Cloud", () => {
     expect(reasons()).toEqual([]);
   });
 
+  it("keeps them off the page that offers the computers plan, which buys no Cloud home", async () => {
+    const trials = [
+      offered,
+      { state: "active", minutes: 30, minutesLeft: 12, expiresAt: "2026-11-20T12:00:00.000Z", planOffered: true },
+      { state: "used_up", minutes: 30, expiresAt: "2026-11-20T12:00:00.000Z", planOffered: true },
+      { state: "ended", planOffered: true },
+    ];
+    for (const trial of trials) {
+      fixture.trial = trial;
+      for (const state of [{ status: "signed-out" }, connected({ entitlement: { plan: "pro", tier: "personal", status: "inactive", expiresAt: 0, version: 1 } })] as CloudAccountState[]) {
+        await act(async () => root.unmount());
+        root = createRoot(host);
+        await show({ cloudAccount: thisMac(state) });
+        expect(button("Keep going for $10/month"), JSON.stringify(trial)).toBeDefined();
+        expect(reasons(), JSON.stringify(trial)).toEqual([]);
+      }
+    }
+  });
+
+  it("gives them beside a free trial while the computers plan is not for sale", async () => {
+    fixture.trial = { state: "offered", minutes: 30, days: 7 };
+    await show({ cloudAccount: thisMac({ status: "signed-out" }) });
+    expect(button("Start free trial")).toBeDefined();
+    expect(reasons()).toEqual(REASONS);
+  });
+
   it("says nothing of them where no account can be read", async () => {
     await show({});
     expect(host.querySelector("[data-plan-reasons]")).toBeNull();
@@ -161,6 +189,24 @@ describe("Usage & Billing, the meter in the Cloud's window", () => {
     const meter = host.querySelector("[data-cloud-plan-meter] [role=meter]");
     expect(meter?.getAttribute("aria-valuenow")).toBe("40");
     expect([...host.querySelectorAll("button")].map((each) => each.textContent)).toEqual(["Manage"]);
+  });
+
+  it("asks once for a home with no computers plan, and keeps a plan's meter fresh", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      fixture.cloudHome = true;
+      for (const [trial, asked] of [[{ ...computersPlan, plan: undefined }, 1], [computersPlan, 4]] as const) {
+        fixture.trial = trial;
+        fixture.asked = 0;
+        await act(async () => root.unmount());
+        root = createRoot(host);
+        await show({ cloudPlan: cloudPlan() });
+        for (let tick = 0; tick < 3; tick++) await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+        expect(fixture.asked).toBe(asked);
+      }
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("shows no meter, row or error without a plan", async () => {

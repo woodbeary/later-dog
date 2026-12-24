@@ -83,7 +83,7 @@ function planMeters(status: TrialStatus) {
   const meters = [
     onPlan(status) && meter("time", "vm.plan.meter.time",
       status.state === "active" ? status.minutes - status.minutesLeft : status.minutes, status.minutes,
-      plan?.status === "active" && plan.periodEnd ? t("vm.plan.renews", { date: planDate(plan.periodEnd) }) : undefined),
+      plan?.status === "active" && plan.periodEnd && Date.parse(plan.periodEnd) > Date.now() ? t("vm.plan.renews", { date: planDate(plan.periodEnd) }) : undefined),
     week && meter("week", "vm.plan.meter.week", week.used, week.limit, reset ? t("planUsage.resetsIn", { when: reset }) : undefined),
     storage && meter("storage", "vm.plan.meter.storage", storage.used, storage.limit),
   ].filter(Boolean);
@@ -99,7 +99,7 @@ export function CloudPlanMeterRow({ status }: { status: TrialStatus | null }) {
   );
 }
 
-export function useCloudTrial() {
+export function useCloudTrial({ cloudHome = false } = {}) {
   const [status, setStatus] = useState<TrialStatus | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -111,20 +111,21 @@ export function useCloudTrial() {
     return () => controller.abort();
   }, []);
 
+  const pollMs = status && (!cloudHome || onPlan(status)) ? POLL_MS[status.state] : undefined;
+
   useEffect(() => {
-    const ms = status && POLL_MS[status.state];
-    if (!ms) return;
+    if (!pollMs) return;
     const controller = new AbortController();
     let timer = window.setTimeout(function check() {
       void api<TrialStatus>(TRIAL_PATH, { signal: controller.signal })
         .then(setStatus, () => {})
-        .finally(() => { if (!controller.signal.aborted) timer = window.setTimeout(check, ms); });
-    }, ms);
+        .finally(() => { if (!controller.signal.aborted) timer = window.setTimeout(check, pollMs); });
+    }, pollMs);
     return () => {
       controller.abort();
       window.clearTimeout(timer);
     };
-  }, [status?.state]);
+  }, [pollMs]);
 
   const [checkoutUntil, setCheckoutUntil] = useState(0);
 

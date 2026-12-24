@@ -254,6 +254,13 @@ describe("the computer time meter", () => {
     expect(text()).not.toContain("Renews");
   });
 
+  it("names no renewal once the date the server holds has passed", async () => {
+    fixture.serve = () => paid({ plan: { status: "active", periodEnd: "2026-10-09T12:00:00.000Z" } });
+    await mount();
+    expect(left("time")).toBe("75");
+    expect(text()).not.toContain("Renews");
+  });
+
   it("has no meter for a trial with no plan", async () => {
     fixture.serve = () => ({ ...active(12), planOffered: true });
     await mount();

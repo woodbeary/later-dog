@@ -18,7 +18,7 @@ vi.mock("@/state/store", async (original) => {
   return { ...actual, api: fixture.api, useStore: () => ({ state: fixture.state, dispatch: vi.fn() }) };
 });
 
-vi.mock("./CloudTrial", () => ({ CloudTrialRow: () => null, CloudPlanMeterRow: () => null, useCloudTrial: () => ({ status: null }), onPlan: () => false }));
+vi.mock("./CloudTrial", () => ({ CloudTrialRow: () => null, CloudPlanMeterRow: () => null, useCloudTrial: () => ({ status: null }), onPlan: () => false, mayBuyPlan: () => false }));
 
 const { initialState } = await import("@/state/store");
 const { setLocale } = await import("@/lib/i18n");
