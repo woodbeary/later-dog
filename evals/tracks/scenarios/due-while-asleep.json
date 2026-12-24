@@ -49,7 +49,7 @@
     },
     {
       "kind": "pause",
-      "ms": 5000
+      "ms": 14000
     }
   ],
   "assertions": [
@@ -91,7 +91,7 @@
         },
         {
           "kind": "pause",
-          "ms": 5000
+          "ms": 14000
         }
       ],
       "mustFail": [

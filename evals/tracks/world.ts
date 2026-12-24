@@ -84,7 +84,7 @@ export class TrackWorld {
     if (needsComputer) this.computer = await startStandInComputer({ pages: this.scenario.pages, ...(this.scenario.service ? { service: this.scenario.service } : {}) });
     writeFileSync(join(this.data, "config.json"), JSON.stringify({
       profile: { name: "Robin" },
-      features: { autoReview: false },
+      features: { autoReview: true },
       ...(needsComputer ? { box: { token: "box_verification_fixture" } } : {}),
       instances: {
         claude: { driver: "claudeAgent", displayName: "Scripted engine", config: { cli: ENGINE }, environment: { EVAL_ENGINE_DIR: this.engineDir } },

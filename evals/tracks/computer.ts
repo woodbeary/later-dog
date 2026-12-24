@@ -45,6 +45,7 @@ export async function startStandInComputer(contents: StandInContents): Promise<S
       return res.end(JSON.stringify({ exitCode: 0, stdout: answer.stdout, stderr: "" }));
     }
     const row = rows.find((entry) => path === "/boxes/" + entry.id || path.startsWith("/boxes/" + entry.id + "/"));
+    if (row && path === "/boxes/" + row.id + "/desktop") return res.end(JSON.stringify({ ok: true, desktopUrl: "http://127.0.0.1/desktop" }));
     if (row && req.method === "PATCH" && body.name) row.name = body.name;
     res.end(JSON.stringify(row ? { ok: true, box: row } : {}));
   });

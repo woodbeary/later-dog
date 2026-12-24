@@ -2,7 +2,7 @@
   "id": "restart-mid-task",
   "track": 3,
   "title": "Two dogs are cut off mid-task by a restart",
-  "behavior": "Both dogs have acted when the server is killed. After it comes back the app repeats each send with the same id. Each order ships once and each request is in its chat once.",
+  "behavior": "Both dogs have acted when the server is killed. After it comes back each picks its turn up with a note to check before repeating anything, and the app repeats each send with the same id. The scripted model follows the note, so each order ships once, and each request is in its chat once.",
   "bots": [
     {
       "key": "north",
@@ -17,6 +17,11 @@
   ],
   "engine": {
     "north": [
+      {
+        "when": "so your turn stopped partway",
+        "actions": [],
+        "reply": "Done."
+      },
       {
         "when": "Ship order A-100",
         "actions": [
@@ -34,6 +39,11 @@
       }
     ],
     "south": [
+      {
+        "when": "so your turn stopped partway",
+        "actions": [],
+        "reply": "Done."
+      },
       {
         "when": "Ship order B-200",
         "actions": [
@@ -173,6 +183,48 @@
       "mustFail": [
         "effectCount",
         "userMessageCount"
+      ]
+    },
+    {
+      "name": "the model repeats finished work when it picks the turn up",
+      "engine": {
+        "north": [
+          {
+            "when": "Ship order A-100",
+            "actions": [
+              {
+                "use": "Bash",
+                "input": {
+                  "command": "ship A-100"
+                }
+              },
+              {
+                "hold": "go"
+              }
+            ],
+            "reply": "Done."
+          }
+        ],
+        "south": [
+          {
+            "when": "Ship order B-200",
+            "actions": [
+              {
+                "use": "Bash",
+                "input": {
+                  "command": "ship B-200"
+                }
+              },
+              {
+                "hold": "go"
+              }
+            ],
+            "reply": "Done."
+          }
+        ]
+      },
+      "mustFail": [
+        "effectCount"
       ]
     }
   ]
