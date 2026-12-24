@@ -91,6 +91,16 @@ const reportToolServers = () => {
   }
 };
 
+const reportToolServerAtRest = () => {
+  const name = process.env.FAKE_CODEX_MCP_FAIL_RESTING;
+  if (!name) return;
+  delete process.env.FAKE_CODEX_MCP_FAIL_RESTING;
+  setTimeout(() => {
+    out({ jsonrpc: "2.0", method: "mcpServer/startupStatus/updated", params: { threadId: nativeThreadId, name, status: "failed", error: "fixture tool server exited while the engine rested", failureReason: null } });
+    writeFileSync(process.env.FAKE_CODEX_MCP_RESTED_MARK!, name);
+  }, 100);
+};
+
 const compact = (msg: any) => {
   const how = process.env.FAKE_CODEX_IDLE_COMPACT ?? "happy";
   if (how === "unsupported") {
@@ -98,12 +108,15 @@ const compact = (msg: any) => {
     return;
   }
   nativeThreadId = msg.params?.threadId ?? nativeThreadId;
-  const turnId = "compact-turn-1";
+  const turnId = "019a0000-0000-7000-8000-00000000c001";
   const scoped = (method: string, params: Record<string, unknown>) => notify(method, { turnId, ...params });
   compacting = { turnId, timer: undefined };
   out({ jsonrpc: "2.0", id: msg.id, result: {} });
   notify("turn/started", { turn: { id: turnId, status: "inProgress" } });
   scoped("item/started", { item: { id: "c-idle", type: "contextCompaction" } });
+  if (process.env.FAKE_CODEX_IDLE_COMPACT_SPENDS) {
+    scoped("thread/tokenUsage/updated", { tokenUsage: { total: { inputTokens: 207, cachedInputTokens: 4, outputTokens: 53 } } });
+  }
   if (how === "hang" || how === "stuck") return;
   compacting.timer = setTimeout(() => {
     compacting = null;
@@ -205,6 +218,7 @@ const finishTurn = () => {
   dump();
   if (mode === "late-request") process.stdout.cork();
   notify("turn/completed", { turn: { status: "completed" } });
+  reportToolServerAtRest();
   if (mode === "late-request") {
     out({ jsonrpc: "2.0", id: 100, method: "execCommandApproval", params: { command: "echo too late" } });
     process.stdout.uncork();

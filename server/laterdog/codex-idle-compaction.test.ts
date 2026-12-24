@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -9,6 +9,7 @@ import { CodexDriver } from "../drivers/codex.ts";
 import { removeTempDir } from "../testing/cleanup.ts";
 import { recordEvents, type EventRecorder } from "../testing/events.ts";
 import { readJsonLines } from "../testing/json-lines.ts";
+import { CODEX_UUID } from "./codex-rollout.ts";
 import { IDLE_COMPACT_AFTER_MS } from "./idle-compaction.ts";
 import { engineIdleLimit } from "./warm-engines.ts";
 
@@ -145,8 +146,9 @@ describe("Codex summaries while a chat is idle, and tool servers that did not st
     await recorder.until((event) => event.type === "session.compacting");
     abort.abort();
     await expect(running).resolves.toEqual({ kind: "failed", why: "stopped" });
-    expect(called("turn/interrupt").map((call) => call.params)).toEqual([{ threadId: session, turnId: "compact-turn-1" }]);
-    expect(compactionEvents().at(-1)).toMatchObject({ type: "session.compacted", ok: false, error: "stopped" });
+    expect(called("turn/interrupt").map((call) => call.params)).toEqual([{ threadId: session, turnId: expect.stringMatching(CODEX_UUID) }]);
+    expect(compactionEvents().at(-1)).toMatchObject({ type: "session.compacted", ok: true, skipped: true });
+    expect(compactionEvents().at(-1)).not.toHaveProperty("error");
     expect(await afterSummary("chat", session)).toHaveLength(1);
   });
 
@@ -155,6 +157,29 @@ describe("Codex summaries while a chat is idle, and tool servers that did not st
     const { session } = await turn("chat");
     await expect(summarize("chat")).resolves.toEqual({ kind: "failed", why: "the engine did not finish within 0 s" });
     expect(called("turn/interrupt")).toHaveLength(1);
+    expect(compactionEvents().at(-1)).toMatchObject({ type: "session.compacted", ok: false, error: "the engine did not finish within 0 s" });
+    expect(await afterSummary("chat", session)).toHaveLength(1);
+  });
+
+  it("reports the tokens a summary spent before it was stopped", async () => {
+    await create({ FAKE_CODEX_IDLE_COMPACT: "hang", FAKE_CODEX_IDLE_COMPACT_SPENDS: "1" });
+    await turn("chat");
+    const abort = new AbortController();
+    const running = summarize("chat", abort.signal);
+    await recorder.until((event) => event.type === "session.compacting");
+    abort.abort();
+    await expect(running).resolves.toEqual({ kind: "failed", why: "stopped", usage: { input: 200, output: 50, cachedInput: 0 } });
+  });
+
+  it("stops a summary when it is offered a new message, and leaves the message to be queued", async () => {
+    await create({ FAKE_CODEX_IDLE_COMPACT: "hang" });
+    const { session } = await turn("chat");
+    const running = summarize("chat");
+    await recorder.until((event) => event.type === "session.compacting");
+    await expect(instance.adapter.steer!("chat", "Are you there?")).resolves.toBe("refused");
+    await expect(running).resolves.toEqual({ kind: "failed", why: "a new message arrived" });
+    expect(called("turn/interrupt")).toHaveLength(1);
+    expect(compactionEvents().at(-1)).toMatchObject({ type: "session.compacted", ok: true, skipped: true });
     expect(await afterSummary("chat", session)).toHaveLength(1);
   });
 
@@ -198,6 +223,18 @@ describe("Codex summaries while a chat is idle, and tool servers that did not st
       ? [event.observation.activity] : []);
 
   const connectors = { composio: { command: process.execPath, args: ["synthetic-connectors.js"], env: {} } };
+
+  it("hears a tool server that fails while the engine rests, and says so on its next turn", async () => {
+    const mark = join(scratch, "rested");
+    await create({ FAKE_CODEX_MCP_FAIL_RESTING: "vault", FAKE_CODEX_MCP_RESTED_MARK: mark });
+    const first = await turn("chat");
+    await expect.poll(() => existsSync(mark), { timeout: 5_000 }).toBe(true);
+    await new Promise((wake) => setTimeout(wake, 500));
+    expect(toolServerLines(first.turnId)).toEqual([]);
+    const second = await turn("chat", { resumeCursor: first.session });
+    expect(enginePids()).toHaveLength(1);
+    expect(toolServerLines(second.turnId).map((line) => line.label)).toEqual(["MCP server vault: failed"]);
+  });
 
   it("says which tool server did not start, by the name later.dog gave it, on each turn of the engine that lacks it", async () => {
     await create({ FAKE_CODEX_MCP_FAIL: "laterdog_connectors" });

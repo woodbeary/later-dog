@@ -2349,7 +2349,9 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
       },
       steer: async (threadId, text, images, onRead) => {
         const turn = active.get(threadId);
-        return turn?.steer ? await turn.steer(text, images, onRead) : "refused";
+        if (turn?.steer) return await turn.steer(text, images, onRead);
+        void parked.get(threadId)?.stopCompacting?.("a new message arrived").catch(() => {});
+        return "refused";
       },
       respondToRequest: async (threadId, requestId, decision) => {
         const turn = active.get(threadId);

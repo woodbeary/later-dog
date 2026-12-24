@@ -6,6 +6,7 @@ import { DATA_DIR, ensureDirs } from "../config.ts";
 import { recordEvents } from "../testing/events.ts";
 import { CodexDriver } from "./codex.ts";
 import * as placement from "../laterdog/engine-placement.ts";
+import { CODEX_UUID } from "../laterdog/codex-rollout.ts";
 import { setEngineOpener, type PlacedEnginePlan } from "../laterdog/engine-placement.ts";
 import { commandLink } from "../laterdog/engine-remote.ts";
 import { codexExternalAccount } from "../laterdog/codex-external-auth.ts";
@@ -130,7 +131,7 @@ it("summarizes a resting computer engine and saves the summary's checkpoint", as
   await expect(dog.instance.adapter.compactIdle!("computer-chat", new AbortController().signal)).resolves.toMatchObject({ kind: "compacted" });
 
   expect(computer.planned[0]!.publish).toHaveBeenCalledTimes(2);
-  expect(computer.planned[0]!.publish.mock.calls[1]).toEqual(["codex-thread-1", expect.any(String), "compact-turn-1"]);
+  expect(computer.planned[0]!.publish.mock.calls[1]).toEqual(["codex-thread-1", expect.any(String), expect.stringMatching(CODEX_UUID)]);
   const second = await dog.send("Two", "codex-thread-1");
   expect(second.completed).toMatchObject({ ok: true });
   expect(second.seen.pid).toBe(first.seen.pid);

@@ -9442,10 +9442,9 @@ async function compactIdleNatively(input: { bot: BotRecord; threadId: string; ge
   try {
     const { outcome, ms } = await compactIdleChat(instance.adapter, threadId, controller.signal);
     console.info(idleCompactionLine(threadId, outcome, ms));
-    if (outcome.kind !== "compacted") return;
     if (outcome.usage) bookTurnUsage(summaryUsageRow({ bot, threadId, instance }, { model, input: outcome.usage.input, output: outcome.usage.output,
-      ...(outcome.usage.cachedInput !== undefined ? { cachedInput: outcome.usage.cachedInput } : {}), ...(typeof outcome.costUsd === "number" ? { costUsd: outcome.costUsd } : {}) }), true, threadId);
-    if (outcome.postTokens) store.showTaskContext(bot.id, threadId, { tokens: outcome.postTokens });
+      ...(outcome.usage.cachedInput !== undefined ? { cachedInput: outcome.usage.cachedInput } : {}), ...(outcome.kind === "compacted" && typeof outcome.costUsd === "number" ? { costUsd: outcome.costUsd } : {}) }), true, threadId);
+    if (outcome.kind === "compacted" && outcome.postTokens) store.showTaskContext(bot.id, threadId, { tokens: outcome.postTokens });
   } finally {
     if (compactionControllers.get(threadId)?.generation === generation) compactionControllers.delete(threadId);
   }

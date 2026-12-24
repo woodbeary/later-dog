@@ -55,6 +55,7 @@ export function startCodexIdleCompaction(
   let compacted = false;
   let finished = false;
   let stopping: string | undefined;
+  let askedToStop = false;
   let interrupted = false;
   let failure: string | undefined;
   let total: CodexTokenTotal | undefined;
@@ -74,12 +75,11 @@ export function startCodexIdleCompaction(
   };
 
   const outcome = (why: string | undefined): IdleCompaction => {
-    if (compacted) {
-      const usage = spent();
-      return { kind: "compacted", preTokens: resting.contextTokens, postTokens: contextTokens, costUsd: null, ...(usage ? { usage } : {}) };
-    }
+    const usage = spent();
+    const paid = usage ? { usage } : {};
+    if (compacted) return { kind: "compacted", preTokens: resting.contextTokens, postTokens: contextTokens, costUsd: null, ...paid };
     const reason = stopping ?? why;
-    return reason ? { kind: "failed", why: reason } : { kind: "skipped", why: "the engine found nothing to compact" };
+    return reason ? { kind: "failed", why: reason, ...paid } : { kind: "skipped", why: "the engine found nothing to compact", ...paid };
   };
 
   const finish = (engineFree: boolean, why?: string) => {
@@ -90,7 +90,9 @@ export function startCodexIdleCompaction(
     signal.removeEventListener("abort", aborted);
     const result = outcome(why);
     if (started && !compacted) {
-      resting.report({ type: "session.compacted", ok: false, trigger: "auto", error: result.kind === "failed" ? result.why : "the engine did not compact the chat" });
+      resting.report(askedToStop
+        ? { type: "session.compacted", ok: true, skipped: true, trigger: "auto" }
+        : { type: "session.compacted", ok: false, trigger: "auto", error: result.kind === "failed" ? result.why : "the engine did not compact the chat" });
     }
     resolve({ outcome: result, engineFree, nativeTurnId: turnId, total, contextTokens });
   };
@@ -101,15 +103,16 @@ export function startCodexIdleCompaction(
     void resting.request("turn/interrupt", { threadId: resting.session, turnId }, stopMs).catch(() => {});
   };
 
-  const stop = (why: string) => {
+  const stop = (why: string, asked = true) => {
     if (finished || stopping) return;
     stopping = why;
+    askedToStop = asked;
     stopTimer = setTimeout(() => finish(false), stopMs);
     interrupt();
   };
 
   const aborted = () => stop("stopped");
-  const limit = setTimeout(() => stop(`the engine did not finish within ${Math.round(limitMs / 1000)} s`), limitMs);
+  const limit = setTimeout(() => stop(`the engine did not finish within ${Math.round(limitMs / 1000)} s`, false), limitMs);
   limit.unref?.();
   signal.addEventListener("abort", aborted, { once: true });
 
