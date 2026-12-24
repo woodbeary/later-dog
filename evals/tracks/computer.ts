@@ -34,18 +34,19 @@ export async function startStandInComputer(contents: StandInContents): Promise<S
     res.setHeader("content-type", "application/json");
     if (path === "/v1/models") return res.end(JSON.stringify({ data: [] }));
     if (path === "/boxes" && req.method === "POST") {
-      const row = { id: "bx_" + String(rows.length + 2).repeat(8), name: body.name ?? "fixture", state: "idle" };
+      const row = { id: "bx_" + String(rows.length + 2).repeat(8), name: body.name ?? "fixture", state: "ready" };
       rows.push(row);
-      return res.end(JSON.stringify({ box: row }));
+      return res.end(JSON.stringify({ ok: true, box: row }));
     }
-    if (path === "/boxes") return res.end(JSON.stringify({ boxes: rows }));
+    if (path === "/boxes") return res.end(JSON.stringify({ ok: true, boxes: rows, pageInfo: { nextCursor: null } }));
     if (path.endsWith("/commands")) {
       const answer = answerCommand(body.command ?? "", contents);
       if (answer.effect) effects.push({ text: answer.effect });
       return res.end(JSON.stringify({ exitCode: 0, stdout: answer.stdout, stderr: "" }));
     }
-    const row = rows.find((entry) => path === "/boxes/" + entry.id);
-    res.end(JSON.stringify(row ? { box: row } : {}));
+    const row = rows.find((entry) => path === "/boxes/" + entry.id || path.startsWith("/boxes/" + entry.id + "/"));
+    if (row && req.method === "PATCH" && body.name) row.name = body.name;
+    res.end(JSON.stringify(row ? { ok: true, box: row } : {}));
   });
   await new Promise<void>((ready) => server.listen(0, "127.0.0.1", ready));
   const address = server.address();

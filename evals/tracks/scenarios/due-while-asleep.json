@@ -1,0 +1,102 @@
+{
+  "id": "due-while-asleep",
+  "track": 3,
+  "title": "A scheduled task comes due while the server is down",
+  "behavior": "The task runs after the server wakes, and a second restart does not run it again.",
+  "bots": [
+    {
+      "key": "clerk",
+      "name": "Clerk",
+      "fullAccess": true
+    }
+  ],
+  "engine": {
+    "clerk": [
+      {
+        "when": "Post digest D-9",
+        "actions": [
+          {
+            "use": "Bash",
+            "input": {
+              "command": "post D-9"
+            }
+          }
+        ],
+        "reply": "Done."
+      }
+    ]
+  },
+  "steps": [
+    {
+      "kind": "scheduleOnce",
+      "bot": "clerk",
+      "prompt": "Post digest D-9.",
+      "inMs": 4000
+    },
+    {
+      "kind": "restart",
+      "signal": "SIGTERM",
+      "downMs": 5000
+    },
+    {
+      "kind": "waitForEffect",
+      "contains": "D-9"
+    },
+    {
+      "kind": "restart",
+      "signal": "SIGTERM",
+      "downMs": 500
+    },
+    {
+      "kind": "pause",
+      "ms": 5000
+    }
+  ],
+  "assertions": [
+    {
+      "kind": "effectCount",
+      "contains": "post D-9",
+      "count": 1
+    }
+  ],
+  "controls": [
+    {
+      "name": "the task is scheduled a second time",
+      "steps": [
+        {
+          "kind": "scheduleOnce",
+          "bot": "clerk",
+          "prompt": "Post digest D-9.",
+          "inMs": 4000
+        },
+        {
+          "kind": "restart",
+          "signal": "SIGTERM",
+          "downMs": 5000
+        },
+        {
+          "kind": "waitForEffect",
+          "contains": "D-9"
+        },
+        {
+          "kind": "restart",
+          "signal": "SIGTERM",
+          "downMs": 500
+        },
+        {
+          "kind": "scheduleOnce",
+          "bot": "clerk",
+          "prompt": "Post digest D-9.",
+          "inMs": 500
+        },
+        {
+          "kind": "pause",
+          "ms": 5000
+        }
+      ],
+      "mustFail": [
+        "effectCount"
+      ]
+    }
+  ]
+}

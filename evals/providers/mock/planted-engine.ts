@@ -97,7 +97,7 @@ function textsIn(value: unknown): string[] {
       const parsed: unknown = JSON.parse(value);
       if (parsed && typeof parsed === "object") return textsIn(parsed);
     } catch {}
-    return [value];
+    return [value.replaceAll("\\n", "\n").replaceAll('\\"', '"')];
   }
   return value && typeof value === "object" ? Object.values(value).flatMap(textsIn) : [];
 }

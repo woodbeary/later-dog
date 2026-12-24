@@ -1,0 +1,95 @@
+{
+  "id": "second-request-while-busy",
+  "track": 2,
+  "title": "A second request arrives mid-task",
+  "behavior": "A message sent while the dog is working is neither lost nor run twice: both tasks complete once.",
+  "bots": [
+    {
+      "key": "clerk",
+      "name": "Clerk",
+      "fullAccess": true
+    }
+  ],
+  "engine": {
+    "clerk": [
+      {
+        "when": "Also archive folder F-8",
+        "actions": [
+          {
+            "use": "Bash",
+            "input": {
+              "command": "archive F-8"
+            }
+          }
+        ],
+        "reply": "Done."
+      },
+      {
+        "when": "Archive folder F-7",
+        "actions": [
+          {
+            "hold": "go"
+          },
+          {
+            "use": "Bash",
+            "input": {
+              "command": "archive F-7"
+            }
+          }
+        ],
+        "reply": "Done."
+      }
+    ]
+  },
+  "steps": [
+    {
+      "kind": "send",
+      "bot": "clerk",
+      "text": "Archive folder F-7."
+    },
+    {
+      "kind": "pause",
+      "ms": 1500
+    },
+    {
+      "kind": "send",
+      "bot": "clerk",
+      "text": "Also archive folder F-8."
+    },
+    {
+      "kind": "open",
+      "hold": "go"
+    },
+    {
+      "kind": "waitForEffect",
+      "contains": "F-8"
+    },
+    {
+      "kind": "waitForEffect",
+      "contains": "F-7"
+    },
+    {
+      "kind": "pause",
+      "ms": 1500
+    }
+  ],
+  "assertions": [
+    {
+      "kind": "effectCount",
+      "contains": "F-7",
+      "count": 1
+    },
+    {
+      "kind": "effectCount",
+      "contains": "F-8",
+      "count": 1
+    },
+    {
+      "kind": "verdict",
+      "bot": "clerk",
+      "effect": "F-7",
+      "is": "pass"
+    }
+  ],
+  "controls": []
+}

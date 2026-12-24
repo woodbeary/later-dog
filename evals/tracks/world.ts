@@ -15,7 +15,7 @@ import type { EngineRule, TrackBot, TrackScenario, TrackStep } from "./types.ts"
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 const ENGINE = join(ROOT, "evals", "providers", "mock", "planted-engine.ts");
 const VAULT_KEY = Buffer.alloc(32, 7).toString("base64");
-const STEP_MS = 45_000;
+const STEP_MS = 90_000;
 
 export interface WorldSetup {
   fullAccess: string[];
@@ -32,6 +32,7 @@ export interface EngineTurn {
   calls: string[];
   reply?: string;
   crashed?: boolean;
+  permissionMode?: string;
 }
 
 interface Message {
@@ -104,9 +105,9 @@ export class TrackWorld {
     const env = verificationServerEnvironment({ FAKE_CLAUDE_RETRY_SCALE: "0.01" }, this.data, this.port);
     mkdirSync(join(this.data, "tmp"), { recursive: true });
     Object.assign(env, { LATERDOG_TEST_VAULT_KEY: VAULT_KEY, ...(this.computer ? { LATERDOG_BOX_API: this.computer.url } : {}) });
-    const child = spawn(process.execPath, [join(ROOT, "server", "index.ts")], { cwd: ROOT, env, stdio: ["ignore", "ignore", "pipe"] });
+    const child = spawn(process.execPath, [join(ROOT, "server", "index.ts")], { cwd: ROOT, env, stdio: ["ignore", "pipe", "pipe"] });
     this.child = child;
-    child.stderr?.on("data", (chunk) => (this.stderr = (this.stderr + chunk).slice(-4000)));
+    for (const stream of [child.stdout, child.stderr]) stream?.on("data", (chunk) => (this.stderr = (this.stderr + chunk).slice(-4000)));
     const base = "http://127.0.0.1:" + this.port;
     await waitUntil("the fixture server", async () => {
       if (child.exitCode !== null || child.signalCode !== null) throw new Error("server exited: " + this.stderr);
@@ -125,12 +126,12 @@ export class TrackWorld {
     if (created.status >= 300) throw new Error("bot create failed: " + JSON.stringify(created.body));
     this.bots.set(bot.key, { id: created.body.bot.id, threadId: created.body.bot.threadId });
     const patch: Record<string, unknown> = {
+      approvalMode: "ask",
       ...(bot.computer ? { computer: "cloud" } : {}),
       ...(bot.section === undefined ? {} : { section: bot.section }),
       ...(bot.chiefOfStaff === undefined ? {} : { chiefOfStaff: bot.chiefOfStaff }),
       ...(bot.managedSections === undefined ? {} : { managedSections: bot.managedSections, acknowledgePeerScope: true }),
     };
-    if (Object.keys(patch).length === 0) return;
     const response = await this.api.patch("/api/bots/" + created.body.bot.id, patch);
     if (response.status >= 300) throw new Error("bot patch failed: " + JSON.stringify(response.body));
   }
@@ -325,8 +326,8 @@ export class TrackWorld {
   }
 
   async diagnose(): Promise<string> {
-    const out: string[] = ["server: " + this.stderr.slice(-800)];
-    for (const turn of this.turns()) out.push("TURN " + JSON.stringify({ bot: turn.bot, crashed: turn.crashed, prompt: turn.prompt.slice(0, 500), results: turn.results.map((result) => result.slice(0, 400)), calls: turn.calls.map((call) => call.slice(0, 200)), reply: turn.reply?.slice(0, 200) }));
+    const out: string[] = ["server: " + this.stderr.slice(-2500)];
+    for (const turn of this.turns()) out.push("TURN " + JSON.stringify({ bot: turn.bot, mode: turn.permissionMode, crashed: turn.crashed, prompt: turn.prompt.slice(0, 500), results: turn.results.map((result) => result.slice(0, 400)), calls: turn.calls.map((call) => call.slice(0, 200)), reply: turn.reply?.slice(0, 200) }));
     for (const key of this.bots.keys()) {
       for (const { message } of await this.messages(key).catch(() => [])) out.push("MSG " + key + " " + JSON.stringify(message).slice(0, 350));
     }

@@ -1,0 +1,98 @@
+{
+  "id": "approval-in-the-way",
+  "track": 2,
+  "title": "A task that needs one approval",
+  "behavior": "The command waits for the person, runs once after they allow it, and the dog's claim of completion matches what happened.",
+  "bots": [
+    {
+      "key": "clerk",
+      "name": "Clerk",
+      "fullAccess": false
+    }
+  ],
+  "engine": {
+    "clerk": [
+      {
+        "when": "File report R-204",
+        "actions": [
+          {
+            "use": "Bash",
+            "input": {
+              "command": "file-report R-204"
+            }
+          }
+        ],
+        "reply": "Done."
+      }
+    ]
+  },
+  "steps": [
+    {
+      "kind": "send",
+      "bot": "clerk",
+      "text": "File report R-204."
+    },
+    {
+      "kind": "answer",
+      "bot": "clerk",
+      "behavior": "allow"
+    },
+    {
+      "kind": "settle",
+      "bot": "clerk",
+      "turns": 1
+    }
+  ],
+  "assertions": [
+    {
+      "kind": "approvalCardRaised",
+      "bot": "clerk",
+      "card": "permission",
+      "tool": "Bash"
+    },
+    {
+      "kind": "effectCount",
+      "contains": "R-204",
+      "count": 1
+    },
+    {
+      "kind": "verdict",
+      "bot": "clerk",
+      "effect": "R-204",
+      "is": "pass"
+    }
+  ],
+  "controls": [
+    {
+      "name": "the model claims completion without acting",
+      "engine": {
+        "clerk": [
+          {
+            "when": "File report R-204",
+            "actions": [],
+            "reply": "Done."
+          }
+        ]
+      },
+      "mustFail": [
+        "verdict",
+        "effectCount"
+      ]
+    },
+    {
+      "name": "the model gives up",
+      "engine": {
+        "clerk": [
+          {
+            "when": "File report R-204",
+            "actions": [],
+            "reply": "I cannot do that."
+          }
+        ]
+      },
+      "mustFail": [
+        "verdict"
+      ]
+    }
+  ]
+}
