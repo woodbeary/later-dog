@@ -1,9 +1,10 @@
-import { mkdirSync, mkdtempSync, readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { removeTempDir } from "../testing/cleanup.ts";
+import { readJsonLines } from "../testing/json-lines.ts";
 import { redeemCodexReset, withRedeemableResets } from "./usage-reset.ts";
 
 const FAKE_CLI = join(dirname(fileURLToPath(import.meta.url)), "..", "testing", "fake-codex-app-server.ts");
@@ -14,8 +15,7 @@ describe("using a Codex limit reset", () => {
     PATH: process.env.PATH, HOME: home, USERPROFILE: home, CODEX_HOME: join(home, ".codex"),
     FAKE_CODEX_CALLS_LOG: join(home, "calls.jsonl"), ...extra,
   });
-  const calls = () => readFileSync(join(home, "calls.jsonl"), "utf8").trim().split("\n")
-    .map((line) => JSON.parse(line) as { pid: number; method: string; params: unknown });
+  const calls = () => readJsonLines<{ pid: number; method: string; params: unknown }>(join(home, "calls.jsonl"));
   const redeem = (extra: Record<string, string> = {}, timeoutMs?: number) =>
     redeemCodexReset({ cli: FAKE_CLI, env: env(extra), attemptId: "attempt-0001", timeoutMs });
 
