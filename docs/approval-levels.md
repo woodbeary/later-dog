@@ -75,6 +75,17 @@ Computer → **Your Macs**:
 | **Ask every time** | A card names the Mac and what the dog wants (the folder, file, command or app). **Allow once** covers that kind of action for the rest of the same request, **Always allow** switches that Mac to Always allow, and **Never** switches it to Never and refuses this one. These are the only three choices. In a group chat the card offers Allow once and Never. |
 | **Never** | The call is refused with no card, and the dog says so in one line. |
 
+With `features.exactApprovals` set to `true` in `config.json` (off otherwise),
+**Allow once** covers exactly the call the card showed: the same tool, the same
+arguments and the same Mac. A changed call asks again. A dog may still read the
+output of a command it was allowed to start, and stop it. A send, a click or key
+press, and anything typed into a running command each take their own Allow, and
+an Allow for a click or key press lapses if that Mac's screen was used or looked
+at again while the card waited. The switch also holds a click, a key press or
+typed command input back once when its answer was lost, as commands, texts and
+email are held already; a held click is released once the dog has looked at that
+Mac's screen.
+
 The choice is saved in `mac-access.json` (`{ version: 2, mode, computers }`,
 where `mode` is the choice for a Mac with none of its own) and read and changed
 with `GET` and `PUT /api/mac-access` (the owner's own devices only; `PUT` takes

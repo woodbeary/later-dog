@@ -259,6 +259,7 @@ const featureConfigSchema = z.object({
   lightSummaries: z.boolean().optional(),
   pointerBriefs: z.boolean().optional(),
   liveStatus: z.boolean().optional(),
+  exactApprovals: z.boolean().optional(),
   sharedComputers: z.boolean().optional(),
   claudeUserMcp: z.boolean().optional(),
   llmThreadTitles: z.boolean().optional(),
@@ -521,7 +522,7 @@ export interface AppConfig {
   context?: { rebuildBytes?: number; compactAt?: number; autoCompact?: boolean; harnessCompaction?: boolean };
   memory?: { captureQuietMs?: number; tidyHour?: number };
   localVm?: { mode?: "shared" | "per-bot" | "pool"; maxInstances?: number; idleTimeoutMinutes?: number };
-  features?: { skillAuthoring?: boolean; showToolCalls?: boolean; stepUpdates?: boolean; browser?: boolean; pageTools?: boolean; settledInputs?: boolean; clickWatch?: boolean; liveStatus?: boolean; lightSummaries?: boolean; pointerBriefs?: boolean; safeMode?: boolean; routineChecks?: boolean; sharedComputers?: boolean; claudeUserMcp?: boolean; llmThreadTitles?: boolean; autoRecall?: boolean; skillsLibrary?: boolean; cloudDictation?: boolean; typingSuggestions?: boolean; smarterSuggestions?: boolean; autoReview?: boolean; voiceNoteButton?: boolean; callButton?: boolean; neverAskOnFullAccess?: boolean; answeredWithout?: boolean; stuckCheck?: boolean };
+  features?: { skillAuthoring?: boolean; showToolCalls?: boolean; stepUpdates?: boolean; browser?: boolean; pageTools?: boolean; settledInputs?: boolean; clickWatch?: boolean; exactApprovals?: boolean; liveStatus?: boolean; lightSummaries?: boolean; pointerBriefs?: boolean; safeMode?: boolean; routineChecks?: boolean; sharedComputers?: boolean; claudeUserMcp?: boolean; llmThreadTitles?: boolean; autoRecall?: boolean; skillsLibrary?: boolean; cloudDictation?: boolean; typingSuggestions?: boolean; smarterSuggestions?: boolean; autoReview?: boolean; voiceNoteButton?: boolean; callButton?: boolean; neverAskOnFullAccess?: boolean; answeredWithout?: boolean; stuckCheck?: boolean };
   onboarding?: { completedAt?: string; version?: number; reelSeen?: boolean; hintsSeen?: string[]; firstTurnAt?: string };
   browserProfiles?: BrowserProfile[];
   browserEngine?: { attachCdpUrl?: string };
@@ -745,6 +746,10 @@ export function answeredWithoutEnabled(cfg: AppConfig): boolean {
 
 export function stuckCheckEnabled(cfg: AppConfig): boolean {
   return cfg.features?.stuckCheck === true;
+}
+
+export function exactApprovalsEnabled(cfg: AppConfig): boolean {
+  return cfg.features?.exactApprovals === true;
 }
 
 export function sharedComputersEnabled(cfg: AppConfig): boolean {

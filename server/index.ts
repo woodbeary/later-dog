@@ -299,6 +299,7 @@ import {
   mergeOpenCodeProviderKeys,
   openCodeProviderKeys,
   settledInputsEnabled,
+  exactApprovalsEnabled,
   clickWatchEnabled,
   lightSummariesEnabled,
   pointerBriefsEnabled,
@@ -962,6 +963,7 @@ import { onlyTapbackText, replyTapback, replyTapbackStreamChunk, tapbackTarget, 
 import { createMacWaits } from "./laterdog/mac-waits.ts";
 import { createMacQueue, macReconnectWaitMs } from "./laterdog/mac-queue.ts";
 import { heldMacResend, onceOnMac, type MacHandOver } from "./laterdog/mac-unanswered.ts";
+import { carriedYes, createMacScreens } from "./laterdog/mac-exact.ts";
 import { whyNotPushed } from "./laterdog/push-gate.ts";
 import { createNotifier } from "./laterdog/push-decisions.ts";
 import { postedOnlyFiles, turnOutput } from "./laterdog/done-ping.ts";
@@ -2036,7 +2038,7 @@ async function useMac(requested: SharedComputerOperation, capability: InternalCa
   if (!CLOUD_HOME) {
     const computerId = requested.computer_id ?? sharedComputers.list(principal)[0]?.id;
     return await onceOnMac(commands, computerId, requested, wanted, async (handOver) =>
-      flagMacPrompt(capability, await macWaits.run(capability.threadId, requested, sendThrough(handOver))));
+      flagMacPrompt(capability, await macWaits.run(capability.threadId, requested, sendThrough(handOver))), macExact()?.for(capability.botId));
   }
   const target = await pickMac(principal, requested.computer_id);
   const operation = completeSharedOperation(target, requested);
@@ -2045,7 +2047,7 @@ async function useMac(requested: SharedComputerOperation, capability: InternalCa
   return await onceOnMac(commands, target.id, operation, wanted, async (handOver) => {
     await approveMac(capability, target, operation, active, personSaidYes, gone);
     return flagMacPrompt(capability, await macWaits.run(capability.threadId, operation, sendThrough(handOver)));
-  });
+  }, macExact()?.for(capability.botId));
 }
 
 const macScreens = new Map<string, { botId: string; poller: ReturnType<typeof createMacScreenPoller> }>();
@@ -12367,8 +12369,10 @@ function roomRoutingInput(
 
 startPhases.mark("boot", "webhooks and rooms");
 const approvalBus: ApprovalBus = { store, broadcast, notify, autoApply: fullAccessForSource };
+const macScreenMarks = createMacScreens();
+const macExact = () => exactApprovalsEnabled(cfg) ? macScreenMarks : null;
 const macApprovals = new MacApprovals({
-  store, notify, file: join(DATA_DIR, "mac-access.json"),
+  store, notify, file: join(DATA_DIR, "mac-access.json"), exact: macExact,
   shown: (card) => appendDecision(DATA_DIR, { ...card, decision: "card-shown", source: "mac" }),
   waived: (ran) => noteWentAhead(ran.botId, ran.threadId, ran.tool, macEntry(ran.operation, ran.sends), "mac"),
   cardMs: (threadId) => waitCapMs(runningTurnEngines.get(threadId)?.driverKind, mcpCallTimeoutMinutes(cfg)),
@@ -16077,6 +16081,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise
         threadId: internalCapability.threadId,
       });
       let personSaidYes = false;
+      let saidYesFor: unknown;
       if (method === "POST" && ALWAYS_ASK_PATHS.has(path)) {
         const caller = new AbortController();
         res.once("close", () => { if (!res.writableEnded) caller.abort(); });
@@ -16086,7 +16091,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise
         const hit = asked && alwaysAsks(asked, guard);
         if (callerGone(res)) caller.abort();
         const held = hit && asked.onLentComputer && lendingEnabled() && !caller.signal.aborted
-          ? heldMacResend(unansweredCommands.for(internalCapability.botId), sharedComputers, sharedComputerPrincipal(internalCapability, true), asked.input ?? {})
+          ? heldMacResend(unansweredCommands.for(internalCapability.botId), sharedComputers, sharedComputerPrincipal(internalCapability, true), asked.input ?? {}, macExact() !== null)
           : null;
         if (held) return json(res, 200, { result: { content: [{ type: "text", text: held }], isError: true } });
         const exact = asked?.onLentComputer ? sharedComputers.pinned(sharedComputerPrincipal(internalCapability, true), asked.input ?? {}) : asked?.input ?? {};
@@ -16094,6 +16099,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise
         if (caller.signal.aborted || callerGone(res)) return;
         if (refused) return path.endsWith("/mcp") ? json(res, 200, { result: { content: [{ type: "text", text: refused }], isError: true } }) : json(res, 403, { error: refused });
         personSaidYes = Boolean(hit);
+        saidYesFor = (exact as { computer_id?: unknown }).computer_id;
       }
       if (await dispatchInternalRoutes(INTERNAL_ROUTES, {
         req, res, url, path, method, json, sender: internalSender, threadId: internalCapability.threadId, capability: internalCapability, readBody: readInternalBody,
@@ -16330,7 +16336,8 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise
           return json(res, 403, { error: "This bot has no computer. Change its Computer setting to use a shared computer's apps and screen." });
         }
         try {
-          const result = withoutSecret(await useMac({ ...parsed.data, ...(shown ? { shown } : {}) }, internalCapability, personSaidYes, () => callerGone(res)), secret);
+          const yes = carriedYes(macExact() !== null, personSaidYes, saidYesFor);
+          const result = withoutSecret(await useMac({ ...parsed.data, ...(shown ? { shown } : {}), ...yes.named }, internalCapability, yes.personSaidYes, () => callerGone(res)), secret);
           const secrets = secret ? [...prepared.secrets, secret] : prepared.secrets;
           return json(res, 200, { result: await finishMacVault(parsed.data, result, { secrets, ...(prepared.capture ? { capture: prepared.capture } : {}) }, items, macCommandSecrets,
             (operation) => useMac(sharedComputerOperation.parse({ ...operation, ...(parsed.data.computer_id ? { computer_id: parsed.data.computer_id } : {}) }), internalCapability, true)) });

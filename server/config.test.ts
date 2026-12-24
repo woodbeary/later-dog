@@ -31,6 +31,7 @@ import { cacheUntilConfigChanges,
   sharedComputersEnabled,
   lightSummariesEnabled,
   pointerBriefsEnabled,
+  exactApprovalsEnabled,
   builtInBrowserEnabled,
   browserProfilePartitionId,
   browserProfilePartitionTarget,
@@ -616,6 +617,13 @@ describe("configuration boundaries", () => {
     expect(enabled({ features: { [name]: true } })).toBe(true);
     expect(parseConfigPatch({ features: { [name]: true } })).toEqual({ features: { [name]: true } });
     expect(() => parseConfigPatch({ features: { [name]: "yes" } })).toThrow(`features.${name}`);
+  });
+
+  it("keeps exact Mac approvals off unless config.json explicitly turns them on", () => {
+    expect(exactApprovalsEnabled({})).toBe(false);
+    expect(exactApprovalsEnabled({ features: { exactApprovals: false } })).toBe(false);
+    expect(exactApprovalsEnabled({ features: { exactApprovals: true } })).toBe(true);
+    expect(parseConfigPatch({ features: { exactApprovals: true } })).toEqual({ features: { exactApprovals: true } });
   });
 
   it("keeps tool-call chips off by default and accepts an explicit opt-in", () => {
