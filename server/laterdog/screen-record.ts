@@ -16,7 +16,6 @@ type Fields = Record<string, unknown>;
 type Act = "click" | "key" | "typing" | "secureFill";
 
 interface Call {
-  bare: string;
   verb: string;
   touches: boolean;
   ok: boolean;
@@ -36,21 +35,29 @@ const LISTING_TOOLS: ReadonlySet<string> = new Set(["page_open", "page_read", "p
 
 const LISTED_CONTROL = /(?:^|[\s|])(?:link|button|checkbox|radio|switch|tab|menuitem|menuitemcheckbox|menuitemradio|option|treeitem|combobox|textbox|password|select) "([^\n]*?)"(?: checked)?(?: selected)?(?: disabled)?(?: \((?:filled|shows: [^\n]*?)\))? \[(e\d{1,7})\]/g;
 const OMITTED = /\[(?:large content|additional data|additional items|additional fields|binary content) omitted\]/;
+const MASKED = /•|«redacted|\[redacted\]/i;
+const PLACEHOLDER = /«redacted[^»]*»|\[redacted\]/gi;
+const UNSPACED = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Hangul}]/u;
 
 const NOT_A_NAME: readonly RegExp[] = [
-  /•|«redacted|\[redacted\]/i,
+  MASKED,
+  /javascript:/i,
+  /(?:^|\s)\/[\w.~%-]+/,
+  /\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\//,
+  /(?:^|\s)[^\s/]+\/[^\s/]*[-_.\d]/,
   /[^\s@]+@[^\s@]+\.[^\s@]+/,
   /(?:\d[\s().-]?){6,}/,
   /:\/\//,
   /(?:^|\s)[a-z][a-z0-9+.-]*:(?=\S)/i,
   /^[/#?]/,
-  /(?:^|\s)\/[\w.~%-]+\//,
   /(?:^|\s)[^\s/]+\.[a-z]{2,}(?::\d+)?[/?#]\S/i,
   /^\S*[/=]\S*$/,
   /\?\S*=/,
   /(?=[\w-]*\d)(?=[\w-]*[a-z])[\w-]{20,}/i,
 ];
 const ECHO_WINDOW = 12;
+const ECHO_CHECKED_CHARS = 200;
+const EARLIER_ENTRIES_KEPT = 200;
 
 const record = (value: unknown): Fields | undefined =>
   value && typeof value === "object" && !Array.isArray(value) ? value as Fields : undefined;
@@ -76,26 +83,25 @@ function readOutput(output: string | undefined): { text: string; failed: boolean
       const fields = record(item);
       if (!fields) return;
       if (fields.isError === true || fields.is_error === true) failed = true;
-      if (typeof fields.text === "string") texts.push(fields.text);
-      else Object.values(fields).filter((child) => typeof child === "object").forEach(walk);
+      for (const part of [fields.text, fields.result, fields.output]) if (typeof part === "string") texts.push(part);
+      Object.values(fields).filter((child) => typeof child === "object").forEach(walk);
     }
   };
   walk(value);
   return { text: texts.join("\n"), failed };
 }
 
-const bareName = (name: string) => name.toLowerCase().replace(TOOL_NAMESPACE, "");
+const verbOf = (name: string) => name.toLowerCase().replace(TOOL_NAMESPACE, "").replace(/^(?:(?:agent_browser|browser|computer)_)+/, "");
 
 function toCall(row: ScreenRecordRow): Call | undefined {
   const tool = row.tool;
   if (row.kind !== "activity" || !tool?.name) return undefined;
-  const bare = bareName(tool.name);
+  const verb = verbOf(tool.name);
   const touches = screenTouchingTool(tool.name);
-  if (!touches && !LISTING_TOOLS.has(bare)) return undefined;
+  if (!touches && !LISTING_TOOLS.has(verb)) return undefined;
   const output = readOutput(tool.output);
   return {
-    bare,
-    verb: bare.replace(/^(?:(?:agent_browser|browser|computer)_)+/, ""),
+    verb,
     touches,
     ok: tool.ok === true && !output.failed,
     input: record(parsed(tool.input)),
@@ -110,48 +116,90 @@ function stepsOf(input: Fields | undefined): Fields[] {
 
 const stepVerb = (step: Fields): string => String(step.action ?? step.type ?? step.tool ?? step.name ?? "").toLowerCase();
 
-const normal = (text: string) => text.replace(/\s+/g, " ").trim().toLowerCase();
+const wordsOf = (text: string) => text.normalize("NFKC").toLowerCase().split(/[^\p{L}\p{M}\p{N}]+/u).filter(Boolean);
 
-interface Typed {
-  texts: string[];
+const distinctive = (word: string) => word.length >= 5 || (word.length >= 3 && /\p{N}/u.test(word));
+
+interface Entered {
+  typed: unknown[];
+  queried: string[];
+}
+
+function enteredBy(verb: string, input: Fields | undefined): Entered {
+  const typed: unknown[] = [];
+  const queried: string[] = [];
+  if (ACTS[verb] === "typing") typed.push(input?.text ?? input?.value);
+  if (BATCH_TOOLS.has(verb)) {
+    if (!input) typed.push(undefined);
+    for (const step of stepsOf(input)) if (ACTS[stepVerb(step)] === "typing") typed.push(step.text ?? step.value);
+  }
+  if (SITE_TOOLS.has(verb) && typeof input?.url === "string") {
+    try {
+      queried.push(...new URL(input.url).searchParams.values());
+    } catch {}
+  }
+  return { typed, queried };
+}
+
+interface Guard {
+  runs: Set<string>;
+  exact: Set<string>;
+  words: Set<string>;
+  windows: Set<string>;
+  typedNow: string;
+  seenElsewhere: string;
   unreadable: boolean;
 }
 
-function typedText(calls: readonly Call[]): Typed {
-  const texts: string[] = [];
-  let unreadable = false;
-  const take = (value: unknown) => {
-    if (typeof value !== "string" || OMITTED.test(value)) unreadable = true;
-    else texts.push(normal(value));
+const between = (phrases: readonly string[]) => phrases.map((phrase) => ` ${phrase} `).join("\n");
+
+function guardFor(current: readonly Entered[], earlier: readonly Entered[]): Guard {
+  const runs = new Set<string>();
+  const exact = new Set<string>();
+  const words = new Set<string>();
+  const windows = new Set<string>();
+  const typedNow: string[] = [];
+  const seenElsewhere: string[] = [];
+  const keep = (text: string, strict: boolean) => {
+    const parts = wordsOf(text);
+    const phrase = parts.join(" ");
+    if (phrase.length < (UNSPACED.test(phrase) ? 2 : 3)) return;
+    exact.add(phrase);
+    if (strict || parts.length > 1 || distinctive(phrase)) runs.add(phrase);
+    if (strict) for (const word of parts) if (distinctive(word)) words.add(word);
+    (strict ? typedNow : seenElsewhere).push(phrase);
+    for (let at = 0; at + ECHO_WINDOW <= phrase.length; at += 1) windows.add(phrase.slice(at, at + ECHO_WINDOW));
   };
-  for (const call of calls) {
-    if (ACTS[call.verb] === "typing") take(call.input?.text ?? call.input?.value);
-    if (BATCH_TOOLS.has(call.verb)) {
-      if (!call.input) unreadable = true;
-      for (const step of stepsOf(call.input)) if (ACTS[stepVerb(step)] === "typing") take(step.text ?? step.value);
-    }
-    if (SITE_TOOLS.has(call.verb) && typeof call.input?.url === "string") {
-      try {
-        for (const value of new URL(call.input.url).searchParams.values()) texts.push(normal(value));
-      } catch {}
+  const kept = earlier.slice(-EARLIER_ENTRIES_KEPT);
+  for (const [entries, strict] of [[kept, false], [current, true]] as const) {
+    for (const { typed, queried } of entries) {
+      for (const value of typed) if (typeof value === "string" && !OMITTED.test(value)) keep(value.replace(PLACEHOLDER, " "), strict);
+      for (const value of queried) keep(value, false);
     }
   }
-  return { texts: texts.filter((text) => text.length >= 3), unreadable };
+  const unreadable = current.some(({ typed }) => typed.some((value) => typeof value !== "string" || OMITTED.test(value) || MASKED.test(value)));
+  return { runs, exact, words, windows, typedNow: between(typedNow), seenElsewhere: between(seenElsewhere), unreadable };
 }
 
-function echoes(name: string, typed: string): boolean {
-  if (name.includes(typed)) return true;
-  if (name.length >= 4 && ` ${typed} `.includes(` ${name} `)) return true;
-  for (let at = 0; at + ECHO_WINDOW <= typed.length; at += 1) {
-    if (name.includes(typed.slice(at, at + ECHO_WINDOW))) return true;
+function echoes(name: string, guard: Guard): boolean {
+  const parts = wordsOf(name.slice(0, ECHO_CHECKED_CHARS));
+  const phrase = parts.join(" ");
+  if (!phrase) return false;
+  if (guard.exact.has(phrase) || parts.some((word) => guard.words.has(word))) return true;
+  for (let from = 0; from < parts.length; from += 1) {
+    for (let to = from + 1; to <= parts.length; to += 1) if (guard.runs.has(parts.slice(from, to).join(" "))) return true;
   }
-  return false;
+  for (let at = 0; at + ECHO_WINDOW <= phrase.length; at += 1) if (guard.windows.has(phrase.slice(at, at + ECHO_WINDOW))) return true;
+  if (UNSPACED.test(phrase)) {
+    return (phrase.length >= 2 && (guard.typedNow.includes(phrase) || guard.seenElsewhere.includes(phrase))) || [...guard.exact].some((said) => UNSPACED.test(said) && phrase.includes(said));
+  }
+  if (phrase.length < 3) return false;
+  return guard.typedNow.includes(` ${phrase} `) || (parts.length > 1 && guard.seenElsewhere.includes(` ${phrase} `));
 }
 
-function shownName(raw: string, typed: Typed): string | undefined {
+function shownName(raw: string, guard: Guard): string | undefined {
   const name = raw.replace(/[\p{Cc}\p{Cf}]/gu, "").replace(/\s+/g, " ").trim();
-  if (!name || typed.unreadable || redactSecretsInText(name) !== name || NOT_A_NAME.some((shape) => shape.test(name))) return undefined;
-  if (typed.texts.some((text) => echoes(normal(name), text))) return undefined;
+  if (!name || guard.unreadable || redactSecretsInText(name) !== name || NOT_A_NAME.some((shape) => shape.test(name)) || echoes(name, guard)) return undefined;
   return name.length > SCREEN_CONTROL_CHARS ? `${name.slice(0, SCREEN_CONTROL_CHARS - 1).replace(/[\uD800-\uDBFF]$/, "")}…` : name;
 }
 
@@ -185,9 +233,23 @@ function removedName(text: string, ref: string): string | undefined {
   return undefined;
 }
 
+function earlierEntries(rows: readonly ScreenRecordRow[], turnId: string): Entered[] {
+  return rows.flatMap((row) => {
+    if (row.turnId === turnId || row.kind !== "activity" || !row.tool?.name) return [];
+    const verb = verbOf(row.tool.name);
+    if (ACTS[verb] !== "typing" && !BATCH_TOOLS.has(verb) && !SITE_TOOLS.has(verb)) return [];
+    const entered = enteredBy(verb, record(parsed(row.tool.input)));
+    return entered.typed.length || entered.queried.length ? [entered] : [];
+  });
+}
+
 export function screenRecord(rows: readonly ScreenRecordRow[], turnId: string): TurnScreenRecord | undefined {
   const calls = rows.filter((row) => row.turnId === turnId).flatMap((row) => toCall(row) ?? []);
-  const typed = typedText(calls);
+  if (!calls.length) return undefined;
+  const guard = guardFor(calls.map((call) => enteredBy(call.verb, call.input)), earlierEntries(rows, turnId));
+  const shown = new Map<string, string | undefined>();
+  const listedNames = new Set<string>();
+  let listedBeforeSecret: Set<string> | undefined;
   const refs = new Map<string, string>();
   const sites = new Set<string>();
   const controls = new Set<string>();
@@ -195,10 +257,13 @@ export function screenRecord(rows: readonly ScreenRecordRow[], turnId: string): 
   const press = (ref: unknown, output: string) => {
     if (typeof ref !== "string") return;
     const found = refs.get(ref) ?? removedName(output, ref);
-    const name = found === undefined ? undefined : shownName(found, typed);
+    if (found === undefined || (listedBeforeSecret && !listedBeforeSecret.has(found))) return;
+    if (!shown.has(found)) shown.set(found, shownName(found, guard));
+    const name = shown.get(found);
     if (name) controls.add(name);
   };
   for (const call of calls) {
+    if (ACTS[call.verb] === "secureFill") listedBeforeSecret ??= new Set(listedNames);
     if (!call.ok) continue;
     if (call.touches) {
       const act = ACTS[call.verb];
@@ -216,7 +281,11 @@ export function screenRecord(rows: readonly ScreenRecordRow[], turnId: string): 
         }
       }
     }
-    if (LISTING_TOOLS.has(call.bare)) for (const [ref, name] of listed(call.output)) refs.set(ref, name);
+    if (!LISTING_TOOLS.has(call.verb)) continue;
+    for (const [ref, name] of listed(call.output)) {
+      refs.set(ref, name);
+      listedNames.add(name);
+    }
   }
   const shownSites = [...sites].slice(0, SCREEN_SITES_SHOWN);
   const shownControls = [...controls].slice(0, SCREEN_CONTROLS_SHOWN);

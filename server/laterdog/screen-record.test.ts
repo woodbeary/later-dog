@@ -107,6 +107,10 @@ describe("what a turn did on screen", () => {
     ["a masked value", "Use •••"],
     ["a long opaque token", "a8f3k2m9q1z7x4c6v0b5n2j8h3"],
     ["a key", "sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789"],
+    ["a one part path inside words", "Go to /settings"],
+    ["a numbered host with a path", "Open 10.0.0.1/admin/reset"],
+    ["a host with a path", "Go to intranet/payroll-2026"],
+    ["a script address", "javascript:"],
   ])("does not name a control after %s", (_what, name) => {
     const screen = record(
       row("type_text", { text: "velvet armchair" }),
@@ -116,6 +120,86 @@ describe("what a turn did on screen", () => {
       row("page_click", { ref: "e1" }, said("Clicked e1.")),
     );
     expect(screen).toEqual({ sites: ["shop.example"], clicks: 1, typing: 1 });
+  });
+
+  it.each([
+    ["the chat engines", "mcp__computer__", (text: string) => ({ ok: true, result: text })],
+    ["the pi engine", "computer_", (text: string) => ({ content: said(text), details: {} })],
+  ])("names controls from readings as %s store them", (_engine, prefix, stored) => {
+    expect(record(
+      row(`${prefix}page_read`, {}, stored('Page: Shop (https://shop.example/)\nbutton "Add to cart" [e1]')),
+      row(`${prefix}page_click`, { ref: "e1" }, stored("Clicked e1.")),
+    )).toEqual({ controls: ["Add to cart"], clicks: 1 });
+  });
+
+  it("does not name a control with a secret in it that reached the row unhidden", () => {
+    const unhidden: ScreenRecordRow = { kind: "activity", turnId: "t1", tool: { name: "page_read", ok: true, output: JSON.stringify(said('button "Reveal password: hunter2hunter2" [e1]')) } };
+    expect(record(unhidden, row("page_click", { ref: "e1" }))).toEqual({ clicks: 1 });
+  });
+
+  it.each([
+    ["hunter2!", "Use hunter2"],
+    ["meet me at Bluebird, tomorrow", "Bluebird"],
+    ["Dear Bob, I quit.", "Bob"],
+    ["Alexandra Johnson", "Alexandra J"],
+    ["symptoms: oncology, referral", "Remove oncology"],
+    ["bob", "Message Bob"],
+    ["東京のホテル", "ホテル"],
+    ["東京", "東京の天気"],
+  ])("after typing %j, leaves a control called %j unnamed", (text, name) => {
+    expect(record(
+      row("type_text", { text }),
+      row("page_read", {}, page(`button "${name}" [e1]`)),
+      row("page_click", { ref: "e1" }),
+    )).toEqual({ clicks: 1, typing: 1 });
+  });
+
+  it("still names ordinary controls that only share letters with what was typed or opened", () => {
+    const names = ["Accept all", "New message", "Address book", "All"];
+    expect(record(
+      row("open_url", { url: "https://shop.example/?filter=all&tab=new" }),
+      row("type_text", { text: "add" }),
+      row("page_read", {}, page(...names.map((name, index) => `button "${name}" [e${index}]`))),
+      ...names.map((_, index) => row("page_click", { ref: `e${index}` })),
+    )).toEqual({ sites: ["shop.example"], controls: ["Accept all", "New message", "Address book"], clicks: 4, typing: 1 });
+  });
+
+  it("does not name a control after something typed or opened in an earlier turn", () => {
+    expect(screenRecord([
+      row("mcp__computer__type_text", { text: "dinner at blue lagoon friday" }, said("done"), true, "t0"),
+      row("mcp__computer__open_url", { url: "https://shop.example/s?q=winter+coats" }, said("done"), true, "t0"),
+      row("page_read", {}, page('link "dinner at blue lagoon friday" [e1]', 'link "Results for winter coats" [e2]', 'button "Send" [e3]')),
+      row("page_click", { ref: "e1" }), row("page_click", { ref: "e2" }), row("page_click", { ref: "e3" }),
+    ], "t1")).toEqual({ controls: ["Send"], clicks: 3 });
+  });
+
+  it("does not hide common buttons for a word typed in an earlier turn or held in an address", () => {
+    const names = ["Send", "Report", "Account", "Add to cart"];
+    expect(screenRecord([
+      row("type_text", { text: "please send the report about your account" }, said("done"), true, "t0"),
+      row("open_url", { url: "https://shop.example/in?next=/cart&redirect=https://shop.example/account/home" }),
+      row("page_read", {}, page(...names.map((name, index) => `button "${name}" [e${index}]`))),
+      ...names.map((_, index) => row("page_click", { ref: `e${index}` })),
+    ], "t1")).toEqual({ sites: ["shop.example"], controls: names, clicks: 4 });
+  });
+
+  it.each([["filled", true], ["failed to fill", false]])("once a saved detail is %s, names only controls listed before that", (_what, ok) => {
+    const screen = record(
+      row("page_read", {}, page('button "Sign in" [e1]')),
+      row("fill_secure_field", { form_id: "f1", field_id: "username", x: 1, y: 1 }, said("done"), ok),
+      row("page_click", { ref: "e1" }),
+      row("page_read", {}, page('button "Continue as jsmith_99" [e2]')),
+      row("page_click", { ref: "e2" }),
+    );
+    expect(screen).toEqual({ controls: ["Sign in"], clicks: 2, ...(ok ? { secureFills: 1 } : {}) });
+  });
+
+  it("names no control when what was typed was hidden before it was stored", () => {
+    expect(record(
+      row("type_text", { text: "api_key=zebra-mango-lantern" }),
+      row("page_read", {}, page('button "Copy zebra-mango-lantern" [e1]', 'button "Done" [e2]')),
+      row("page_click", { ref: "e1" }), row("page_click", { ref: "e2" }),
+    )).toEqual({ clicks: 2, typing: 1 });
   });
 
   it("names no control when what was typed cannot be read back", () => {
