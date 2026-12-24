@@ -35,6 +35,17 @@ def x_screen():
     return screen["size"], grab
 
 click.x_screen = x_screen
+FRONT = {"id": None}
+COVERS = {"yes": False, "asked": []}
+click.front = lambda: FRONT["id"]
+
+def covers(window, across, down):
+    COVERS["asked"].append([window, across, down])
+    if COVERS["yes"] is None:
+        raise OSError("gone")
+    return COVERS["yes"]
+
+click.covers = covers
 
 def painted(frame, x, y, wide, high, value=200, size=SIZE):
     out = bytearray(frame)
@@ -52,7 +63,7 @@ def button(frame, x, y, seed=1, size=SIZE):
 
 def look(*frames, size=SIZE, kept="aa"):
     screen["size"], screen["frames"] = size, list(frames)
-    click.keep(kept)
+    click.keep(kept, "front")
 
 def judge(now, x=320, y=300, size=SIZE, kept="aa"):
     screen["size"], screen["frames"] = size, [now]
@@ -68,6 +79,9 @@ cases = {
     "changed elsewhere": seen(PAGE, painted(PAGE, 0, 0, 100, 100)),
     "caret": seen(PAGE, painted(PAGE, 320, 290, 2, 20, 255)),
     "wider than a caret": seen(PAGE, painted(PAGE, 320, 290, 4, 20, 255)),
+    "as big as a digit": seen(PAGE, painted(PAGE, 310, 290, 20, 20, 255)),
+    "wider than a digit": seen(PAGE, painted(PAGE, 310, 290, 21, 20, 255)),
+    "taller than a digit": seen(PAGE, painted(PAGE, 310, 290, 20, 21, 255)),
     "another label": seen(PAGE, button(BLANK, 288, 284, seed=2)),
     "moved down": seen(PAGE, button(BLANK, 288, 324)),
     "moved up": seen(PAGE, button(BLANK, 288, 164)),
@@ -75,7 +89,7 @@ cases = {
     "moved past the reach": seen(PAGE, button(BLANK, 288, 485)),
     "covered": seen(PAGE, painted(PAGE, 200, 200, 300, 200, 90)),
     "nearer of two": seen(PAGE, button(button(BLANK, 288, 348), 288, 188)),
-    "a blank target is not searched for": seen(BLANK, painted(BLANK, 300, 290, 20, 10)),
+    "a blank target is not searched for": seen(BLANK, painted(BLANK, 300, 288, 30, 24)),
     "a single rule is not searched for": seen(painted(BLANK, 0, 299, WIDE, 1), painted(BLANK, 0, 340, WIDE, 1)),
     "top left corner": seen(button(BLANK, 0, 0), button(BLANK, 0, 40), 0, 0),
     "bottom right corner": seen(button(BLANK, 576, 568), button(BLANK, 576, 568), 639, 599),
@@ -84,7 +98,7 @@ cases = {
 busy = painted(PAGE, 300, 290, 16, 16, 99)
 look(PAGE, busy)
 cases["restless"] = judge(painted(PAGE, 300, 290, 16, 16, 150))
-cases["changed beside something restless"] = judge(painted(painted(PAGE, 300, 290, 16, 16, 150), 345, 295, 6, 12, 40))
+cases["changed beside something restless"] = judge(painted(painted(PAGE, 300, 290, 16, 16, 150), 338, 286, 14, 28, 40))
 cases["restless but not now"] = judge(PAGE)
 look(PAGE, painted(PAGE, 320, 290, 2, 20, 255))
 cases["a blink between grabs hides nothing"] = judge(button(BLANK, 288, 284, seed=2))
@@ -125,6 +139,104 @@ def broken():
     raise OSError("no display")
 click.x_screen = broken
 cases["line without a screen"] = printed(["check", "aa", "320", "300", "", "m2"])
+click.x_screen = x_screen
+
+def clock(frame, x, y, wide, high):
+    look(painted(frame, x, y, wide, high, 120))
+    return judge(painted(frame, x, y, wide, high, 250), x + wide // 2, y + high // 2)
+
+cases["clock: one digit anywhere"] = clock(PAGE, 320, 300, 7, 10)
+cases["clock: rolls over in the top bar"] = clock(BLANK, 560, 8, 40, 10)
+cases["clock: rolls over in the bottom bar"] = clock(BLANK, 560, 582, 40, 10)
+cases["clock: as wide as the rule allows"] = clock(BLANK, 560, 8, 48, 16)
+cases["clock: too wide for the bar"] = clock(BLANK, 560, 8, 49, 10)
+cases["clock: too tall for the bar"] = clock(BLANK, 560, 8, 40, 17)
+cases["clock: the same text away from the bars"] = clock(BLANK, 300, 300, 40, 10)
+
+def raised(front, over, now=PAGE):
+    FRONT["id"] = "41"
+    look(PAGE)
+    FRONT["id"], COVERS["yes"], COVERS["asked"] = front, over, []
+    return {**judge(now), "asked": COVERS["asked"]}
+
+cases["window: came to the front over the point"] = raised("42", True)
+cases["window: came to the front elsewhere"] = raised("42", False)
+cases["window: the same one as before"] = raised("41", True)
+cases["window: cannot be asked about"] = raised("42", None, button(BLANK, 288, 284, seed=2))
+
+FRONT["id"] = "41"
+
+def keys(now, size=SIZE):
+    screen["size"], screen["frames"] = size, [now]
+    return click.check("aa")
+
+look(PAGE)
+cases["keys: untouched"] = keys(PAGE)
+cases["keys: a caret blinks"] = keys(painted(PAGE, 320, 290, 2, 20, 255))
+cases["keys: a clock ticks"] = keys(painted(PAGE, 590, 8, 40, 10, 250))
+cases["keys: a dialog appears"] = keys(painted(PAGE, 150, 200, 300, 180, 90))
+cases["keys: resized"] = keys(bytes(WIDE * 4 * 500), size=(WIDE, 500, WIDE * 4))
+FRONT["id"] = "42"
+cases["keys: another window is in front"] = keys(PAGE)
+FRONT["id"] = None
+cases["keys: no window to compare"] = keys(PAGE)
+FRONT["id"] = "41"
+look(PAGE, painted(PAGE, 0, 100, 300, 300, 33))
+cases["keys: an animation that was already moving"] = keys(painted(PAGE, 0, 100, 300, 300, 77))
+cases["keys: a dialog beside that animation"] = keys(painted(painted(PAGE, 0, 100, 300, 300, 77), 340, 100, 280, 300, 90))
+
+def exit_code(arguments):
+    import io
+    held, sys.stdout = sys.stdout, io.StringIO()
+    try:
+        return click.main(arguments)
+    finally:
+        sys.stdout = held
+
+def guarded(before, now, point=("320", "300"), during=None):
+    look(before)
+    screen["frames"] = [now]
+    if during:
+        click.x_screen = during
+    import io
+    held, sys.stdout = sys.stdout, io.StringIO()
+    try:
+        code = click.main(["guard", "bb", "aa", "", "m3", *point])
+        said = sys.stdout.getvalue()
+    finally:
+        sys.stdout = held
+        click.x_screen = x_screen
+    with open(click.kept_path(), "rb") as source:
+        kept = json.loads(source.readline())["picture"]
+    return {"code": code, "verdict": json.loads(said.split("@@ ", 1)[1])["verdict"], "kept": kept}
+
+OTHER = button(BLANK, 288, 284, seed=2)
+DIALOG = painted(PAGE, 150, 200, 300, 180, 90)
+cases["guard: the target changed"] = guarded(PAGE, OTHER)
+cases["guard: the target is the same"] = guarded(PAGE, PAGE)
+cases["guard: a caret blinks"] = guarded(PAGE, painted(PAGE, 320, 290, 2, 20, 255))
+cases["guard: a clock ticks"] = guarded(PAGE, painted(PAGE, 320, 290, 7, 10, 255))
+look(PAGE, painted(PAGE, 300, 290, 16, 16, 99))
+screen["frames"] = [painted(PAGE, 300, 290, 16, 16, 150)]
+cases["guard: an animation"] = {"code": exit_code(["guard", "bb", "aa", "", "m4", "320", "300"])}
+cases["guard: a dialog before typing"] = guarded(PAGE, DIALOG, point=())
+cases["guard: a clock before typing"] = guarded(PAGE, painted(PAGE, 590, 8, 40, 10, 250), point=())
+cases["guard: the screen cannot be read"] = guarded(PAGE, OTHER, during=broken)
+
+def one_grab():
+    served = {"count": 0}
+    def x_screen_once():
+        served["count"] += 1
+        if served["count"] > 1:
+            raise OSError("gone")
+        return SIZE, lambda: OTHER
+    return x_screen_once
+
+cases["guard: refused though the new picture cannot be kept"] = guarded(PAGE, OTHER, during=one_grab())
+for name in os.listdir(FOLDER):
+    os.remove(os.path.join(FOLDER, name))
+screen["frames"] = [OTHER]
+cases["guard: nothing kept"] = {"code": exit_code(["guard", "bb", "aa", "", "m5", "320", "300"])}
 print(json.dumps(cases))
 `;
 
@@ -143,6 +255,28 @@ click.x_screen = lambda: time.sleep(30)
 click.main(["check", "aa", "1", "1", "", "m1"])
 `;
 
+const HANGS_GUARDED = String.raw`
+import importlib.util, sys, time
+
+spec = importlib.util.spec_from_file_location("click", sys.argv[1])
+click = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(click)
+
+click.FOLDER = sys.argv[2]
+click.LIMIT = 0.3
+click.front = lambda: None
+size = (640, 600, 2560)
+click.x_screen = lambda: (size, lambda: bytes(640 * 600 * 4))
+click.keep("aa")
+changed = bytes([9]) * (640 * 600 * 4)
+if sys.argv[3] == "while judging":
+    click.x_screen = lambda: time.sleep(30)
+else:
+    click.x_screen = lambda: (size, lambda: changed)
+    click.keep = lambda *picture: time.sleep(30)
+sys.exit(click.main(["guard", "bb", "aa", "", "m1", "1", "1"]))
+`;
+
 type Found = { verdict: string; share: number | null; shiftY: number | null };
 
 describe.skipIf(!python)("how a click's target is judged against the kept picture", () => {
@@ -155,6 +289,7 @@ describe.skipIf(!python)("how a click's target is judged against the kept pictur
     writeFileSync(join(root, "click.py"), CLICK_TARGET_SCRIPT);
     writeFileSync(join(root, "cases.py"), SCENARIOS);
     writeFileSync(join(root, "hangs.py"), HANGS);
+    writeFileSync(join(root, "hangs-guarded.py"), HANGS_GUARDED);
     cases = JSON.parse((await run(python, ["-I", join(root, "cases.py"), join(root, "click.py"), join(root, "shm")], { timeout: 60_000 })).stdout);
   }, 90_000);
   afterAll(() => { rmSync(root, { recursive: true, force: true }); });
@@ -165,7 +300,7 @@ describe.skipIf(!python)("how a click's target is judged against the kept pictur
     expect(cases.same).toEqual({ verdict: "same", share: 0, shiftY: null });
     expect(cases["changed elsewhere"]).toEqual({ verdict: "same", share: 0, shiftY: null });
     expect(cases.caret).toEqual({ verdict: "caret", share: 0.0195, shiftY: null });
-    expect(cases["wider than a caret"]!.verdict).toBe("changed");
+    expect(cases["wider than a caret"]!.verdict).toBe("tick");
     expect(cases["another label"]!.verdict).toBe("changed");
     expect(cases["another label"]!.share).toBeGreaterThan(0.9);
   });
@@ -211,6 +346,59 @@ describe.skipIf(!python)("how a click's target is judged against the kept pictur
   it("prints one marked line, with the time the check added, also when the screen cannot be read", () => {
     expect(cases.line).toMatch(/^@@laterdog-click m1@@ \{"verdict":"same","share":0\.0,"shiftY":null,"ms":\d+\}\n$/);
     expect(cases["line without a screen"]).toMatch(/^@@laterdog-click m2@@ \{"verdict":"no-look","share":null,"shiftY":null,"ms":\d+\}\n$/);
+  });
+
+  it("takes a clock or a counter tick under the click for a tick, and only a bar clock that is bigger", () => {
+    expect(verdicts("as big as a digit", "wider than a digit", "taller than a digit").map(([, verdict]) => verdict)).toEqual(["tick", "changed", "changed"]);
+    expect(verdicts("clock: one digit anywhere", "clock: rolls over in the top bar", "clock: rolls over in the bottom bar", "clock: as wide as the rule allows").map(([, verdict]) => verdict))
+      .toEqual(["tick", "tick", "tick", "tick"]);
+    expect(verdicts("clock: too wide for the bar", "clock: too tall for the bar", "clock: the same text away from the bars").map(([, verdict]) => verdict))
+      .toEqual(["changed", "changed", "changed"]);
+  });
+
+  it("judges the whole screen for keys, leaving out carets, clocks and what was already moving", () => {
+    const seen = (name: string) => cases[`keys: ${name}`] as unknown as { verdict: string; share: number | null; window: boolean };
+    expect(seen("untouched")).toEqual({ verdict: "same", share: 0, window: false });
+    expect(seen("a caret blinks")).toMatchObject({ verdict: "caret", window: false });
+    expect(seen("a clock ticks")).toMatchObject({ verdict: "small", window: false });
+    expect(seen("a clock ticks").share).toBeLessThan(0.05);
+    expect(seen("a dialog appears")).toMatchObject({ verdict: "changed", window: false });
+    expect(seen("another window is in front")).toEqual({ verdict: "changed", share: 0, window: true });
+    expect(seen("no window to compare")).toMatchObject({ verdict: "same", window: false });
+    expect(seen("an animation that was already moving")).toMatchObject({ verdict: "restless", window: false });
+    expect(seen("a dialog beside that animation")).toMatchObject({ verdict: "changed", window: false });
+    expect(seen("resized")).toEqual({ verdict: "no-look", share: null, window: false });
+  });
+
+  it("refuses with its own exit code only when the target changed, and keeps the screen it refused on", () => {
+    expect(cases["guard: the target changed"]).toEqual({ code: 3, verdict: "changed", kept: "bb" });
+    expect(cases["guard: a dialog before typing"]).toEqual({ code: 3, verdict: "changed", kept: "bb" });
+    expect(cases["guard: refused though the new picture cannot be kept"]).toEqual({ code: 3, verdict: "changed", kept: "aa" });
+    for (const [name, verdict] of [["the target is the same", "same"], ["a caret blinks", "caret"], ["a clock ticks", "tick"]]) {
+      expect([name, cases[`guard: ${name}`]]).toEqual([name, { code: 0, verdict, kept: "aa" }]);
+    }
+    expect(cases["guard: a clock before typing"]).toEqual({ code: 0, verdict: "small", kept: "aa" });
+    expect(cases["guard: an animation"]).toEqual({ code: 0 });
+  });
+
+  it("calls the point changed when another window came to the front over it, however it looks", () => {
+    expect(cases["window: came to the front over the point"]).toEqual({ verdict: "changed", share: 0, shiftY: null, window: true, asked: [[42, 320, 300]] });
+    expect(cases["window: came to the front elsewhere"]).toEqual({ verdict: "same", share: 0, shiftY: null, asked: [[42, 320, 300]] });
+    expect(cases["window: the same one as before"]).toEqual({ verdict: "same", share: 0, shiftY: null, asked: [] });
+    expect(cases["window: cannot be asked about"]).toMatchObject({ verdict: "changed", shiftY: null });
+    expect(cases["window: cannot be asked about"]).not.toHaveProperty("window");
+  });
+
+  it("lets the input through when it cannot judge", () => {
+    expect(cases["guard: the screen cannot be read"]).toEqual({ code: 0, verdict: "no-look", kept: "aa" });
+    expect(cases["guard: nothing kept"]).toEqual({ code: 0 });
+  });
+
+  it("lets the input through when judging hangs, and still refuses when only keeping the new screen hangs", async () => {
+    const ran = (when: string) => run(python, ["-I", join(root, "hangs-guarded.py"), join(root, "click.py"), join(root, "shm"), when], { timeout: 20_000 })
+      .then(() => 0, (error: { code: number }) => error.code);
+    expect(await ran("while judging")).toBe(0);
+    expect(await ran("while keeping")).toBe(3);
   });
 
   it("gives up on a screen that does not answer, saying nothing", async () => {

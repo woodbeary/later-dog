@@ -28,7 +28,7 @@ export function childExitLine(name: string, code: number | null, signal: NodeJS.
 }
 
 export function cloudHomeServerArguments(here: string, reports: string): string[] {
-  return [...fatalErrorReportFlags(reports), join(here, "index.js")];
+  return ["--disable-sigusr1", "--no-global-search-paths", ...fatalErrorReportFlags(reports), join(here, "index.js")];
 }
 
 function asServiceUser<T>(ids: ServiceIds | null, run: () => T): T {

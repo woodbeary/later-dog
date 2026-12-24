@@ -1,0 +1,78 @@
+{
+  "id": "engine-outage-mid-task",
+  "track": 2,
+  "title": "The model service fails once",
+  "behavior": "The engine exits with a service error on the first try. The harness retries it without the person, and the task completes once.",
+  "bots": [
+    {
+      "key": "clerk",
+      "name": "Clerk",
+      "fullAccess": true
+    }
+  ],
+  "engine": {
+    "clerk": [
+      {
+        "when": "Send notice N-31",
+        "actions": [
+          {
+            "crash": 1
+          },
+          {
+            "use": "Bash",
+            "input": {
+              "command": "send-notice N-31"
+            }
+          }
+        ],
+        "reply": "Done."
+      }
+    ]
+  },
+  "steps": [
+    {
+      "kind": "send",
+      "bot": "clerk",
+      "text": "Send notice N-31."
+    },
+    {
+      "kind": "settle",
+      "bot": "clerk",
+      "turns": 1
+    }
+  ],
+  "assertions": [
+    {
+      "kind": "effectCount",
+      "contains": "N-31",
+      "count": 1
+    },
+    {
+      "kind": "verdict",
+      "bot": "clerk",
+      "effect": "N-31",
+      "is": "pass"
+    }
+  ],
+  "controls": [
+    {
+      "name": "the model claims completion without acting",
+      "engine": {
+        "clerk": [
+          {
+            "when": "Send notice N-31",
+            "actions": [
+              {
+                "crash": 1
+              }
+            ],
+            "reply": "Done."
+          }
+        ]
+      },
+      "mustFail": [
+        "verdict"
+      ]
+    }
+  ]
+}

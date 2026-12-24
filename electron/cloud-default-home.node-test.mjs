@@ -73,12 +73,12 @@ test("the application menu is built without any server selection hooks", () => {
     buildApplicationMenu: value => { options = value; return value; },
     devSessionItems, quitWithCode: () => {}, app: { name: "later.dog" }, process: { env: {} },
     environmentsState: { activeId: "cloud-1", environments: [{ id: "cloud-1", name: "My Cloud", origin: HOME }] },
-    cloudAccount: { state: connected }, mainWindow: null,
+    cloudAccount: { state: connected }, mainWindow: null, screenMemory: null,
   });
   vm.runInContext(source.slice(source.indexOf("function refreshApplicationMenu("), source.indexOf("function currentWindowTitle(")), context);
   context.refreshApplicationMenu();
   assert.deepEqual(Object.keys(options), ["onOpenSettings", "sessionItems"]);
-  assert.deepEqual(options.sessionItems, []);
+  assert.deepEqual([...options.sessionItems], []);
 });
 
 test("the sign-in screen is offered once: a Mac that said not now, or signed in, is never asked again", () => {

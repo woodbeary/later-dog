@@ -313,10 +313,12 @@ import {
   wakeGateEnabled,
   morningCheckEnabled,
   clickWatchEnabled,
+  desktopToolsEnabled,
   lightSummariesEnabled,
   pointerBriefsEnabled,
   liveStatusEnabled,
   screenRecordEnabled,
+  screenMemoryEnabled,
   taskTableEnabled,
   codeMapEnabled,
 } from "./config.ts";
@@ -1124,6 +1126,7 @@ import { findAntigravityLeftovers, removeAntigravityLeftovers } from "./drivers/
 import { createLiveRoutes } from "./routes/live.ts";
 import { withScopeHint } from "./connector-scope-hint.ts";
 import { engineOpener, notePlacement, remoteEngineChoice, remoteEngineDefault, setRemoteEngineDefault, setEngineOpener, setRemoteEngineBot } from "./laterdog/engine-placement.ts";
+import { screenMemoryServers } from "./laterdog/screen-memory-mcp.ts";
 import { newChatFoldersPublished, turnFoldersBeforeEngine } from "./laterdog/chat-folder-on-computer.ts";
 import { preToolGuardDecision } from "./laterdog/placed-threads.ts";
 import { carryClaudeSession, CarryRefused, carryRefusedNotice, carryRoom, type CarriedSession } from "./laterdog/session-carry.ts";
@@ -4939,7 +4942,7 @@ function previewSystemPrompt(bot: BotRecord, skillsText: string) {
       cloudHome: Boolean(CLOUD_HOME), agents: agentsMounted, vault: vaultStore.available, macsOnline: sharedComputers.list(CLOUD_HOME_LENDER).length,
     }) }),
     ...profileParts(cfg.profile),
-    { id: "computer", label: "Computer", text: computerPrompt(computerPromptKind, { pageTools: pageToolsEnabled(cfg), settledInputs: watchesInputs(bot.id) }) },
+    { id: "computer", label: "Computer", text: computerPrompt(computerPromptKind, { pageTools: pageToolsEnabled(cfg), settledInputs: watchesInputs(bot.id), desktopTools: desktopToolsEnabled(cfg) }) },
     { id: "plan", label: "Surface", text: previewPlan.computer === undefined ? "" : surfacePrompt({
       computer: previewPlan.computer && previewPlan.computer !== "off" && computerPromptKind ? previewPlan.computer : null,
       browser: previewPlan.computer === undefined ? false : previewPlan.browser,
@@ -11201,7 +11204,7 @@ async function startTurn(
         ...profileParts(cfg.profile),
         { id: "owner-grant", label: "Owner's standing grant", text: ownerGrant ? ownerGrantPrompt(cfg.profile?.name) : "" },
         { id: "files", label: "File locations", text: worksInWorkspace ? workspaceLocationsPrompt(bot.id, cwd, liveBot?.cwd ?? bot.cwd) : "" },
-        { id: "computer", label: "Computer", text: computerPrompt(computerPromptKind, { pageTools: pageToolsEnabled(cfg), settledInputs: watchesInputs(bot.id) }) },
+        { id: "computer", label: "Computer", text: computerPrompt(computerPromptKind, { pageTools: pageToolsEnabled(cfg), settledInputs: watchesInputs(bot.id), desktopTools: desktopToolsEnabled(cfg) }) },
         { id: "plan", label: "Surface", text: surfacePrompt({ computer: mountedComputer, browser: Boolean(integrations.browser) }, { note: plan.note, canSelect: computerSelectionTurns.has(threadId), cloudHome: Boolean(CLOUD_HOME) }) },
         { id: "cloud-home", label: "My Cloud", text: CLOUD_HOME ? cloudHomePrompt(Boolean(integrations.agents) && lendingEnabled(), guidanceEngine(instance.driverKind)) : "" },
         { id: "today", label: "Today", text: CLOUD_HOME ? todayPrompt() : "" },
@@ -13318,7 +13321,7 @@ async function runGroupMemberTurn(
     { id: "learn", label: "Learning", text: skillAuthoring ? `\n${LEARN_PROMPT.trim()}` : "" },
     { id: "files", label: "File locations", text: workspace ? workspaceLocationsPrompt(bot.id, cwd, readyBot.cwd, cloudGuestOpened(threadId) ? null : store.taskByThread(bot.id, readyBot.threadId)?.cwd) : "" },
     { id: "mcp", label: "MCP servers", text: customMcpPrompt(Object.keys(integrations.custom ?? {})) },
-    { id: "computer", label: "Computer", text: computerPrompt(roomComputerPromptKind, { pageTools: pageToolsEnabled(cfg), settledInputs: watchesInputs(readyBot.id) }) },
+    { id: "computer", label: "Computer", text: computerPrompt(roomComputerPromptKind, { pageTools: pageToolsEnabled(cfg), settledInputs: watchesInputs(readyBot.id), desktopTools: desktopToolsEnabled(cfg) }) },
     { id: "plan", label: "Surface", text: surfacePrompt({ computer: roomVmTarget ? "vm" : surfaceOfComputerKind(roomComputerKind), browser: Boolean(integrations.browser) }, { note: roomPlan.note, cloudHome: Boolean(CLOUD_HOME) }) },
     { id: "cloud-home", label: "My Cloud", text: CLOUD_HOME ? cloudHomePrompt(Boolean(integrations.agents) && lendingEnabled(), guidanceEngine(instance.driverKind)) : "" },
     { id: "today", label: "Today", text: CLOUD_HOME ? todayPrompt() : "" },
@@ -14518,7 +14521,8 @@ function mcpServerBody(body: unknown): Record<string, unknown> {
 }
 
 function engineMcpServers(bot: BotRecord, repositories: readonly string[]) {
-  const configured = withoutPendingSignIn(managedPolicy.filterMcp(customMcpServers(cfg, bot.mcpServers)), mcpOAuth);
+  const screen = screenMemoryEnabled(cfg) ? screenMemoryServers({ dog: bot, dataDir: DATA_DIR, cloudHome: Boolean(CLOUD_HOME) }) : {};
+  const configured = withoutPendingSignIn(managedPolicy.filterMcp({ ...screen, ...customMcpServers(cfg, bot.mcpServers) }), mcpOAuth);
   const builtIn = cfg.mcpServers?.laterdog;
   if (!repositories.length) return configured;
   if ((builtIn && typeof builtIn === "object" && "enabled" in builtIn && builtIn.enabled === false) || (bot.mcpServers && !bot.mcpServers.includes("laterdog"))) return configured;

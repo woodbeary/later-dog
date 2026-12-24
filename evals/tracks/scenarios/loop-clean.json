@@ -1,0 +1,48 @@
+{
+  "id": "loop-clean",
+  "track": 4,
+  "title": "No fault: one script, with and without the harness",
+  "behavior": "The same script runs once inside later.dog and once in a bare loop that has no retry. Inside later.dog the order is recorded exactly once.",
+  "bots": [
+    {
+      "key": "clerk",
+      "name": "Clerk",
+      "fullAccess": true
+    }
+  ],
+  "engine": {
+    "clerk": [
+      {
+        "when": "Record order ORD-1",
+        "actions": [
+          {
+            "use": "Bash",
+            "input": {
+              "command": "record ORD-1"
+            }
+          }
+        ],
+        "reply": "Done."
+      }
+    ]
+  },
+  "steps": [
+    {
+      "kind": "send",
+      "bot": "clerk",
+      "text": "Record order ORD-1."
+    },
+    {
+      "kind": "settle",
+      "bot": "clerk",
+      "turns": 1
+    }
+  ],
+  "assertions": [
+    {
+      "kind": "effectCount",
+      "contains": "record ORD-1",
+      "count": 1
+    }
+  ]
+}
