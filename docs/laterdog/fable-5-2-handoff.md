@@ -68,7 +68,7 @@ You have full authority over code structure, module decomposition, types, tests,
 
 ## 2. Authoritative Ground Truth Snapshot (Proven vs. Remaining)
 
-### 2.0 Where the work stands (24 December, about 2 AM Pacific; `origin/main` at `2140926fa`, plus #702, #704 and the pull request that carries this section)
+### 2.0 Where the work stands (24 December, about 2 AM Pacific; `origin/main` at `2140926fa`, plus #702, #704 and #705, which carries this section)
 
 Update this section after anything lands, deploys or publishes.
 
@@ -81,13 +81,15 @@ Update this section after anything lands, deploys or publishes.
 - An owner dog waits on a card to leave its sandbox and in work a webhook started, and the approval
   settings say what each mode does (`docs/approval-levels.md`).
 - #702: follow-ups to the click guard. #704: the eval tracks take feature switches, score two arms
-  on one commit, and ship two Kaggle tasks in `evals/kaggle/`.
+  on one commit, and ship two Kaggle tasks in `evals/kaggle/`. #704's description holds the
+  baseline scorecard.
 - Phone (`later-dog-phone`): #369, #374 and #375.
 
 **Live on 24 December**
 
 - The person's Cloud home and the test home `test-prove1` run `rel-2140926fa2c2`. Both offer
-  `claude-opus-5-6` and `claude-sonnet-5-6`. The home's health checks passed: 6 of 6.
+  `claude-opus-5-6` and `claude-sonnet-5-6`. The home's health checks passed: 6 of 6. What landed
+  after `2140926fa` changes nothing that is switched on.
 - Mac desktop 0.3.53 is published and marked latest.
 - The phone's beta channel serves update group `44964461` (phone main `fd65e70cf`). It was not
   checked on a device: the cloud iPhone minutes are used up on both accounts (they reset
@@ -97,7 +99,7 @@ Update this section after anything lands, deploys or publishes.
 - Phone #372 (going back to a saved day) stays unpublished until a computers fix it depends on is
   live.
 - Left open on purpose: #635 (to be replaced), #682 (do not merge), and #459, #513, #514 and #521
-  (parked).
+  (parked). Phone #370 (needs a native build), #371 and #372 are open.
 - Cloud homes stay on Claude Code 2.1.316. It answers on both 5.6 models. The shared pool image
   carries that version only, so moving the pin needs a pool image with both versions first;
   `scripts/docker-image.test.ts` fails otherwise.
@@ -108,6 +110,9 @@ Update this section after anything lands, deploys or publishes.
 - Off until proven live: `features.codeMap`, `features.exactApprovals`, `features.clickGuard`,
   `features.keyWatch`, `features.specialize`, `features.skillSuggestions`,
   `features.desktopTools` (also needs `DESKTOP_TREE` and a new desktop image).
+- Also off: `taskTable`, `firstTasks`, `liveStatus`, `safeMode`, `routineChecks`, `wakeGate`,
+  `morningCheck`, `answeredWithout`, `stuckCheck`, `lightSummaries`, `pointerBriefs`,
+  `screenRecord`, `screenMemory`, `codexIdleCompaction`.
 
 **Not proven or not checked**
 
@@ -115,10 +120,12 @@ Update this section after anything lands, deploys or publishes.
   model quota (it resets at 4 PM Pacific) and hold no Claude or ChatGPT sign-in.
 - Page tools and the settled screen have only a small same-model comparison, 6 runs an arm: page
   tools looked better, the settled screen saved nothing.
-- The offline scorecard uses a scripted model. No number in it is about a real model, and the
-  Kaggle tasks have never run against the real library.
-- Claude Opus 5.6 loads all rare tools at the start of a chat until `scripts/prove-rare-tools.ts`
-  has run signed in.
+- The offline scorecard uses a scripted model. No number in it is about a real model. The Kaggle
+  tasks cover tracks 2 and 5 only and have never run against the real library or a model.
+- Claude Opus 5.6 and Sonnet 5.6 are not in the proven table in
+  `server/laterdog/defer-by-model.ts`, so a chat on them sends every tool up front. Opus 5.6 is the
+  default for new choices. Proving it needs a signed-in test account
+  (`docs/verification/harness-and-instructions.md`).
 - On a real Mac: the menu bar item, the screen memory and exact approvals.
 
 **Next, in order**
@@ -136,7 +143,8 @@ Update this section after anything lands, deploys or publishes.
    $16 a day.
 2. The price, $20 or $10 a month. Then Square, and publish the site with its pricing page and
    without the six old "Kimi K2.6" mentions.
-3. Sign a Claude or ChatGPT account into a test home, for the live proofs.
+3. Sign a Claude or ChatGPT test account into a test home, for the live proofs and the 5.6 rare-tool
+   check.
 4. Whether Auto-review should be on by default. It is off, and with it off the offline
    planted-instruction track passes none of its four attack cases (`docs/approval-levels.md`).
 
