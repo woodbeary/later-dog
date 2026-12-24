@@ -117,8 +117,8 @@ node --experimental-strip-types scripts/desktop-perf.ts --playwright /opt/node-t
   --browser /opt/pw-browsers/chromium --label check --out .laterdog-scratch/desktop-perf/check.json --budget
 ```
 
-The merge gate runs the redraw and pixel lines of that file as a test,
-`scripts/desktop-perf-budget-ui.e2e.test.ts`; see
+The merge gate holds four of those lines, the typing and other-dogs redraw
+counts, as a test, `scripts/desktop-perf-budget-ui.e2e.test.ts`; see
 [look-and-speed.md](look-and-speed.md).
 
 - `--budget-quick` runs only the redraw counts and the landing measures (no cold loads, no timed pass) and lists the lines it skipped. It is the short subset: 90 s against 135 s for the full check on the computer below. It does not cover the frame, task and open-time lines of the timed pass, so it does not qualify a change that could slow typing or switching.

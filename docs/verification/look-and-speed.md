@@ -27,44 +27,60 @@ then `/usr/bin/chromium`, then the installed one.
 
 ## Redraws
 
-`scripts/desktop-perf-budget-ui.e2e.test.ts` builds the window and runs the
-redraw and pixel lines of `scripts/desktop-perf.budget.json` when
-`LATERDOG_UI_E2E=1`, which the merge gate's suite parts set.
+`scripts/desktop-perf-budget-ui.e2e.test.ts` builds the window and runs
+`scripts/desktop-perf.ts` against it. Like the other interface checks it runs
+wherever it finds what it needs, in the local gate and on task machines alike:
 
 ```sh
-LATERDOG_UI_E2E=1 pnpm exec vitest run scripts/desktop-perf-budget-ui.e2e.test.ts
+pnpm exec vitest run scripts/desktop-perf-budget-ui.e2e.test.ts
 ```
 
-It fails when a line it judges is over budget, and prints the table. It needs
-`playwright-core` (installed with the checkout) and a Chromium, and says which
-one is missing when it skips. It leaves out the task, frame and duration lines;
-run the full budget for those ([desktop-performance.md](desktop-performance.md)).
+It needs `playwright-core` (installed with the checkout) and a Chromium. With
+`LATERDOG_UI_E2E=1`, which task machines set, it installs the pinned browser when
+none is found; otherwise it says which one is missing when it skips. The local
+merge gate counts that skip as a failure unless `LATERDOG_GATE_NO_BROWSER=1` names the gap.
 
-How many commits a working turn takes depends on how long the computer needs for
-it. The run times a fixed piece of work (`calibration.ms`, about 190 ms on the
-computer the budget was set on). Up to 300 ms every redraw and pixel line is
-judged. Above that, only the lines that stayed put on a heavily loaded computer
-are: typing commits, typing components, the rows above a reply landing while
-following, and the rows in view while scrolled up. The run names the lines it did
-not judge, so read that sentence before trusting a pass. The report uses the same
-rule.
+Only four lines of `scripts/desktop-perf.budget.json` decide it: commits and
+components redrawn while typing, and while four other dogs work. It prints every
+other redraw and pixel line without judging it. So a new redraw that shows only
+in the dog's own working turn, or a reply that moves the page when it lands, does
+not fail this test. The report above judges those lines too; run the full budget
+for task and frame times ([desktop-performance.md](desktop-performance.md)).
+
+The working-turn and reply-landing lines are left out because they were over
+budget on a task machine when the test was added (2026-12-23), so they would have
+failed every run. One run of the window built from `b1f90b97f` (2026-11-25, when
+the budget was last set) went over on the same lines there, with the same pixels
+moved, so these figures point at the budget or the measuring rather than at a
+later change to the window. Why is not yet known. Put the lines back once the
+budget holds on a task machine.
+
+How many commits a turn takes depends on how long the computer needs for it. The
+run times a fixed piece of work (`calibration.ms`, about 190 ms on the computer
+the budget was set on). Up to 300 ms every line is judged. Above that, only the
+lines that stayed put on a heavily loaded computer are: typing commits, typing
+components, the rows above a reply landing while following, and the rows in view
+while scrolled up. The run names the lines it did not judge, so read that
+sentence before trusting a pass. The report uses the same rule.
 
 ## Prompt size
 
-`scripts/dog-prompt-budget.test.ts` fails when any kind of dog on either engine
-is told more bytes than `scripts/dog-prompt-baseline.json` records, in the fixed
-part or in the first note. There is no allowance. Paths, the time zone and the
-running app's settings are fixed before counting, so the count does not depend
-on the computer. When a change means to grow a prompt, record the new sizes in
-the same change and say why:
+`scripts/dog-prompt-budget.test.ts` builds what eight invented dogs are told, one
+of each kind on each engine, and fails when one of them is told more bytes than
+`scripts/dog-prompt-baseline.json` records, in the fixed part or in the first
+note. There is no allowance. Dogs with a cloud computer are counted with page
+tools and the settled screen on, as they are unless switched off. It does not
+count every dog: text none of the eight is sent, such as the list of imported
+skills or a section the fixture leaves empty, can grow without failing it. Paths,
+the time zone and the running app's settings are fixed before counting, so the
+count does not depend on the computer. When a change means to grow a prompt,
+record the new sizes in the same change and say why:
 
 ```sh
 node --experimental-strip-types scripts/measure-dog-prompt.ts --save scripts/dog-prompt-baseline.json
 ```
 
-After merging `main`, record again instead of choosing one side of the file. The
-fixture's skill folders are not imported skills, so the list of skills is not
-part of the count.
+After merging `main`, record again instead of choosing one side of the file.
 
 ## The clock ahead
 

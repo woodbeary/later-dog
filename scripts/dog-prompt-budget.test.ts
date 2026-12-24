@@ -1,3 +1,6 @@
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { DOG_KINDS, ENGINES, RECORD_BASELINE, measure, promptGrowth, readBaseline } from "./measure-dog-prompt.ts";
 
@@ -13,9 +16,6 @@ describe("what every dog is told does not grow unnoticed", () => {
   it("counts the same bytes from a different scratch folder and time zone", async () => {
     const first = await measure();
     const was = { TMPDIR: process.env.TMPDIR, TZ: process.env.TZ };
-    const { mkdtempSync, rmSync } = await import("node:fs");
-    const { tmpdir } = await import("node:os");
-    const { join } = await import("node:path");
     const deeper = mkdtempSync(join(tmpdir(), "a-much-longer-scratch-folder-name-"));
     try {
       process.env.TMPDIR = deeper;
@@ -28,6 +28,22 @@ describe("what every dog is told does not grow unnoticed", () => {
         else process.env[name] = value;
       }
       rmSync(deeper, { recursive: true, force: true });
+    }
+  });
+
+  it("counts what a dog with a cloud computer is sent when nobody switched anything off", async () => {
+    const dump = mkdtempSync(join(tmpdir(), "laterdog-prompt-dump-"));
+    try {
+      await measure(dump);
+      const { PAGE_FIRST_PROMPT } = await import("../server/laterdog/page-tools.ts");
+      const { SETTLED_INPUTS_PROMPT } = await import("../server/system-prompt.ts");
+      for (const dog of ENGINES.flatMap((engine) => ["main", "helpers", "group"].map((kind) => `${kind}-${engine}`))) {
+        const told = readFileSync(join(dump, `${dog}.stable.txt`), "utf8") + readFileSync(join(dump, `${dog}.first-note.txt`), "utf8");
+        expect(told, dog).toContain(PAGE_FIRST_PROMPT.trim());
+        expect(told, dog).toContain(SETTLED_INPUTS_PROMPT.trim());
+      }
+    } finally {
+      rmSync(dump, { recursive: true, force: true });
     }
   });
 

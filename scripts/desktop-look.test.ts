@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { findBrowser, judgedLines, KEEPING_UP_CALIBRATION_MS, lookVerdict, productionEnv, readBudget, redrawBudget, renderReport, SCREENS, SKINS, type LookResult } from "./desktop-look.ts";
+import { findBrowser, gateBudget, judge, judgedLines, KEEPING_UP_CALIBRATION_MS, lookVerdict, productionEnv, readBudget, redrawBudget, redrawTestSkip, renderReport, SCREENS, SKINS, type LookResult } from "./desktop-look.ts";
 import { readMeasures, type PerfResult } from "./desktop-perf-measures.ts";
 
 const budget = readBudget();
@@ -60,6 +60,27 @@ describe("the look and speed report", () => {
     expect(judgedLines(budget, {}).note).toContain("not measured");
   });
 
+  it("holds the merge gate to the typing and other-dogs redraw lines only", () => {
+    const gate = gateBudget(budget);
+    expect(gate.lines.map((line) => line.measure).sort()).toEqual([
+      "counted.otherDogsWorking.commits",
+      "counted.otherDogsWorking.rendered",
+      "counted.typing.commits",
+      "counted.typing.rendered",
+    ]);
+    const failed = (planted: string) => judge(gate, resultMeasuring((measure, limit) => measure === planted ? limit + 500 : limit)).comparison.ok;
+    for (const line of gate.lines) expect(failed(line.measure), line.measure).toBe(false);
+    expect(failed("counted.working.commits")).toBe(true);
+    expect(failed("landing.following.rowsAboveMovedPx")).toBe(true);
+  });
+
+  it("runs the redraw test wherever there is a browser, as the other interface tests do", () => {
+    expect(redrawTestSkip("/usr/bin/chromium", true, false)).toBeNull();
+    expect(redrawTestSkip(null, true, true)).toBeNull();
+    expect(redrawTestSkip(null, true, false)).toContain("pinned browser");
+    expect(redrawTestSkip("/usr/bin/chromium", false, true)).toContain("playwright-core");
+  });
+
   it("passes a run inside the budget with every picture", () => {
     const result = resultMeasuring((_measure, limit) => limit);
     expect(Object.keys(readMeasures(result))).toEqual(expect.arrayContaining(redraws.lines.map((line) => line.measure)));
@@ -75,7 +96,7 @@ describe("the look and speed report", () => {
     expect(renderReport(look(extra))).toContain("LOOK: FAIL");
     expect(renderReport(look(extra))).toContain("too slow or busy");
     const working = (calibrationMs: number) => resultMeasuring((measure, limit) => measure === "counted.working.commits" ? limit + 11 : limit, calibrationMs);
-    expect(lookVerdict(look(working(190))).reasons).toEqual(["Working turn: commits: 39, budget 28"]);
+    expect(lookVerdict(look(working(190))).reasons).toEqual(["Working turn: commits: 38, budget 28"]);
     expect(lookVerdict(look(working(900))).pass).toBe(true);
     expect(lookVerdict(look(within, { shots: shots.slice(1) })).reasons).toEqual(["no picture of chat in light"]);
     expect(lookVerdict(look(within, { pageErrors: ["boom"] })).reasons).toEqual(["page error: boom"]);

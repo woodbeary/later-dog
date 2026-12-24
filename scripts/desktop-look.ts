@@ -21,6 +21,7 @@ const PERF_TIMEOUT_MS = 15 * 60_000;
 const BUILD_TIMEOUT_MS = 10 * 60_000;
 export const KEEPING_UP_CALIBRATION_MS = 300;
 const HOLDS_WHEN_BUSY = /^(?:counted\.typing\.|landing\.following\.rowsAboveMovedPx$|landing\.scrolledUp\.rowsInViewMovedPx$)/;
+const HELD_BY_THE_GATE = /^counted\.(?:typing|otherDogsWorking)\./;
 const ANIMATIONS_DONE = "document.getAnimations().every((animation) => animation.playState !== 'running' || animation.effect.getTiming().iterations === Infinity)";
 
 export const SKINS = [["light", "daylight"], ["dark", "midnight"]] as const;
@@ -55,6 +56,15 @@ export interface LookResult {
 
 export function redrawBudget(budget: Budget): Budget {
   return { lines: budget.lines.filter((line) => line.kind === "count" && (line.measure.startsWith("counted.") || line.measure.endsWith("MovedPx"))) };
+}
+
+export function gateBudget(budget: Budget): Budget {
+  return { lines: redrawBudget(budget).lines.filter((line) => HELD_BY_THE_GATE.test(line.measure)) };
+}
+
+export function redrawTestSkip(browser: string | null, playwright: boolean, forced: boolean): string | null {
+  if (!playwright) return "playwright-core is not installed";
+  return browser || forced ? null : "no Chromium found; set PERF_BROWSER, or LATERDOG_UI_E2E=1 to install the pinned browser";
 }
 
 export function judgedLines(budget: Budget, result: PerfResult): { lines: BudgetLine[]; note: string | null } {

@@ -1,6 +1,7 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { AppConfig } from "../server/config.ts";
 import { isAmbientLaterDogKey } from "../server/testing/laterdog-env.ts";
 
 type Engine = "claude" | "codex";
@@ -52,6 +53,9 @@ export async function measure(dumpDir?: string): Promise<Measurement> {
     const portable = (text: string) => text.replaceAll(DATA_DIR, COUNTED_DATA_DIR);
     const bytesOf = (text: string) => Buffer.byteLength(portable(text), "utf8");
     const sp = await import("../server/system-prompt.ts");
+    const config = await import("../server/config.ts");
+    const pages = await import("../server/laterdog/page-tools.ts");
+    const cloudComputer = { pageTools: pages.pageToolsEnabled({} as AppConfig), settledInputs: config.settledInputsEnabled({} as AppConfig) };
     const ws = await import("../server/workspace.ts");
     const surface = await import("../server/surface.ts");
     const work = await import("../server/laterdog/work-updates.ts");
@@ -115,7 +119,7 @@ export async function measure(dumpDir?: string): Promise<Measurement> {
         { id: "user-profile", label: "About the user", text: sp.userProfileSystemPrompt({ aboutMe: "Sam runs a small online shop and is not a programmer.", askFirst: ["spending money"] }) },
         { id: "owner-grant", label: "Owner's standing grant", text: owner.ownerGrantPrompt(owned) },
         { id: "files", label: "File locations", text: ws.workspaceLocationsPrompt(dogId, join(dir, "chat"), undefined) },
-        { id: "computer", label: "Computer", text: sp.computerPrompt(computer) },
+        { id: "computer", label: "Computer", text: sp.computerPrompt(computer, cloudComputer) },
         { id: "plan", label: "Surface", text: surface.surfacePrompt({ computer: computer ? "cloud" : null, browser: true }, { cloudHome: true }) },
         { id: "cloud-home", label: "My Cloud", text: sp.cloudHomePrompt(true, engine) },
         { id: "today", label: "Today", text: today },
@@ -167,7 +171,7 @@ export async function measure(dumpDir?: string): Promise<Measurement> {
         { id: "routine", label: "Routines", text: `\n${sp.ROUTINE_PROMPT.trim()}` },
         { id: "profile", label: "Profile changes", text: `\n${sp.PROFILE_PROMPT.trim()}` },
         { id: "files", label: "File locations", text: ws.workspaceLocationsPrompt(dogId, join(dir, "chat"), undefined) },
-        { id: "computer", label: "Computer", text: sp.computerPrompt("box") },
+        { id: "computer", label: "Computer", text: sp.computerPrompt("box", cloudComputer) },
         { id: "plan", label: "Surface", text: surface.surfacePrompt({ computer: "cloud", browser: true }, { cloudHome: true }) },
         { id: "cloud-home", label: "My Cloud", text: sp.cloudHomePrompt(true, engine) },
         { id: "today", label: "Today", text: today },
