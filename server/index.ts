@@ -302,6 +302,7 @@ import {
   openCodeProviderKeys,
   settledInputsEnabled,
   exactApprovalsEnabled,
+  firstTasksEnabled,
   clickWatchEnabled,
   lightSummariesEnabled,
   pointerBriefsEnabled,
@@ -859,6 +860,7 @@ import { createLaterDogRoutes } from "./routes/laterdog.ts";
 import { createDogHelloRoutes } from "./routes/dog-hello.ts";
 import type { DamagedData } from "../shared/damaged-data.ts";
 import { personalGreeting, sayFirstHello, type FirstHelloDeps } from "./laterdog/first-hello.ts";
+import { FirstTasks } from "./laterdog/first-tasks.ts";
 import { DogCreateJournal, parseCreateId, parseHello } from "./laterdog/dog-create-once.ts";
 import { createHelpersRoutes } from "./routes/helpers.ts";
 import { availableDogMcpEnvironment } from "./laterdog/dog-access.ts";
@@ -4620,7 +4622,13 @@ if (cfg.features?.autoReview === undefined) {
   saveConfig({ features: { autoReview: false } });
   cfg.features = { ...cfg.features, autoReview: false };
 }
-store.seedIfEmpty();
+const firstTasks = new FirstTasks({
+  store,
+  enabled: () => firstTasksEnabled(cfg),
+  onboarded: () => Boolean(cfg.onboarding?.completedAt || cfg.onboarding?.firstTurnAt),
+});
+const seededDog = store.seedIfEmpty();
+if (seededDog) firstTasks.offer(seededDog.id);
 if (projectAccess?.layout.projects.length) await projectAccess.initialize(projectSelections());
 function projectSelections(): ProjectSelection[] {
   return [
@@ -9857,7 +9865,10 @@ async function acceptDirectSend(
       }
       return startOrQueueDirectMessage(botId, threadId, text, replyTo, sendId, sender, trigger, via);
     },
-  );
+  ).then((receipt) => {
+    if (personPresent) firstTasks.retire(threadId);
+    return receipt;
+  });
 }
 
 async function deliverLateQuestionAnswer(
@@ -14754,6 +14765,7 @@ const firstHelloDeps: FirstHelloDeps = {
   messages: (threadId) => store.messagesFor(threadId),
   patchMessage: (threadId, messageId, patch) => { store.patchMessage(threadId, messageId, patch); },
   personName: () => cfg.profile?.name,
+  offerFirstTasks: (botId) => firstTasks.offer(botId),
   canRun: async (instanceId) => (await describeInstances()).some((instance) =>
     instance.instanceId === instanceId && readingReady(instance.snapshot)),
   start: (botId, threadId, prompt, introducedBy) => startTurn(botId, prompt, { threadId, cardContinuation: true, ...(introducedBy ? { lentBy: introducedBy } : {}) }),
@@ -20335,9 +20347,22 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise
       if (body.dismissed !== undefined && typeof body.dismissed !== "boolean") {
         return json(res, 400, { error: "dismissed must be true or false" });
       }
+      if (existing.card.firstTasks && body.answered !== undefined) {
+        const notYours = cloudGuestSendRefusal(auth, bot.threadId);
+        if (notYours) return json(res, 403, { error: notYours });
+        try {
+          await firstTasks.answer(bot.threadId, existing.id, body.answered, (text, sendId) => acceptDirectSend({
+            botId: bot.id, threadId: bot.threadId, text, sendId, sender: messageSender(auth), trigger: usageTriggerFor(auth),
+            ...typedMessageAuthority({ fromLocalTools: fromLocalTools(auth), session: auth.kind === "session", desktopManaged: DESKTOP_MANAGED }, () => cardAnswererFor(auth)),
+          }));
+        } catch (error) {
+          if (error instanceof DirectSendRefused) return json(res, error.status, error.body);
+          throw error;
+        }
+      }
       const patched = store.patchMessage(bot.threadId, m[2], {
         card: {
-          ...existing.card,
+          ...(store.messagesFor(bot.threadId).find((msg) => msg.id === existing.id)?.card ?? existing.card),
           ...(body.answered !== undefined ? { answered: body.answered } : {}),
           ...(body.dismissed !== undefined ? { dismissed: body.dismissed } : {}),
           ...(CLOUD_HOME && body.answered !== undefined ? { answeredBy: cardAnswererFor(auth) } : {}),

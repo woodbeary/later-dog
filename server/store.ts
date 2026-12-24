@@ -2667,8 +2667,7 @@ export class Store {
     return this.bots.length === 0 && !this.damaged.some((file) => file.name === "bots");
   }
 
-  seedIfEmpty() {
-    if (!this.needsSeed()) return;
-    this.createBot();
+  seedIfEmpty(): BotRecord | null {
+    return this.needsSeed() ? this.createBot() : null;
   }
 }
