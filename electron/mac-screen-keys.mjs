@@ -52,6 +52,24 @@ export function usKeyFor(text) {
   return null;
 }
 
+export function placeKey(typed, usCode, char, flags) {
+  if (usCode >= 0 && /^[0-9]$/.test(char)) return { code: usCode, shift: false };
+  const codes = usCode >= 0 ? [usCode] : [];
+  for (let code = 0; code <= 50; code += 1) if (code !== usCode && code !== 36 && code !== 48 && code !== 49) codes.push(code);
+  codes.push(93, 94);
+  const lower = char.toLowerCase();
+  const shifted = char !== lower;
+  const controlOnly = (flags & 0x40000) !== 0 && (flags & 0x100000) === 0;
+  const tries = lower !== char.toUpperCase()
+    ? [[0x100000, lower, shifted], [0, lower, shifted]]
+    : [[0x100000, char, false], [0, char, false], [0x120000, char, true], [0x20000, char, true]];
+  if (controlOnly && /^[a-z]$/.test(lower)) tries.unshift([0x40000, String.fromCharCode(lower.charCodeAt(0) & 31), shifted]);
+  for (const [layer, wanted, shift] of tries) {
+    for (const code of codes) if (typed(code, layer) === wanted) return { code, shift };
+  }
+  return null;
+}
+
 export function createMacKeys() {
   const heldModifiers = new Map();
   const pressed = new Map();
@@ -67,7 +85,7 @@ export function createMacKeys() {
     const text = keysymText(keysym);
     if (text === null) return null;
     const us = usKeyFor(text);
-    if (us && (flags() & SHORTCUT_FLAGS)) return { code: us.code, shift: us.shift };
+    if (flags() & SHORTCUT_FLAGS) return text === " " ? { code: us.code } : { code: us?.code ?? -1, place: text };
     if (us) return { code: us.code, text, shift: us.shift };
     return { code: 0, text };
   };
@@ -76,6 +94,7 @@ export function createMacKeys() {
     down,
     flags: flags() | (stroke.shift ? MAC_FLAG.shift : 0),
     ...(stroke.text ? { text: stroke.text } : {}),
+    ...(stroke.place ? { place: stroke.place } : {}),
   });
   return {
     flags,

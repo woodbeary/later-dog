@@ -3,7 +3,9 @@ import { EventEmitter } from "node:events";
 import readline from "node:readline";
 import { PassThrough } from "node:stream";
 import { test } from "node:test";
+import vm from "node:vm";
 import { createMacInput, inputLine, MAC_INPUT_PROGRAM, readStatus } from "./mac-screen-input.mjs";
+import { MAC_FLAG, placeKey } from "./mac-screen-keys.mjs";
 
 const b64 = text => Buffer.from(text, "utf8").toString("base64");
 
@@ -37,7 +39,71 @@ test("every pointer, scroll and key action is one line for the Mac", () => {
   assert.equal(inputLine({ kind: "scroll", dy: -50, dx: 0 }), "S -50 0");
   assert.equal(inputLine({ kind: "key", code: 36, down: true, flags: 0 }), "K 36 1 0");
   assert.equal(inputLine({ kind: "key", code: 0, down: false, flags: 0, text: "日本 é" }), `K 0 0 0 ${b64("日本 é")}`);
+  assert.equal(inputLine({ kind: "key", code: 6, down: true, flags: 0x40000, place: "z" }), `L 6 1 262144 ${b64("z")}`);
+  assert.equal(inputLine({ kind: "key", code: -1, down: false, place: "\u0441" }), `L -1 0 0 ${b64("\u0441")}`);
   assert.throws(() => inputLine({ kind: "type" }), /No Mac input/);
+});
+
+function programOnFakeMac(steps, layers) {
+  const posted = [];
+  const said = [];
+  let pumps = 0;
+  const queue = [...steps];
+  const text = value => ({ length: value.length, value });
+  const $ = value => ({ dataUsingEncoding: () => ({ value, base64EncodedStringWithOptions: () => ({ js: b64(value) }) }) });
+  Object.assign($, {
+    NSFileHandle: {
+      fileHandleWithStandardInput: {
+        get availableData() {
+          while (typeof queue[0] === "function") queue.shift()();
+          return text(queue.length ? `${queue.shift()}\n` : "");
+        },
+      },
+      fileHandleWithStandardOutput: { writeData: data => said.push(data.value) },
+    },
+    NSString: { alloc: { initWithDataEncoding: data => ({ js: data.value }) } },
+    NSData: { alloc: { initWithBase64EncodedStringOptions: encoded => text(Buffer.from(encoded, "base64").toString("utf8")) } },
+    CGEventCreateKeyboardEvent: (source, code, down) => ({ code, down }),
+    CGEventSetFlags: (event, flags) => { event.flags = flags; },
+    CGEventPost: (tap, event) => posted.push(event),
+    NSEvent: {
+      eventWithCGEvent: event => ({
+        charactersByApplyingModifiers: mods => {
+          const typed = layers[mods]?.[event.code];
+          return { isNil: () => typed === undefined, js: typed };
+        },
+      }),
+    },
+    NSRunLoop: { currentRunLoop: { runUntilDate: () => { pumps += 1; } } },
+    NSDate: { date: null },
+  });
+  vm.runInNewContext(MAC_INPUT_PROGRAM, { $, ObjC: { import: () => {}, bindFunction: () => {} } });
+  return { posted, said, pumps };
+}
+
+test("the Mac's program presses a shortcut's key by its current layout, and lets go of that same key", () => {
+  assert.ok(MAC_INPUT_PROGRAM.includes(placeKey.toString()));
+  const layers = { [MAC_FLAG.control]: { 16: "\x1a" }, [MAC_FLAG.command]: { 16: "z", 24: "=" }, [MAC_FLAG.command | MAC_FLAG.shift]: { 24: "+" } };
+  const z = down => inputLine({ kind: "key", code: 6, down, flags: down ? MAC_FLAG.control : 0, place: "z" });
+  const { posted, said, pumps } = programOnFakeMac([
+    z(true),
+    () => { layers[MAC_FLAG.control] = { 34: "\x1a" }; },
+    z(false),
+    z(true),
+    z(false),
+    inputLine({ kind: "key", code: 24, down: true, flags: MAC_FLAG.command, place: "+" }),
+    inputLine({ kind: "key", code: -1, down: true, flags: MAC_FLAG.command, place: "\u20ac" }),
+    inputLine({ kind: "key", code: -1, down: false, flags: 0, place: "\u20ac" }),
+  ], layers);
+  assert.deepEqual(said, []);
+  assert.deepEqual(posted, [
+    { code: 16, down: true, flags: MAC_FLAG.control },
+    { code: 16, down: false, flags: 0 },
+    { code: 34, down: true, flags: MAC_FLAG.control },
+    { code: 34, down: false, flags: 0 },
+    { code: 24, down: true, flags: MAC_FLAG.command | MAC_FLAG.shift },
+  ]);
+  assert.equal(pumps, 4);
 });
 
 test("the Mac's answer about permissions and the lock reads as what later.dog needs to know", () => {

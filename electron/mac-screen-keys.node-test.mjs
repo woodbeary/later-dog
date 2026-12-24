@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createMacKeys, createMacPointer, keysymText, MAC_FLAG, RFB_BUTTON, SCROLL_STEP } from "./mac-screen-keys.mjs";
+import { createMacKeys, createMacPointer, keysymText, MAC_FLAG, placeKey, RFB_BUTTON, SCROLL_STEP } from "./mac-screen-keys.mjs";
 
 const KEYSYM = Object.freeze({ shift: 0xffe1, control: 0xffe3, commandFromMac: 0xffe9, optionFromMac: 0xff7e, returnKey: 0xff0d, left: 0xff51, f5: 0xffc2 });
 
@@ -16,14 +16,27 @@ test("typed characters arrive as themselves, whatever the Mac's keyboard layout"
   assert.equal(keysymText(0xff0d), null);
 });
 
-test("Command from a Mac or iPhone viewer makes a shortcut, which goes as the key itself", () => {
+test("Command or Control makes a shortcut, which carries the character for the Mac's layout to place", () => {
   const keys = createMacKeys();
   assert.deepEqual(keys.press(KEYSYM.commandFromMac, true), [{ code: 55, down: true, flags: MAC_FLAG.command }]);
-  assert.deepEqual(keys.press(0x63, true), [{ code: 8, down: true, flags: MAC_FLAG.command }]);
-  assert.deepEqual(keys.press(0x63, false), [{ code: 8, down: false, flags: MAC_FLAG.command }]);
+  assert.deepEqual(keys.press(0x63, true), [{ code: 8, down: true, flags: MAC_FLAG.command, place: "c" }]);
+  assert.deepEqual(keys.press(0x63, true), [{ code: 8, down: true, flags: MAC_FLAG.command, place: "c" }]);
+  assert.deepEqual(keys.press(0x63, false), [{ code: 8, down: false, flags: MAC_FLAG.command, place: "c" }]);
   assert.deepEqual(keys.press(KEYSYM.commandFromMac, false), [{ code: 55, down: false, flags: 0 }]);
   keys.press(KEYSYM.control, true);
-  assert.deepEqual(keys.press(0x63, true), [{ code: 8, down: true, flags: MAC_FLAG.control }]);
+  assert.deepEqual(keys.press(0x63, true), [{ code: 8, down: true, flags: MAC_FLAG.control, place: "c" }]);
+  assert.deepEqual(keys.press(0x43, true), [{ code: 8, down: true, flags: MAC_FLAG.control, place: "C" }]);
+  assert.deepEqual(keys.press(0x2b, true), [{ code: 24, down: true, flags: MAC_FLAG.control, place: "+" }]);
+  assert.deepEqual(keys.press(0x01000000 + 0x441, true), [{ code: -1, down: true, flags: MAC_FLAG.control, place: "\u0441" }]);
+  assert.deepEqual(keys.releaseAll().map(key => key.place), ["\u0441", "+", "C", "c", undefined]);
+});
+
+test("Space and the named keys under Command or Control go as their own keys", () => {
+  const keys = createMacKeys();
+  keys.press(KEYSYM.control, true);
+  assert.deepEqual(keys.press(0x20, true), [{ code: 49, down: true, flags: MAC_FLAG.control }]);
+  assert.deepEqual(keys.press(KEYSYM.left, true), [{ code: 123, down: true, flags: MAC_FLAG.control }]);
+  assert.deepEqual(keys.press(KEYSYM.returnKey, true), [{ code: 36, down: true, flags: MAC_FLAG.control }]);
 });
 
 test("Option still types what the viewer's keyboard made of it", () => {
@@ -79,4 +92,62 @@ test("each wheel step scrolls once, either way, and a closing screen lets go of 
   pointer.move(5, 5, RFB_BUTTON.left);
   assert.deepEqual(pointer.releaseAll(), [{ kind: "up", button: 0, x: 5, y: 5, clicks: 1, flags: 0 }]);
   assert.deepEqual(pointer.releaseAll(), []);
+});
+
+const PLAIN = 0;
+const SHIFT = MAC_FLAG.shift;
+const CONTROL = MAC_FLAG.control;
+const COMMAND = MAC_FLAG.command;
+const layout = layers => (code, mods) => layers[mods]?.[code] ?? "";
+const US = layout({
+  [PLAIN]: { 0: "a", 6: "z", 8: "c", 24: "=" },
+  [SHIFT]: { 0: "A", 6: "Z", 8: "C", 24: "+" },
+  [CONTROL]: { 0: "\x01", 6: "\x1a", 8: "\x03" },
+  [COMMAND]: { 0: "a", 6: "z", 8: "c", 24: "=" },
+  [COMMAND | SHIFT]: { 24: "+" },
+});
+
+test("a shortcut's letter is pressed where the Mac's own layout has it", () => {
+  const german = layout({ [PLAIN]: { 6: "y", 16: "z" }, [CONTROL]: { 6: "\x19", 16: "\x1a" }, [COMMAND]: { 6: "y", 16: "z" } });
+  assert.deepEqual(placeKey(german, 6, "z", CONTROL), { code: 16, shift: false });
+  assert.deepEqual(placeKey(german, 6, "z", COMMAND), { code: 16, shift: false });
+  const french = layout({ [PLAIN]: { 0: "q", 12: "a" }, [CONTROL]: { 0: "\x11", 12: "\x01" }, [COMMAND]: { 0: "q", 12: "a" } });
+  assert.deepEqual(placeKey(french, 0, "a", CONTROL), { code: 12, shift: false });
+  const dvorak = layout({ [PLAIN]: { 8: "j", 34: "c" }, [CONTROL]: { 8: "\x0a", 34: "\x03" }, [COMMAND]: { 8: "j", 34: "c" } });
+  assert.deepEqual(placeKey(dvorak, 8, "c", CONTROL), { code: 34, shift: false });
+  assert.deepEqual(placeKey(dvorak, 8, "c", COMMAND), { code: 34, shift: false });
+  const dvorakQwertyCommand = layout({ [PLAIN]: { 8: "j", 34: "c" }, [CONTROL]: { 8: "\x03" }, [COMMAND]: { 8: "c", 34: "g" } });
+  assert.deepEqual(placeKey(dvorakQwertyCommand, 8, "c", COMMAND), { code: 8, shift: false });
+  assert.deepEqual(placeKey(dvorakQwertyCommand, 8, "c", CONTROL), { code: 8, shift: false });
+  const russian = layout({ [PLAIN]: { 8: "\u0441" }, [COMMAND]: { 8: "c" } });
+  assert.deepEqual(placeKey(russian, 8, "c", COMMAND), { code: 8, shift: false });
+  assert.deepEqual(placeKey(russian, 8, "c", CONTROL), { code: 8, shift: false });
+  assert.deepEqual(placeKey(russian, -1, "\u0441", COMMAND), { code: 8, shift: false });
+});
+
+test("Control alone follows the Control layer, and Command decides whenever it is held", () => {
+  const split = layout({ [CONTROL]: { 34: "\x03" }, [COMMAND]: { 8: "c" } });
+  assert.deepEqual(placeKey(split, 8, "c", CONTROL), { code: 34, shift: false });
+  assert.deepEqual(placeKey(split, 8, "c", COMMAND), { code: 8, shift: false });
+  assert.deepEqual(placeKey(split, 8, "c", COMMAND | CONTROL), { code: 8, shift: false });
+});
+
+test("an uppercase letter or a shifted mark adds Shift, and digits keep their position", () => {
+  assert.deepEqual(placeKey(US, 8, "C", COMMAND), { code: 8, shift: true });
+  assert.deepEqual(placeKey(US, 8, "C", CONTROL), { code: 8, shift: true });
+  assert.deepEqual(placeKey(US, 24, "=", COMMAND), { code: 24, shift: false });
+  assert.deepEqual(placeKey(US, 24, "+", COMMAND), { code: 24, shift: true });
+  const french = layout({ [PLAIN]: { 18: "&" }, [SHIFT]: { 18: "1" }, [COMMAND]: { 18: "&" } });
+  assert.deepEqual(placeKey(french, 18, "1", COMMAND), { code: 18, shift: false });
+});
+
+test("a character the layout cannot type presses nothing, and Return, Tab and Space are never tried", () => {
+  assert.equal(placeKey(US, -1, "\u20ac", COMMAND), null);
+  assert.equal(placeKey(US, -1, "\u0441", CONTROL), null);
+  assert.equal(placeKey(US, -1, "7", COMMAND), null);
+  const asked = [];
+  placeKey((code) => { asked.push(code); return ""; }, 8, "c", COMMAND);
+  assert.equal(asked[0], 8);
+  const codes = [...new Set(asked)].sort((a, b) => a - b);
+  assert.deepEqual(codes, [...Array.from({ length: 51 }, (_, code) => code).filter(code => ![36, 48, 49].includes(code)), 93, 94]);
 });
