@@ -14,6 +14,7 @@ export const DEFAULT_LEASE_MINUTES = 15;
 export const MAX_LEASE_MINUTES = 120;
 export const LEASE_REOPENS = 1;
 export const MAX_CHECK_ROUNDS = 3;
+export const TABLE_IDLE_MS = 24 * 60 * 60_000;
 export const CHECK_STEP_ID = "check";
 export const DEFAULT_CHECK = "Check each task's result against its evidence and the goal.";
 const TEXT_MAX = 4_000;
@@ -81,6 +82,8 @@ export interface PackTable {
   check: TableStep;
   leaseMs: number;
   createdAt: number;
+  touchedAt: number;
+  closedAt?: number;
   rounds: number;
   sentBack?: string;
   outcome?: "done" | "failed";
@@ -102,8 +105,11 @@ export function mayUseTable(table: PackTable, caller: Claimant, standing: Caller
   if (caller.threadId === table.threadId) return true;
   if (standing.guest && !standing.tableGuest) return false;
   if (caller.botId === table.botId && standing.openedFrom === table.threadId) return true;
+  if (standing.guest || standing.tableGuest) return false;
   return table.helpers.includes(caller.botId);
 }
+
+const leads = (table: PackTable, caller: Claimant) => caller.botId === table.botId && caller.threadId === table.threadId;
 
 const STALE = "Refused: that claim no longer holds a task, because its lease ran out or the task was already reported. Nothing was written. Call table_claim again.";
 const OTHERS = "Refused: that claim belongs to another conversation. Nothing was written.";
@@ -146,7 +152,7 @@ function claimedText(table: PackTable, step: TableStep): string {
     lines.push(`Check: ${step.detail}`, "What was reported:", reported(table),
       "Call table_finish with this claim_id, passed true or false, what you found (result) and what shows it (evidence). With passed false, list in reopen any tasks to be done again.");
   } else {
-    lines.push(`Task: ${step.title}`, ...(step.detail ? [step.detail] : []), ...(table.sentBack ? [`The last check sent work back: ${table.sentBack}`] : []),
+    lines.push(`Task: ${step.title}`, ...(step.detail ? [step.detail] : []), ...(table.sentBack ? ["The last check sent work back:", readText("another dog", table.sentBack)] : []),
       "When done, call table_finish with this claim_id, the result and the evidence for it.");
   }
   lines.push(`The lease ends in ${minutes(table.leaseMs)} minutes. Call table_claim with this claim_id before then to keep it longer; after it ends your write is refused.`);
@@ -163,7 +169,8 @@ function shownText(table: PackTable, full: boolean): string {
 function isTable(value: unknown): value is PackTable {
   const table = value as Partial<PackTable> | null;
   return Boolean(table) && typeof table!.id === "string" && typeof table!.botId === "string" && typeof table!.threadId === "string" &&
-    typeof table!.goal === "string" && Array.isArray(table!.helpers) && Array.isArray(table!.tasks) && Boolean(table!.check) && typeof table!.leaseMs === "number";
+    typeof table!.goal === "string" && Array.isArray(table!.helpers) && Array.isArray(table!.tasks) && Boolean(table!.check) && typeof table!.leaseMs === "number" &&
+    typeof table!.touchedAt === "number";
 }
 
 export class PackTableBook {
@@ -197,7 +204,7 @@ export class PackTableBook {
 
   private save(): void {
     const all = this.load();
-    const closed = new Set(all.filter((table) => table.outcome).slice(-KEPT_CLOSED_TABLES));
+    const closed = new Set(all.filter((table) => table.outcome).sort((a, b) => (a.closedAt ?? 0) - (b.closedAt ?? 0)).slice(-KEPT_CLOSED_TABLES));
     this.tables = all.filter((table) => !table.outcome || closed.has(table));
     if (!this.file) return;
     mkdirSync(dirname(this.file), { recursive: true });
@@ -215,6 +222,14 @@ export class PackTableBook {
     this.save();
   }
 
+  drop(gone: (table: PackTable) => boolean): void {
+    const all = this.load();
+    const kept = all.filter((table) => !gone(table));
+    if (kept.length === all.length) return;
+    this.tables = kept;
+    this.save();
+  }
+
   lapse(): void {
     let changed = false;
     for (const table of this.load()) {
@@ -227,12 +242,17 @@ export class PackTableBook {
         if (step === table.check && step.state === "failed") this.close(table, "failed", "The final check was never finished.");
         changed = true;
       }
+      if (!table.outcome && this.now() - table.touchedAt >= TABLE_IDLE_MS && !steps(table).some((step) => step.lease)) {
+        this.close(table, "failed", "No one worked on it for a day.");
+        changed = true;
+      }
     }
     if (changed) this.save();
   }
 
   private close(table: PackTable, outcome: "done" | "failed", reason?: string): void {
     table.outcome = outcome;
+    table.closedAt = this.now();
     if (reason) table.reason = reason;
     for (const step of steps(table)) delete step.lease;
   }
@@ -257,6 +277,7 @@ export class PackTableBook {
       check: { id: CHECK_STEP_ID, title: "Final check", detail: clean(input.check ?? DEFAULT_CHECK), state: "open", lapses: 0 },
       leaseMs: (input.lease_minutes ?? DEFAULT_LEASE_MINUTES) * 60_000,
       createdAt: this.now(),
+      touchedAt: this.now(),
       rounds: 0,
     };
     tables.push(table);
@@ -264,7 +285,7 @@ export class PackTableBook {
     return say(
       `Made table ${table.id} with ${table.tasks.length} tasks (t1${table.tasks.length > 1 ? ` to t${table.tasks.length}` : ""}) and a final check. ` +
       `Now start your helpers and give them the table id: coordinate_bots for a dog you listed in helpers, or start_tasks or your own helpers. ` +
-      `Each calls table_claim, does the task, then table_finish. The table is finished only after the final check, which table_claim hands out once every task is in.`,
+      `Each calls table_claim, does the task, then table_finish. The table is finished only after the final check, which you take with table_claim once every task is in.`,
     );
   }
 
@@ -285,19 +306,21 @@ export class PackTableBook {
       if (input.task_id) {
         step = steps(table).find((entry) => entry.id === input.task_id);
         if (!step) return refuse(404, `Table ${table.id} has no task ${input.task_id}.`);
+        if (step === table.check && !leads(table, caller)) return refuse(403, "The final check is for the conversation that made the table.");
         if (step === table.check && !settled(table)) return refuse(409, "The final check opens once every task is in.");
         if (step.state === "held") return refuse(409, `${step.id} is held by ${step.lease!.name}; a task has one holder at a time. Claim another.`);
         if (step.state !== "open") return refuse(409, `${step.id} is already ${step.state}.`);
       } else {
-        step = table.tasks.find((task) => task.state === "open") ?? (settled(table) && table.check.state === "open" ? table.check : undefined);
+        step = table.tasks.find((task) => task.state === "open") ?? (settled(table) && table.check.state === "open" && leads(table, caller) ? table.check : undefined);
       }
       if (!step) continue;
       step.state = "held";
       step.lease = { ...caller, id: randomUUID(), until: this.now() + table.leaseMs };
+      table.touchedAt = this.now();
       this.save();
       return say(claimedText(table, step));
     }
-    return refuse(409, `Nothing to claim now: every open step is held by someone else. ${open.map((table) => shownText(table, false)).join(" ")}`);
+    return refuse(409, `Nothing to claim now: every open step is held by someone else or waits for the lead. ${open.map((table) => shownText(table, false)).join(" ")}`);
   }
 
   private held(usable: (table: PackTable) => boolean, claimId: string): { table: PackTable; step: TableStep } | undefined {
@@ -315,6 +338,7 @@ export class PackTableBook {
     const lease = found.step.lease!;
     if (lease.botId !== caller.botId || lease.threadId !== caller.threadId) return refuse(403, OTHERS);
     lease.until = this.now() + found.table.leaseMs;
+    found.table.touchedAt = this.now();
     this.save();
     return say(`Kept ${found.step.id} on table ${found.table.id} for another ${minutes(found.table.leaseMs)} minutes.`);
   }
@@ -338,8 +362,10 @@ export class PackTableBook {
     step.evidence = clean(input.evidence);
     step.by = caller.name;
     delete step.lease;
+    table.touchedAt = this.now();
     const answer = checking ? this.checked(table, input.passed!, reopen) : say(
-      `Recorded ${step.id}: ${tally(table)}. ${settled(table) ? "Every task is in; the final check is what is left: call table_claim to take it." : "Call table_claim for another task."}`,
+      `Recorded ${step.id}: ${tally(table)}. ${!settled(table) ? `Call table_claim with table_id ${table.id} for another task.`
+        : leads(table, caller) ? "Every task is in; the final check is what is left: call table_claim to take it." : "Every task is in; the lead runs the final check."}`,
     );
     this.save();
     return answer;

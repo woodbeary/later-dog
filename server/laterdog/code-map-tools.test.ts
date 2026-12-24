@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { PassThrough } from "node:stream";
@@ -13,7 +13,7 @@ import { removeTempDir } from "../testing/cleanup.ts";
 import {
   CODE_MAP_GUEST, CODE_MAP_OFF, CODE_MAP_OUTSIDE, CODE_MAP_PATH, installCodeMap, type CodeMapDeps,
 } from "./code-map-tools.ts";
-import { NO_INDEX, STALE_WARNING } from "./code-map.ts";
+import { indexRepository, NO_INDEX, STALE_WARNING } from "./code-map.ts";
 
 const scratch: string[] = [];
 const folder = (name: string) => {
@@ -168,6 +168,42 @@ describe("what one dog can reach of another's repository", () => {
     expect(own).toContain("no symbol by that name in the index, use normal search");
     expect(own).not.toContain("purr.ts");
     expect(await text("me", "cg_symbol", { file: "../" + theirs.split("/").pop() + "/src/purr.ts" })).toContain("that file is not in the index");
+  });
+
+  it("does not index what a folder was swapped to lead to while a refresh was starting", async () => {
+    const swapped = repository(BARK);
+    const { text, settled } = server({ dog: [swapped] });
+    await text("dog", "cg_symbol", { name: "bark" });
+    write(swapped, { "src/howl.ts": "export function howl() {}\n" });
+    commit(swapped, "two");
+    await text("dog", "cg_symbol", { name: "bark" });
+
+    const aside = `${swapped}-aside`;
+    renameSync(swapped, aside);
+    symlinkSync(theirs, swapped);
+    await settled();
+    rmSync(swapped);
+    renameSync(aside, swapped);
+
+    const answer = await text("dog", "cg_symbol", { name: "purrSecretly" });
+    expect(answer).toContain("no symbol by that name");
+    expect(answer).not.toContain("purr.ts");
+  });
+
+  it("refuses to index a path that is a link when told to take it exactly", async () => {
+    const link = join(folder("links"), "link");
+    symlinkSync(theirs, link);
+    const home = folder("home");
+    await expect(indexRepository({ home, repository: "linked", root: link, exact: true })).rejects.toThrow("leads somewhere else");
+    await expect(indexRepository({ home, repository: "linked", root: link })).resolves.toMatchObject({ files: 1 });
+  });
+
+  it("finds a file named through a linked path to its own folder", async () => {
+    const link = join(folder("links"), "mine");
+    symlinkSync(mine, link);
+    const { text } = server({ dog: [link] });
+    expect(await text("dog", "cg_impact", { files: [join(link, "src/bark.ts")] })).toContain("Changed: src/bark.ts");
+    expect(await text("dog", "cg_symbol", { file: join(link, "src/kennel.ts") })).toContain("Imports: src/bark.ts");
   });
 
   it("maps only the part of a repository a dog's folder covers", async () => {

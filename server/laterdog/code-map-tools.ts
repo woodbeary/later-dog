@@ -152,7 +152,7 @@ export function installCodeMap(deps: CodeMapDeps) {
   const refresh = (repository: string): Promise<boolean> => {
     let run = indexing.get(repository);
     if (!run) {
-      run = indexRepository({ home: deps.dataDir, repository, root: repository })
+      run = indexRepository({ home: deps.dataDir, repository, root: repository, exact: true })
         .then(() => true, () => false)
         .finally(() => indexing.delete(repository));
       indexing.set(repository, run);

@@ -10,7 +10,7 @@ import { codeMapEnabled, taskTableEnabled } from "../config.ts";
 import type { json } from "../harness/http.ts";
 import type { BotRecord } from "../store.ts";
 import {
-  mayUseTable, OPEN_TABLES_PER_CHAT, PackTableBook, progressLine, type Claimant, type PackTable, type TableAnswer,
+  KEPT_CLOSED_TABLES, mayUseTable, OPEN_TABLES_PER_CHAT, PackTableBook, progressLine, TABLE_IDLE_MS, type Claimant, type PackTable, type TableAnswer,
 } from "./pack-table.ts";
 import { installPackTable, PACK_TABLE_PATH, type PackTableStore } from "./pack-table-tools.ts";
 
@@ -122,7 +122,7 @@ describe("the final check", () => {
     const first = claimIdOf(book.claim(BISCUIT, anyone, {}));
     const second = claimIdOf(book.claim(PEPPER, anyone, {}));
     book.finish(BISCUIT, anyone, report(first));
-    expect(text(book.finish(PEPPER, anyone, report(second)))).toContain("the final check is what is left");
+    expect(text(book.finish(PEPPER, anyone, report(second)))).toContain("the lead runs the final check");
     expect(table(book).outcome).toBeUndefined();
     expect(progressLine(table(book))).toBe("Task table, Tidy the yard: 2 of 2 done. Waiting for the final check.");
 
@@ -151,11 +151,26 @@ describe("the final check", () => {
       expect(task(book, "t1").state).toBe("done");
       expect(task(book, "t2")).toEqual({ id: "t2", title: "Patch 2", state: "open", lapses: 0 });
       const again = book.claim(PEPPER, anyone, {});
-      expect(text(again)).toContain(`The last check sent work back: round ${round}: t2 is wrong`);
+      expect(text(again)).toContain(`The last check sent work back:\n<read_text from="another dog">\nround ${round}: t2 is wrong`);
       book.finish(PEPPER, anyone, report(claimIdOf(again)));
     }
     expect(table(book).outcome).toBe("failed");
     expect(progressLine(table(book))).toBe("Task table, Tidy the yard: not finished, 2 of 2 done. The final check sent work back 3 times.");
+  });
+
+  it("is taken only by the conversation that made the table", () => {
+    const book = made(1);
+    const id = table(book).id;
+    const child = { botId: "lead", threadId: "lead-task", name: "Scout" };
+    const only = { ok: false, status: 403, error: "The final check is for the conversation that made the table." };
+    for (const other of [BISCUIT, child]) expect(book.claim(other, anyone, { task_id: "check" })).toEqual(only);
+    const claim = claimIdOf(book.claim(BISCUIT, anyone, {}));
+    expect(text(book.finish(BISCUIT, anyone, report(claim)))).toBe(`Recorded t1: 1 of 1 done. Every task is in; the lead runs the final check.`);
+    for (const other of [BISCUIT, child]) {
+      expect(book.claim(other, anyone, { table_id: id })).toMatchObject({ ok: false, status: 409 });
+    }
+    expect(table(book).check.state).toBe("open");
+    expect(text(book.claim(LEAD, anyone, {}))).toContain("You hold the final check");
   });
 
   it("closes as not finished when the check fails outright or is never finished", () => {
@@ -221,6 +236,56 @@ describe("what a restart keeps", () => {
     expect(readFileSync(file(), "utf8")).not.toContain(key);
   });
 
+  it("keeps a renewed lease across a restart", () => {
+    const before = made(1, 5);
+    const claim = claimIdOf(before.claim(BISCUIT, anyone, {}));
+    clock += 4 * MINUTE;
+    before.claim(BISCUIT, anyone, { claim_id: claim });
+    clock += 4 * MINUTE;
+    const after = new PackTableBook(file(), now);
+    expect(after.finish(BISCUIT, anyone, report(claim)).ok).toBe(true);
+  });
+
+  it("keeps the table that closed last, however long it had been open", () => {
+    const book = new PackTableBook(file(), now);
+    const quick = (lead: Claimant) => {
+      const before = new Set(book.list().map((entry) => entry.id));
+      book.create(lead, { goal: "g", tasks: [{ title: "a" }] }, []);
+      return book.list().find((entry) => !before.has(entry.id))!.id;
+    };
+    const finish = (lead: Claimant, table_id: string) => {
+      book.finish(lead, anyone, report(claimIdOf(book.claim(lead, anyone, { table_id }))));
+      clock += 1;
+      book.finish(lead, anyone, report(claimIdOf(book.claim(lead, anyone, { table_id })), { passed: true }));
+    };
+    const slow = quick(LEAD);
+    const others = Array.from({ length: KEPT_CLOSED_TABLES }, (_, index) => {
+      const lead = { ...LEAD, threadId: `chat-${index}` };
+      const id = quick(lead);
+      finish(lead, id);
+      return id;
+    });
+    clock += 1;
+    finish(LEAD, slow);
+    const kept = new PackTableBook(file(), now).list().map((entry) => entry.id);
+    expect(kept).toHaveLength(KEPT_CLOSED_TABLES);
+    expect(kept).toContain(slow);
+    expect(kept).not.toContain(others[0]);
+  });
+
+  it("closes a table nobody has worked on for a day, and frees its place", () => {
+    const book = new PackTableBook(file(), now);
+    for (let index = 0; index < OPEN_TABLES_PER_CHAT; index += 1) book.create(LEAD, { goal: "g", tasks: [{ title: "a" }, { title: "b" }] }, ["biscuit"]);
+    const busyOne = book.list()[0]!.id;
+    clock += TABLE_IDLE_MS - 1;
+    claimIdOf(book.claim(BISCUIT, anyone, { table_id: busyOne }));
+    clock += 1;
+    book.lapse();
+    expect(book.list().map((entry) => entry.outcome)).toEqual([undefined, "failed", "failed"]);
+    expect(progressLine(book.list()[1]!)).toBe("Task table, g: not finished, 0 of 2 done. No one worked on it for a day.");
+    expect(book.create(LEAD, { goal: "g", tasks: [{ title: "a" }] }, []).ok).toBe(true);
+  });
+
   it("caps the open tables one chat can have", () => {
     const book = new PackTableBook(file(), now);
     for (let index = 0; index < OPEN_TABLES_PER_CHAT; index += 1) expect(book.create(LEAD, { goal: "g", tasks: [{ title: "a" }] }, []).ok).toBe(true);
@@ -242,9 +307,14 @@ describe("who may use a table", () => {
     expect(mayUseTable(owned, PEPPER, { ...standing, openedFrom: "lead-chat" })).toBe(false);
   });
 
-  it("is not a guest's other conversation when the table is the owner's", () => {
+  it("never crosses between a guest's conversations and the owner's", () => {
     expect(mayUseTable(owned, BISCUIT, { ...standing, guest: true })).toBe(false);
-    expect(mayUseTable(owned, BISCUIT, { ...standing, guest: true, tableGuest: true })).toBe(true);
+    expect(mayUseTable(owned, BISCUIT, { ...standing, tableGuest: true })).toBe(false);
+    expect(mayUseTable(owned, BISCUIT, { ...standing, guest: true, tableGuest: true })).toBe(false);
+    expect(mayUseTable(owned, LEAD, { ...standing, guest: true, tableGuest: true })).toBe(true);
+    const child = { botId: "lead", threadId: "task-1", name: "Scout" };
+    expect(mayUseTable(owned, child, { openedFrom: "lead-chat", guest: true, tableGuest: true })).toBe(true);
+    expect(mayUseTable(owned, child, { openedFrom: "lead-chat", guest: true, tableGuest: false })).toBe(false);
   });
 
   it("gives a stranger the same answer for a table that exists and one that does not", () => {
@@ -270,13 +340,20 @@ function fakeHome(extra: Array<Partial<BotRecord>> = []) {
   const chats = new Map<string, Row[]>(bots.map((dog) => [`${dog.id}-chat`, []]));
   const children = new Map<string, string>();
   const groups = new Set<string>();
+  const openers = new Map<string, string>();
+  const listeners = new Set<(change: { type: string; threadId?: string; botId?: string }) => void>();
+  const emit = (change: { type: string; threadId?: string; botId?: string }) => { for (const listener of listeners) listener(change); };
   const patches: Array<{ threadId: string; messageId: string; name: string }> = [];
   const store: PackTableStore = {
     bots,
     bot: (botId) => bots.find((dog) => dog.id === botId),
     botByThread: (threadId) => chats.has(threadId) && !groups.has(threadId) ? {} : null,
     groupByThread: (threadId) => groups.has(threadId) ? {} : undefined,
-    taskByThread: (botId, threadId) => children.has(threadId) ? { openedBy: { botId, name: "Scout", kind: "work", threadId: children.get(threadId), at: 0 } } : undefined,
+    taskByThread: (botId, threadId) => children.has(threadId) ? { openedBy: { botId: openers.get(threadId) ?? botId, name: "Scout", kind: "work", threadId: children.get(threadId), at: 0 } } : undefined,
+    onChange: (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
     appendMessage: (threadId, message) => {
       const row = { id: `m-${patches.length}-${chats.get(threadId)!.length}`, ...message };
       chats.get(threadId)!.push(row);
@@ -290,13 +367,13 @@ function fakeHome(extra: Array<Partial<BotRecord>> = []) {
       return row;
     },
   };
-  return { store, chats, children, groups, patches, bots };
+  return { store, chats, children, groups, openers, emit, listeners, patches, bots };
 }
 
-function server(home: ReturnType<typeof fakeHome>, options: { enabled?: () => boolean; guestDriven?: (threadId: string) => boolean } = {}) {
+function server(home: ReturnType<typeof fakeHome>, options: { enabled?: () => boolean; active?: () => boolean; guestDriven?: (threadId: string) => boolean; sweepMs?: number } = {}) {
   const installed = installPackTable({
-    dataDir: dir, store: home.store, enabled: options.enabled ?? anyone, active: anyone,
-    guestDriven: options.guestDriven ?? (() => false), now,
+    dataDir: dir, store: home.store, enabled: options.enabled ?? anyone, active: options.active ?? anyone,
+    guestDriven: options.guestDriven ?? (() => false), now, sweepMs: options.sweepMs,
   });
   const call = async (botId: string, action: string, input: Record<string, unknown> = {}, threadId = `${botId}-chat`) => {
     let sent: { status: number; body: { text?: string; error?: string } } | undefined;
@@ -435,6 +512,53 @@ describe("the route keeps tables to their own helpers", () => {
     const { call, stop } = server(home, { guestDriven: (threadId) => threadId === "helper-0-chat" });
     await call("lead", "table_create", { goal: "Owner only", tasks: [{ title: "a" }], helpers: ["helper-0"] });
     expect((await call("helper-0", "table_claim")).status).toBe(404);
+    stop();
+  });
+
+  it("does not treat a task another dog opened from the lead chat as the lead's own", async () => {
+    const home = fakeHome();
+    home.chats.set("lead-task", []);
+    home.children.set("lead-task", "lead-chat");
+    home.openers.set("lead-task", "helper-5");
+    const { call, stop } = server(home);
+    await call("lead", "table_create", { goal: "g", tasks: [{ title: "a" }] });
+    expect((await call("lead", "table_claim", {}, "lead-task")).status).toBe(404);
+    stop();
+  });
+
+  it("writes nothing for a turn that is over", async () => {
+    const home = fakeHome();
+    const { call, stop } = server(home, { active: () => false });
+    expect((await call("lead", "table_create", { goal: "g", tasks: [{ title: "a" }] })).status).toBe(401);
+    expect(existsSync(file())).toBe(false);
+    expect(home.chats.get("lead-chat")).toEqual([]);
+    stop();
+  });
+
+  it("forgets the tables of a deleted chat or dog, and nothing else", async () => {
+    const home = fakeHome();
+    home.chats.set("group-chat", []);
+    home.groups.add("group-chat");
+    const { call, book, stop } = server(home);
+    await call("lead", "table_create", { goal: "direct", tasks: [{ title: "a" }], helpers: ["helper-0"] });
+    await call("lead", "table_create", { goal: "group", tasks: [{ title: "a" }] }, "group-chat");
+    await call("helper-1", "table_create", { goal: "kept", tasks: [{ title: "a" }] });
+    home.emit({ type: "thread.deleted", threadId: "lead-chat" });
+    expect(book.list().map((entry) => entry.goal)).toEqual(["group", "kept"]);
+    expect((await call("helper-0", "table_show")).body.text).toBe("There is no table you can work on.");
+    home.emit({ type: "bot.deleted", botId: "lead" });
+    expect(new PackTableBook(file(), now).list().map((entry) => entry.goal)).toEqual(["kept"]);
+    stop();
+    expect(home.listeners.size).toBe(0);
+  });
+
+  it("notices a lapsed lease on its own timer", async () => {
+    const home = fakeHome();
+    const { call, stop } = server(home, { sweepMs: 10 });
+    await call("lead", "table_create", { goal: "Timer", tasks: [{ title: "a" }], helpers: ["helper-0"], lease_minutes: 1 });
+    await call("helper-0", "table_claim");
+    clock += MINUTE;
+    await expect.poll(() => home.chats.get("lead-chat")![0]!.tool.name).toBe("notice: Task table, Timer: 0 of 1 done.");
     stop();
   });
 

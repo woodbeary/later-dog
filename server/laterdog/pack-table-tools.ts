@@ -22,6 +22,7 @@ export interface PackTableStore {
   taskByThread(botId: string, threadId: string): { openedBy?: TaskOpenedBy } | undefined;
   appendMessage(threadId: string, message: { role: "bot"; kind: "activity"; tool: { name: string; ok: boolean }; from?: { botId: string; name: string; color: string } }): { id: string };
   patchMessage(threadId: string, messageId: string, patch: { tool: { name: string; ok: boolean } }): unknown;
+  onChange(listener: (change: { type: string; threadId?: string; botId?: string }) => void): () => void;
 }
 
 export interface PackTableDeps {
@@ -40,6 +41,11 @@ function problems(error: ZodError): string {
 
 export function installPackTable(deps: PackTableDeps) {
   const book = new PackTableBook(join(deps.dataDir, PACK_TABLE_FILE), deps.now);
+
+  const unsubscribe = deps.store.onChange((change) => {
+    if (change.type === "thread.deleted") book.drop((table) => table.threadId === change.threadId);
+    if (change.type === "bot.deleted") book.drop((table) => table.botId === change.botId);
+  });
 
   const showRow = (table: PackTable) => {
     const line = progressLine(table);
@@ -124,5 +130,5 @@ export function installPackTable(deps: PackTableDeps) {
     return answer.ok ? json(res, 200, { text: answer.text }) : json(res, answer.status, { error: answer.error });
   };
 
-  return { route, book, sweep, stop: () => clearInterval(timer) };
+  return { route, book, sweep, stop: () => { clearInterval(timer); unsubscribe(); } };
 }
