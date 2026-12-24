@@ -53,8 +53,12 @@ const run = parts => {
   } else if (op === "L") {
     const id = parts[1] + " " + parts[4];
     const down = parts[2] === "1";
-    if (down) $.NSRunLoop.currentRunLoop.runUntilDate($.NSDate.date);
-    const key = (!down && placed[id]) || (placed[id] = placeKey(typed, n(1), decode(parts[4]).js, n(3)));
+    if (!(id in placed)) {
+      $.NSRunLoop.currentRunLoop.runUntilDate($.NSDate.date);
+      placed[id] = placeKey(typed, n(1), decode(parts[4]).js, n(3));
+    }
+    const key = placed[id];
+    if (!down) delete placed[id];
     if (!key) return;
     const event = $.CGEventCreateKeyboardEvent($(), key.code, down);
     $.CGEventSetFlags(event, n(3) | (key.shift ? 0x20000 : 0));

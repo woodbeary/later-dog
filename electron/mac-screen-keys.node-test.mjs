@@ -132,13 +132,52 @@ test("Control alone follows the Control layer, and Command decides whenever it i
   assert.deepEqual(placeKey(split, 8, "c", COMMAND | CONTROL), { code: 8, shift: false });
 });
 
-test("an uppercase letter or a shifted mark adds Shift, and digits keep their position", () => {
+test("an uppercase letter or a shifted mark adds Shift, and a digit no key gives with Command keeps its position", () => {
   assert.deepEqual(placeKey(US, 8, "C", COMMAND), { code: 8, shift: true });
   assert.deepEqual(placeKey(US, 8, "C", CONTROL), { code: 8, shift: true });
   assert.deepEqual(placeKey(US, 24, "=", COMMAND), { code: 24, shift: false });
   assert.deepEqual(placeKey(US, 24, "+", COMMAND), { code: 24, shift: true });
   const french = layout({ [PLAIN]: { 18: "&" }, [SHIFT]: { 18: "1" }, [COMMAND]: { 18: "&" } });
   assert.deepEqual(placeKey(french, 18, "1", COMMAND), { code: 18, shift: false });
+});
+
+test("a digit is pressed where the layout gives it with Command, even off the US number row", () => {
+  const dvorakRight = layout({ [COMMAND]: { 6: "9", 25: "p" } });
+  assert.deepEqual(placeKey(dvorakRight, 25, "9", COMMAND), { code: 6, shift: false });
+  assert.deepEqual(placeKey(dvorakRight, 25, "9", CONTROL), { code: 6, shift: false });
+  const dvorakLeft = layout({ [COMMAND]: { 18: "[", 24: "1" } });
+  assert.deepEqual(placeKey(dvorakLeft, 18, "1", COMMAND), { code: 24, shift: false });
+  const hungarian = layout({ [COMMAND]: { 10: "0", 29: "\u00f6" } });
+  assert.deepEqual(placeKey(hungarian, 29, "0", COMMAND), { code: 10, shift: false });
+  assert.equal(placeKey(layout({ [COMMAND]: { 25: "p" } }), 25, "9", COMMAND), null);
+});
+
+test("a mark goes to the key that gives it with Command and Shift before a key that only prints it", () => {
+  const estonian = layout({
+    [PLAIN]: { 24: "\u00b4", 27: "+", 43: ",", 50: "<" },
+    [COMMAND]: { 24: "=", 27: "-", 43: ",", 50: "`" },
+    [COMMAND | SHIFT]: { 24: "+", 27: "_", 43: "<", 50: "~" },
+  });
+  assert.deepEqual(placeKey(estonian, 24, "+", COMMAND), { code: 24, shift: true });
+  assert.deepEqual(placeKey(estonian, 24, "+", CONTROL), { code: 24, shift: true });
+  assert.deepEqual(placeKey(estonian, 43, "<", COMMAND), { code: 43, shift: true });
+});
+
+test("a mark never presses a key that Command reads as a letter, while a letter without case still does", () => {
+  const dvorakQwerty = layout({ [PLAIN]: { 12: "'" }, [SHIFT]: { 12: "\"" }, [COMMAND]: { 12: "q" }, [COMMAND | SHIFT]: { 12: "q" } });
+  assert.equal(placeKey(dvorakQwerty, 39, "'", COMMAND), null);
+  assert.equal(placeKey(dvorakQwerty, 39, "\"", COMMAND), null);
+  assert.equal(placeKey(dvorakQwerty, 39, "'", CONTROL), null);
+  const hebrew = layout({ [PLAIN]: { 0: "\u05e9" }, [COMMAND]: { 0: "a" } });
+  assert.deepEqual(placeKey(hebrew, -1, "\u05e9", COMMAND), { code: 0, shift: false });
+  const hindi = layout({ [PLAIN]: { 14: "\u093e" }, [COMMAND]: { 14: "e" } });
+  assert.deepEqual(placeKey(hindi, -1, "\u093e", COMMAND), { code: 14, shift: false });
+});
+
+test("where two keys give the same control code, Control goes to the one that types the letter", () => {
+  const turkish = layout({ [PLAIN]: { 7: "\u00f6", 17: "o" }, [CONTROL]: { 7: "\x0f", 17: "\x0f" }, [COMMAND]: { 7: "\u00f6", 17: "o" } });
+  assert.deepEqual(placeKey(turkish, 31, "o", CONTROL), { code: 17, shift: false });
+  assert.deepEqual(placeKey(turkish, 31, "O", CONTROL), { code: 17, shift: true });
 });
 
 test("a character the layout cannot type presses nothing, and Return, Tab and Space are never tried", () => {

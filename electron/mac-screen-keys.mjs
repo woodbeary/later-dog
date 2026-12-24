@@ -53,19 +53,28 @@ export function usKeyFor(text) {
 }
 
 export function placeKey(typed, usCode, char, flags) {
-  if (usCode >= 0 && /^[0-9]$/.test(char)) return { code: usCode, shift: false };
   const codes = usCode >= 0 ? [usCode] : [];
   for (let code = 0; code <= 50; code += 1) if (code !== usCode && code !== 36 && code !== 48 && code !== 49) codes.push(code);
   codes.push(93, 94);
+  const firesLetter = code => /^[a-z]$/i.test(typed(code, 0x100000));
+  if (/^[0-9]$/.test(char)) {
+    for (const code of codes) if (typed(code, 0x100000) === char) return { code, shift: false };
+    return usCode >= 0 && !firesLetter(usCode) ? { code: usCode, shift: false } : null;
+  }
   const lower = char.toLowerCase();
   const shifted = char !== lower;
   const controlOnly = (flags & 0x40000) !== 0 && (flags & 0x100000) === 0;
+  const fits = /[\p{L}\p{M}]/u.test(char) ? undefined : code => !firesLetter(code);
   const tries = lower !== char.toUpperCase()
     ? [[0x100000, lower, shifted], [0, lower, shifted]]
-    : [[0x100000, char, false], [0, char, false], [0x120000, char, true], [0x20000, char, true]];
-  if (controlOnly && /^[a-z]$/.test(lower)) tries.unshift([0x40000, String.fromCharCode(lower.charCodeAt(0) & 31), shifted]);
-  for (const [layer, wanted, shift] of tries) {
-    for (const code of codes) if (typed(code, layer) === wanted) return { code, shift };
+    : [[0x100000, char, false], [0x120000, char, true], [0, char, false, fits], [0x20000, char, true, fits]];
+  if (controlOnly && /^[a-z]$/.test(lower)) {
+    const control = String.fromCharCode(lower.charCodeAt(0) & 31);
+    const printed = code => typed(code, 0) === lower || typed(code, 0x100000) === lower;
+    tries.unshift([0x40000, control, shifted, printed], [0x40000, control, shifted]);
+  }
+  for (const [layer, wanted, shift, accepts] of tries) {
+    for (const code of codes) if (typed(code, layer) === wanted && (!accepts || accepts(code))) return { code, shift };
   }
   return null;
 }

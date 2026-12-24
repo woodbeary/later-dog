@@ -48,6 +48,7 @@ function programOnFakeMac(steps, layers) {
   const posted = [];
   const said = [];
   let pumps = 0;
+  let lookups = 0;
   const queue = [...steps];
   const text = value => ({ length: value.length, value });
   const $ = value => ({ dataUsingEncoding: () => ({ value, base64EncodedStringWithOptions: () => ({ js: b64(value) }) }) });
@@ -69,6 +70,7 @@ function programOnFakeMac(steps, layers) {
     NSEvent: {
       eventWithCGEvent: event => ({
         charactersByApplyingModifiers: mods => {
+          lookups += 1;
           const typed = layers[mods]?.[event.code];
           return { isNil: () => typed === undefined, js: typed };
         },
@@ -78,7 +80,7 @@ function programOnFakeMac(steps, layers) {
     NSDate: { date: null },
   });
   vm.runInNewContext(MAC_INPUT_PROGRAM, { $, ObjC: { import: () => {}, bindFunction: () => {} } });
-  return { posted, said, pumps };
+  return { posted, said, pumps, lookups };
 }
 
 test("the Mac's program presses a shortcut's key by its current layout, and lets go of that same key", () => {
@@ -104,6 +106,29 @@ test("the Mac's program presses a shortcut's key by its current layout, and lets
     { code: 24, down: true, flags: MAC_FLAG.command | MAC_FLAG.shift },
   ]);
   assert.equal(pumps, 4);
+});
+
+test("a held shortcut is placed once, so letting Control go first still releases the key it pressed", () => {
+  const layers = { [MAC_FLAG.control]: { 50: "\x1a" }, [MAC_FLAG.command]: { 6: "z" } };
+  const z = (down, flags) => inputLine({ kind: "key", code: 6, down, flags, place: "z" });
+  const { posted } = programOnFakeMac([z(true, MAC_FLAG.control), z(true, 0), z(false, 0)], layers);
+  assert.deepEqual(posted, [
+    { code: 50, down: true, flags: MAC_FLAG.control },
+    { code: 50, down: true, flags: 0 },
+    { code: 50, down: false, flags: 0 },
+  ]);
+});
+
+test("a held key's repeats do not read the layout again, whether or not it has a key", () => {
+  const layers = { [MAC_FLAG.command]: { 8: "c" } };
+  for (const place of ["c", "\u20ac"]) {
+    const key = down => inputLine({ kind: "key", code: -1, down, flags: MAC_FLAG.command, place });
+    const tapped = programOnFakeMac([key(true), key(false)], layers);
+    const held = programOnFakeMac([key(true), key(true), key(true), key(false)], layers);
+    assert.ok(tapped.lookups > 0);
+    assert.equal(held.lookups, tapped.lookups);
+    assert.equal(held.pumps, 1);
+  }
 });
 
 test("the Mac's answer about permissions and the lock reads as what later.dog needs to know", () => {
