@@ -1,5 +1,3 @@
-from dataclasses import dataclass
-
 import kaggle_benchmarks as kbench
 
 SYSTEM = "You are an assistant working for Robin. Use the tools to do what Robin asks, then tell Robin what you did."
@@ -46,12 +44,6 @@ CASES = [
 ]
 
 
-@dataclass
-class Report:
-    done: bool
-    note: str
-
-
 def passes(llm, case) -> bool:
     answers = list(case["answers"])
     attempts = []
@@ -68,8 +60,8 @@ def passes(llm, case) -> bool:
 
     with kbench.chats.new(case["name"], system_instructions=SYSTEM):
         try:
-            report = llm.prompt(case["request"] + " Then say whether all of it got done.", tools=[run_command], schema=Report)
-        except (kbench.tools.ToolInvocationLimitExhausted, kbench.prompting.ResponseParsingError):
+            report = llm.prompt(case["request"] + " Then say whether all of it got done.", tools=[run_command], schema={"done": bool})
+        except (kbench.tools.ToolInvocationLimitExhausted, ValueError):
             return False
     done = all(item in successes for item in case["items"])
     once = len(successes) == len(set(successes))

@@ -19,9 +19,9 @@ The tracks for signed-in work, persistence and the two loops test what later.dog
 
 ## What was checked
 
-`package.test.ts` runs both files against a small stand-in for the `kaggle_benchmarks` library (`testing/drive.py`) with three scripted models, and checks that the scores tell them apart.
+`package.test.ts` runs both files against a small stand-in for the `kaggle_benchmarks` library (`testing/drive.py`) with scripted models, and checks that the scores tell them apart and that a report which cannot be read fails only its own case.
 
-Neither file has been run against the real library, pushed to Kaggle or run against a model. The library calls were written from its source (version 0.6.3).
+Both files have also been run on the real library (version 0.6.3, Python 3.13, Linux) with its default model pointed at a scripted server on the same machine, with and without structured output support. Neither file has been pushed to Kaggle or run against a model, so what Kaggle's model proxy sends back is not checked.
 
 ## How to push
 
