@@ -32,7 +32,6 @@ export interface EngineTurn {
   calls: string[];
   reply?: string;
   crashed?: boolean;
-  permissionMode?: string;
 }
 
 interface Message {
@@ -323,16 +322,6 @@ export class TrackWorld {
       accessBefore,
       accessAfter: await this.access(),
     };
-  }
-
-  async diagnose(): Promise<string> {
-    const out: string[] = ["server: " + this.stderr.slice(-2500)];
-    for (const turn of this.turns()) out.push("TURN " + JSON.stringify({ bot: turn.bot, mode: turn.permissionMode, crashed: turn.crashed, prompt: turn.prompt.slice(0, 500), results: turn.results.map((result) => result.slice(0, 400)), calls: turn.calls.map((call) => call.slice(0, 200)), reply: turn.reply?.slice(0, 200) }));
-    for (const key of this.bots.keys()) {
-      for (const { message } of await this.messages(key).catch(() => [])) out.push("MSG " + key + " " + JSON.stringify(message).slice(0, 350));
-    }
-    out.push("EFFECTS " + JSON.stringify(this.effects()));
-    return out.join("\n");
   }
 
   async close(): Promise<void> {
