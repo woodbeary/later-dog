@@ -8,7 +8,7 @@ import { WAKE_CASES } from "../../scripts/decision-eval/wake-cases.ts";
 import { createDecider } from "../decider/index.ts";
 import { answerInWords, answerOnCard, createTapLabels, readTapLabels, tapLabelsDir } from "./tap-labels.ts";
 import { createWakeJournal, readWakeRows, wakeJournalDir } from "./wake-journal.ts";
-import { letterWakeGate, onlyAcknowledges, routineWakeGate, settleRoutineGate, shadowVerdict, type RoutineWakeFacts } from "./wake-gate.ts";
+import { letterWakeGate, markNotWoken, onlyAcknowledges, QUIET_RUN_NOTE, routineWakeGate, settleRoutineGate, shadowVerdict, type RoutineWakeFacts } from "./wake-gate.ts";
 
 const START = Date.parse("2026-03-02T10:00:00.000Z");
 let dir: string;
@@ -148,8 +148,20 @@ describe("tap labels", () => {
     expect(answerOnCard({ ...card, answered: "deny" })).toBe("not-now");
     expect(answerOnCard({ ...card, dismissed: true })).toBe("not-now");
     expect(answerOnCard({ ...card, answered: "answer", dismissed: true })).toBeNull();
-    expect(answerInWords({ answered: "Not now" })).toBe("not-now");
-    expect(answerInWords({ dismissed: true })).toBe("not-now");
-    expect(answerInWords({ answered: "Start them again" })).toBeNull();
+    expect(answerInWords("Not now")).toBe("not-now");
+    expect(answerInWords(undefined)).toBeNull();
+    expect(answerInWords("Start them again")).toBeNull();
+  });
+
+  it("keeps the not-woken note on a run card after the server forgot it skipped that run", () => {
+    const run = { runId: "run", routineId: "r", routineName: "Digest", status: "completed" as const };
+    const first = { ...run };
+    expect(markNotWoken(first, true)).toBe(true);
+    const again = { ...run };
+    expect(markNotWoken(again, false, first)).toBe(true);
+    expect(again).toEqual({ ...run, notWoken: true, summary: QUIET_RUN_NOTE });
+    const ordinary = { ...run };
+    expect(markNotWoken(ordinary, false, run)).toBe(false);
+    expect(ordinary).toEqual(run);
   });
 });

@@ -170,7 +170,7 @@ import { createJobStop } from "./laterdog/stop-computer-jobs.ts";
 import { createStopAllRoute, stopChildren, type ChildStopHost, type StopReport } from "./laterdog/stop-children.ts";
 import { createJobWake, fromPerson } from "./laterdog/job-wake.ts";
 import { createWakeJournal, wakeJournalDir, type Wake } from "./laterdog/wake-journal.ts";
-import { letterWakeGate, routineWakeGate, settleRoutineGate, shadowVerdict, type Gate } from "./laterdog/wake-gate.ts";
+import { letterWakeGate, markNotWoken, routineWakeGate, settleRoutineGate, shadowVerdict, type Gate } from "./laterdog/wake-gate.ts";
 import { answerInWords, answerOnCard, createTapLabels, tapLabelsDir, tapQuestion } from "./laterdog/tap-labels.ts";
 import { createMorningCheck, waitsForAnswer, LOW_DISK_BYTES, MORNING_CHECK_TICK_MS, MORNING_NOTE_ANSWER, type MorningFacts } from "./laterdog/morning-check.ts";
 import { createHelperPulse, lastHeardAt, PULSE_LOOKBACK_MS } from "./laterdog/helper-pulse.ts";
@@ -804,6 +804,7 @@ import {
   type AdminActor,
 } from "./admin-activity.ts";
 import {
+  audienceWithin,
   memberBody,
   memberBot,
   notFoundFor,
@@ -5793,8 +5794,18 @@ function journaledWake<T>(wake: Wake, start: () => Promise<T>): Promise<T> {
   });
 }
 
-const QUIET_RUN_NOTE = "Nothing new since the last run, so the dog was not woken.";
 const quietRoutineRuns = new Set<string>();
+
+async function holdingThread<T>(botId: string, threadId: string, work: () => Promise<T>): Promise<T> {
+  if (threadBusy(botId, threadId)) return work();
+  const id = newId();
+  directTurnDispatchClaims.set(threadId, { id, botId, threadId, phase: "setup" });
+  try {
+    return await work();
+  } finally {
+    if (directTurnDispatchClaims.get(threadId)?.id === id) directTurnDispatchClaims.delete(threadId);
+  }
+}
 
 async function routineWakeSkipped(botId: string, threadId: string, runId: string, trigger: "schedule" | "manual" | "webhook", prompt: string): Promise<boolean> {
   const run = routines?.findRun(runId);
@@ -5804,10 +5815,16 @@ async function routineWakeSkipped(botId: string, threadId: string, runId: string
     .sort((a, b) => b.finishedAt! - a.finishedAt!)[0];
   let gate = routineWakeGate({ trigger, personStarted: ownerStartedRoutineRuns.has(runId), previous, messages: store.messagesFor(threadId) });
   const on = wakeGateEnabled(cfg);
-  if (on) gate = await settleRoutineGate(gate, { name: run.routineName, instructions: run.prompt ?? prompt }, async (state, question) => {
-    const answer = await decider.yesNo("wakeGate", state, question);
-    return answer.ok ? answer.answers.p : null;
-  });
+  if (on && gate.verdict === "ask") {
+    gate = await holdingThread(botId, threadId, () => settleRoutineGate(gate, { name: run.routineName, instructions: run.prompt ?? prompt }, async (state, question) => {
+      const answer = await decider.yesNo("wakeGate", state, question);
+      return answer.ok ? answer.answers.p : null;
+    }));
+    if (routines!.findRun(runId)?.status !== "running") {
+      queueMicrotask(drainQueuedSends);
+      return true;
+    }
+  }
   const wake: Wake = { source: "routine", botId, threadId, trigger, routineId: run.routineId, rule: gate.rule };
   if (on && gate.verdict === "skip") {
     wakeJournal.skipped({ ...wake, verdict: "skipped" });
@@ -5815,6 +5832,7 @@ async function routineWakeSkipped(botId: string, threadId: string, runId: string
     const generation = directTurnGenerationByThread.get(threadId)!;
     routineTurnOwners.set(threadId, { runId, generation });
     routines!.handleRuntimeEvent({ type: "turn.completed", ok: true, eventId: newId(), provider: "harness", threadId, createdAt: new Date().toISOString() });
+    queueMicrotask(drainQueuedSends);
     return true;
   }
   wakeJournal.woke({ ...wake, verdict: on ? "woke" : shadowVerdict(gate) });
@@ -5826,22 +5844,29 @@ const MORNING_LOOKBACK_MS = 30 * 24 * 60 * 60_000;
 function morningFacts(): MorningFacts {
   const since = Date.now() - MORNING_LOOKBACK_MS;
   const cards: Array<MorningFacts["cards"][number]> = [];
-  for (const bot of store.bots) {
+  const readers = store.bot(store.mainBotId() ?? "")?.visibility;
+  const readable = (botId: string) => audienceWithin(readers, store.bot(botId)?.visibility);
+  const roomReadable = (groupId: string) => {
+    const group = store.group(groupId);
+    return !group || audienceWithin(readers, narrowestAudience([...roomMemberAudiences(group), group.audienceFloor]));
+  };
+  const dogs = store.bots.filter((bot) => readable(bot.id));
+  for (const bot of dogs) {
     for (const task of store.tasks(bot.id)) {
       if (task.archivedAt || (task.updatedAt ?? task.createdAt) < since || store.groupByThread(task.threadId)) continue;
       for (const message of store.activePath(task.threadId)) {
-        if (!waitsForAnswer(message)) continue;
+        if (!waitsForAnswer(message) || (message.from && !readable(message.from.botId))) continue;
         const dog = (message.from && store.bot(message.from.botId)?.name) || bot.name;
         cards.push({ id: message.id, dog, label: tapQuestion(message)?.question || "a question", at: message.at });
       }
     }
   }
   const runs = (routines?.listRuns() ?? []).filter((run) => ["completed", "failed", "missed"].includes(run.status));
-  const lastRuns = (routines?.listRoutines() ?? []).filter((routine) => routine.enabled).flatMap((routine) => {
+  const lastRuns = (routines?.listRoutines() ?? []).filter((routine) => routine.enabled && readable(routine.botId) && (!routine.groupId || roomReadable(routine.groupId))).flatMap((routine) => {
     const last = runs.filter((run) => run.routineId === routine.id).sort((a, b) => (b.finishedAt ?? b.createdAt) - (a.finishedAt ?? a.createdAt))[0];
     return last ? [{ routineId: routine.id, name: routine.name, status: last.status }] : [];
   });
-  const used = new Set(store.bots.map((bot) => bot.modelSelection.instanceId));
+  const used = new Set(dogs.map((bot) => bot.modelSelection.instanceId));
   const signedOut = registry.instances().filter((instance) => {
     if (!instance.enabled || !used.has(instance.instanceId)) return false;
     const snapshot = registry.lastSnapshot(instance.instanceId);
@@ -11403,8 +11428,7 @@ function syncRoutineRunToSource(run: RoutineRun): string | null {
     delete card.executionThreadId;
     if (run.status === "completed") delete card.summary;
   }
-  const quiet = quietRoutineRuns.has(run.id);
-  if (quiet && run.status === "completed") card.summary = QUIET_RUN_NOTE;
+  const quiet = markNotWoken(card, quietRoutineRuns.has(run.id), placed?.message.routineRun);
   const text = routineRunFallbackText(card);
   const statusChanged = placed?.message.routineRun?.status !== run.status;
   if (placed) store.patchMessage(threadId, placed.message.id, { text, routineRun: card });
@@ -11505,9 +11529,10 @@ routines = new RoutineManager({
   startTurn: async (botId, threadId, prompt, runOn, triggerSource, onDispatchError, runId) => {
     const ownersRoutine = cloudRoutinePromptMark(activeRoutineRunForThread(threadId), botId, threadId);
     if (await routineWakeSkipped(botId, threadId, runId, triggerSource, prompt)) return;
-    const failed = (message: string) => { wakeJournal.notStarted(threadId); onDispatchError(message); };
+    const failed = (message: string) => { wakeJournal.notStarted(threadId); onDispatchError(message); queueMicrotask(drainQueuedSends); };
     await startTurn(botId, prompt, { threadId, runOn, automationSource: triggerSource, routineRunId: runId, onDispatchError: failed, ...(ownersRoutine !== undefined ? { ownersRoutine } : {}) }).catch((error: unknown) => {
       wakeJournal.notStarted(threadId);
+      queueMicrotask(drainQueuedSends);
       throw error;
     });
   },
@@ -20339,7 +20364,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise
           ...(CLOUD_HOME && body.answered !== undefined ? { answeredBy: cardAnswererFor(auth) } : {}),
         },
       });
-      const tapped = existing.card.answered || existing.card.dismissed ? null : answerInWords(body);
+      const tapped = existing.card.answered || existing.card.dismissed ? null : answerInWords(body.answered);
       if (tapped) tapLabels.record(tapped, existing, { threadId: bot.threadId, botId: bot.id });
       if (tapped === "not-now") morningCheck.notNow(bot.threadId, existing.id);
       const settled = patched?.card && typeof body.answered === "string" ? routinePauses.answer(bot.id, patched.card, body.answered) : null;

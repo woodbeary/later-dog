@@ -50,13 +50,11 @@ export function answerOnCard(card: NonNullable<WireMessage["card"]>): TapAnswer 
   return null;
 }
 
-export function answerInWords(body: { answered?: unknown; dismissed?: unknown }): TapAnswer | null {
-  if (typeof body.answered === "string") {
-    const said = body.answered.trim().toLowerCase();
-    if (said === "approve" || said === "allow") return "approve";
-    return said === "not now" || said === "deny" ? "not-now" : null;
-  }
-  return body.dismissed === true ? "not-now" : null;
+export function answerInWords(answered: unknown): TapAnswer | null {
+  if (typeof answered !== "string") return null;
+  const said = answered.trim().toLowerCase();
+  if (said === "approve" || said === "allow") return "approve";
+  return said === "not now" || said === "deny" ? "not-now" : null;
 }
 
 export function tapLabelsDir(dataDir: string): string {

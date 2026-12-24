@@ -66,6 +66,7 @@ describe("morning check", () => {
     });
     expect(await check.tick()).toBe(true);
     expect(posted[0]!.card.options).toEqual(["Not now"]);
+    expect(posted[0]!.card.morningNote).toBe(true);
     expect(posted[0]!.card.subtitle.split("\n")).toEqual([
       "Scout has been waiting more than a day for you: Send the report?",
       "The routine “Digest” failed last time.",

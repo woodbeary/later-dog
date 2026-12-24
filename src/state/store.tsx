@@ -131,6 +131,7 @@ export interface OptionCardData extends Pick<import("../../shared/wire").OptionC
   approvalScope?: "local-computer";
   autoApplied?: boolean;
   undone?: boolean;
+  morningNote?: true;
   routineRequest?: RoutineRequestCardData;
   skillRequest?: SkillRequestCardData;
   outboundRequest?: { tool: string; app: string | null; calls?: Array<{ app: string | null; label: string }> };
@@ -1192,7 +1193,7 @@ function patchGroupCard(state: AppState, groupId: string, messageId: string, pat
 
 function openOnboardingCard(bot: Bot): Message | undefined {
   return bot.messages.find(
-    (message) => message.kind === "options" && message.card && !message.card.requestId && !message.card.dismissed,
+    (message) => message.kind === "options" && message.card && !message.card.requestId && !message.card.morningNote && !message.card.dismissed,
   );
 }
 

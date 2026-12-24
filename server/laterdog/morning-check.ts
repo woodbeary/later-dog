@@ -84,6 +84,7 @@ export function morningCard(findings: readonly Finding[]): OptionCardData {
     title: MORNING_NOTE_TITLE,
     subtitle: [...shown, ...(more > 0 ? [`And ${more} more.`] : [])].join("\n"),
     options: [MORNING_NOTE_ANSWER],
+    morningNote: true,
   };
 }
 

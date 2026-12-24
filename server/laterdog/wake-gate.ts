@@ -1,3 +1,4 @@
+import type { RoutineRunCardData } from "../../shared/routine-run.ts";
 import type { WireMessage } from "../../shared/wire.ts";
 import type { WakeVerdict } from "./wake-journal.ts";
 
@@ -25,6 +26,7 @@ export const WAKE_GATE_QUESTION =
   "A scheduled job is due for an assistant, and nothing new has been written in its conversation since the job last ran. Answer yes if running the job could still find something new or do something useful: it looks at anything outside the conversation (the web, email, files, a repository, a calendar, a computer, any service), or it tells or reminds the person of something on a schedule. Answer no only if the job does nothing but react to new messages in this conversation.";
 
 export const WAKE_GATE_CONFIDENT_NO = 0.1;
+export const QUIET_RUN_NOTE = "Nothing new since the last run, so the dog was not woken.";
 const INSTRUCTIONS_LIMIT = 4_000;
 const NAME_LIMIT = 200;
 
@@ -78,6 +80,15 @@ export async function settleRoutineGate(
   const chance = await ask({ job_name: job.name.slice(0, NAME_LIMIT), instructions: job.instructions }, WAKE_GATE_QUESTION).catch(() => null);
   if (chance === null) return wake("no-decision");
   return chance <= WAKE_GATE_CONFIDENT_NO ? { verdict: "skip", rule: "nothing-to-check" } : wake("may-find-news");
+}
+
+export function markNotWoken(card: RoutineRunCardData, skippedNow: boolean, placed?: RoutineRunCardData): boolean {
+  const skipped = skippedNow || placed?.notWoken === true;
+  if (skipped && card.status === "completed") {
+    card.notWoken = true;
+    card.summary = QUIET_RUN_NOTE;
+  }
+  return skipped;
 }
 
 export function shadowVerdict(gate: Gate): WakeVerdict {

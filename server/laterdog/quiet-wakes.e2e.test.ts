@@ -43,17 +43,24 @@ async function scripted(env: NodeJS.ProcessEnv = process.env) {
 
 async function decisionService(chance: number) {
   const asked: any[] = [];
+  const answer = { chance, after: Promise.resolve() };
   const server = createServer((request, response) => {
     let body = "";
     request.on("data", (chunk) => { body += chunk; });
-    request.on("end", () => {
+    request.on("end", async () => {
       asked.push(JSON.parse(body));
+      await answer.after;
       response.writeHead(200, { "content-type": "application/json" });
-      response.end(JSON.stringify({ answers: { answer: { type: "noul", noul: chance } } }));
+      response.end(JSON.stringify({ answers: { answer: { type: "noul", noul: answer.chance } } }));
     });
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  return { asked, url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, close: () => new Promise((resolve) => server.close(resolve)) };
+  const hold = () => {
+    let release = () => {};
+    answer.after = new Promise<void>((resolve) => { release = resolve; });
+    return (next: number) => { answer.chance = next; release(); };
+  };
+  return { asked, hold, url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, close: () => new Promise((resolve) => server.close(resolve)) };
 }
 
 describe("quiet wakes", () => {
@@ -111,6 +118,46 @@ describe("quiet wakes", () => {
     }
   }, 150_000);
 
+  it("starts nothing for a run cancelled while the decision is out, and keeps a message sent then from failing the run", async () => {
+    const service = await decisionService(0.02);
+    const { fixture, api, turns, dog, plan, runs, finished, soon } = await scripted();
+    try {
+      await api("PUT", "/api/config", { decider: { baseUrl: service.url } });
+      await api("PUT", "/api/config", { decider: { key: "fixture-key" }, features: { wakeGate: true } });
+      const gated = () => service.asked.filter((body) => body.state?.job_name !== undefined).length;
+      const bot = await dog("Digest");
+      plan({ [bot.id]: { reply: "Done." } });
+      const { routine } = await api("POST", "/api/routines", { name: "Chat digest", prompt: "Summarize new messages in this chat.", botId: bot.id, schedule: soon() }, 201);
+      await finished(routine.id, 1);
+      const heldRun = async (count: number) => {
+        const release = service.hold();
+        await api("PATCH", `/api/routines/${routine.id}`, { schedule: soon(), enabled: true });
+        await expect.poll(gated, { timeout: 20_000, interval: 25 }).toBe(count);
+        return release;
+      };
+
+      let release = await heldRun(1);
+      const running = (await runs(routine.id)).find((run) => run.status === "running");
+      await api("POST", `/api/routine-runs/${running.id}/cancel`);
+      release(0.9);
+      await pause(2_000);
+      expect(turns(bot.id)).toBe(1);
+
+      await api("PATCH", `/api/routines/${routine.id}`, { schedule: soon(), enabled: true });
+      await finished(routine.id, 3);
+      expect(turns(bot.id)).toBe(2);
+
+      release = await heldRun(2);
+      await api("POST", `/api/bots/${bot.id}/messages`, { threadId: bot.thread, text: "One more thing." }, 202);
+      release(0.9);
+      expect((await finished(routine.id, 4)).status).toBe("completed");
+      await expect.poll(() => turns(bot.id), { timeout: 20_000 }).toBe(4);
+    } finally {
+      await fixture.close();
+      await service.close();
+    }
+  }, 150_000);
+
   it("does not wake a teammate for a bare thank-you once the switch is on", async () => {
     const { fixture, api, turns, dog, plan, finished, soon } = await scripted();
     try {
@@ -145,6 +192,13 @@ describe("quiet wakes", () => {
         schedule: { type: "interval", everyMinutes: 60, anchorAt: Date.now() + 3_600_000 } }, 201);
       await api("POST", `/api/routines/${routine.id}/run`, undefined, 201);
       expect((await finished(routine.id, 1)).status).toBe("failed");
+      const hidden = await dog("Payroll");
+      await api("PATCH", `/api/bots/${hidden.id}`, { visibility: { people: ["boss@example.test"] } });
+      plan({ [hidden.id]: { turns: [{ fail: true }] } });
+      const { routine: restricted } = await api("POST", "/api/routines", { name: "Salary run", prompt: "Pay.", botId: hidden.id, enabled: true,
+        schedule: { type: "interval", everyMinutes: 60, anchorAt: Date.now() + 3_600_000 } }, 201);
+      await api("POST", `/api/routines/${restricted.id}/run`, undefined, 201);
+      expect((await finished(restricted.id, 1)).status).toBe("failed");
       const thread = (await api("GET", "/api/bots")).bots.flatMap((candidate: any) => candidate.tasks).map((task: any) => task.threadId as string);
       const notes = async () => (await Promise.all(thread.map(async (id: string) => (await messages(id)).filter((message) => message.card?.title === "Morning check").map((message) => ({ ...message, threadId: id }))))).flat();
       await pause(1_000);
@@ -157,7 +211,11 @@ describe("quiet wakes", () => {
       expect(await notes()).toHaveLength(1);
       expect(note.card.subtitle).toContain("The routine “Nightly digest” failed last time.");
       const owner = (await api("GET", "/api/bots")).bots.find((candidate: any) => candidate.tasks.some((task: any) => task.threadId === note.threadId));
+      expect(note.card.subtitle).not.toContain("Salary run");
       const before = turns(bot.id) + turns(owner.id);
+      await api("PATCH", `/api/bots/${owner.id}/cards/${note.id}`, { threadId: note.threadId, dismissed: true });
+      expect(readTapLabels(fixture.info.dataDir)).toEqual([]);
+      await api("PATCH", `/api/bots/${owner.id}/cards/${note.id}`, { threadId: note.threadId, dismissed: false });
 
       await api("POST", `/api/bots/${owner.id}/messages`, { threadId: note.threadId, text: "Not now" }, 202);
       await pause(1_500);
