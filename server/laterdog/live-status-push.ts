@@ -3,7 +3,7 @@ import { join } from "node:path";
 import type { ActivityKind } from "../../shared/step-words.ts";
 import type { WorkState } from "../../shared/work-state.ts";
 import { writeFileAtomic } from "../atomic.ts";
-import { apnsLiveSender, readApnsKey, type LivePush, type LiveSender } from "./live-status-apns.ts";
+import { apnsLiveSender, readApnsKey, type LivePush, type LiveSender, type LiveSendAnswer } from "./live-status-apns.ts";
 import type { PushNote } from "./phone-push.ts";
 
 export const LIVE_STATUS_PATH = "/api/phone/live-status";
@@ -20,6 +20,8 @@ const SHOWN_AFTER_END_S = 10 * 60;
 const TOKEN_LASTS_MS = 12 * 60 * 60_000;
 export const UNANSWERED_START_MS = 8 * 60 * 60_000;
 export const UNSENT_START_MS = 60_000;
+export const UNSENT_START_TRIES = 5;
+export const END_RETRY_MS: readonly number[] = [5_000, 30_000, 2 * 60_000, 10 * 60_000];
 const MAX_START_TOKENS = 5;
 const MAX_ACTIVITY_TOKENS = 40;
 const NAME_CHARS = 40;
@@ -41,6 +43,7 @@ export interface LiveDog {
   helpersWorking?: number;
   work?: WorkState;
   step?: { kind: ActivityKind } | null;
+  tasks?: { work?: WorkState }[];
 }
 
 const STEP_LINES: Record<ActivityKind, string> = {
@@ -70,7 +73,7 @@ export function liveStatusOf(dog: LiveDog): LiveStatus {
   const done: LiveStatus = { state: "done", step: "Finished" };
   if (dog.hidden || dog.notifications === false) return done;
   const work = dog.work;
-  if (work?.kind === "needs-you") return { state: "needsYou", step: "Open later.dog to answer" };
+  if (work?.kind === "needs-you" || dog.tasks?.some((task) => task.work?.kind === "needs-you")) return { state: "needsYou", step: "Open later.dog to answer" };
   if (work?.kind === "stopped" && work.cause !== "you") return { state: "stopped", step: "Stopped before it finished" };
   if (work?.kind === "waiting-for-usage") return { state: "stopped", step: "Waiting for more usage" };
   const waiting = work ? WAITING_LINES[work.kind] : undefined;
@@ -90,6 +93,7 @@ export interface LiveReadiness {
 }
 
 export interface LiveStatusPush {
+  heard(frame: { kind?: unknown; bot?: unknown; botId?: unknown }): void;
   observe(dog: LiveDog): void;
   forgetDog(botId: string): void;
   register(input: { kind?: unknown; token?: unknown; botId?: unknown }): boolean;
@@ -112,6 +116,7 @@ interface Episode {
   sentAt: number;
   endAt: number;
   urgent: number[];
+  unsentStarts: number;
   cancel: (() => void) | null;
 }
 
@@ -139,7 +144,8 @@ export function createLiveStatusPush(options: {
   const problem = options.sender || "key" in read ? null : read.problem;
   const episodes = new Map<string, Episode>();
   const inFlight = new Set<Promise<void>>();
-  const unanswered = new Map<string, number>();
+  const startAfter = new Map<string, number>();
+  const ending = new Set<string>();
   let said = false;
   let saved: Saved | null = null;
 
@@ -174,25 +180,34 @@ export function createLiveStatusPush(options: {
     writeFileAtomic(file, `${JSON.stringify(next)}\n`, { mode: 0o600 });
   };
 
-  const tokensOf = (botId: string) => load().activity.filter((entry) => entry.botId === botId).map((entry) => entry.token);
+  const tokensOf = (botId: string) => load().activity.filter((entry) => entry.botId === botId && !ending.has(entry.token)).map((entry) => entry.token);
 
   const drop = (gone: ReadonlySet<string>) => {
+    for (const token of gone) ending.delete(token);
     const { start, activity } = load();
-    write({ start: start.filter((token) => !gone.has(token)), activity: activity.filter((entry) => !gone.has(entry.token)) });
+    const next = { start: start.filter((token) => !gone.has(token)), activity: activity.filter((entry) => !gone.has(entry.token)) };
+    if (next.start.length < start.length || next.activity.length < activity.length) write(next);
   };
 
-  const send = (botId: string, event: "start" | "update" | "end", tokens: string[], push: Omit<LivePush, "token">) => {
+  const send = (botId: string, event: "start" | "update" | "end", tokens: string[], push: Omit<LivePush, "token">, answered?: (results: { token: string; answer: LiveSendAnswer }[]) => void) => {
     if (!sender || !tokens.length) return;
-    const work = Promise.all(tokens.map(async (token) => ({ token, answer: await sender({ ...push, token }) }))).then((results) => {
+    const ask = async (token: string) => {
+      try {
+        return { token, answer: await sender({ ...push, token }) };
+      } catch (error) {
+        return { token, answer: { ok: false, gone: false, reason: error instanceof Error ? error.message : String(error) } };
+      }
+    };
+    const work = Promise.all(tokens.map(ask)).then((results) => {
       const gone = new Set(results.filter((result) => result.answer.gone).map((result) => result.token));
       if (gone.size) drop(gone);
-      if (event === "start" && !results.some((result) => result.answer.ok)) unanswered.set(botId, now() - UNANSWERED_START_MS + UNSENT_START_MS);
       const errors = results.flatMap((result) => (result.answer.ok ? [] : [result.answer.reason ?? "refused"]));
       if (errors.length) warn(`[live-status] ${event}: ${errors.join("; ")}`);
       options.note(LIVE_PUSH, {
         botId,
         fields: { event, sent: results.length - errors.length, phones: results.length, priority: push.priority, ...(errors.length ? { error: errors.join("; ").slice(0, 160) } : {}) },
       });
+      answered?.(results);
     }).catch((error: unknown) => {
       warn(`[live-status] ${event}: ${error instanceof Error ? error.message : String(error)}`);
     });
@@ -224,9 +239,21 @@ export function createLiveStatusPush(options: {
       if (sent.state !== episode.want.state) return episode.sentAt + CHANGE_GAP_MS;
       return sent.step === episode.want.step ? null : episode.sentAt + STEP_GAP_MS;
     }
-    const asked = unanswered.get(botId);
-    if (!load().start.length || (asked !== undefined && now() - asked < UNANSWERED_START_MS)) return null;
-    return episode.want.state === "needsYou" ? now() : episode.since + START_AFTER_MS;
+    if (!load().start.length) return null;
+    const earliest = episode.want.state === "needsYou" ? now() : episode.since + START_AFTER_MS;
+    return Math.max(earliest, startAfter.get(botId) ?? 0);
+  };
+
+  const end = (botId: string, tokens: string[], status: LiveStatus, shownForS: number, tried = 0) => {
+    if (!sender || !tokens.length) return;
+    for (const token of tokens) ending.add(token);
+    const aps = { timestamp: seconds(), event: "end", "content-state": content(status), "dismissal-date": seconds() + shownForS };
+    send(botId, "end", tokens, { priority: 10, aps }, (results) => {
+      const refused = results.filter((result) => !result.answer.ok && !result.answer.gone).map((result) => result.token);
+      const wait = END_RETRY_MS[tried];
+      drop(new Set(wait === undefined ? tokens : tokens.filter((token) => !refused.includes(token))));
+      if (wait !== undefined && refused.length) later(() => end(botId, refused.filter((token) => ending.has(token)), status, shownForS, tried + 1), wait);
+    });
   };
 
   const fire = (botId: string, episode: Episode) => {
@@ -234,11 +261,7 @@ export function createLiveStatusPush(options: {
     const status = episode.want;
     if (!running(status.state)) {
       episodes.delete(botId);
-      send(botId, "end", tokens, {
-        priority: 10,
-        aps: { timestamp: seconds(), event: "end", "content-state": content(status), "dismissal-date": seconds() + SHOWN_AFTER_END_S },
-      });
-      if (tokens.length) drop(new Set(tokens));
+      end(botId, tokens, status, SHOWN_AFTER_END_S);
       return;
     }
     const priority = priorityFor(episode, episode.sent?.state !== status.state);
@@ -249,10 +272,15 @@ export function createLiveStatusPush(options: {
       send(botId, "update", tokens, { priority, aps: { ...aps, event: "update" } });
       return;
     }
-    unanswered.set(botId, now());
+    startAfter.set(botId, now() + UNANSWERED_START_MS);
     send(botId, "start", load().start, {
       priority: 10,
       aps: { ...aps, event: "start", "attributes-type": LIVE_ATTRIBUTES, attributes: { botId, name: episode.name }, alert: { title: episode.name, body: status.step } },
+    }, (results) => {
+      if (results.some((result) => result.answer.ok)) return;
+      episode.unsentStarts += 1;
+      if (episode.unsentStarts < UNSENT_START_TRIES) startAfter.set(botId, now() + UNSENT_START_MS);
+      pump(botId);
     });
   };
 
@@ -288,7 +316,7 @@ export function createLiveStatusPush(options: {
       known.want = status;
       return known;
     }
-    const episode: Episode = { name, since: now(), want: status, sent: null, sentAt: 0, endAt: now(), urgent: [], cancel: null };
+    const episode: Episode = { name, since: now(), want: status, sent: null, sentAt: 0, endAt: now(), urgent: [], unsentStarts: 0, cancel: null };
     episodes.set(dog.id, episode);
     return episode;
   };
@@ -320,11 +348,23 @@ export function createLiveStatusPush(options: {
     pump(botId);
   };
 
+  const forgetDog = (botId: string) => finish(botId, { state: "done", step: "Finished" });
+
+  const takeDown = () => {
+    if (options.enabled()) return;
+    for (const episode of episodes.values()) stopTimer(episode);
+    episodes.clear();
+    for (const botId of new Set(load().activity.map((entry) => entry.botId))) end(botId, tokensOf(botId), { state: "done", step: "Lock screen status is off" }, 0);
+  };
+
   return {
-    observe,
-    forgetDog(botId) {
-      finish(botId, { state: "done", step: "Finished" });
+    heard(frame) {
+      if (frame.kind === "bot") observe(frame.bot as LiveDog);
+      else if (frame.kind === "bot.deleted") forgetDog(String(frame.botId));
+      else if (frame.kind === "config") takeDown();
     },
+    observe,
+    forgetDog,
     register({ kind, token, botId }) {
       if (!readiness().ready || typeof token !== "string" || !DEVICE_TOKEN.test(token)) return false;
       const { start, activity } = load();
@@ -333,7 +373,7 @@ export function createLiveStatusPush(options: {
         return true;
       }
       if (kind !== "activity" || typeof botId !== "string" || !/^[\w-]{1,64}$/.test(botId)) return false;
-      unanswered.delete(botId);
+      startAfter.delete(botId);
       if (activity.some((entry) => entry.token === token && entry.botId === botId)) return true;
       write({ start, activity: [...activity.filter((entry) => entry.token !== token), { botId, token, at: now() }].slice(-MAX_ACTIVITY_TOKENS) });
       reconcile(botId);
@@ -344,6 +384,7 @@ export function createLiveStatusPush(options: {
     },
     readiness,
     resume() {
+      takeDown();
       if (!readiness().ready) return;
       for (const botId of new Set(load().activity.map((entry) => entry.botId))) reconcile(botId);
     },

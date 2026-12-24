@@ -1,5 +1,7 @@
 import { generateKeyPairSync, verify } from "node:crypto";
 import { describe, expect, it } from "vitest";
+import { cloudHomeChildEnvironments } from "../cloud-home-start.ts";
+import type { CloudHomeConfig } from "../cloud-home.ts";
 import { cloudHomeSecrets, withoutCloudSecrets } from "../cloud-secrets.ts";
 import { apnsAuth, apnsLiveSender, readApnsKey, APNS_PRODUCTION, APNS_SANDBOX, type ApnsKey, type ApnsPost } from "./live-status-apns.ts";
 
@@ -44,6 +46,13 @@ describe("the Apple push key", () => {
     const given = { PATH: "/usr/bin", LATERDOG_APNS_KEY: "test-push-key" };
     expect(cloudHomeSecrets(given)).toEqual({ LATERDOG_APNS_KEY: "test-push-key" });
     expect(withoutCloudSecrets(given)).toEqual({ PATH: "/usr/bin" });
+  });
+
+  it("reaches a Cloud home's server whole, with its key ID and team ID", () => {
+    const config = { publicOrigin: "https://home.example.com" } as CloudHomeConfig;
+    const { server, secrets } = cloudHomeChildEnvironments(config, env, "/data");
+    expect(readApnsKey({ ...server, ...secrets })).toHaveProperty("key");
+    expect(server.LATERDOG_APNS_KEY).toBeUndefined();
   });
 });
 

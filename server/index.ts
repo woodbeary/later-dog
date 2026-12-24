@@ -867,7 +867,7 @@ import { createdDogModel } from "./laterdog/created-dog-model.ts";
 import { INCLUDED_AI_INSTANCE, INCLUDED_AI_INSTANCES } from "./laterdog/included-ai.ts";
 import { MERGED_FREE_INSTANCES, freeAccountConfigPatch, onFreeAccount } from "./laterdog/free-account.ts";
 import { createPhonePush } from "./laterdog/phone-push.ts";
-import { createLiveStatusPush, type LiveDog } from "./laterdog/live-status-push.ts";
+import { createLiveStatusPush } from "./laterdog/live-status-push.ts";
 import { pingReach } from "./laterdog/ping-reach.ts";
 import { cloudEmailDelivery } from "./laterdog/email-me.ts";
 import { cloudGoogleConnection } from "./laterdog/google-shared.ts";
@@ -6257,21 +6257,19 @@ function audienceChanged(): void {
 const liveStatus = createLiveStatusPush({
   dataDir: DATA_DIR,
   enabled: () => liveStatusEnabled(cfg),
-  env: { ...process.env, ...BOOT_CLOUD_SECRETS },
+  env: CLOUD_ENV,
   dog: (botId) => {
     const bot = store.bot(botId);
     return bot ? wireBot(bot) : undefined;
   },
   note: noteDiagnostic,
 });
-delete process.env.LATERDOG_APNS_KEY;
 function closeSessionStreams(sessionId: string): void {
   sseHub.closeSessionStreams(sessionId);
 }
 function broadcast(payload: Record<string, unknown>, options?: { adminOnly?: boolean }): void {
   sseHub.broadcast(payload, options);
-  if (payload.kind === "bot") liveStatus.observe(payload.bot as LiveDog);
-  else if (payload.kind === "bot.deleted") liveStatus.forgetDog(String(payload.botId));
+  liveStatus.heard(payload);
 }
 sessions.onSessionRevoked((sessionId) => {
   providerAuthSessions.revokeOwner(sessionId);

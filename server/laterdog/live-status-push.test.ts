@@ -1,11 +1,11 @@
-import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { liveStatusEnabled } from "../config.ts";
 import { createLiveStatusRoutes } from "../routes/live-status.ts";
 import type { LivePush, LiveSendAnswer } from "./live-status-apns.ts";
-import { createLiveStatusPush, liveStatusOf, CHANGE_GAP_MS, SETTLE_MS, START_AFTER_MS, STEP_GAP_MS, UNSENT_START_MS, URGENT_PER_HOUR, type LiveDog } from "./live-status-push.ts";
+import { createLiveStatusPush, liveStatusOf, CHANGE_GAP_MS, SETTLE_MS, START_AFTER_MS, STEP_GAP_MS, END_RETRY_MS, UNANSWERED_START_MS, UNSENT_START_MS, UNSENT_START_TRIES, URGENT_PER_HOUR, type LiveDog } from "./live-status-push.ts";
 
 const START = "a".repeat(64);
 const ACTIVITY = "b".repeat(64);
@@ -84,6 +84,13 @@ describe("what a dog's live status says", () => {
     expect(liveStatusOf({ ...idle, work: { kind: "stopped", cause: "you" } }).state).toBe("done");
     expect(liveStatusOf({ ...busy, notifications: false }).state).toBe("done");
     expect(liveStatusOf({ ...busy, hidden: true }).state).toBe("done");
+  });
+
+  it("says needs you when any of the dog's chats is waiting on the person", () => {
+    const elsewhere = [{ work: { kind: "idle" } as const }, { work: { kind: "needs-you" } as const }];
+    expect(liveStatusOf({ ...busy, tasks: elsewhere })).toEqual({ state: "needsYou", step: "Open later.dog to answer" });
+    expect(liveStatusOf({ ...idle, tasks: elsewhere }).state).toBe("needsYou");
+    expect(liveStatusOf({ ...busy, tasks: [{ work: { kind: "idle" } }, {}] }).state).toBe("working");
   });
 });
 
@@ -202,14 +209,16 @@ describe("a status the phone started", () => {
     expect(events()).toEqual([["end", "done", 10]]);
   });
 
-  it("is caught up after a restart, from a file only its owner can read", () => {
+  it("is caught up after a restart, from a file only its owner can read", async () => {
     dog = busy;
     live().register({ kind: "activity", token: ACTIVITY, botId: "dog-1" });
     expect(statSync(join(dir, "live-status-push.json")).mode & 0o777).toBe(0o600);
     sent = [];
     dog = idle;
-    live().resume();
+    const restarted = live();
+    restarted.resume();
     pass(SETTLE_MS);
+    await restarted.settled();
     expect(events()).toEqual([["end", "done", 10]]);
     expect(readFileSync(join(dir, "live-status-push.json"), "utf8")).not.toContain(ACTIVITY);
   });
@@ -274,17 +283,154 @@ describe("a status the home starts", () => {
 });
 
 describe("a start that never reached Apple", () => {
-  it("is tried again after a minute, not sooner", async () => {
+  const offline = () => ({ ok: false, gone: false, reason: "no route" });
+
+  it("is tried again after a minute with no further word from the dog, not sooner", async () => {
     const push = live();
-    answer = () => ({ ok: false, gone: false, reason: "no route" });
+    answer = offline;
     push.register({ kind: "start", token: START });
     see(push, asking);
     await push.settled();
-    see(push, asking);
+    answer = () => ({ ok: true, gone: false });
+    pass(UNSENT_START_MS - 1);
     expect(sent).toHaveLength(1);
-    pass(UNSENT_START_MS);
-    see(push, asking);
+    pass(1);
     expect(events()).toEqual([["start", "needsYou", 10], ["start", "needsYou", 10]]);
+  });
+
+  it("is not tried again once the dog has finished", async () => {
+    const push = live();
+    answer = offline;
+    push.register({ kind: "start", token: START });
+    see(push, asking);
+    await push.settled();
+    see(push, idle);
+    pass(UNSENT_START_MS * 3);
+    expect(sent).toHaveLength(1);
+  });
+
+  it("stops being tried every minute after a few failures", async () => {
+    const push = live();
+    answer = offline;
+    push.register({ kind: "start", token: START });
+    see(push, asking);
+    for (let attempt = 0; attempt < UNSENT_START_TRIES + 3; attempt += 1) {
+      await push.settled();
+      pass(UNSENT_START_MS);
+    }
+    expect(sent).toHaveLength(UNSENT_START_TRIES);
+    pass(UNANSWERED_START_MS);
+    expect(sent).toHaveLength(UNSENT_START_TRIES + 1);
+  });
+});
+
+describe("an end that Apple did not accept", () => {
+  const busyPush = () => ({ ok: false, gone: false, reason: "TooManyRequests" });
+  const stored = () => readFileSync(join(dir, "live-status-push.json"), "utf8");
+
+  async function failedEnd() {
+    const push = live();
+    dog = busy;
+    push.register({ kind: "activity", token: ACTIVITY, botId: "dog-1" });
+    see(push, idle);
+    answer = busyPush;
+    pass(SETTLE_MS);
+    await push.settled();
+    return push;
+  }
+
+  const ends = () => events().filter(([event]) => event === "end");
+
+  it("keeps the token and is sent again until it is accepted", async () => {
+    const push = await failedEnd();
+    expect(stored()).toContain(ACTIVITY);
+    answer = () => ({ ok: true, gone: false });
+    pass(END_RETRY_MS[0]!);
+    await push.settled();
+    expect(ends()).toHaveLength(2);
+    expect(stored()).not.toContain(ACTIVITY);
+    pass(60 * 60_000);
+    expect(ends()).toHaveLength(2);
+  });
+
+  it("is caught up after a restart", async () => {
+    await failedEnd();
+    answer = () => ({ ok: true, gone: false });
+    timers = [];
+    sent = [];
+    const restarted = live();
+    restarted.resume();
+    pass(SETTLE_MS);
+    await restarted.settled();
+    expect(events()).toEqual([["end", "done", 10]]);
+    expect(stored()).not.toContain(ACTIVITY);
+  });
+
+  it("is given up after the last try", async () => {
+    const push = await failedEnd();
+    for (const wait of END_RETRY_MS) {
+      pass(wait);
+      await push.settled();
+    }
+    expect(ends()).toHaveLength(END_RETRY_MS.length + 1);
+    expect(stored()).not.toContain(ACTIVITY);
+  });
+
+  it("does not get the next run's updates, which start a status of their own", async () => {
+    const push = await failedEnd();
+    push.register({ kind: "start", token: START });
+    sent = [];
+    see(push, asking);
+    expect(sent.map((one) => [one.aps.event, one.token])).toEqual([["start", START]]);
+  });
+});
+
+describe("turning the switch off", () => {
+  it("takes a shown status off the lock screen", async () => {
+    const push = live();
+    dog = busy;
+    push.register({ kind: "activity", token: ACTIVITY, botId: "dog-1" });
+    enabled = false;
+    push.heard({ kind: "config" });
+    await push.settled();
+    expect(events().map(([event]) => event)).toEqual(["update", "end"]);
+    expect(sent[1]!.aps["dismissal-date"]).toBe(Math.floor(clock / 1000));
+    expect(readFileSync(join(dir, "live-status-push.json"), "utf8")).not.toContain(ACTIVITY);
+    push.heard({ kind: "config" });
+    push.heard({ kind: "bot", bot: busy });
+    pass(60 * 60_000);
+    expect(sent).toHaveLength(2);
+  });
+
+  it("is noticed at the next start of the home", () => {
+    dog = busy;
+    live().register({ kind: "activity", token: ACTIVITY, botId: "dog-1" });
+    sent = [];
+    enabled = false;
+    live().resume();
+    expect(events().map(([event]) => event)).toEqual(["end"]);
+  });
+
+  it("leaves no file behind on a home that never turned it on", () => {
+    enabled = false;
+    const push = live();
+    push.unregister(START);
+    push.heard({ kind: "config" });
+    push.resume();
+    expect(existsSync(join(dir, "live-status-push.json"))).toBe(false);
+  });
+
+  it("follows the home's bot frames while on", () => {
+    const push = live();
+    push.register({ kind: "start", token: START });
+    dog = asking;
+    push.heard({ kind: "config" });
+    push.heard({ kind: "bot", bot: asking });
+    expect(events()).toEqual([["start", "needsYou", 10]]);
+    push.register({ kind: "activity", token: ACTIVITY, botId: "dog-1" });
+    push.heard({ kind: "bot.deleted", botId: "dog-1" });
+    pass(SETTLE_MS);
+    expect(events().at(-1)).toEqual(["end", "done", 10]);
   });
 });
 

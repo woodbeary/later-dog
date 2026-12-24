@@ -146,7 +146,7 @@ part signs in with wrangler's own sign-in; `--no-cloud` skips it, and a part it 
   shared from such a command stops answering, check first whether that computer has slept since.
 - `live.push` (only with `features.liveStatus`, off by default): one line for each batch of lock screen status pushes.
   `event` is `start`, `update` or `end`, with `phones`, how many Apple accepted (`sent`), the `priority` and any
-  `error`. The home sends them only with an Apple push key in `LATERDOG_APNS_KEY`, `LATERDOG_APNS_KEY_ID` and
+  `error`. An `end` Apple did not accept is sent again after 5 s, 30 s, 2 and 10 minutes. The home sends them only with an Apple push key in `LATERDOG_APNS_KEY`, `LATERDOG_APNS_KEY_ID` and
   `LATERDOG_APNS_TEAM_ID` (a Cloud home gets them from the home Worker's `APNS_KEY`, `APNS_KEY_ID` and `APNS_TEAM_ID`
   secrets, and only for the accounts in `APNS_ACCOUNTS`); without one it says so once in its log and sends nothing.
 - `computer.click-target` (on by default; `features.clickWatch: false` turns it off): one line for each pixel click that
