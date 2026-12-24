@@ -15,6 +15,9 @@ checklist at the end as the first real test.
 4. Bring an app to the front, click the **Memory** icon in the menu bar and choose **Allow** for that app.
    Nothing is remembered until you do.
 
+When you turn it on again after turning it off, the apps you allowed before are still allowed. The
+confirmation names them, and says that any history you did not clear can be searched again.
+
 ## Controls
 
 The **Memory** icon shows while screen memory is on. From it you can pause and resume, allow or remove
@@ -40,7 +43,7 @@ Left out, even if listed:
 - web browsers whose private windows cannot be recognised. The Memory icon says so when one is in front;
 - password and other secure fields, and fields labelled as passwords, codes or card numbers, with
   everything inside them;
-- windows whose title mentions a password or a bank.
+- windows whose title mentions a password or a bank, or names a password manager.
 
 These rules work from names, labels and titles. They do not find a secret typed into ordinary text.
 

@@ -12,11 +12,11 @@ import { fileURLToPath } from "node:url";
 import vm from "node:vm";
 import {
   SCREEN_RULES,
-  TURN_ON_DETAIL,
   createScreenMemory,
   createScreenMemoryFeature,
   createScreenMemoryMenu,
   screenMemoryFiles,
+  turnOnDetail,
 } from "./screen-memory.mjs";
 import { READER_SCRIPT, createScreenMemoryReader, readFrontWindow } from "./screen-memory-reader.mjs";
 import { ANSWER_CHARS, SCREEN_MEMORY_TOOL, handleScreenMemoryMessage, searchScreenMemory } from "./screen-memory-tools.mjs";
@@ -227,6 +227,10 @@ test("password managers, finance apps, private windows and unreadable browsers a
     "Welcome - Chrome (Guest)",
     "Reset your password",
     "My Bank - Sign in",
+    "Vault - Dashlane - Google Chrome",
+    "My Vault | NordPass",
+    "Keeper Vault",
+    "Proton Pass",
   ]) {
     reader.next = windowOf(CHROME, `text behind ${window}`, { window });
     await memory.tick();
@@ -498,9 +502,10 @@ test("turning on says that search results leave the Mac inside a model request, 
   item(h.submenu(), "Turn On…").click();
   await settled();
   assert.equal(h.memory.state().enabled, false);
-  assert.equal(h.electron.dialogs[0].detail, TURN_ON_DETAIL);
-  assert.match(TURN_ON_DETAIL, /leaves this Mac: it is sent to that dog's AI model/);
-  assert.match(TURN_ON_DETAIL, /someone else's message, a webhook or a routine/);
+  const detail = turnOnDetail({ allowed: [], history: false });
+  assert.equal(h.electron.dialogs[0].detail, detail);
+  assert.match(detail, /leaves this Mac: it is sent to that dog's AI model/);
+  assert.match(detail, /someone else's message, a webhook or a routine/);
   assert.equal(h.electron.dialogs[0].buttons[h.electron.dialogs[0].defaultId], "Cancel");
 
   h.electron.answers.push(1);
@@ -508,6 +513,31 @@ test("turning on says that search results leave the Mac inside a model request, 
   await settled();
   assert.equal(h.memory.state().enabled, true);
   assert.ok(labels(h.submenu()).includes("What a dog finds here is sent to its AI model"));
+});
+
+test("turning on again names the apps that will be read and says the history can be searched again", async (t) => {
+  const h = menuHarness(t);
+  h.memory.turnOn();
+  h.memory.allow(NOTES);
+  h.memory.allow(MAIL);
+  await h.see(windowOf(NOTES, "kept while off"));
+  h.memory.turnOff();
+
+  item(h.submenu(), "Turn On…").click();
+  await settled();
+  const [{ detail }] = h.electron.dialogs;
+  assert.match(detail, /Reading starts again, without asking, in the apps you allowed before: Notes, Mail\./);
+  assert.match(detail, /remembered before and not cleared can be searched by dogs again/);
+  assert.doesNotMatch(detail, /Nothing is remembered until you allow an app/);
+});
+
+test("a failed look at the front app is not reported for ever while no app is allowed", async (t) => {
+  const h = harness(t);
+  h.reader.front = { failed: "exit 1" };
+  await h.memory.frontApp();
+  assert.equal(h.memory.state().failed, true);
+  await h.memory.tick();
+  assert.equal(h.memory.state().failed, false);
 });
 
 test("the menu bar icon exists only while on, and offers to allow the app in front", async (t) => {

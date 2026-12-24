@@ -23,10 +23,12 @@ const UNMARKED_BROWSERS = Object.freeze([
   "org.torproject.torbrowser", "com.duckduckgo.macos.browser",
 ]);
 
+const PASSWORD_KEEPERS = "1password|agilebits|bitwarden|lastpass|dashlane|keepass|keychain|enpass|nordpass|roboform|strongbox|proton\\W?pass|passkey|authenticator|authy|outercorner|elpass|2fas|step\\W?two|ente\\W?auth|padloc|buttercup|safeincloud|msecure|macpass|keeweb";
+
 export const SCREEN_RULES = Object.freeze({
-  excluded: "^dog\\.later\\.|^com\\.github\\.electron$|1password|agilebits|bitwarden|lastpass|dashlane|keepass|keychain|enpass|nordpass|keeper|roboform|strongbox|proton\\W?pass|password|passkey|authenticator|authy|wallet|bank|credit\\W?union|paypal|venmo|revolut|brokerage|quicken|moneymoney|ledger|coinbase|schwab|fidelity|vanguard|robinhood|wells\\W?fargo|capital\\W?one|\\bsecrets\\b|outercorner|elpass|\\botp\\b|2fas|step\\W?two|ente\\W?auth|padloc|buttercup|safeincloud|msecure|macpass|keeweb",
+  excluded: `^dog\\.later\\.|^com\\.github\\.electron$|${PASSWORD_KEEPERS}|keeper|password|wallet|bank|credit\\W?union|paypal|venmo|revolut|brokerage|quicken|moneymoney|ledger|coinbase|schwab|fidelity|vanguard|robinhood|wells\\W?fargo|capital\\W?one|\\bsecrets\\b|\\botp\\b`,
   privateWindow: "\\bincognito\\b|\\binprivate\\b|private browsing|private window|[([](private|guest)\\b[^)\\]]*[)\\]]|(^|[-\\u2013\\u2014|:]\\s*)private\\s*$",
-  sensitiveTitle: "\\bpassword|\\bpasscode\\b|\\bbank(ing)?\\b|credit union|\\bpaypal\\b|1password|bitwarden|lastpass|keychain",
+  sensitiveTitle: `\\bpassword|\\bpasscode\\b|\\bbank(ing)?\\b|credit union|\\bpaypal\\b|\\bkeeper\\b|${PASSWORD_KEEPERS}`,
   secure: "secure|password",
   sensitiveLabel: "password|passcode|passphrase|one.?time|verification code|security code|card number|\\bcvv\\b|\\bcvc\\b|\\bpin\\b|social security|secret|api.?key|\\btoken\\b",
   englishMenus: Object.freeze(["File", "Edit", "History"]),
@@ -250,7 +252,7 @@ export function createScreenMemory({
     reading = abort;
     try {
       if (!permitted()) return report(null, null);
-      if (!settings.allowed.length) return;
+      if (!settings.allowed.length) return report(null, null);
       const seen = await reader.read(policy(), abort.signal);
       if (turn === generation && recording()) remember(seen);
     } catch (error) {
@@ -363,12 +365,21 @@ const SKIPPED_BECAUSE = Object.freeze({
   unchecked: "the window was too large to check",
 });
 
-export const TURN_ON_DETAIL = [
+const TURN_ON_TERMS = [
   "About every 15 seconds, later.dog reads the text of the front window, only in apps you allow. That can include text scrolled out of view. It is kept in a small database on this Mac, which is never synced or uploaded. The newest text stays there, up to 2,000 windows or 6 MB, until you clear it.",
   "A dog on this Mac can search it in any of its turns, including one started by someone else's message, a webhook or a routine. What it finds leaves this Mac: it is sent to that dog's AI model with its request, and stays in that conversation, which goes wherever your conversations go.",
   "Password managers, finance apps, private browser windows and password fields are left out. Private windows are recognised by the words an English-language browser puts on them. Some web browsers are not remembered at all. Other secrets in ordinary text are not detected.",
-  "Nothing is remembered until you allow an app from the Memory icon in the menu bar.",
-].join("\n\n");
+];
+
+export function turnOnDetail({ allowed, history }) {
+  return [
+    ...TURN_ON_TERMS,
+    allowed.length
+      ? `Reading starts again, without asking, in the apps you allowed before: ${allowed.map((app) => app.name).join(", ")}.`
+      : "Nothing is remembered until you allow an app from the Memory icon in the menu bar.",
+    ...(history ? ["What was remembered before and not cleared can be searched by dogs again."] : []),
+  ].join("\n\n");
+}
 
 export function createScreenMemoryMenu({ memory, Tray, Menu, nativeImage, dialog, iconPath, requestAccessibility, changed = () => {} }) {
   let tray = null;
@@ -390,7 +401,7 @@ export function createScreenMemoryMenu({ memory, Tray, Menu, nativeImage, dialog
     const { response } = await dialog.showMessageBox({
       type: "warning",
       message: "Turn on screen memory?",
-      detail: TURN_ON_DETAIL,
+      detail: turnOnDetail(memory.state()),
       buttons: ["Cancel", "Turn On"],
       defaultId: 0,
       cancelId: 0,

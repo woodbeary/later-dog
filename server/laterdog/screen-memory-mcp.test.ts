@@ -23,6 +23,13 @@ describe("screen memory's search tool for dogs", () => {
   };
   const turn = (extra: Partial<ScreenMemoryTurn> = {}) => screenMemoryServers({ dog: { id: "dog-1" }, dataDir: userData, cloudHome: false, userData, platform: "darwin", ...extra });
 
+  it("is among the tool servers a turn's engine is given", () => {
+    const server = readFileSync(new URL("../index.ts", import.meta.url), "utf8");
+    const mounted = server.slice(server.indexOf("function engineMcpServers("), server.indexOf("const builtIn = cfg.mcpServers?.laterdog;"));
+    expect(mounted).toContain("const screen = screenMemoryServers({ dog: bot,");
+    expect(mounted).toContain("...screen, ...customMcpServers(");
+  });
+
   it("is absent until the desktop app publishes it", () => {
     expect(turn()).toEqual({});
   });
