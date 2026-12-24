@@ -232,7 +232,7 @@ type RoutineAction = "update" | "pause" | "resume" | "run_now" | "delete";
 
 export const capResult = (text: string, context: ToolCallContext) => boundedAgentResult(text, (retained, truncated) => {
   return context.client.api("/api/internal/tool-result", { method: "POST", signal: AbortSignal.timeout(3_000),
-    body: JSON.stringify({ text: retained, truncated }) });
+    body: JSON.stringify({ text: retained, truncated, chars: text.length }) });
 });
 
 function jsonRecord(value: unknown): value is Json {

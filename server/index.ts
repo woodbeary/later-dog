@@ -17,7 +17,9 @@ import { homedir, tmpdir, totalmem } from "node:os";
 import { writeFileAtomic } from "./atomic.ts";
 import { rm as removeDirectory, stat } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { ToolResults, TOOL_RESULT_MAX_CHARS } from "./tool-results.ts";
+import { ToolResults, TOOL_RESULT_MAX_CHARS, TOOL_RESULT_PREVIEW_CHARS, toolResultPrefix } from "./tool-results.ts";
+import { noteShortened } from "./laterdog/shortened-journal.ts";
+import { pointerBrief } from "./laterdog/pointer-brief.ts";
 import { extname, join } from "node:path";
 
 import { z } from "zod";
@@ -155,7 +157,7 @@ import { HOME_HEALTH_FILE, startHomeHealthLog } from "./laterdog/home-health-log
 import { startIncludedModelWatch } from "./laterdog/included-model-watch.ts";
 import { HOME_SERVER_LOG_DIR, installHomeServerLog } from "./laterdog/home-server-log.ts";
 import { startMemoryGuard } from "./laterdog/memory-guard.ts";
-import { parseHelperModelChoice } from "./laterdog/helper-model.ts";
+import { parseHelperModelChoice, summaryModelFor } from "./laterdog/helper-model.ts";
 import { makeSpace } from "./laterdog/space-maker.ts";
 import { liveStepsFrom } from "./laterdog/live-step.ts";
 import { ReplyTyping } from "./laterdog/reply-typing.ts";
@@ -205,7 +207,7 @@ import { autoPickedAnswer, QUESTION_AUTOPICK_MS as QUESTION_AUTOPICK_DEFAULT_MS,
 import { decidesAtOnce, questionWaitMs } from "./laterdog/full-access-asks.ts";
 import { connectorNeedKey, waitingOnCardLine, type NeedCard } from "./laterdog/shared-needs.ts";
 import { requestCardResolution } from "./laterdog/native-request-resolution.ts";
-import { canUseMcpServer, parseToolScope, toolScopeWidens } from "../shared/tool-scope.ts";
+import { allowsTool, canUseMcpServer, parseToolScope, toolScopeWidens } from "../shared/tool-scope.ts";
 import type { TeamComputersPayload } from "../shared/team-computer.ts";
 import { boatCreateRecoverySnapshot, retireDeletedBoatCreate } from "./boat-create-idempotency.ts";
 import { boatDeletionSnapshot } from "./boat-delete-journal.ts";
@@ -296,6 +298,8 @@ import {
   openCodeProviderKeys,
   settledInputsEnabled,
   clickWatchEnabled,
+  lightSummariesEnabled,
+  pointerBriefsEnabled,
 } from "./config.ts";
 import { sweepThreadEventLogs, type ThreadLogRetentionCandidate } from "./thread-retention.ts";
 import { ComputerControl } from "./computer-control.ts";
@@ -347,6 +351,7 @@ import {
   type RuntimeEvent,
   type SendTurnInput,
   type SteerOutcome,
+  type TextGenerationUsage,
   newId,
 } from "./contracts.ts";
 import { RETRY_MAX_ATTEMPTS } from "./drivers/retry.ts";
@@ -7183,6 +7188,7 @@ function clearTurnDigestState(threadId: string): void {
 }
 
 const TOOL_RESULTS_DIR = join(DATA_DIR, "tool-results");
+const toolResults = new ToolResults(Date.now, join(TOOL_RESULTS_DIR, "handles"));
 const TOOL_RESULT_SPILL_MAX = 512 * 1024;
 
 const DIGESTS_AFTER_COMPACTION = 2;
@@ -9423,8 +9429,10 @@ async function compactConversation(input: {
   const controller = new AbortController();
   compactionControllers.set(threadId, { generation, controller });
   try {
-    const written = await writeHistorySummary(fold.folded, { signal: controller.signal, write: reportingUsage(dogWriter(instance, model, bot.id),
-      (usage) => bookTurnUsage(summaryUsageRow({ bot, threadId, instance }, usage), usage.input !== undefined && usage.output !== undefined, threadId)) });
+    const book = (usage: TextGenerationUsage) => bookTurnUsage(summaryUsageRow({ bot, threadId, instance }, usage), usage.input !== undefined && usage.output !== undefined, threadId);
+    const lighter = lightSummariesEnabled(cfg) ? summaryModelFor(instance.driverKind, model,
+      { custom: Boolean((providerConfigs()[instance.instanceId]?.config as { managed?: boolean } | undefined)?.managed) || decodeInjectId(model) !== null }) : null;
+    const written = await writeHistorySummary(fold.folded, { signal: controller.signal, write: reportingUsage(dogWriter(instance, model, bot.id), book), ...(lighter ? { lighter: reportingUsage(dogWriter(instance, lighter, bot.id), book) } : {}) });
     if (written.rejected.length) console.warn(`[compaction] summary for ${threadId} not kept (${written.rejected.join("; ")}); ${written.by === "model" ? "the retry was" : "excerpts are"} used`);
     const moved = Boolean(task.lastInstanceId && !isExternalContextMarker(task.lastInstanceId) && task.lastInstanceId !== instance.instanceId);
     const reason = foldReason({ manual, startsFresh: harness && startsFresh, moved, driver: instance.driverKind,
@@ -9435,6 +9443,7 @@ async function compactConversation(input: {
       if (manual) throw new Error("the conversation changed during summarization — please retry");
       return;
     }
+    noteShortened("summary", { botId: bot.id, threadId }, fold.folded.reduce((n, entry) => n + entry.text.length, 0), written.context.length);
     store.appendMessage(threadId, {
       role: "bot", kind: "compaction",
       compaction: { summary: personLine(reason), context: written.context, firstKeptId: fold.firstKeptId, foldedThroughId,
@@ -10316,8 +10325,15 @@ async function startTurn(
       const records = recordsText({ assigned: assignedTask(roomHandoffs.nodes, threadId, (id) => store.bot(id)?.name),
         plan: dogPlans.get(threadId)?.items, waiting: personOwes(activeMessages),
         handoffs: openHandoffsFromRoom(roomHandoffs.handedOut(threadId), (id) => store.bot(id)?.name) });
-      const transcript = withRecords(withDroppedSummary({ context, transcript: selection.transcript, representedIds: selection.representedIds,
-        excludedIds: skipTranscript, recordId: record?.id, engine: engineSummaries.read(threadId) }), records, ownLastAsk(activeMessages, cfg.profile?.name)).map(({ role, text }) => ({ role, text }));
+      const rebuild = { context, transcript: selection.transcript, representedIds: selection.representedIds,
+        excludedIds: skipTranscript, recordId: record?.id, engine: engineSummaries.read(threadId) };
+      const briefs = pointerBriefsEnabled(cfg) && agentsMounted && !replaysTranscript(instance.adapter.capabilities) &&
+        ["session_read", "tool_result_read"].every((name) => allowsTool(toolScope, { kind: "mcp", server: "agents", name })) &&
+        (!CLOUD_HOME || cloudOwnerOnlyThread(threadId));
+      const replayEntries = briefs ? pointerBrief({ ...rebuild, threadId, readableChars: SESSION_READ_MAX_CHARS,
+        stored: (id) => { const message = activeMessages.find((m) => m.id === id); return message?.kind === "text" ? message.text ?? null : null; },
+        keep: (text) => toolResults.keep({ botId: bot.id, threadId }, text).id }, withDroppedSummary(rebuild)) : withDroppedSummary(rebuild);
+      const transcript = withRecords(replayEntries, records, ownLastAsk(activeMessages, cfg.profile?.name)).map(({ role, text }) => ({ role, text }));
       const contextReset = selection.compacted > 0 && record?.id !== task.appliedCompactionId;
       if (contextReset) store.patchTask(bot.id, threadId, { resumeCursors: {} });
 
@@ -10375,6 +10391,7 @@ async function startTurn(
         const carried = [...skipTranscript];
         const windowIds = forking ? contextOrder.filter((id) => !skipTranscript.has(id)) : selection.representedIds;
         return {
+          rebuilt: !forking && replayed.turnText !== userTurnText,
           turnText: withUnseenMessages(unseenBlock, contextTurnText),
           resumeCursor, sessionReset: !resume, recoveryText, recoveryIsReplay, fork: forking,
           handoff: strictResume ? {
@@ -10935,6 +10952,8 @@ async function startTurn(
         handOff: fromPerson && !fromLocalTool && instance.adapter.capabilities.backgroundWork === true && instance.driverKind === "claudeAgent",
       });
       handoffs.dispatching(threadId, dispatchClaimId, dispatchContext.handoff);
+      if (dispatchContext.rebuilt) noteShortened("rebuild", { botId: bot.id, threadId },
+        replayable.reduce((n, m) => n + m.text.length, 0), transcript.reduce((n, m) => n + m.text.length, 0));
       turnPhases.mark(threadId, "recall");
       const handoffWindow = instance.driverKind === "claudeAgent" && accountBattery.enabled ? handoffCompactions.window(threadId, {
         driverKind: instance.driverKind, instanceId,
@@ -11715,6 +11734,7 @@ async function deleteBotWithLifecycle(botId: string, owner: boolean, revalidate:
           }
           await interruptAllDirectThreads(bot.id);
           engineSummaries.forget(store.tasks(bot.id).map((task) => task.threadId));
+          toolResults.forget(store.tasks(bot.id).map((task) => task.threadId));
           for (const task of store.tasks(bot.id)) {
             purgeTurnAttachmentsForThread(task.threadId);
             clearTurnDigestState(task.threadId);
@@ -15522,7 +15542,6 @@ ROUTES.push(createLiveRoutes({
 }));
 
 startPhases.mark("boot", "computer runs and calls");
-const toolResults = new ToolResults();
 const fileLinks = new FileLinks();
 ROUTES.push(createFileLinkRoutes({ links: fileLinks }));
 const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise<unknown> => {
@@ -16112,6 +16131,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise
           (body.truncated !== undefined && typeof body.truncated !== "boolean")) {
           return json(res, 400, { error: "Expected bounded text and an optional truncated boolean." });
         }
+        noteShortened("agent-result", internalCapability, Number(body.chars), toolResultPrefix(body.text, TOOL_RESULT_PREVIEW_CHARS).length);
         return json(res, 201, toolResults.save(internalCapability, body.text, body.truncated));
       }
       if (method === "GET" && path === "/api/internal/tool-result") {
@@ -18687,6 +18707,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise
       if (!updated) return json(res, 400, { error: "a channel keeps at least one task" });
       clearTurnDigestState(m[2]);
       engineSummaries.forget([m[2]]);
+      toolResults.forget([m[2]]);
       contextBreakdowns.forget([m[2]]);
       revokeInternalCapabilitiesForThread(m[2]);
       rejectDeletedThreadSkillStages(stagedSkillCleanups);
@@ -20991,6 +21012,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise
       if (!updated) return json(res, 404, { error: "no such task" });
       clearTurnDigestState(m[2]);
       engineSummaries.forget([m[2]]);
+      toolResults.forget([m[2]]);
       contextBreakdowns.forget([m[2]]);
       revokeInternalCapabilitiesForThread(m[2]);
       handoffs.forget(m[2]);

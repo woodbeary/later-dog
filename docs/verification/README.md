@@ -97,6 +97,7 @@ Use only mapped, tested commands:
 - [Compiled supervisor bundle](supervisor-bundle.md)
 - [Execution advice under concurrent work](execution-advisor-scale.md)
 - [Bounded built-in tool results](tool-results.md)
+- [Less text for heavy reading](context-savings.md)
 - [Memory: recall, upkeep and the tidy-up](memory-layer.md)
 - [Spend cap and sell prices](spend-cap.md)
 - [What uses a home's disk (2026-11-13)](disk-breakdown.md)

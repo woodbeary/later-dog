@@ -108,6 +108,7 @@ async function attempt(write: DogWriter, prompt: string, limit: AbortSignal): Pr
 
 export async function writeHistorySummary(history: readonly ReplayEntry[], options: {
   write?: DogWriter;
+  lighter?: DogWriter;
   signal: AbortSignal;
   timeoutMs?: number;
 }): Promise<HistorySummary> {
@@ -115,12 +116,21 @@ export async function writeHistorySummary(history: readonly ReplayEntry[], optio
   const rejected: string[] = [];
   if (options.write) {
     const folded = historyBytes(history);
-    const limit = AbortSignal.any([options.signal, AbortSignal.timeout(options.timeoutMs ?? SUMMARY_MS)]);
-    for (const retry of [false, true]) {
-      const answer = await attempt(options.write, fencedSummaryPrompt(history, undefined, retry), limit);
+    const within = () => AbortSignal.any([options.signal, AbortSignal.timeout(options.timeoutMs ?? SUMMARY_MS)]);
+    const writers = options.lighter ? [options.lighter, options.write] : [options.write, options.write];
+    let limit = within();
+    let unusable = false;
+    for (const [turn, writer] of writers.entries()) {
+      const fallsBack = options.lighter !== undefined && turn === 0;
+      if (options.lighter !== undefined && turn > 0) limit = within();
+      const answer = await attempt(writer, fencedSummaryPrompt(history, undefined, unusable), limit);
       options.signal.throwIfAborted();
-      if (answer === undefined) { rejected.push("no answer"); break; }
-      if (saysUsageLimit(answer)) { rejected.push("the account is at its limit"); break; }
+      const failed = answer === undefined ? "no answer" : saysUsageLimit(answer) ? "the account is at its limit" : null;
+      if (failed !== null) {
+        rejected.push(failed);
+        if (fallsBack) continue;
+        break;
+      }
       const verdict = checkSummary(answer, folded);
       if (verdict.ok) {
         return {
@@ -129,6 +139,7 @@ export async function writeHistorySummary(history: readonly ReplayEntry[], optio
         };
       }
       rejected.push(verdict.reason);
+      unusable = true;
     }
   }
   return { context: deterministicSummary(history), by: "excerpts", rejected };

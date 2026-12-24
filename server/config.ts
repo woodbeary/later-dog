@@ -256,6 +256,8 @@ const featureConfigSchema = z.object({
   clickWatch: z.boolean().optional(),
   routineChecks: z.boolean().optional(),
   safeMode: z.boolean().optional(),
+  lightSummaries: z.boolean().optional(),
+  pointerBriefs: z.boolean().optional(),
   sharedComputers: z.boolean().optional(),
   claudeUserMcp: z.boolean().optional(),
   llmThreadTitles: z.boolean().optional(),
@@ -516,7 +518,7 @@ export interface AppConfig {
   context?: { rebuildBytes?: number; compactAt?: number; autoCompact?: boolean; harnessCompaction?: boolean };
   memory?: { captureQuietMs?: number; tidyHour?: number };
   localVm?: { mode?: "shared" | "per-bot" | "pool"; maxInstances?: number; idleTimeoutMinutes?: number };
-  features?: { skillAuthoring?: boolean; showToolCalls?: boolean; stepUpdates?: boolean; browser?: boolean; pageTools?: boolean; settledInputs?: boolean; clickWatch?: boolean; safeMode?: boolean; routineChecks?: boolean; sharedComputers?: boolean; claudeUserMcp?: boolean; llmThreadTitles?: boolean; autoRecall?: boolean; skillsLibrary?: boolean; cloudDictation?: boolean; typingSuggestions?: boolean; smarterSuggestions?: boolean; autoReview?: boolean; voiceNoteButton?: boolean; callButton?: boolean; neverAskOnFullAccess?: boolean };
+  features?: { skillAuthoring?: boolean; showToolCalls?: boolean; stepUpdates?: boolean; browser?: boolean; pageTools?: boolean; settledInputs?: boolean; clickWatch?: boolean; lightSummaries?: boolean; pointerBriefs?: boolean; safeMode?: boolean; routineChecks?: boolean; sharedComputers?: boolean; claudeUserMcp?: boolean; llmThreadTitles?: boolean; autoRecall?: boolean; skillsLibrary?: boolean; cloudDictation?: boolean; typingSuggestions?: boolean; smarterSuggestions?: boolean; autoReview?: boolean; voiceNoteButton?: boolean; callButton?: boolean; neverAskOnFullAccess?: boolean };
   onboarding?: { completedAt?: string; version?: number; reelSeen?: boolean; hintsSeen?: string[]; firstTurnAt?: string };
   browserProfiles?: BrowserProfile[];
   browserEngine?: { attachCdpUrl?: string };
@@ -720,6 +722,14 @@ export function routineChecksEnabled(cfg: AppConfig): boolean {
 
 export function safeModeEnabled(cfg: AppConfig): boolean {
   return cfg.features?.safeMode === true;
+}
+
+export function lightSummariesEnabled(cfg: AppConfig): boolean {
+  return cfg.features?.lightSummaries === true;
+}
+
+export function pointerBriefsEnabled(cfg: AppConfig): boolean {
+  return cfg.features?.pointerBriefs === true;
 }
 
 export function sharedComputersEnabled(cfg: AppConfig): boolean {

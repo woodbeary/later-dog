@@ -82,10 +82,10 @@ async function launch() {
 const padded = (label: string) => `${label} ${"context ".repeat(400)}`;
 const REFUSAL = /mismatch|cannot proceed|I'm stopping|Per your instruction/i;
 
-async function moveAfter(gateModel: string, test: (f: Awaited<ReturnType<typeof launch>>) => Promise<void>) {
+async function moveAfter(gateModel: string, test: (f: Awaited<ReturnType<typeof launch>>) => Promise<void>, features?: Record<string, boolean>) {
   const f = await launch();
   try {
-    await f.api("/api/config", { context: { rebuildBytes: 6_000 } }, "PATCH");
+    await f.api("/api/config", { context: { rebuildBytes: 6_000 }, ...(features ? { features } : {}) }, "PATCH");
     await f.use("claude");
     await f.send(padded(`OLDEST_DECISION use port 9001. Before anything else, stop and report unless you are ${gateModel}.`));
     await f.send(padded("PLAN_ME plan the move"));
@@ -115,6 +115,7 @@ it("keeps a real summary, written by the chat's own model, when a chat moves acc
     expect(prompt).toContain("AFTER_MOVE where are we?");
     expect(prompt).toContain("From later.dog's own records");
     expect(prompt).toContain("- Move the bakery site to port 9001 (in progress)");
+    expect(prompt).not.toContain("session_read with thread_id");
   }), 150_000);
 
 it("never stores or shows a summariser's refusal: it falls back to excerpts and the dog still gets its plan", () =>
@@ -131,3 +132,35 @@ it("never stores or shows a summariser's refusal: it falls back to excerpts and 
     expect(prompt).toContain("- Move the bakery site to port 9001 (in progress)");
     expect(prompt).toContain("- Review Crumb's menu rewrite (not started)");
   }), 150_000);
+
+const summaryRows = (f: Awaited<ReturnType<typeof launch>>) => f.bookedUsage().filter(row => row.purpose === "history-summary");
+
+it("with light summaries, keeps what a lighter model of the same account wrote and books it under that model", () =>
+  moveAfter("haiku", async f => {
+    const argv = f.summariserArgv();
+    expect(argv[argv.indexOf("--model") + 1]).toBe("haiku");
+    expect(summaryRows(f)).toMatchObject([{ instanceId: "claudeWork", model: "haiku" }]);
+    expect(f.lastPrompt()).toContain("SUMMARY_MARKER_7731");
+  }, { lightSummaries: true }), 150_000);
+
+it("with light summaries, goes back to the chat's own model when the lighter answer is unusable, and books both", () =>
+  moveAfter(CHAT_MODEL, async f => {
+    const argv = f.summariserArgv();
+    expect(argv[argv.indexOf("--model") + 1]).toBe(CHAT_MODEL);
+    expect(summaryRows(f).map(row => [row.instanceId, row.model])).toEqual([["claudeWork", "haiku"], ["claudeWork", CHAT_MODEL]]);
+    const prompt = f.lastPrompt();
+    expect(prompt).toContain("SUMMARY_MARKER_7731");
+    expect(prompt).not.toMatch(REFUSAL);
+  }, { lightSummaries: true }), 150_000);
+
+it("with pointer briefs, starts the new session on notes that name messages the dog can open", () =>
+  moveAfter(CHAT_MODEL, async f => {
+    const prompt = f.lastPrompt();
+    expect(prompt).toContain(`session_read with thread_id "${f.thread}"`);
+    const ids = [...prompt.matchAll(/message_id "([^"]+)"/g)].map(match => match[1]);
+    expect(ids.length).toBeGreaterThan(0);
+    const messages = await f.messages();
+    for (const id of ids) expect(messages.find(message => message.id === id)?.kind).toBe("text");
+    expect(prompt).toContain("SUMMARY_MARKER_7731");
+    expect(prompt).toContain("AFTER_MOVE where are we?");
+  }, { pointerBriefs: true }), 150_000);

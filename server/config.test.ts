@@ -29,6 +29,8 @@ import { cacheUntilConfigChanges,
   saveConfig,
   skillAuthoringEnabled,
   sharedComputersEnabled,
+  lightSummariesEnabled,
+  pointerBriefsEnabled,
   builtInBrowserEnabled,
   browserProfilePartitionId,
   browserProfilePartitionTarget,
@@ -602,6 +604,18 @@ describe("configuration boundaries", () => {
     expect(() => parseConfigPatch({ features: { sharedComputers: "yes" } })).toThrow(
       "features.sharedComputers",
     );
+  });
+
+  it.each([
+    ["lightSummaries", lightSummariesEnabled],
+    ["pointerBriefs", pointerBriefsEnabled],
+  ] as const)("keeps %s off unless config.json turns it on", (name, enabled) => {
+    expect(enabled({})).toBe(false);
+    expect(enabled({ features: {} })).toBe(false);
+    expect(enabled({ features: { [name]: false } })).toBe(false);
+    expect(enabled({ features: { [name]: true } })).toBe(true);
+    expect(parseConfigPatch({ features: { [name]: true } })).toEqual({ features: { [name]: true } });
+    expect(() => parseConfigPatch({ features: { [name]: "yes" } })).toThrow(`features.${name}`);
   });
 
   it("keeps tool-call chips off by default and accepts an explicit opt-in", () => {
