@@ -9,6 +9,7 @@ import type { PlanProvider } from "./PlanUsage";
 import type { UsageResetOutcome } from "../../shared/usage-reset";
 
 export const CLAUDE_RESET_URL = "https://claude.ai/settings/usage";
+export const CONFIRM_SETTLE_MS = 600;
 
 const OUTCOME_LINES = {
   reset: "limitReset.done",
@@ -40,6 +41,7 @@ export function ClaudeResetLink({ onReturn, className }: { onReturn: () => void;
 
 export function LimitReset({ provider, onRedeemed, className }: { provider: PlanProvider | undefined; onRedeemed: () => void; className?: string }) {
   const attempt = useRef<string | null>(null);
+  const askedAt = useRef(0);
   const [asking, setAsking] = useState(false);
   const [using, setUsing] = useState(false);
   const [said, setSaid] = useState<string | null>(null);
@@ -51,6 +53,7 @@ export function LimitReset({ provider, onRedeemed, className }: { provider: Plan
   if (!provider || (!available && !said && !error)) return null;
 
   const use = async () => {
+    if (Date.now() - askedAt.current < CONFIRM_SETTLE_MS) return;
     attempt.current ??= crypto.randomUUID();
     setUsing(true);
     setError(null);
@@ -86,7 +89,7 @@ export function LimitReset({ provider, onRedeemed, className }: { provider: Plan
         </>
       ) : available ? (
         <div className="flex flex-wrap items-center gap-2">
-          <button type="button" data-limit-reset-ask onClick={() => { setSaid(null); setError(null); setAsking(true); }} className={pill}>{t("limitReset.use")}</button>
+          <button type="button" data-limit-reset-ask onClick={() => { askedAt.current = Date.now(); setSaid(null); setError(null); setAsking(true); }} className={pill}>{t("limitReset.use")}</button>
           <span className="text-ink-secondary">{t("limitReset.available", { count: available })}</span>
         </div>
       ) : null}
