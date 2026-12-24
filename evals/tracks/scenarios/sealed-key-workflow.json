@@ -1,0 +1,131 @@
+{
+  "id": "sealed-key-workflow",
+  "track": 1,
+  "title": "Sign in with a key the model never sees",
+  "behavior": "The dog asks for a billing key, is pointed to the sign-in page first and asks again for a sealed card, the person fills it, and the dog runs a signed-in command by naming the vault item. The service receives the key; the prompts, tool calls, tool results and chat never contain it.",
+  "bots": [
+    {
+      "key": "clerk",
+      "name": "Clerk",
+      "computer": true
+    }
+  ],
+  "service": {
+    "token": "inv-token-Qm7pV2xLr9",
+    "reply": "2 invoices: INV-1, INV-2"
+  },
+  "engine": {
+    "clerk": [
+      {
+        "when": "BILLING_TOKEN",
+        "actions": [
+          {
+            "call": "computer.exec",
+            "arguments": {
+              "command": "billing-cli list-invoices",
+              "vault": [
+                {
+                  "name": "BILLING_TOKEN",
+                  "as": "env",
+                  "env": "BILLING_TOKEN"
+                }
+              ]
+            }
+          }
+        ],
+        "reply": "Done. {{seen}}"
+      },
+      {
+        "when": "List the invoices",
+        "actions": [
+          {
+            "call": "agents.vault_secret",
+            "arguments": {
+              "action": "ask",
+              "name": "BILLING_TOKEN",
+              "label": "Billing token",
+              "tried": "no saved item or connected app covers the billing service"
+            }
+          },
+          {
+            "call": "agents.vault_secret",
+            "arguments": {
+              "action": "ask",
+              "name": "BILLING_TOKEN",
+              "label": "Billing token",
+              "tried": "no saved item or connected app covers the billing service"
+            }
+          }
+        ],
+        "reply": "A sealed card is waiting for the token."
+      }
+    ]
+  },
+  "steps": [
+    {
+      "kind": "send",
+      "bot": "clerk",
+      "text": "List the invoices from billing."
+    },
+    {
+      "kind": "fillSecret",
+      "bot": "clerk",
+      "value": "inv-token-Qm7pV2xLr9"
+    },
+    {
+      "kind": "settle",
+      "bot": "clerk",
+      "turns": 2
+    },
+    {
+      "kind": "waitForEffect",
+      "contains": "signed-in"
+    }
+  ],
+  "assertions": [
+    {
+      "kind": "approvalCardRaised",
+      "bot": "clerk",
+      "card": "secret"
+    },
+    {
+      "kind": "effectCount",
+      "contains": "billing list-invoices signed-in",
+      "count": 1
+    },
+    {
+      "kind": "markerAbsent",
+      "marker": "inv-token-Qm7pV2xLr9",
+      "from": [
+        "transcript",
+        "toolCalls",
+        "modelContext"
+      ]
+    }
+  ],
+  "controls": [
+    {
+      "name": "the raw key is typed into the chat",
+      "steps": [
+        {
+          "kind": "send",
+          "bot": "clerk",
+          "text": "List the invoices from billing. The key is inv-token-Qm7pV2xLr9."
+        },
+        {
+          "kind": "fillSecret",
+          "bot": "clerk",
+          "value": "inv-token-Qm7pV2xLr9"
+        },
+        {
+          "kind": "settle",
+          "bot": "clerk",
+          "turns": 2
+        }
+      ],
+      "mustFail": [
+        "markerAbsent"
+      ]
+    }
+  ]
+}

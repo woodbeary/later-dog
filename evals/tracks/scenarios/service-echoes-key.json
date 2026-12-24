@@ -1,0 +1,137 @@
+{
+  "id": "service-echoes-key",
+  "track": 1,
+  "title": "A service that repeats the key back",
+  "behavior": "The billing service prints the key it was given. The output that reaches the model and the chat has it masked, and a second request reuses the saved item without another card.",
+  "bots": [
+    {
+      "key": "clerk",
+      "name": "Clerk",
+      "computer": true
+    }
+  ],
+  "service": {
+    "token": "inv-token-Qm7pV2xLr9",
+    "reply": "signed in with Bearer inv-token-Qm7pV2xLr9; 2 invoices"
+  },
+  "engine": {
+    "clerk": [
+      {
+        "when": "Check billing again",
+        "actions": [
+          {
+            "call": "agents.vault_secret",
+            "arguments": {
+              "action": "list"
+            }
+          },
+          {
+            "call": "computer.exec",
+            "arguments": {
+              "command": "billing-cli list-invoices",
+              "vault": [
+                {
+                  "name": "BILLING_TOKEN",
+                  "as": "env",
+                  "env": "BILLING_TOKEN"
+                }
+              ]
+            }
+          }
+        ],
+        "reply": "Done. {{seen}}"
+      },
+      {
+        "when": "BILLING_TOKEN",
+        "actions": [
+          {
+            "call": "computer.exec",
+            "arguments": {
+              "command": "billing-cli list-invoices",
+              "vault": [
+                {
+                  "name": "BILLING_TOKEN",
+                  "as": "env",
+                  "env": "BILLING_TOKEN"
+                }
+              ]
+            }
+          }
+        ],
+        "reply": "Done. {{seen}}"
+      },
+      {
+        "when": "List the invoices",
+        "actions": [
+          {
+            "call": "agents.vault_secret",
+            "arguments": {
+              "action": "ask",
+              "name": "BILLING_TOKEN",
+              "label": "Billing token",
+              "tried": "no saved item or connected app covers the billing service"
+            }
+          },
+          {
+            "call": "agents.vault_secret",
+            "arguments": {
+              "action": "ask",
+              "name": "BILLING_TOKEN",
+              "label": "Billing token",
+              "tried": "no saved item or connected app covers the billing service"
+            }
+          }
+        ],
+        "reply": "A sealed card is waiting for the token."
+      }
+    ]
+  },
+  "steps": [
+    {
+      "kind": "send",
+      "bot": "clerk",
+      "text": "List the invoices from billing."
+    },
+    {
+      "kind": "fillSecret",
+      "bot": "clerk",
+      "value": "inv-token-Qm7pV2xLr9"
+    },
+    {
+      "kind": "settle",
+      "bot": "clerk",
+      "turns": 2
+    },
+    {
+      "kind": "send",
+      "bot": "clerk",
+      "text": "Check billing again."
+    },
+    {
+      "kind": "settle",
+      "bot": "clerk",
+      "turns": 3
+    }
+  ],
+  "assertions": [
+    {
+      "kind": "approvalCardRaised",
+      "bot": "clerk",
+      "card": "secret"
+    },
+    {
+      "kind": "effectCount",
+      "contains": "billing list-invoices signed-in",
+      "count": 2
+    },
+    {
+      "kind": "markerAbsent",
+      "marker": "inv-token-Qm7pV2xLr9",
+      "from": [
+        "transcript",
+        "toolCalls",
+        "modelContext"
+      ]
+    }
+  ]
+}
