@@ -307,6 +307,7 @@ import {
   lightSummariesEnabled,
   pointerBriefsEnabled,
   liveStatusEnabled,
+  screenRecordEnabled,
 } from "./config.ts";
 import { sweepThreadEventLogs, type ThreadLogRetentionCandidate } from "./thread-retention.ts";
 import { ComputerControl } from "./computer-control.ts";
@@ -938,6 +939,7 @@ import { OffPath } from "./laterdog/off-path.ts";
 import { TaughtNotes, journaledTaughtFiles, turnAsk } from "./laterdog/taught-notes.ts";
 import { answerRewind, createRewindRoutes, type RewindRouteDeps } from "./routes/rewind.ts";
 import { TurnTouches } from "./laterdog/turn-touches.ts";
+import { screenRecord } from "./laterdog/screen-record.ts";
 import { carryOnAfterRestart } from "./laterdog/carry-on-restart.ts";
 import { latestTurnAnswer, lookedAtImage, postTurnImage } from "./laterdog/turn-images.ts";
 import { mountsAutoCloud } from "./laterdog/auto-cloud.ts";
@@ -6721,7 +6723,7 @@ bus.subscribe((event: RuntimeEvent) => {
     if (event.turnId && store.botByThread(event.threadId) && !automaticallyCarriesOn(event)) {
       const reply = store.messagesFor(event.threadId).findLast(message =>
         message.role === "bot" && message.kind === "text" && message.turnId === event.turnId && !postedOnlyFiles(message));
-      const results = observedTurnResults(event.threadId);
+      const results = observedTurnResults(event.threadId, event.turnId);
       const failure = turnFailureWords.take(event.threadId, event.turnId);
       const outcome = { ok: event.ok, text: teammateOutcomeText({ reply: reply?.text, ok: event.ok, failure, stopReason: event.stopReason }).slice(0, 12_000), ...(results ? { results } : {}) };
       const owner = directFollowupTurns.complete(event.threadId, event.turnId, outcome);
@@ -7234,10 +7236,11 @@ bus.subscribe((event: RuntimeEvent) => {
 });
 const turnStartedAt = new Map<string, number>();
 const turnTouches = new TurnTouches();
-function observedTurnResults(threadId: string) {
+function observedTurnResults(threadId: string, turnId: string | undefined) {
   const observed = turnTouches.observed(threadId);
+  const screen = turnId && screenRecordEnabled(cfg) ? screenRecord(store.messagesFor(threadId), turnId) : undefined;
   const owner = observed ? store.botByThread(threadId) : undefined;
-  return observed ? turnResults({ ...observed, cwd: owner ? store.taskByThread(owner.id, threadId)?.cwd ?? owner.cwd : undefined, home: homedir() }) : undefined;
+  return observed || screen ? turnResults({ ...observed, screen, cwd: owner ? store.taskByThread(owner.id, threadId)?.cwd ?? owner.cwd : undefined, home: homedir() }) : undefined;
 }
 const turnCheckpoints = new Map<string, { botId: string; cwd: string; hash: string; pin: string }>();
 const liveTurnByThread = new Map<string, string>();
@@ -9010,7 +9013,7 @@ bus.subscribe(guardTurnEnd((event: RuntimeEvent) => {
       if (completedTurnId) {
         const terminal = store.markTerminalAssistantMessage(event.threadId, completedTurnId);
         const ran = execution ? turnReceipt(execution, (instanceId) => registry.get(instanceId)?.displayName) : undefined;
-        if (terminal) store.patchMessage(event.threadId, terminal.id, terminalTurnPatch(event.ok, ran, observedTurnResults(event.threadId), carryingOn));
+        if (terminal) store.patchMessage(event.threadId, terminal.id, terminalTurnPatch(event.ok, ran, observedTurnResults(event.threadId, completedTurnId), carryingOn));
       }
       const stopped = event.ok ? undefined : stoppedNotice(workSignals.facts(event.threadId), sinceLastAsk(store.messagesFor(event.threadId)));
       if (stopped) pushMessage({ role: "bot", kind: "activity", tool: stopped });
