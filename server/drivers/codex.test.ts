@@ -2295,6 +2295,30 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
     await recorder.until((event) => event.type === "turn.completed");
   });
 
+  it.each([
+    { name: "a command in the sandbox", method: "item/commandExecution/requestApproval", params: { command: "git push" }, mode: "auto" as const, home: false, held: true },
+    { name: "a file change in the sandbox", method: "item/fileChange/requestApproval", params: {}, mode: "auto" as const, home: false, held: true },
+    { name: "an older command request in the sandbox", method: "execCommandApproval", params: { command: ["git", "push"] }, mode: "ask" as const, home: false, held: true },
+    { name: "a command where the Cloud home container is the sandbox", method: "item/commandExecution/requestApproval", params: { command: "git push" }, mode: "auto" as const, home: true, held: false },
+  ])("marks a request to leave the Codex sandbox: $name", async ({ method, params, mode, home, held }) => {
+    await create({ mode: "approval" });
+    const role = process.env.LATERDOG_CLOUD_ROLE;
+    if (home) process.env.LATERDOG_CLOUD_ROLE = "home";
+    else delete process.env.LATERDOG_CLOUD_ROLE;
+    try {
+      process.env.FAKE_CODEX_APPROVAL_REQUEST = JSON.stringify({ method, params });
+      await instance.adapter.sendTurn({ threadId: "t-sandbox-request", text: "go", cwd: scratch, approvalMode: mode, ownerAnswers: true });
+      const opened = await recorder.until((event) => event.type === "request.opened");
+      if (held) expect(opened).toHaveProperty("requiresExplicitApproval", true);
+      else expect((opened as { requiresExplicitApproval?: boolean }).requiresExplicitApproval).toBeUndefined();
+      await instance.adapter.respondToRequest("t-sandbox-request", opened.requestId!, { behavior: "deny" });
+      await recorder.until((event) => event.type === "turn.completed");
+    } finally {
+      if (role === undefined) delete process.env.LATERDOG_CLOUD_ROLE;
+      else process.env.LATERDOG_CLOUD_ROLE = role;
+    }
+  });
+
   it("names a file edit for a late yes by the changes the engine announced", async () => {
     await create({ mode: "approval" });
     const changes = [{ path: join(scratch, "notes.md"), kind: { type: "update" }, diff: "@@ -1 +1 @@\n-old\n+new\n" }];

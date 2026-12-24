@@ -179,7 +179,7 @@ describe("General", () => {
     const off = render();
     expect(off).toContain('aria-label="Auto-review"');
     expect(off).toContain('data-auto-review="off"');
-    expect(off).toContain("Dogs act without asking you first, except to leave their sandbox or in work a webhook started. A few risky steps are always refused.");
+    expect(off).toContain("Dogs mostly act without asking. Some steps still wait for you, such as leaving their sandbox, sending as you, or what the reviewer flags in webhook work. A few risky steps are always refused.");
     for (const gone of ["Heel", "Off-leash"]) expect(off).not.toContain(gone);
     fixture.config = { ...fixture.config, features: { browser: false, autoReview: true } };
     const on = render();

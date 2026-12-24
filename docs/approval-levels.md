@@ -8,7 +8,7 @@ own dogs works. There is no per-dog Heel or Off-leash picker any more.
 | Auto-review | What your dogs do |
 | --- | --- |
 | **On** | The engine's own AI reviewer checks each step (Codex `auto_review`, Claude `auto`, Cursor `--auto-review`, Grok `auto`). You see a card only for what the reviewer leaves for you. Engines without a reviewer (the free Kimi and Grok models, OpenAI-compatible chat engines) card each request, and the chat says so once; the chat engines still use the dog's own cloud computer and browser with no card, and a computer the person has taken over refuses the dog's call. |
-| **Off** | No asks. Claude Code starts without its reviewer, in Manual, and Codex starts with `user` as its approvals reviewer in place of `auto_review`, so each of their requests comes to later.dog, which answers it at once with no card. A request to leave the sandbox or get more access is the exception: it waits for you on a card. A turn a webhook started, and work it hands to other dogs, still starts with the reviewer, gets no standing grant, and what the reviewer leaves waits for you on a card. Other engines still start with their reviewer, and later.dog answers whatever it leaves for you at once, with no card, with the same two exceptions. The decision log records each request it answers with source `owner-auto`. |
+| **Off** | Few asks. Claude Code starts without its reviewer, in Manual, and Codex starts with `user` as its approvals reviewer in place of `auto_review`, so each of their requests comes to later.dog, which answers it at once with no card. A request to leave the sandbox or get more access is one exception: it waits for you on a card, as do the sends, payments and deletions listed below. A turn a webhook started, and work it passes to other dogs, tasks and helpers, still starts with the reviewer, gets no standing grant, and what the reviewer leaves waits for you on a card. Other engines still start with their reviewer, and later.dog answers whatever it leaves for you at once, with no card, with the same two exceptions. The decision log records each request it answers with source `owner-auto`. |
 
 The switch is saved in the config as `features.autoReview` and changed with
 `PATCH /api/config`. It is off unless you turn it on: the first start that has
@@ -32,14 +32,17 @@ With either setting:
 - A routine a dog sets up, for itself or for another of your dogs, applies at
   once with an Undo on its receipt. There is no limit on how many routines a
   dog keeps, and no Confirm card. later.dog's own tools are pre-allowed on
-  every engine, so the engine's reviewer does not see them.
+  every engine, so the engine's reviewer does not see them. In work a webhook
+  started, a routine, like a change to a profile, model or skill, waits for you
+  on a card instead, unless the dog is on Full access.
 - An email, a message or a post sent as you through a connected app shows a
-  card with either setting (Allow once, Skip), and only a Full access dog sends
-  it without one. Other outbound calls, such as a comment through a code host's
+  card with either setting (Allow once, Skip), on Full access too, unless the
+  home's config sets `features.neverAskOnFullAccess`. Payments, deletions and
+  sharing changes through a connected app do the same. Other outbound calls, such as a comment through a code host's
   app, go out with no card in a Cloud home while Auto-review is off, unless a
-  webhook started the work. While it is on they show one "Allow GitHub?" card
-  (Allow once, Skip, Always allow), and Always allow is remembered for that dog
-  and app.
+  webhook started the work. While it is on, and in work a webhook started, they
+  show one "Allow GitHub?" card (Allow once, Skip, Always allow). Always allow
+  is remembered for that dog and app, and covers webhook work too.
 
 A dog is **yours** when it works in your own workspace (not a hosted or
 shared-sign-in workspace), in a conversation no guest drives. Messages from a
@@ -61,9 +64,14 @@ outright. With Auto-review off, Claude Code and Codex run without their
 reviewers, so only the guard above refuses anything. A turn a webhook started, and work it hands to
 other dogs, keeps the reviewer either way, because what a webhook sends comes
 from outside. It gets no standing grant, and what would be answered for you
-waits on a card instead. A Full access dog stays on Full access in those turns.
+waits on a card instead. The chat stays held that way, across restarts, until
+something no webhook started arrives in it: your message, a new routine run or
+new work from a teammate. A Full access dog stays on Full access in those turns.
 In a Cloud home the container is Codex's sandbox, so Codex runs without its own
-there and asks for nothing, webhook turns included.
+there and asks about no command or file change, webhook turns included. Nor do
+these cards cover what never reaches later.dog as a request: a Mac set to Always
+allow, a chat engine's own cloud computer and browser, and later.dog's own
+tools.
 
 Guests, the conversations they drive, and hosted or shared workspaces keep each
 dog's saved level, and a guest-driven turn always runs as Heel. In a shared
