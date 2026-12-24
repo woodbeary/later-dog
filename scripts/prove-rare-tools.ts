@@ -220,7 +220,7 @@ function option(args: string[], name: string): string | undefined {
 
 if (import.meta.main) {
   const args = process.argv.slice(2);
-  const models = (option(args, "--models") ?? "claude-opus-5-5,claude-sonnet-5-5,claude-haiku-5-5").split(",").map((model) => model.trim()).filter(Boolean);
+  const models = (option(args, "--models") ?? "claude-opus-5-6,claude-sonnet-5-6,claude-haiku-5-5").split(",").map((model) => model.trim()).filter(Boolean);
   const out = resolve(option(args, "--out") ?? mkdtempSync(join(tmpdir(), "laterdog-rare-proof-out-")));
   const cli = option(args, "--cli") ?? "claude";
   const repeat = Number(option(args, "--repeat") ?? "1");

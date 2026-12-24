@@ -11,6 +11,12 @@ describe("model context window fallback", () => {
     }
     expect(modelContextWindow("claude-sonnet-5")).toBe(200_000);
     expect(modelContextWindow("claude-sonnet-5-5")).toBe(1_000_000);
+    for (const model of ["claude-opus-5-6", "claude-sonnet-5-6", "claude-opus-5.6", "openrouter/anthropic/claude-sonnet-5-6"]) {
+      expect(modelContextWindow(model), model).toBe(1_000_000);
+    }
+    for (const model of ["claude-haiku-5-6", "claude-opus-5-60", "claude-sonnet-5-6-local"]) {
+      expect(modelContextWindow(model), model).toBe(200_000);
+    }
     expect(modelContextWindow("claude-sonnet-5.5")).toBe(1_000_000);
     expect(modelContextWindow("openrouter/anthropic/claude-sonnet-5-5")).toBe(1_000_000);
     expect(modelContextWindow("anthropic.claude-sonnet-5-5")).toBe(1_000_000);
@@ -27,6 +33,12 @@ describe("model context window fallback", () => {
     expect(modelContextWindow("claude-opus-5-5-local")).toBe(200_000);
     expect(modelContextWindow("claude-opus-5-5garbage")).toBe(200_000);
     expect(modelContextWindow("omlx::claude-opus-5-5")).toBe(200_000);
+    for (const model of ["claude-opus-5-6", "claude-opus-5.6", "anthropic.claude-opus-5-6", "claude-sonnet-5-6", "openrouter/anthropic/claude-sonnet-5-6"]) {
+      expect(modelContextWindow(model)).toBe(1_000_000);
+    }
+    for (const model of ["claude-opus-5-60", "claude-opus-5-6-local", "omlx::claude-sonnet-5-6", "claude-haiku-5-6"]) {
+      expect(modelContextWindow(model)).toBe(200_000);
+    }
     expect(modelContextWindow("claude-haiku-4-5")).toBe(200_000);
     expect(modelContextWindow("claude-haiku-5-5")).toBe(1_000_000);
     expect(modelContextWindow("anthropic.claude-haiku-5-5")).toBe(1_000_000);

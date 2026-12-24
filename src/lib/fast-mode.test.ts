@@ -13,13 +13,17 @@ describe("fastModeFits", () => {
   it("offers Fast on an Opus model that runs it when the engine can", () => {
     expect(fastModeFits(claude(true), "claude-opus-5-5")).toBe(true);
     expect(fastModeFits(claude(true), "claude-opus-5")).toBe(true);
-    expect(fastModeFits(claude(true), "opus")).toBe(true);
   });
 
   it("never offers Fast on the Opus 4 line, even with the engine able to run fast", () => {
     expect(fastModeFits(claude(true), "claude-opus-4-8")).toBe(false);
     expect(fastModeFits(claude(true), "claude-opus-4-7")).toBe(false);
     expect(fastModeFits(claude(true), "claude-opus-4-6")).toBe(false);
+  });
+
+  it("never offers Fast on Opus 5.6 or on the bare alias that now means it", () => {
+    expect(fastModeFits(claude(true), "claude-opus-5-6")).toBe(false);
+    expect(fastModeFits(claude(true), "opus")).toBe(false);
   });
 
   it("keeps Fast off an engine without it, an unknown engine, and models outside Opus", () => {

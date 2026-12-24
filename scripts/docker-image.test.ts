@@ -6,6 +6,11 @@ import { afterEach, describe, expect, it } from "vitest";
 import { parse } from "yaml";
 
 const dockerfile = readFileSync(new URL("../Dockerfile", import.meta.url), "utf8");
+const computersConfig = readFileSync(new URL("../deploy/laterdog/computers/wrangler.jsonc", import.meta.url), "utf8");
+const sharedPool = {
+  image: "sha256:6da400c640bd7407fd65df0db15ee22b12f889cf406d89ef3541b925f982ffe6",
+  engines: "@anthropic-ai/claude-code@2.1.316 @openai/codex@0.163.0",
+};
 const workflowFile = new URL("../.github/workflows/docker.yml", import.meta.url);
 const workflow = existsSync(workflowFile) ? parse(readFileSync(workflowFile, "utf8")) : null;
 const publishes = workflow !== null;
@@ -223,6 +228,12 @@ describe("container images", () => {
     for (const build of [server, home]) expect(build.with!["build-args"]).toContain("CHROME_CACHE_TAG=${{ steps.keys.outputs.chrome }}");
     expect(home.with!["build-args"]).toContain("CLOUD_HOME_ENGINES=${{ steps.keys.outputs.engines }}");
     expect(home.with!["build-args"]).toContain("ENGINES_CACHE_TAG=${{ steps.keys.outputs.engines_tag }}");
+  });
+
+  it("keeps the home on engines the shared pool image carries, since its machines cannot install another", () => {
+    expect(computersConfig).toContain(sharedPool.image);
+    const home = all.find(s => s.name === "cloud-home")!.steps;
+    expect(home).toContainEqual({ op: "ARG", args: `CLOUD_HOME_ENGINES="${sharedPool.engines}"` });
   });
 
   it("keys the browser and engine layers on the versions they install, so a release rebuilds them", () => {

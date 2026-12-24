@@ -201,7 +201,7 @@ export async function measure(input: { cli: string; models: string[]; out: strin
 
 if (import.meta.main) {
   const { values } = parseArgs({ options: {
-    models: { type: "string", default: "claude-opus-5-5,claude-sonnet-5-5,claude-haiku-5-5" },
+    models: { type: "string", default: "claude-opus-5-6,claude-sonnet-5-6,claude-haiku-5-5" },
     out: { type: "string" },
     cli: { type: "string", default: "claude" },
     engine: { type: "string" },

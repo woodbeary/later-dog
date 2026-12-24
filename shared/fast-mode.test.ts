@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import { modelHasFastMode } from "./fast-mode.ts";
 
 describe("modelHasFastMode", () => {
-  it("offers fast mode on the Opus releases that run it, the bare alias included", () => {
-    for (const model of ["claude-opus-5-5", "claude-opus-5", "opus", "Opus", "opus[1m]", "claude-opus-5-5[1m]", "anthropic/claude-opus-5.5", "opusplan"]) {
+  it("offers fast mode on the Opus releases that run it", () => {
+    for (const model of ["claude-opus-5-5", "claude-opus-5", "claude-opus-5-5[1m]", "anthropic/claude-opus-5.5"]) {
       expect(modelHasFastMode(model), model).toBe(true);
     }
   });
@@ -14,6 +14,18 @@ describe("modelHasFastMode", () => {
       "claude-opus-4-8[1m]", "opus-4.8", "Opus 4.8", "opus4.7", "anthropic/claude-opus-4.8", "us.anthropic.claude-opus-4-8-v1:0",
       "claude-4-opus", "claude-4.1-opus",
     ]) {
+      expect(modelHasFastMode(model), model).toBe(false);
+    }
+  });
+
+  it("keeps fast mode off Opus 5.6, which the Claude API runs at standard speed only", () => {
+    for (const model of ["claude-opus-5-6", "claude-opus-5-6[1m]", "anthropic/claude-opus-5.6", "Opus 5.6", "us.anthropic.claude-opus-5-6-v1:0"]) {
+      expect(modelHasFastMode(model), model).toBe(false);
+    }
+  });
+
+  it("never offers fast mode on the bare alias, which a current engine reads as Opus 5.6", () => {
+    for (const model of ["opus", "Opus", "opus[1m]", "opusplan"]) {
       expect(modelHasFastMode(model), model).toBe(false);
     }
   });

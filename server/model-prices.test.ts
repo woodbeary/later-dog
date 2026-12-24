@@ -30,7 +30,11 @@ describe("built-in list prices", () => {
     }
   });
 
-  it("prices every Claude model the home offers, the current 5.5 rows and the Opus 4.8, 4.7, 4.6 and Sonnet 4.6 rows included", () => {
+  it("prices every Claude model the home offers, the current 5.6 and 5.5 rows and the Opus 4.8, 4.7, 4.6 and Sonnet 4.6 rows included", () => {
+    expect(listPriceFor("claude-opus-5-6")).toEqual({ inputPerMillion: 4, cachedInputPerMillion: 0.2, outputPerMillion: 20 });
+    expect(listPriceFor("claude-sonnet-5-6")).toEqual({ inputPerMillion: 2, cachedInputPerMillion: 0.1, outputPerMillion: 10 });
+    expect(listPriceFor("opus")).toEqual(listPriceFor("claude-opus-5-6"));
+    expect(listPriceFor("sonnet")).toEqual(listPriceFor("claude-sonnet-5-6"));
     expect(listPriceFor("claude-opus-5-5")).toEqual({ inputPerMillion: 4, cachedInputPerMillion: 0.2, outputPerMillion: 20 });
     expect(listPriceFor("claude-sonnet-5-5")).toEqual({ inputPerMillion: 2, cachedInputPerMillion: 0.1, outputPerMillion: 10 });
     expect(listPriceFor("claude-fable-5-2")).toEqual({ inputPerMillion: 8, cachedInputPerMillion: 0.2, outputPerMillion: 40 });
