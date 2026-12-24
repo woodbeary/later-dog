@@ -2,13 +2,25 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, renameSync, rmdirSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it } from "vitest";
+import { removeTempDir } from "../testing/cleanup.ts";
 import { type ComputerJob, ComputerJobs, JOB_CHECK_MS } from "./computer-jobs.ts";
 import { bringBackList, bringBackRoom, changesSince, ComputerRuns, computerRunPollMs, LEAST_POLL_MS, MAX_BRING_BACK_BYTES, parts, POLL_MS, refusedBeforeRunning, ROOM_FOR_EVERYTHING, type RunBox, type RunRecord, runKey, setupKey, stampFolder } from "./computer-runs.ts";
 import { IMAGE_BYTES, spaceFrom } from "./disk-budget.ts";
 
 const ENVIRONMENTS_MODULE = "../../deploy/laterdog/computers/src/environments.ts";
 const environments = await import(ENVIRONMENTS_MODULE);
+const roots: string[] = [];
+
+afterAll(async () => {
+  for (const root of roots.splice(0)) await removeTempDir(root);
+});
+
+function tempDir(prefix: string): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  roots.push(dir);
+  return dir;
+}
 
 function localBox(home: string) {
   mkdirSync(join(home, ".local/bin"), { recursive: true });
@@ -31,7 +43,7 @@ function localBox(home: string) {
 }
 
 function project() {
-  const root = mkdtempSync(join(tmpdir(), "computer-runs-"));
+  const root = tempDir("computer-runs-");
   const folder = join(root, "site");
   mkdirSync(join(folder, "src"), { recursive: true });
   mkdirSync(join(folder, "node_modules/react"), { recursive: true });
@@ -440,7 +452,7 @@ describe("a heavy command on the dog's own computer", () => {
   it("never looks for what a run left on a computer that did not run it", async () => {
     const commands: string[] = [];
     const box = { computerId: "cmp_new", exec: async (command: string) => { commands.push(command); return { exitCode: 0, stdout: "", stderr: "" }; } } as unknown as RunBox;
-    const runs = new ComputerRuns(mkdtempSync(join(tmpdir(), "computer-runs-")), fast);
+    const runs = new ComputerRuns(tempDir("computer-runs-"), fast);
     expect(await runs.leftBehind(box, { id: "abcd1234", computerId: "cmp_old" })).toEqual([]);
     expect(await runs.leftBehind(box, { id: "not-a-run" })).toEqual([]);
     expect(commands).toEqual([]);
@@ -672,7 +684,7 @@ describe("a repository environment on the dog's computer", () => {
   });
 
   it("fetches on wake and installs again only when the lockfile changed", async () => {
-    const root = mkdtempSync(join(tmpdir(), "environment-maintenance-"));
+    const root = tempDir("environment-maintenance-");
     const computer = join(root, "computer");
     const origin = join(root, "origin.git");
     const work = join(root, "work");

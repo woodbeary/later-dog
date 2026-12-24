@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ENTER_DOG, FIRST_DOG_UID, LAST_DOG_UID, boxHome, codexGuardScript, dogExec, dogNetwork, homeScript, machineEnv, machineExec, machineRead, machineWrite, readUsage, reapScript, streamRoot, userFor, withRoom, type BoxDog } from "../src/box-machine";
+import { COMMAND_SHELL_LEVEL, ENTER_DOG, FIRST_DOG_UID, LAST_DOG_UID, boxHome, codexGuardScript, dogExec, dogNetwork, homeScript, machineEnv, machineExec, machineRead, machineWrite, readUsage, reapScript, streamRoot, userFor, withRoom, type BoxDog } from "../src/box-machine";
 import { flushDogWorkFoldersScript } from "../src/box-place-clean";
 import { boxRoute, placeIn, shardName } from "../src/box-routes";
 import { readContainerFile } from "./container-file";
@@ -73,7 +73,7 @@ describe("a dog's machine on the personal box", () => {
   it("starts engines and helpers as the dog's own user too", () => {
     expect(dogExec(DOG2, ["node", "/home/dog/.laterdog-engine/relay/0123456789abcdef/engine-relay.js"], { HOME: boxHome("dog-2") }, boxHome("dog-2"))).toEqual([
       [ENTER_DOG, "dog-2", "30002", "node", "/home/dog/.laterdog-engine/relay/0123456789abcdef/engine-relay.js"],
-      { env: { HOME: boxHome("dog-2"), LATERDOG_CWD: boxHome("dog-2") }, cwd: "/" },
+      { env: { HOME: boxHome("dog-2"), SHLVL: COMMAND_SHELL_LEVEL, LATERDOG_CWD: boxHome("dog-2") }, cwd: "/" },
     ]);
   });
 

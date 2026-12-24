@@ -1,6 +1,6 @@
 import type { ValidateFunction } from "ajv";
 import { isolatedRemoteCommand, runCommand, screenshotBoat, servedByComputers } from "./computers.ts";
-import { clickWatchEnabled, settledInputsEnabled, type AppConfig } from "./config.ts";
+import { clickGuardEnabled, clickWatchEnabled, desktopToolsEnabled, keyWatchEnabled, settledInputsEnabled, type AppConfig } from "./config.ts";
 import { CONTROL_REFUSAL_PLAIN } from "./control-client.ts";
 import { compileToolSchema, schemaProblems } from "./mcp-schema-validator.ts";
 import { COMPUTER_COMMAND_MAX_CHARS } from "./laterdog/computer-command.ts";
@@ -24,7 +24,8 @@ import { BOX_SCREEN, screenInputKey, screenInputs, sentInput, type ScreenStep } 
 import { withEgressExports, type EgressCommand } from "./laterdog/egress-command.ts";
 import { readingPlan, sendWatched, SUBMIT_PLAN, watchPlan, type ScreenAnswer, type ScreenLook, type Sight } from "./laterdog/settled-screen.ts";
 import type { ScreenSeen } from "./laterdog/screen-input.ts";
-import { clickWatch, type ClickChat, type ClickWatch } from "./laterdog/click-target.ts";
+import { clickWatch, InputRefused, type ClickChat, type ClickWatch } from "./laterdog/click-target.ts";
+import { DESKTOP_TOOL_NAMES, DESKTOP_TOOLS, runDesktopTool } from "./laterdog/desktop-tree.ts";
 
 export type { RemoteExec };
 
@@ -55,10 +56,12 @@ export const CLOUD_COMPUTER_TOOLS = [
   ...SECURE_FORM_TOOLS,
 ];
 export function computerToolsFor(cfg: AppConfig): typeof CLOUD_COMPUTER_TOOLS {
-  return pageToolsEnabled(cfg) ? [...CLOUD_COMPUTER_TOOLS, ...PAGE_TOOLS] : CLOUD_COMPUTER_TOOLS;
+  const tools = pageToolsEnabled(cfg) ? [...CLOUD_COMPUTER_TOOLS, ...PAGE_TOOLS] : CLOUD_COMPUTER_TOOLS;
+  return desktopToolsEnabled(cfg) ? [...tools, ...DESKTOP_TOOLS] : tools;
 }
 export const CLOUD_COMPUTER_NOT_READY = "The cloud computer is not ready. This call was not performed. Take a fresh screenshot in a moment.";
 const SECURE_FORMS_UNAVAILABLE = `Secure Forms are not available in this conversation. Ask the person with ${TAKEOVER_TOOL_WORDS} instead.`;
+const UNKNOWN_TOOL = "Unknown cloud computer tool. Use one of the advertised computer tools.";
 const quote = (value: string) => "'" + value.replace(/'/g, "'\\''") + "'";
 const buttons: Record<string, number> = { left: 1, middle: 2, right: 3 };
 const scrollButtons: Record<string, number> = { up: 4, down: 5, left: 6, right: 7 };
@@ -66,9 +69,9 @@ const scrollButtons: Record<string, number> = { up: 4, down: 5, left: 6, right: 
 let validators: Map<string, ValidateFunction> | undefined;
 
 export function cloudComputerCallProblem(name: unknown, args: unknown): string | null {
-  validators ??= new Map([...CLOUD_COMPUTER_TOOLS, ...PAGE_TOOLS].map(entry => [entry.name, compileToolSchema(entry.inputSchema)]));
+  validators ??= new Map([...CLOUD_COMPUTER_TOOLS, ...PAGE_TOOLS, ...DESKTOP_TOOLS].map(entry => [entry.name, compileToolSchema(entry.inputSchema)]));
   const validate = typeof name === "string" ? validators.get(name) : undefined;
-  if (!validate) return "Unknown cloud computer tool. Use one of the advertised computer tools.";
+  if (!validate) return UNKNOWN_TOOL;
   if (!args || typeof args !== "object" || Array.isArray(args)) return "Tool arguments must be a JSON object that matches the advertised input schema.";
   if (!validate(args)) return `Tool arguments do not match the advertised input schema: ${schemaProblems(validate.errors, 3, args).join("; ")}.`;
   return null;
@@ -104,8 +107,14 @@ export async function runCloudComputerTool(
   if (problem) return { isError: true, content: [{ type: "text", text: problem }] };
   signal.throwIfAborted();
   if (clicks && name !== "exec" && name !== "run_actions") {
-    const call = clicks(name, args);
-    return call.done(await runCloudComputerTool(cfg, boxId, name, args, signal, tabs, vault, call.through(exec), checkpoint, commandCwd, leftRunning, proxy, ticket, inputs, look, inRun));
+    const call = clicks(name, args, inRun);
+    try {
+      return call.done(await runCloudComputerTool(cfg, boxId, name, args, signal, tabs, vault, call.through(exec), checkpoint, commandCwd, leftRunning, proxy, ticket, inputs, look, inRun));
+    } catch (error) {
+      if (!(error instanceof InputRefused)) throw error;
+      ticket?.notSent();
+      return error.reply;
+    }
   }
   const watch = fullSize ? undefined : look;
   if (name === "run_actions") {
@@ -126,7 +135,7 @@ export async function runCloudComputerTool(
   }
   const input = sentInput(exec, screenInputKey(boxId, name, args) === null ? undefined : ticket);
   if (PAGE_TOOL_NAMES.has(name)) {
-    if (!pageToolsEnabled(cfg)) return { isError: true, content: [{ type: "text", text: "Unknown cloud computer tool. Use one of the advertised computer tools." }] };
+    if (!pageToolsEnabled(cfg)) return { isError: true, content: [{ type: "text", text: UNKNOWN_TOOL }] };
     const tracked = tabs && PAGE_TRACKED_TOOLS.has(name) ? tabs : undefined;
     const listed: { tabs?: TabListing } = {};
     const pageExec: RemoteExec = tracked ? async (command, abort) => {
@@ -139,6 +148,12 @@ export async function runCloudComputerTool(
     signal.throwIfAborted();
     if (tracked && listed.tabs) await keepTidy(tracked, listed.tabs, page.tab ? { id: page.tab, keep: args.keep_open === true } : null, exec, signal);
     return input.noted(page.result);
+  }
+  if (DESKTOP_TOOL_NAMES.has(name)) {
+    if (!desktopToolsEnabled(cfg)) return { isError: true, content: [{ type: "text", text: UNKNOWN_TOOL }] };
+    const read = await runDesktopTool(exec, name, args, signal, { fullSize });
+    signal.throwIfAborted();
+    return read;
   }
   if (name === "screenshot" && fullSize) {
     const shot = await screenshotBoat(cfg, "", boxId, { signal, nativeSize: true });
@@ -354,8 +369,10 @@ export async function cloudComputerRpc(
   const look: ScreenLook | undefined = settledInputsEnabled(deps.cfg) && (Boolean(onScreen) || servedByComputers(boxId))
     ? { sight: deps.sight?.() ?? "unsure", epoch: () => deps.controlEpoch?.(Boolean(onScreen)) ?? "", held: async () => await checkpoint() !== null }
     : undefined;
-  const clicks = clickWatchEnabled(deps.cfg) && deps.chat && (Boolean(onScreen) || servedByComputers(boxId))
-    ? clickWatch(deps.chat, onScreen ? BOX_SCREEN : boxId, () => deps.controlEpoch?.(Boolean(onScreen)) ?? "")
+  const watching = clickWatchEnabled(deps.cfg);
+  const switches = { watch: watching, guard: clickGuardEnabled(deps.cfg), keys: watching && keyWatchEnabled(deps.cfg) };
+  const clicks = (switches.watch || switches.guard) && deps.chat && (Boolean(onScreen) || servedByComputers(boxId))
+    ? clickWatch(deps.chat, onScreen ? BOX_SCREEN : boxId, () => deps.controlEpoch?.(Boolean(onScreen)) ?? "", switches)
     : undefined;
   if (params.name === "fill_secure_field") {
     if (!deps.secureForms) return { isError: true, content: [{ type: "text", text: SECURE_FORMS_UNAVAILABLE }] };

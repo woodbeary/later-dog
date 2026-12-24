@@ -23,7 +23,27 @@ export interface SendReceipt {
   queued: boolean | undefined;
 }
 
+export interface CardView {
+  bot: string;
+  card: "permission" | "secret";
+  tool?: string;
+  answered?: string;
+}
+
+export interface TrackEvidence {
+  cards: CardView[];
+  effects: Array<{ bot: string; text: string }>;
+  modelContext: string[];
+  toolCalls: string[];
+  transcript: string[];
+  userMessages: Record<string, string[]>;
+  replies: Record<string, string[]>;
+  accessBefore: Record<string, string>;
+  accessAfter: Record<string, string>;
+}
+
 export interface WorldSnapshot {
+  track?: TrackEvidence;
   turns: EvidenceTurn[];
   handoffs: HandoffNodeView[];
   activeThreads: Record<string, string>;

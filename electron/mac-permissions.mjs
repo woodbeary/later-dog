@@ -25,7 +25,7 @@ function mediaStatus(systemPreferences, mediaType) {
   }
 }
 
-function accessibilityStatus(systemPreferences) {
+export function accessibilityStatus(systemPreferences) {
   try {
     if (typeof systemPreferences?.isTrustedAccessibilityClient !== "function") return "unavailable";
     return systemPreferences.isTrustedAccessibilityClient(false) === true ? "granted" : "denied";

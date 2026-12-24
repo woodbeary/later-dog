@@ -32,6 +32,16 @@
       "rules": {
         "no-undef": "error"
       }
+    },
+    {
+      "files": [
+        "electron/screen-memory-reader.mjs"
+      ],
+      "globals": {
+        "$": "readonly",
+        "ObjC": "readonly",
+        "Ref": "readonly"
+      }
     }
   ]
 }

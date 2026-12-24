@@ -54,10 +54,12 @@ import { createMacPresence } from "./mac-presence.mjs";
 import { createPresenceOverlay } from "./presence-overlay.mjs";
 let startupScreen = null;
 let desktopTray = null;
+let screenMemory = null;
 import { collisionFreeDownloadPath, defaultSaveName, revealDownloadWhenDone, revealInFolder, withSavableFile } from "./save-file.mjs";
 import { desktopViewerPermissionAllowed } from "./desktop-viewer-permissions.mjs";
 import { appPermissionHandlers, externalWebUrl } from "./app-permissions.mjs";
 import { permissionChecklist, requestPermission } from "./mac-permissions.mjs";
+import { createScreenMemoryFeature } from "./screen-memory.mjs";
 import { speechEverGranted } from "./speech-grant.mjs";
 import { cuaRetriesForUse, cuaStartsAfterGrant } from "./cua-grant.mjs";
 import { HOST_CONTROL_SLOW, HOST_CONTROL_TIMEOUT_MS, hostControlRefusal } from "./host-control.mjs";
@@ -1584,7 +1586,7 @@ function refreshApplicationMenu() {
       onOpenSettings: () => {
         if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("app:open-settings");
       },
-      sessionItems: devSessionItems(process.env, (code) => quitWithCode(app, code), app.name),
+      sessionItems: [...(screenMemory?.menuItems() ?? []), ...devSessionItems(process.env, (code) => quitWithCode(app, code), app.name)],
     }),
   );
 }
@@ -3144,6 +3146,11 @@ app.whenReady().then(async () => {
     }).finally(syncManagedComposioCredentials);
   }
   startUpdater();
+  screenMemory = createScreenMemoryFeature({
+    app, Tray, Menu, nativeImage, dialog, powerMonitor, systemPreferences, iconPath: APP_ICON, changed: refreshApplicationMenu, log: slog,
+    configFile: path.join(desktopDataDir(), "config.json"),
+    requestAccessibility: () => requestPermission("accessibility", macPermissionHost()),
+  });
   refreshApplicationMenu();
   app.on("activate", () => {
     if (desktopTray?.show()) return;
@@ -3187,6 +3194,7 @@ app.on("before-quit", (e) => {
   presence?.stop();
   presenceOverlay?.destroy();
   lendingTray?.destroy();
+  screenMemory?.close();
   if (cuaCleanedUp) return;
   e.preventDefault();
   const stoppingServer = serverSupervisor.shutdown();

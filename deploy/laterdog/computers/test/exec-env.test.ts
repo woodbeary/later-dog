@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MINUTE } from "../src/idle";
-import { ENV_MAX_ENTRIES, ENV_VALUE_MAX_BYTES, RESERVED_ENV_NAMES, commandEnv, parseCreate, parseEnv, parseExec, redact } from "../src/inputs";
+import { readContainerFile } from "./container-file";
+import { ENV_MAX_ENTRIES, ENV_VALUE_MAX_BYTES, RESERVED_ENV_NAMES, RESERVED_ENV_PREFIXES, commandEnv, parseCreate, parseEnv, parseExec, redact } from "../src/inputs";
 import { OWNER_KEY, type World, apiRequest, body, world } from "./fakes";
 
 vi.mock("cloudflare:workers", () => ({
@@ -52,10 +53,18 @@ describe("parseEnv", () => {
   });
 
   it("refuses every reserved name", () => {
-    expect(RESERVED_ENV_NAMES).toEqual(["HOME", "USER", "LOGNAME", "PATH", "SHELL", "DISPLAY", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"]);
-    for (const name of RESERVED_ENV_NAMES) {
+    expect(RESERVED_ENV_NAMES).toEqual(["HOME", "USER", "LOGNAME", "PATH", "SHELL", "DISPLAY", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "ENV", "SHELLOPTS", "PS4", "IFS", "GCONV_PATH", "LOCPATH", "NLSPATH", "GLIBC_TUNABLES", "SHLVL", "SSH_CLIENT", "SSH2_CLIENT"]);
+    expect(RESERVED_ENV_PREFIXES).toEqual(["LD_", "BASH", "LIBMOUNT_", "LIBBLKID_"]);
+    for (const name of [...RESERVED_ENV_NAMES, "LD_PRELOAD", "LD_LIBRARY_PATH", "LD_AUDIT", "BASH_ENV", "BASHOPTS", "LIBMOUNT_FSTAB", "LIBBLKID_FILE"]) {
       expect(parseEnv({ [name]: "/tmp" }), name).toMatchObject({ ok: false, refusal: { status: 400, code: "invalid_env" } });
     }
+  });
+
+  it("starts the script that enters a dog's place so that the caller's env cannot change what it runs", () => {
+    const enter = readContainerFile("../container/enter-dog");
+    expect(enter.startsWith("#!/bin/bash -p\n")).toBe(true);
+    expect(enter).toContain("/bin/bash --norc -p -c ");
+    expect(enter.match(/\/bin\/bash (-c|-p -c) /g)).toBeNull();
   });
 
   it("refuses more than 32 entries", () => {
