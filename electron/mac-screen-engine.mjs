@@ -31,6 +31,7 @@ export function keepDisplayAwake({ spawn = spawnProcess, pid = process.pid } = {
 }
 
 export const APP_NAME = "later.dog";
+export const SCREEN_NAME = `${APP_NAME} layout-keys`;
 
 function screenAccess(makeInput, app) {
   return async () => {
@@ -57,7 +58,7 @@ function accessRequest(makeInput) {
 }
 
 export function createMacScreenEngine({
-  capture, input: makeInput = () => createMacInput(), awake = keepDisplayAwake, name = APP_NAME, app = APP_NAME, clock = globalThis, watchMs = WATCH_MS,
+  capture, input: makeInput = () => createMacInput(), awake = keepDisplayAwake, name = SCREEN_NAME, app = APP_NAME, clock = globalThis, watchMs = WATCH_MS,
   now = () => Date.now(), askAfterMs = ASK_AFTER_MS, goneAfterMs = GONE_AFTER_MS,
 }) {
   return {

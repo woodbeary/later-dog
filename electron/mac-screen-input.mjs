@@ -1,5 +1,6 @@
 import { spawn as spawnProcess } from "node:child_process";
 import readline from "node:readline";
+import { placeKey } from "./mac-screen-keys.mjs";
 
 export const MAC_INPUT_PROGRAM = String.raw`
 ObjC.import("Cocoa");
@@ -22,6 +23,12 @@ const mouse = (kind, button, x, y, clicks, flags) => {
   post(event);
 };
 const board = () => $.NSPasteboard.generalPasteboard;
+const typed = (code, mods) => {
+  const text = $.NSEvent.eventWithCGEvent($.CGEventCreateKeyboardEvent($(), code, true)).charactersByApplyingModifiers(mods);
+  return text.isNil() ? "" : text.js;
+};
+${placeKey}
+const placed = {};
 const run = parts => {
   const op = parts[0];
   const n = index => Number(parts[index]);
@@ -42,6 +49,19 @@ const run = parts => {
       $.CGEventKeyboardSetUnicodeString(event, text.length, text.dataUsingEncoding($.NSUTF16LittleEndianStringEncoding).bytes);
     }
     $.CGEventSetFlags(event, n(3));
+    post(event);
+  } else if (op === "L") {
+    const id = parts[1] + " " + parts[4];
+    const down = parts[2] === "1";
+    if (!(id in placed)) {
+      $.NSRunLoop.currentRunLoop.runUntilDate($.NSDate.date);
+      placed[id] = placeKey(typed, n(1), decode(parts[4]).js, n(3));
+    }
+    const key = placed[id];
+    if (!down) delete placed[id];
+    if (!key) return;
+    const event = $.CGEventCreateKeyboardEvent($(), key.code, down);
+    $.CGEventSetFlags(event, n(3) | (key.shift ? 0x20000 : 0));
     post(event);
   } else if (op === "P") {
     const pasteboard = board();
@@ -89,6 +109,7 @@ export function inputLine(action) {
   if (action.kind === "up") return `U ${action.button} ${action.x} ${action.y} ${action.clicks} ${flags}`;
   if (action.kind === "drag") return `G ${action.button} ${action.x} ${action.y} ${flags}`;
   if (action.kind === "scroll") return `S ${action.dy} ${action.dx}`;
+  if (action.kind === "key" && action.place) return `L ${action.code} ${action.down ? 1 : 0} ${flags} ${base64(action.place)}`;
   if (action.kind === "key") return `K ${action.code} ${action.down ? 1 : 0} ${flags}${action.text ? ` ${base64(action.text)}` : ""}`;
   throw new Error(`No Mac input for ${action.kind}`);
 }
