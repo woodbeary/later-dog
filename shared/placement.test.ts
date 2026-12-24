@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { CONTAINER_REGIONS, DURABLE_OBJECT_REGION, coloFromTrace, objectIdFor, placedObject, placedObjectById, placementLine, reportPlacement } from "./placement.ts";
+import { CONTAINER_REGIONS, DURABLE_OBJECT_REGION, coloFromTrace, objectIdFor, onTheCoast, placedObject, placedObjectById, placedObjectFrom, placementLine, reportPlacement, traceColo, workerColo } from "./placement.ts";
 
 const WORKER_SOURCES = ["deploy/laterdog/home/src", "deploy/laterdog/computers/src", "deploy/laterdog/cloudflare/src", "cloudflare/control-plane/src", "cloudflare/composio-broker/src"];
 const RAW_STUB = /\b(idFromName|idFromString|newUniqueId|getByName|getContainer|getRandom)\s*[<(]|\.jurisdiction\s*\(/;
@@ -84,6 +84,31 @@ describe("every Durable Object later.dog creates is placed in US West", () => {
     expect(databases.size).toBeGreaterThan(1);
     expect([...buckets].filter((name) => !BUCKETS_CREATED_IN_WEST.includes(name)), "Create the bucket with --location-hint wnam, then list it here").toEqual([]);
     expect([...databases].filter((name) => !DATABASES_CREATED_IN_WEST.includes(name)), "Create the database with --location wnam, then list it here").toEqual([]);
+  });
+});
+
+describe("an object created by a caller already on the coast is created without the hint", () => {
+  it("leaves the hint off when the request that creates the object entered on the coast", () => {
+    const namespace = fakeNamespace();
+    placedObjectFrom(namespace, "home-la", "LAX");
+    placedObjectFrom(namespace, "home-sj", "sjc");
+    placedObjectFrom(namespace, "home-sea", "SEA");
+    expect(namespace.calls).toEqual([{ id: "named:home-la" }, { id: "named:home-sj" }, { id: "named:home-sea" }]);
+  });
+
+  it("keeps the West hint for every other caller, and for one whose place is unknown", () => {
+    const namespace = fakeNamespace();
+    for (const colo of ["DFW", "DEN", "SIN", "AMS", "", null, undefined]) placedObjectFrom(namespace, "home", colo);
+    expect(namespace.calls).toHaveLength(7);
+    expect(namespace.calls.every((call) => call.options?.locationHint === "wnam")).toBe(true);
+    expect(onTheCoast("DFW")).toBe(false);
+    expect(onTheCoast("PDX")).toBe(true);
+  });
+
+  it("reads where the code runs from Cloudflare's trace, and outside the Workers runtime says nothing", async () => {
+    expect(await traceColo((async () => new Response("colo=LAX\n")) as unknown as typeof fetch)).toBe("LAX");
+    expect(await traceColo((async () => new Response("", { status: 500 })) as unknown as typeof fetch)).toBeNull();
+    expect(await workerColo((async () => new Response("colo=LAX\n")) as unknown as typeof fetch)).toBeNull();
   });
 });
 

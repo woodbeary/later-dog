@@ -220,6 +220,26 @@ describe("moving a home to a new image", () => {
   });
 });
 
+describe("where a new home object is created", () => {
+  const from = (request: Request, colo: string) => Object.defineProperty(request, "cf", { value: { colo } });
+
+  it("creates a home first reached from the coast without the West hint, so it stays beside its person", async () => {
+    const { CLOUD_HOMES, env } = cloud({ cloudAccounts: OWNER });
+    const owner = await machineOf(OWNER);
+    await worker.fetch(from(new Request(`https://${owner}${SUFFIX}/api/health`), "LAX"), env as never);
+    expect(CLOUD_HOMES.hints.get(CLOUD_HOMES.idFromName(owner).toString())).toBeNull();
+  });
+
+  it("keeps the West hint when the first request comes from anywhere else", async () => {
+    const { CLOUD_HOMES, env, api } = cloud({ cloudAccounts: `${OWNER},second-account` });
+    const owner = await machineOf(OWNER);
+    await worker.fetch(from(new Request(`https://${owner}${SUFFIX}/api/health`), "DFW"), env as never);
+    await api.open("second-account");
+    expect(CLOUD_HOMES.hints.get(CLOUD_HOMES.idFromName(owner).toString())).toBe("wnam");
+    expect(CLOUD_HOMES.hints.get(CLOUD_HOMES.idFromName(await machineOf("second-account")).toString())).toBe("wnam");
+  });
+});
+
 describe("handing a home over from its old computer", () => {
   async function onOldClass({ alwaysOn = OWNER } = {}) {
     const setup = cloud({ alwaysOn });

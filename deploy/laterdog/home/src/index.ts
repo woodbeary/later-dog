@@ -13,7 +13,7 @@ import { MACHINE_LABEL, homeIdentity, machineFromHost } from "./identity.ts";
 import { homeNamespace, largeHomes, type HomeSize } from "./size.ts";
 import { replayable } from "./connect-retry.ts";
 import { wakeResponse } from "./waking.ts";
-import { placedObject } from "../../../../shared/placement.ts";
+import { placedObject, placedObjectFrom, workerColo } from "../../../../shared/placement.ts";
 
 export { CloudHome, CloudHomeHost, CloudHomeHostLarge, ContainerProxy, HomeOutbound };
 
@@ -25,15 +25,15 @@ function hostFor(env: Env, size: HomeSize, machineId: string) {
   return placedObject(namespace, machineId);
 }
 
-function cloudHomeFor(env: Env, machineId: string) {
-  return placedObject(env.CLOUD_HOMES, machineId);
+function cloudHomeFor(env: Env, machineId: string, callerColo: string | null | undefined) {
+  return placedObjectFrom(env.CLOUD_HOMES, machineId, callerColo);
 }
 
 async function homeFor(env: Env, accountId: string) {
   const identity = await homeIdentity(env.HOME_SECRET, accountId, env.HOME_HOST_SUFFIX);
   const size: HomeSize = (await largeHomes(env)).has(identity.machineId) ? "large" : "standard";
   const cloud = cloudHomeListed(env, accountId);
-  return { identity, size, cloud, stub: cloud ? cloudHomeFor(env, identity.machineId) : hostFor(env, size, identity.machineId) };
+  return { identity, size, cloud, stub: cloud ? cloudHomeFor(env, identity.machineId, await workerColo()) : hostFor(env, size, identity.machineId) };
 }
 
 async function adoptedHomeFor(env: Env, accountId: string) {
@@ -42,10 +42,10 @@ async function adoptedHomeFor(env: Env, accountId: string) {
   return home;
 }
 
-async function hostForMachine(env: Env, machineId: string) {
+async function hostForMachine(env: Env, machineId: string, callerColo: string | null | undefined) {
   const cloud = await cloudHomeOwner(env, machineId);
   if (cloud) {
-    const stub = cloudHomeFor(env, machineId);
+    const stub = cloudHomeFor(env, machineId, callerColo);
     if (cloud !== EVERY_HOME) await stub.adopt(cloud);
     return stub;
   }
@@ -91,7 +91,7 @@ export class HomesApi extends WorkerEntrypoint<Env> {
   async activity(machineIds: string[]): Promise<HomeActivityReport[]> {
     return Promise.all(machineIds.map(async (machineId) => {
       if (!MACHINE_LABEL.test(machineId)) return { machineId, running: false, busy: null, why: "not a home machine id" };
-      return { machineId, ...(await (await hostForMachine(this.env, machineId)).deployActivity()) };
+      return { machineId, ...(await (await hostForMachine(this.env, machineId, await workerColo())).deployActivity()) };
     }));
   }
 
@@ -107,7 +107,7 @@ export class HomesApi extends WorkerEntrypoint<Env> {
     const { identity, size } = await homeFor(this.env, accountId);
     const standard = hostFor(this.env, "standard", identity.machineId);
     await standard.bury();
-    if ((this.env as Partial<Env>).CLOUD_HOMES) await cloudHomeFor(this.env, identity.machineId).forget();
+    if ((this.env as Partial<Env>).CLOUD_HOMES) await placedObject(this.env.CLOUD_HOMES, identity.machineId).forget();
     if (size === "large" || (await standard.standing()) === "released") await hostFor(this.env, "large", identity.machineId).forget();
     return standard.remove();
   }
@@ -139,7 +139,7 @@ export default {
     const headers = new Headers(request.headers);
     headers.set(CLIENT_IP_HEADER, request.headers.get("cf-connecting-ip") ?? "");
     try {
-      const stub = await hostForMachine(env, machineId);
+      const stub = await hostForMachine(env, machineId, request.cf?.colo as string | undefined);
       return await stub.fetch(new Request(request, { headers }));
     } catch (error) {
       return unreached(request, machineId, error);

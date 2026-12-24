@@ -14,6 +14,17 @@ export function placedObject<Id, Stub>(namespace: PlacedNamespace<Id, Stub>, nam
   return namespace.get(namespace.idFromName(name), { locationHint: DURABLE_OBJECT_REGION });
 }
 
+export const COAST_COLOS: ReadonlySet<string> = new Set(["LAX", "SJC", "SFO", "SMF", "SAN", "PDX", "SEA"]);
+
+export function onTheCoast(colo: string | null | undefined): boolean {
+  return typeof colo === "string" && COAST_COLOS.has(colo.toUpperCase());
+}
+
+export function placedObjectFrom<Id, Stub>(namespace: PlacedNamespace<Id, Stub>, name: string, callerColo: string | null | undefined): Stub {
+  const id = namespace.idFromName(name);
+  return onTheCoast(callerColo) ? namespace.get(id) : namespace.get(id, { locationHint: DURABLE_OBJECT_REGION });
+}
+
 export function placedObjectById<Id, Stub>(namespace: PlacedNamespace<Id, Stub>, id: string): Stub {
   return namespace.get(namespace.idFromString(id), { locationHint: DURABLE_OBJECT_REGION });
 }
@@ -26,14 +37,28 @@ export function coloFromTrace(trace: string): string | null {
   return /^colo=([A-Z]{3})$/m.exec(trace)?.[1] ?? null;
 }
 
-export async function placementLine(kind: string, id: string, fetcher: typeof fetch = fetch): Promise<string> {
-  let colo: string | null = null;
+export async function traceColo(fetcher: typeof fetch = fetch): Promise<string | null> {
   try {
     const response = await fetcher(TRACE_URL, { signal: AbortSignal.timeout(5_000) });
-    colo = response.ok ? coloFromTrace(await response.text()) : null;
+    return response.ok ? coloFromTrace(await response.text()) : null;
   } catch {
-    colo = null;
+    return null;
   }
+}
+
+let isolateColo: Promise<string | null> | null = null;
+
+export function workerColo(fetcher: typeof fetch = fetch): Promise<string | null> {
+  if (!inWorkersRuntime()) return Promise.resolve(null);
+  isolateColo ??= traceColo(fetcher).then((colo) => {
+    if (colo === null) isolateColo = null;
+    return colo;
+  });
+  return isolateColo;
+}
+
+export async function placementLine(kind: string, id: string, fetcher: typeof fetch = fetch): Promise<string> {
+  const colo = await traceColo(fetcher);
   return `laterdog placement: ${kind} ${id} colo=${colo ?? "unknown"} hint=${DURABLE_OBJECT_REGION}`;
 }
 
