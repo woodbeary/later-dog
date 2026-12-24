@@ -6,6 +6,10 @@ export const ARRIVAL_LANES = 16;
 const CALL_MS = 10_000;
 const TOKEN_MS = 10 * 60_000;
 const CONFIGURE_DELAY_MS = 100;
+export const CONFIGURE_RETRY_MS = 5_000;
+export const CONFIGURE_REFUSED_RETRY_MS = 10 * 60_000;
+
+class AdmissionRefused extends Error {}
 
 export interface AdmissionSession {
   hash: string;
@@ -49,6 +53,8 @@ export class EdgeArrivals {
   private readonly log: (line: string) => void;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private configureTimer: ReturnType<typeof setTimeout> | null = null;
+  private retryTimer: ReturnType<typeof setTimeout> | null = null;
+  private failedConfigures = 0;
   private running = false;
   private stopped = true;
   readonly state = { taken: 0, delivered: 0, refused: 0, failures: 0, lastError: null as string | null, configured: 0 };
@@ -63,15 +69,31 @@ export class EdgeArrivals {
 
   refresh(): void {
     if (this.configureTimer) return;
+    if (this.retryTimer) clearTimeout(this.retryTimer);
+    this.retryTimer = null;
     this.configureTimer = setTimeout(() => {
       this.configureTimer = null;
-      void this.configure().catch((error) => {
-        this.state.failures += 1;
-        this.state.lastError = (error as Error).message;
-        this.refresh();
-      });
+      this.attemptConfigure();
     }, CONFIGURE_DELAY_MS);
     this.configureTimer.unref?.();
+  }
+
+  private attemptConfigure(): void {
+    void this.configure().then(
+      () => { this.failedConfigures = 0; },
+      (error) => {
+        this.state.failures += 1;
+        this.state.lastError = (error as Error).message;
+        this.failedConfigures += 1;
+        if (this.configureTimer || this.retryTimer) return;
+        const longest = error instanceof AdmissionRefused ? CONFIGURE_REFUSED_RETRY_MS : CONFIGURE_RETRY_MS;
+        this.retryTimer = setTimeout(() => {
+          this.retryTimer = null;
+          this.attemptConfigure();
+        }, Math.min(CONFIGURE_DELAY_MS * 2 ** this.failedConfigures, longest));
+        this.retryTimer.unref?.();
+      },
+    );
   }
 
   async configure(): Promise<void> {
@@ -163,7 +185,9 @@ export class EdgeArrivals {
       signal: AbortSignal.timeout(CALL_MS),
     });
     const answer = (await response.json().catch(() => ({}))) as Record<string, unknown>;
-    if (!response.ok || answer.ok !== true) throw new Error(`admission ${String(body.op)} answered ${response.status} ${String(answer.error ?? "")}`.trim());
-    return answer;
+    if (response.ok && answer.ok === true) return answer;
+    const why = `admission ${String(body.op)} answered ${response.status} ${String(answer.error ?? "")}`.trim();
+    const refused = response.status >= 400 && response.status < 500 && response.status !== 429;
+    throw refused ? new AdmissionRefused(why) : new Error(why);
   }
 }

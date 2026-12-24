@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { ADMISSION_ROUTE, EdgeArrivals, type Arrival } from "./edge-arrivals.ts";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { ADMISSION_ROUTE, CONFIGURE_RETRY_MS, EdgeArrivals, type Arrival } from "./edge-arrivals.ts";
 
 function coordinator(arrivals: Arrival[]) {
   const calls: Array<Record<string, unknown>> = [];
@@ -15,7 +15,52 @@ function coordinator(arrivals: Arrival[]) {
 
 const arrival = (id: string, chat = "c1"): Arrival => ({ id, dog: "d1", chat, session: "s1", body: { text: id, threadId: chat, sendId: id }, at: 1 });
 
+function answering(status: () => number) {
+  const calls: number[] = [];
+  const fetch = (async () => {
+    calls.push(Date.now());
+    const code = status();
+    return { ok: code === 200, status: code, json: async () => (code === 200 ? { ok: true, arrivals: [] } : { error: "no" }) };
+  }) as unknown as typeof globalThis.fetch;
+  const edge = new EdgeArrivals({
+    origin: "https://home", home: "hfeed", bootstrapSecret: "s", fetch,
+    sessions: () => [], dogs: () => [],
+    deliver: async () => ({ status: 202, body: {} }), undelivered: () => {},
+  });
+  return { calls, edge };
+}
+
 describe("edge arrivals", () => {
+  afterEach(() => { vi.useRealTimers(); });
+
+  it("leaves a home whose front door refuses it quiet long enough to sleep, and tries again at once after a change", async () => {
+    vi.useFakeTimers();
+    const { calls, edge } = answering(() => 403);
+    edge.refresh();
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(calls.length).toBeLessThan(15);
+    expect(calls.at(-1)! - calls.at(-2)!).toBeGreaterThan(2 * 60_000);
+    const before = calls.length;
+    edge.refresh();
+    await vi.advanceTimersByTimeAsync(200);
+    expect(calls.length).toBe(before + 1);
+  });
+
+  it("keeps trying every few seconds while the front door is only unwell, and stops retrying once it answers", async () => {
+    vi.useFakeTimers();
+    let status = 503;
+    const { calls, edge } = answering(() => status);
+    edge.refresh();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(calls.length).toBeLessThan(20);
+    expect(calls.at(-1)! - calls.at(-2)!).toBe(CONFIGURE_RETRY_MS);
+    status = 200;
+    await vi.advanceTimersByTimeAsync(CONFIGURE_RETRY_MS);
+    const answered = calls.length;
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(calls.length).toBe(answered);
+  });
+
   it("delivers each arrival in order, confirms delivered and refused ones, and keeps failed ones for another try", async () => {
     const fake = coordinator([arrival("a"), arrival("b"), arrival("c")]);
     const delivered: string[] = [];
