@@ -5,6 +5,8 @@ import { cn } from "@/lib/cn";
 import { resetDistance } from "@/lib/reset-time";
 import { RestCharge, usageLeft, type AccountRest } from "./AccountCharge";
 import { creditsSpendable } from "../../shared/spendable-credits";
+import { USAGE_NOTICE_FROM } from "@/lib/usage-notice";
+import { LimitReset } from "./LimitReset";
 
 export { resetClock, resetDistance } from "@/lib/reset-time";
 
@@ -39,6 +41,7 @@ export interface PlanProvider {
   extra: PlanExtra[];
   models?: PlanModelUsage[];
   credits?: { unlimited: boolean; balance: string | null; currency?: string };
+  resets?: { available: number };
 }
 
 export interface PlanUsageReport {
@@ -267,14 +270,19 @@ export function AccountUsage({ provider, now, loading = false, resting }: {
   const quiet = "text-[12px] text-ink-secondary";
   const credits = creditsLine(provider);
   const balance = credits ? <p data-credit-balance className={cn(quiet, "tabular-nums")}>{credits}</p> : null;
-  if (resting && Date.parse(resting.until) > now) return <div className="flex flex-col gap-2.5"><RestCharge rest={resting} now={now} />{balance}</div>;
+  const waiting = Boolean(resting && Date.parse(resting.until) > now);
+  const nearLimit = waiting || (usageReading(provider)?.used ?? 0) >= USAGE_NOTICE_FROM;
+  const reset = provider?.driver === "codex" || nearLimit
+    ? <LimitReset key={provider?.id} provider={provider} onRedeemed={() => void reloadPlanUsage(true)} />
+    : null;
+  if (resting && waiting) return <div className="flex flex-col gap-2.5"><RestCharge rest={resting} now={now} />{balance}{reset}</div>;
   if (!provider) return loading ? <p className={quiet}>{t("planUsage.loading")}</p> : null;
   if (!provider.ok) return null;
   const windows = ([[t("planUsage.fiveHour"), provider.fiveHour], [t("planUsage.weekly"), provider.weekly]] as const).flatMap(([label, window]) => {
     const line = windowLine(label, window, now);
     return line && window.usedPercent != null ? [{ label, line, used: window.usedPercent }] : [];
   });
-  if (windows.length === 0 && !balance) return null;
+  if (windows.length === 0 && !balance && !provider.resets) return null;
   return (
     <div className="flex flex-col gap-2.5">
       {balance}
@@ -284,6 +292,7 @@ export function AccountUsage({ provider, now, loading = false, resting }: {
           <p className={cn(quiet, "tabular-nums")}>{window.line}</p>
         </div>
       ))}
+      {reset}
     </div>
   );
 }

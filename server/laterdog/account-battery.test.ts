@@ -50,6 +50,29 @@ describe("same engine before another engine", () => {
   });
 });
 
+describe("using a limit reset", () => {
+  it("lifts every limit rest of that login, even one with a known time and no window, and keeps a sign-in stop", () => {
+    const accounts = [
+      account("codex", { driverKind: "codex", email: "me@example.test" }),
+      account("codex-twin", { driverKind: "codex", email: "ME@example.test" }),
+      account("codex-other", { driverKind: "codex", email: "work@example.test" }),
+    ];
+    const battery = new AccountBattery({ config: () => ON, now: () => NOW });
+    battery.markExhausted("codex", { resetsAt: at(48 * HOUR) });
+    battery.markExhausted("codex-twin", { resetsAt: at(48 * HOUR), kind: "weekly" });
+    battery.markExhausted("codex-other", { resetsAt: at(48 * HOUR) });
+    battery.needsSetup("claude");
+    expect(battery.restingUntil("codex", accounts)).toBe(at(48 * HOUR));
+
+    expect(battery.limitResetUsed("codex", accounts)).toEqual(["codex", "codex-twin"]);
+    expect(battery.restingUntil("codex", accounts)).toBeUndefined();
+    expect(battery.restingUntil("codex-twin", accounts)).toBeUndefined();
+    expect(battery.restingUntil("codex-other", accounts)).toBe(at(48 * HOUR));
+    expect(battery.limitResetUsed("claude", ACCOUNTS)).toEqual(["claude"]);
+    expect(battery.restingUntil("claude", ACCOUNTS)).toBeDefined();
+  });
+});
+
 describe("routing", () => {
   it("changes nothing while the battery is off or for an account it does not manage", () => {
     expect(route({ config: { ...ON, enabled: false } })).toBe(SELECTION);

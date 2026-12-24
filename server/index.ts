@@ -1033,6 +1033,8 @@ import { createDeciderRoutes } from "./routes/decider.ts";
 import { createTypingWiring } from "./laterdog/typing-wiring.ts";
 import { createThreadModelRoutes } from "./routes/thread-models.ts";
 import { createContinueOnRoutes } from "./routes/continue-on.ts";
+import { createUsageResetRoutes } from "./routes/usage-reset.ts";
+import { withRedeemableResets } from "./laterdog/usage-reset.ts";
 import { createHandoffContinueRoutes } from "./routes/handoff-continue.ts";
 import { createMacAccessRoutes } from "./routes/mac-access.ts";
 import { createEgressRoutes } from "./routes/egress.ts";
@@ -15108,6 +15110,16 @@ const rewindRouteDeps: RewindRouteDeps = {
   }),
 };
 ROUTES.push(createRewindRoutes(rewindRouteDeps));
+ROUTES.push(createUsageResetRoutes({
+  redeemer: (instanceId) => registry.get(instanceId)?.redeemUsageReset,
+  reread: async (instanceId, outcome) => {
+    const login = outcome === "reset" || outcome === "alreadyRedeemed" ? accountBattery.limitResetUsed(instanceId, batteryAccounts()) : [instanceId];
+    const accounts = planAccountsFromInstances(instanceConfigs(cfg)).filter((candidate) => login.includes(candidate.id));
+    if (accounts.length) await loadPlanUsage({ accounts, refresh: true });
+    accountBattery.noteReadings(batteryAccounts());
+    limitHold.recheck();
+  },
+}));
 ROUTES.push(createContinueOnRoutes({
   mayPickEngine: (auth) => !auth.localTools && (auth.kind === "loopback" ? auth.trust !== "service" : cloudOwnerSession(auth)),
   task: requestedTaskBot,
@@ -21858,13 +21870,12 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise
 
     if (method === "GET" && path === "/api/plan-usage") {
       res.setHeader("cache-control", "no-store");
-      const report = await loadPlanUsage({
-        accounts: planAccountsFromInstances(instanceConfigs(cfg)),
-        refresh: url.searchParams.get("refresh") === "1",
-      });
+      const reread = url.searchParams.get("refresh") === "1";
+      const report = await loadPlanUsage({ accounts: planAccountsFromInstances(instanceConfigs(cfg)), refresh: reread });
       const accounts = batteryAccounts();
       accountBattery.noteReadings(accounts);
-      return json(res, 200, withAccountLimits(report, (instanceId) => {
+      if (reread) limitHold.recheck();
+      return json(res, 200, withAccountLimits(withRedeemableResets(report, (instanceId) => Boolean(registry.get(instanceId)?.redeemUsageReset)), (instanceId) => {
         const account = accounts.find((candidate) => candidate.instanceId === instanceId);
         return account ? accountBattery.limitsOf(account, accounts) : undefined;
       }));

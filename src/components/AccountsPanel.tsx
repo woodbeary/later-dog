@@ -13,7 +13,8 @@ import { ClaudeSignIn } from "./ClaudeSignIn";
 import { EngineSetup } from "./EngineSetup";
 import { DeviceSignIn, deviceSignInProvider } from "./DeviceSignIn";
 import { IncludedAiAccount } from "./IncludedAiAccount";
-import { creditsLine, usageLines, usageReading, usePlanUsage, type PlanProvider, resetDistance } from "./PlanUsage";
+import { creditsLine, reloadPlanUsage, usageLines, usageReading, usePlanUsage, type PlanProvider, resetDistance } from "./PlanUsage";
+import { LimitReset } from "./LimitReset";
 import { backAt, recharging, restNeedsSignIn, restSummary, SleepingDog, usageLeft } from "./AccountCharge";
 import { AccountCharge } from "./AccountBattery";
 import { useAccountDrag, type AccountDrag } from "./account-drag";
@@ -442,6 +443,7 @@ function AccountRow({ instance, provider, rest, troubles, keyUse, onKeyUse, now,
       {troubles?.map((trouble) => (
         <p key={trouble.kind} data-account-trouble={trouble.kind} title={trouble.detail} className="pb-2 pl-15 pr-4 text-[12px] text-ink-secondary">{troubleLine(trouble)}</p>
       ))}
+      {isSignedIn && !asking && provider?.driver === "codex" && <LimitReset provider={provider} onRedeemed={() => void reloadPlanUsage(true)} className="pb-2 pl-15 pr-4" />}
       {error && <p role="alert" className="pb-3 pl-15 pr-4 text-[12px] text-danger">{error}</p>}
     </li>
   );

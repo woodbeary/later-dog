@@ -36,6 +36,10 @@ export interface PlanCredits {
   currency?: string;
 }
 
+export interface PlanResets {
+  available: number;
+}
+
 export interface PlanWindows {
   plan: string | null;
   fiveHour: PlanWindow;
@@ -43,6 +47,7 @@ export interface PlanWindows {
   extra: PlanExtra[];
   models: PlanModelUsage[];
   credits?: PlanCredits;
+  resets?: PlanResets;
 }
 
 export interface PlanProviderRow {
@@ -57,6 +62,7 @@ export interface PlanProviderRow {
   extra: PlanExtra[];
   models: PlanModelUsage[];
   credits?: PlanCredits;
+  resets?: PlanResets;
 }
 
 export interface PlanUsageReport {
@@ -207,7 +213,13 @@ export function parseCodexUsage(body: unknown): PlanWindows {
   if (root) collectCodexNamedLimits(root, models, extra);
   sortModelWindows(models);
   const credits = codexCredits(root?.credits);
-  return { ...assigned, extra, models, plan: planLabel(root?.plan_type ?? root?.plan), ...(credits ? { credits } : {}) };
+  const resets = codexResets(root?.rate_limit_reset_credits);
+  return { ...assigned, extra, models, plan: planLabel(root?.plan_type ?? root?.plan), ...(credits ? { credits } : {}), ...(resets ? { resets } : {}) };
+}
+
+function codexResets(value: unknown): PlanResets | undefined {
+  const available = finiteNumber(asRecord(value)?.available_count);
+  return available !== null && Number.isInteger(available) && available > 0 ? { available } : undefined;
 }
 
 function codexCredits(value: unknown): PlanCredits | undefined {
@@ -852,6 +864,7 @@ function okRow(account: PlanAccount, windows: PlanWindows): PlanProviderRow {
     extra: windows.extra,
     models: windows.models,
     ...(windows.credits ? { credits: windows.credits } : {}),
+    ...(windows.resets ? { resets: windows.resets } : {}),
   };
 }
 

@@ -10,7 +10,8 @@ import { requestAccountSignIn, requestAddAccount } from "@/lib/add-account-reque
 import { Switch } from "./SettingsPrimitives";
 import { signedIn, subscriptionAccounts, useCarryOn } from "./AccountsPanel";
 import { pill } from "./account-pill";
-import { resetClock, resetDistance } from "./PlanUsage";
+import { reloadPlanUsage, resetClock, resetDistance, usePlanUsage, warmPlanUsage } from "./PlanUsage";
+import { ClaudeResetLink, LimitReset } from "./LimitReset";
 import { rechargeProgress, RechargeLine, recharging, restNeedsSignIn, SignInMark, SleepingDog } from "./AccountCharge";
 import { DogAvatar } from "./Avatar";
 
@@ -83,6 +84,12 @@ export function LimitRow({ tool, onRetry, botId, threadId }: {
   const waiting = state.waiting;
   const picksUpAt = threadId ? battery?.waiting?.[threadId] : undefined;
   const automaticPickup = carryOn.on && limited ? picksUpAt : undefined;
+  const offersReset = actionable && !over && !signsIn;
+  const codexOffersReset = offersReset && limited?.driverKind === "codex";
+  const planUsage = usePlanUsage({ enabled: false });
+  useEffect(() => {
+    if (codexOffersReset) warmPlanUsage();
+  }, [codexOffersReset, limited?.instanceId]);
 
   const continueOn = async (account: InstanceInfo) => {
     if (sending || !botId || !threadId) return;
@@ -168,6 +175,11 @@ export function LimitRow({ tool, onRetry, botId, threadId }: {
             <button type="button" onClick={() => requestAddAccount()} className={pill}>{t("accounts.add")}</button>
           </div>
         ))}
+        {codexOffersReset && (
+          <LimitReset key={limited?.instanceId} provider={planUsage.report?.providers.find((provider) => provider.id === limited?.instanceId)}
+            onRedeemed={() => void reloadPlanUsage(true)} className="mt-2.5" />
+        )}
+        {offersReset && limited?.driverKind === "claudeAgent" && <ClaudeResetLink onReturn={() => void reloadPlanUsage(true)} className="mt-2.5" />}
         {actionable && limited && (
           <div className="mt-2.5 flex items-center justify-between gap-3">
             <span className="text-[12.5px] text-ink-secondary">{t("accounts.carryOn")}</span>

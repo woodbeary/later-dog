@@ -328,6 +328,16 @@ process.stdin.on("data", (chunk) => {
         out({ jsonrpc: "2.0", id: msg.id, result: { account, requiresOpenaiAuth: true } });
         break;
       }
+      case "account/rateLimitResetCredit/consume": {
+        const outcome = process.env.FAKE_CODEX_RESET_OUTCOME ?? "reset";
+        if (outcome === "hang") break;
+        if (outcome === "unsupported") {
+          out({ jsonrpc: "2.0", id: msg.id, error: { code: -32601, message: "Method not found" } });
+          break;
+        }
+        out({ jsonrpc: "2.0", id: msg.id, result: { outcome } });
+        break;
+      }
       case "model/list":
         if (msg.params?.cursor === "page-2") {
           const listedLate = msg.params?.includeHidden === true && listedModelPages++ < Number(process.env.FAKE_CODEX_UNLISTED_TRIES ?? 0);
@@ -542,11 +552,11 @@ process.stdin.on("data", (chunk) => {
           out({ jsonrpc: "2.0", id: msg.id, result: { turn: { id: nativeTurnId } } });
           const resetsAt = Math.floor(Date.now() / 1000) + (Number(process.env.FAKE_CODEX_USAGE_RESETS_IN) || 3600);
           notify("account/rateLimits/updated", { rateLimits: {
-            primary: { usedPercent: 100, windowDurationMins: 300, resetsAt },
+            primary: { usedPercent: Number(process.env.FAKE_CODEX_USAGE_LIMIT_PERCENT ?? 100), windowDurationMins: 300, resetsAt },
             secondary: { usedPercent: 40, windowDurationMins: 10_080, resetsAt: resetsAt + 6 * 86_400 },
           } });
           const error = {
-            message: "You've hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit https://chatgpt.com/codex/settings/usage to purchase more credits or try again at 3:05 PM.",
+            message: process.env.FAKE_CODEX_USAGE_LIMIT_MESSAGE ?? "You've hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit https://chatgpt.com/codex/settings/usage to purchase more credits or try again at 3:05 PM.",
             codexErrorInfo: "usageLimitExceeded", additionalDetails: null,
           };
           notify("error", { error, willRetry: false });
