@@ -205,7 +205,14 @@ export function createScreenMemory({
 
   const recording = () => !closed && settings.enabled && !settings.paused && !away.size;
   const policy = () => ({ ...SCREEN_RULES, allow: settings.allowed.map((entry) => entry.bundleId), limits: READ_LIMITS });
-  const save = () => writePrivate(files.settings, settings);
+  const save = () => {
+    try {
+      writePrivate(files.settings, settings);
+    } catch (error) {
+      fs.rmSync(files.settings, { force: true });
+      throw error;
+    }
+  };
   const publish = () => writePrivate(files.connection, connection);
   const unpublish = () => fs.rmSync(files.connection, { force: true });
 

@@ -350,6 +350,17 @@ test("pause takes effect at once, also for a read already on its way, and stays 
   assert.deepEqual(contents(h.files), ["after resume"]);
 });
 
+test("a pause or off that cannot be saved never comes back as reading after a restart", (t) => {
+  for (const control of ["pause", "turnOff"]) {
+    const h = harness(t, { allow: [NOTES] });
+    fs.mkdirSync(`${h.files.settings}.${process.pid}.tmp`);
+    assert.throws(() => h.memory[control](), control);
+
+    const again = createScreenMemory({ files: h.files, reader: fakeReader(), permitted: () => true, connection: {} });
+    assert.equal(again.state().enabled, false, control);
+  }
+});
+
 test("clear history wipes the database at once, also against a read already on its way", async (t) => {
   const h = harness(t, { allow: [NOTES] });
   await h.see(windowOf(NOTES, "wipe-me-marker"));
