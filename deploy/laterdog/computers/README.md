@@ -462,7 +462,9 @@ environment (`DOG_ENV` in `src/computer.ts`) for that one command. Children it s
 - at most 32 entries;
 - each value is a string of at most 16 KiB (16384 bytes of UTF-8), without NUL;
 - `HOME`, `USER`, `LOGNAME`, `PATH`, `SHELL`, `DISPLAY`, `XDG_RUNTIME_DIR` and `DBUS_SESSION_BUS_ADDRESS` cannot be
-  set. `LANG`, `TZ` and `NO_AT_BRIDGE` can.
+  set, and neither can a name that changes how a shell or a program starts: `ENV`, `SHELLOPTS`, `PS4`, `IFS`,
+  `GCONV_PATH`, `LOCPATH`, `NLSPATH`, `GLIBC_TUNABLES`, `SHLVL`, `SSH_CLIENT`, `SSH2_CLIENT`, or one that starts with `LD_`, `BASH`, `LIBMOUNT_` or
+  `LIBBLKID_`. A command can still set any of them itself. `LANG`, `TZ` and `NO_AT_BRIDGE` can be set.
 
 The Worker never stores the values, never logs them, and never puts them in an error. Error messages do not repeat
 names that were refused either, only the reserved list. If the container refuses the command, each value is replaced
@@ -598,8 +600,8 @@ The dogs' tools do not depend on any of it: `exec` runs `bash -lc` as `dog` and 
 Off unless the Worker variable `DESKTOP_TREE` is exactly `true`. A computer started with it on runs the desktop's
 accessibility bus, leaves `NO_AT_BRIDGE` unset for desktop apps, and lets `container/desktop-tree.py` list the controls
 of the app in front: role, name, state and position, at most 200, never what a password field holds. The server side is
-`server/laterdog/desktop-tree.ts` (the `desktop_read` tool), which no conversation offers yet. Without the variable the
-reader answers `off` and no accessibility process runs.
+`server/laterdog/desktop-tree.ts` (the `desktop_read` tool), which conversations offer only when `features.desktopTools`
+is exactly `true`. Without the variable the reader answers `off` and no accessibility process runs.
 
 A control gets no point and is marked `covered` when the X window on top at its centre is not its own window: under a
 dialog, behind another app, or in a minimised window. Its own open menu does not count as covering it.

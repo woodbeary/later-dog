@@ -336,7 +336,7 @@ async function main() {
     startedAt = Date.now();
     stderrTail.clear();
     answered = false;
-    const mine = spawn(process.execPath, [launcher], { stdio: ["inherit", "inherit", "pipe", "ipc"], env: environment });
+    const mine = spawn(process.execPath, ["--no-global-search-paths", launcher], { stdio: ["inherit", "inherit", "pipe", "ipc"], env: environment });
     child = mine;
     const running = launcher;
     const runningHash = launcherHash;

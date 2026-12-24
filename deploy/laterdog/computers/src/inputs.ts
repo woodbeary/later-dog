@@ -49,7 +49,9 @@ export const JSON_MAX_BYTES = 1024 * 1024;
 export const ENV_MAX_ENTRIES = 32;
 export const ENV_VALUE_MAX_BYTES = 16 * 1024;
 export const ENV_NAME = /^[A-Z_][A-Z0-9_]*$/;
-export const RESERVED_ENV_NAMES: readonly string[] = ["HOME", "USER", "LOGNAME", "PATH", "SHELL", "DISPLAY", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"];
+export const RESERVED_ENV_NAMES: readonly string[] = ["HOME", "USER", "LOGNAME", "PATH", "SHELL", "DISPLAY", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "ENV", "SHELLOPTS", "PS4", "IFS", "GCONV_PATH", "LOCPATH", "NLSPATH", "GLIBC_TUNABLES", "SHLVL", "SSH_CLIENT", "SSH2_CLIENT"];
+export const RESERVED_ENV_PREFIXES: readonly string[] = ["LD_", "BASH", "LIBMOUNT_", "LIBBLKID_"];
+const RESERVED_ENV_SAID = `env may not set ${RESERVED_ENV_NAMES.join(", ")}, or a name that starts with ${RESERVED_ENV_PREFIXES.join(", ")}.`;
 
 export type Parsed<T> = { ok: true; value: T } | { ok: false; refusal: Refusal };
 
@@ -121,7 +123,7 @@ export function parseEnv(raw: unknown): Parsed<Record<string, string>> {
   const encoder = new TextEncoder();
   for (const [name, value] of entries) {
     if (!ENV_NAME.test(name)) return bad("invalid_env", "env names must be upper-case letters, digits and underscores, not starting with a digit.");
-    if (RESERVED_ENV_NAMES.includes(name)) return bad("invalid_env", `env may not set ${RESERVED_ENV_NAMES.join(", ")}.`);
+    if (RESERVED_ENV_NAMES.includes(name) || RESERVED_ENV_PREFIXES.some((prefix) => name.startsWith(prefix))) return bad("invalid_env", RESERVED_ENV_SAID);
     if (typeof value !== "string") return bad("invalid_env", "env values must be strings.");
     if (value.includes("\u0000") || encoder.encode(value).byteLength > ENV_VALUE_MAX_BYTES) {
       return bad("invalid_env", `env values must be at most ${ENV_VALUE_MAX_BYTES} bytes of UTF-8 without NUL.`);

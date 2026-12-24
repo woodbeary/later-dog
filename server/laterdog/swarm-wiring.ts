@@ -27,7 +27,8 @@ export interface SwarmWiring {
   accountBattery: AccountBattery;
   batteryAccounts: () => BatteryAccount[];
   openerFrom: (threadId: string) => string | undefined;
-  startTurn: (botId: string, text: string, opts: { threadId: string; onTurnSettled?: () => void; cardContinuation?: boolean }) => Promise<unknown>;
+  startTurn: (botId: string, text: string, opts: { threadId: string; onTurnSettled?: () => void; cardContinuation?: boolean; unattended?: boolean }) => Promise<unknown>;
+  unattended?: (threadId: string) => boolean;
   threadBusy: (botId: string, threadId: string) => boolean;
   report?: (botId: string, threadId: string, start: () => Promise<unknown>) => Promise<unknown>;
   markInternalTurn: (threadId: string) => void;
@@ -115,7 +116,7 @@ export function installSwarm(deps: SwarmWiring) {
     book.launched(record, index, partThread, instanceId ?? sender.modelSelection.instanceId);
     deps.changed?.(record.parentThreadId);
     note(`${record.id.slice(0, 8)} part ${index + 1}/${record.parts.length} on ${instanceId} in ${partThread.slice(0, 8)}${part.tries ? ` (try ${part.tries + 1})` : ""}`);
-    void deps.startTurn(sender.id, part.instruction, { threadId: partThread, onTurnSettled: () => settledSoon(partThread) }).catch((error: Error & { status?: number }) => {
+    void deps.startTurn(sender.id, part.instruction, { threadId: partThread, unattended: deps.unattended?.(record.parentThreadId) === true, onTurnSettled: () => settledSoon(partThread) }).catch((error: Error & { status?: number }) => {
       const began = store.activePath(partThread).some((message) => message.role === "user");
       if (error.status === 409 && !began) {
         const state = book.requeue(partThread, error.message);

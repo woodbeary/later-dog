@@ -44,3 +44,28 @@ describe("a Full access dog deleting outside its workspace", () => {
     });
   });
 });
+
+describe("a step that waits for the owner", () => {
+  async function held(command: string) {
+    const calls: string[] = [];
+    const settled = await settleOwnerAutoPermission({ tool: "Bash", command }, {
+      guard: { cwd: workspace, workspaceRoots: [workspace], tempRoots: ["/tmp"], home: "/data", git, fullAccess: false },
+      allow: async (): Promise<RequestOutcome> => { calls.push("allow"); return "allowed-once"; },
+      deny: async () => { calls.push("deny"); return "rejected"; },
+      holdForOwner: () => calls.push("card"),
+      isCurrent: () => true,
+      approved: () => calls.push("approved"),
+      refused: (refusal) => calls.push(`refused: ${refusal.rule}`),
+      failed: (failure) => calls.push(`failed: ${failure}`),
+    });
+    return { settled, calls };
+  }
+
+  it("shows a card in place of the answer", async () => {
+    expect(await held("git push origin main")).toEqual({ settled: "held", calls: ["card"] });
+  });
+
+  it("is still refused when it hits the guard", async () => {
+    expect(await held("git push --force origin main")).toEqual({ settled: "refused", calls: ["deny", "refused: force-push-default-branch"] });
+  });
+});

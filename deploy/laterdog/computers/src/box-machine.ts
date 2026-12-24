@@ -133,8 +133,10 @@ export interface MachineAnswer { status: number; body?: unknown; bytes?: Uint8Ar
 
 type Exec = Container["exec"];
 
+export const COMMAND_SHELL_LEVEL = "8";
+
 export function dogExec(dog: BoxDog, argv: string[], env: Record<string, string>, cwd: string): [string[], { env: Record<string, string>; cwd: string }] {
-  return [asDog(dog, argv), { env: { ...env, LATERDOG_CWD: cwd }, cwd: "/" }];
+  return [asDog(dog, argv), { env: { ...env, SHLVL: COMMAND_SHELL_LEVEL, LATERDOG_CWD: cwd }, cwd: "/" }];
 }
 
 async function ran(exec: Exec, dog: BoxDog, argv: string[], options: { env: Record<string, string>; cwd: string; timeoutMs: number; cap: number; stdin?: ReadableStream<Uint8Array> }) {

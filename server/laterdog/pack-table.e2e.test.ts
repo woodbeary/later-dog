@@ -160,14 +160,14 @@ describe.skipIf(process.platform === "win32")("a task table on a running server"
 
   it("hands the tools to a turn, keeps the table across a restart, and takes them away when switched off", async () => {
     const lead = await create("Scout");
-    const helper = await create("Biscuit");
+    const helper = await create("Marzipan");
 
     const launch = await agentsOfTurn(lead);
     expect(launch.env.LATERDOG_TASK_TABLE).toBe("1");
     const tools = await toolServer(launch);
     try {
       expect((await tools.names()).filter((name) => name.startsWith("table_"))).toEqual(TABLE_TOOLS);
-      const made = await tools.call("table_create", { goal: "Ship the fixture", tasks: [{ title: "One" }, { title: "Two" }], helpers: ["Biscuit"] });
+      const made = await tools.call("table_create", { goal: "Ship the fixture", tasks: [{ title: "One" }, { title: "Two" }], helpers: ["Marzipan"] });
       expect(made.isError, made.content[0].text).toBeFalsy();
       expect(made.content[0].text).toContain("with 2 tasks (t1 to t2) and a final check.");
     } finally {
@@ -185,7 +185,7 @@ describe.skipIf(process.platform === "win32")("a task table on a running server"
     await stopServer();
     await startServer();
 
-    expect((await table(lead, "table_claim", { task_id: "t1" })).body.error).toBe("t1 is held by Biscuit; a task has one holder at a time. Claim another.");
+    expect((await table(lead, "table_claim", { task_id: "t1" })).body.error).toBe("t1 is held by Marzipan; a task has one holder at a time. Claim another.");
     expect((await table(helper, "table_finish", { claim_id: claimId, result: "done", evidence: "seen" })).status).toBe(200);
     const after = await rows(lead);
     expect(after).toHaveLength(1);

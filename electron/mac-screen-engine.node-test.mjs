@@ -102,7 +102,7 @@ test("a viewer gets the Mac's screen and its pointer, keys and clipboard reach t
   assert.deepEqual(capture.opened, [{ id: "1", width: 1280, height: 800 }]);
   const init = view.all().subarray(RFB_VERSION.length + 2 + 4);
   assert.equal(init.readUInt16BE(0), 1280);
-  assert.equal(init.subarray(24).toString(), "later.dog");
+  assert.equal(init.subarray(24).toString(), "later.dog layout-keys");
   const update = Buffer.alloc(10);
   update[0] = 3;
   update.writeUInt16BE(1280, 6);

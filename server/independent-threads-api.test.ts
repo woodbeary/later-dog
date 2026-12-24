@@ -535,7 +535,7 @@ describe("independent bot tasks through the isolated control surface", () => {
     expect((await control(["wait", "--bot", botId, "--task", unattendedTask, "--timeout", "5"])).status).toBe("needs-user");
     const card = (await api("GET", `/api/threads/${unattendedTask}/messages`)).body.messages
       .find((message: any) => message.card?.requestId === "unattended-permission");
-    expect(card.card.heldCode).toBe("approval.held.native");
+    expect(card.card.heldCode).toBe("approval.held.webhook");
     expect(unattendedAnswers).toEqual([]);
     expect((await botState(botId)).tasks.find((task: any) => task.taskId === attendedTask)?.activity).toBe("working");
     await control(["interrupt", "--bot", botId, "--task", attendedTask]);

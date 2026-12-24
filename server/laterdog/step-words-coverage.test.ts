@@ -3,6 +3,7 @@ import { availableTools, type CatalogProfile } from "../drivers/agents-catalog.t
 import { CLOUD_COMPUTER_TOOLS } from "../cloud-computer-tools.ts";
 import { WATCHER_OPTIONS_CARD_BOT_ID } from "../../shared/options-card.ts";
 import { stepLabel } from "../../shared/step-words.ts";
+import { DESKTOP_TOOLS } from "./desktop-tree.ts";
 import { MCP_TOOLS } from "./mcp.ts";
 import { PAGE_TOOLS } from "./page-tools.ts";
 import { stepOnMac, stepOutcome } from "./step-subject.ts";
@@ -14,7 +15,7 @@ const everything: CatalogProfile = {
 
 const names = new Set([
   ...availableTools(everything), ...availableTools({ ...everything, cloudHome: false }),
-  ...CLOUD_COMPUTER_TOOLS, ...PAGE_TOOLS, ...MCP_TOOLS,
+  ...CLOUD_COMPUTER_TOOLS, ...PAGE_TOOLS, ...DESKTOP_TOOLS, ...MCP_TOOLS,
 ].map(tool => tool.name));
 
 describe("every tool a dog can call", () => {

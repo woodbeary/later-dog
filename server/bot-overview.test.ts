@@ -48,8 +48,12 @@ describe("buildBotOverview", () => {
     facts.bot.chiefOfStaff = false;
     expect(buildBotOverview(facts).reaches.at(-1)).toBe("Can talk to 3 other dogs across packs in this workspace.");
   });
+  it("says Heel checks first only where a saved Heel is what runs", () => {
+    expect(buildBotOverview(baseFacts()).wont).not.toContain(WONT_ORDER[0]);
+    expect(buildBotOverview(baseFacts({ sharedWorkspace: true })).wont).toContain(WONT_ORDER[0]);
+  });
   it("yields all six wont lines in order and no does lines for a fresh bot", () => {
-    const overview = buildBotOverview(baseFacts());
+    const overview = buildBotOverview(baseFacts({ sharedWorkspace: true }));
     expect(overview.wont).toEqual(WONT_ORDER);
     expect(overview.does).toEqual([]);
   });

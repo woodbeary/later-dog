@@ -1226,6 +1226,10 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
       };
 
       const controlsHost = turn.integrations?.localComputer?.scope === "local-computer";
+      const sandboxed = () => {
+        const type = plainRecord(approvalParams.turn.sandboxPolicy)?.type;
+        return type === "workspaceWrite" || type === "readOnly";
+      };
       const handleServerRequest = (msg: any) => {
         const method = msg.method as string;
         const params = msg.params ?? {};
@@ -1376,7 +1380,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
           choices,
           ...(protocolQuestions ? { questions: protocolQuestions.map((pair) => pair.question) } : {}),
           approvalScope: controlsHost ? "local-computer" : undefined,
-          requiresExplicitApproval: isAdditionalPermission || (
+          requiresExplicitApproval: isAdditionalPermission || (isPermission && !isMcpPermission && sandboxed()) || (
             (method === "execCommandApproval" || method === "item/commandExecution/requestApproval") &&
             (params.additionalPermissions != null || params.networkApprovalContext != null)
           ) || undefined,

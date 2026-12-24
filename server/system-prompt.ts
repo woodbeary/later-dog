@@ -2,6 +2,7 @@ import { soulSystemPrompt } from "./bot-folder.ts";
 import { DOG_CREATION_PROMPT } from "./laterdog/dog-creation.ts";
 import { RICH_REPLIES_PROMPT } from "./laterdog/rich-replies.ts";
 import { SECURE_FORM_PROMPT } from "./laterdog/secure-form.ts";
+import { DESKTOP_FIRST_PROMPT } from "./laterdog/desktop-tree.ts";
 import { PAGE_FIRST_PROMPT } from "./laterdog/page-tools.ts";
 import { isTimeZone } from "./laterdog/time-zone.ts";
 import { askFirstRules } from "../shared/ask-first.ts";
@@ -82,9 +83,9 @@ const COMPUTER_PARAGRAPH: Record<ComputerPromptKind, string> = {
 
 export const SETTLED_INPUTS_PROMPT = " Clicks, keys, scrolls, drags and opened pages answer with what the screen did; don't take a screenshot after one.";
 
-export function computerPrompt(kind: ComputerPromptKind | null, options: { pageTools?: boolean; settledInputs?: boolean } = {}): string {
+export function computerPrompt(kind: ComputerPromptKind | null, options: { pageTools?: boolean; settledInputs?: boolean; desktopTools?: boolean } = {}): string {
   if (!kind) return "";
-  return COMPUTER_PARAGRAPH[kind] + (kind === "box" ? (options.settledInputs ? SETTLED_INPUTS_PROMPT : "") + KEEP_SERVING + (options.pageTools ? PAGE_FIRST_PROMPT : "") + SECURE_FORM_PROMPT : SIGN_IN_PROMPT);
+  return COMPUTER_PARAGRAPH[kind] + (kind === "box" ? (options.settledInputs ? SETTLED_INPUTS_PROMPT : "") + KEEP_SERVING + (options.pageTools ? PAGE_FIRST_PROMPT : "") + (options.desktopTools ? DESKTOP_FIRST_PROMPT : "") + SECURE_FORM_PROMPT : SIGN_IN_PROMPT);
 }
 
 export const CLOUD_HOME_PLACE = "the user's My Cloud, their always-on later.dog in the cloud, not on their own computer";
@@ -135,7 +136,7 @@ export function customMcpPrompt(names: string[]): string {
   return ` The user also added ${names.length === 1 ? "an MCP server" : "MCP servers"} for you: ${list}. Use their available tools under the engine's normal approval rules.`;
 }
 export const PROPOSAL_RESULT_PROMPT =
-  " Follow the tool result: a change to your own routines, skills, profile or model, and a routine you set up for another of the owner's dogs, applies immediately and the person sees it with an Undo; then continue the requested work without asking for another confirmation. On Full access a change for another dog applies too; otherwise it may wait for the person. If it reports a pending review, end the turn and wait for the in-app decision. Never claim success before an applied result, and report failures honestly.";
+  " Follow the tool result: a change to your own routines, skills, profile or model, and a routine you set up for another of the owner's dogs, usually applies immediately and the person sees it with an Undo; then continue the requested work without asking for another confirmation. On Full access a change for another dog applies too; otherwise it may wait for the person. If it reports a pending review, end the turn and wait for the in-app decision. Never claim success before an applied result, and report failures honestly.";
 export const ROUTINE_PROMPT =
   " If the user explicitly asks to list or review, schedule, run, or change routines, use list_routines and propose_routine or propose_routine_action. Convert calendar requests such as the first or last day of each month or the second Monday to a five-field cron expression with an explicit IANA timezone; use interval for elapsed every-N-minutes work. Never replace a calendar rule with daily AI date checking or an approximate weekly schedule; clarify ambiguous or unsupported requests.";
 export const ROUTINE_EXECUTION_PROMPT =

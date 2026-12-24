@@ -1,6 +1,7 @@
 import { build } from "esbuild";
 import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { isBuiltin } from "node:module";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { ARCHIVE_CAPABILITY, MESSAGES_LATER_CAPABILITY, MESSAGES_REBUILD_CAPABILITY, WORK_FOLDER_PROGRAMS } from "../deploy/laterdog/home/runtime/archive-capability.mjs";
@@ -57,7 +58,14 @@ const ENTRY_POINTS = [
   "laterdog/code-map-indexer.ts",
 ];
 
-await build({
+async function selfContained(options) {
+  const { metafile } = await build(options);
+  const outside = Object.values(metafile.outputs).flatMap(output => output.imports)
+    .filter(wanted => wanted.external && !isBuiltin(wanted.path) && !options.external?.includes(wanted.path)).map(wanted => wanted.path);
+  if (outside.length) throw new Error(`the server bundle would load ${[...new Set(outside)].join(", ")} from whatever folder holds it on the machine`);
+}
+
+await selfContained({
   ...nodeEsmBuild,
   entryPoints: ENTRY_POINTS.map((entry) => join(server, entry)),
   outbase: server,
@@ -65,14 +73,14 @@ await build({
   plugins: [yamlEsmPlugin],
 });
 
-await build({
+await selfContained({
   ...nodeEsmBuild,
   entryPoints: [join(root, "scripts", "mcp-server.ts")],
   outfile: join(root, "dist-server", "mcp-server.js"),
 });
 
 if (existsSync(join(root, "enterprise", "server", "index.ts"))) {
-  await build({
+  await selfContained({
     ...nodeEsmBuild,
     entryPoints: [join(root, "enterprise", "server", "index.ts")],
     outfile: join(root, "dist-server", "enterprise", "server", "index.js"),
@@ -100,7 +108,7 @@ copyFileSync(join(server, "model-catalog", "models-dev.snapshot.json"), catalogS
 const piMcpExtSrc = join(server, "drivers", "pi-mcp-extension.ts");
 const piMcpExtDest = join(root, "dist-server", "drivers", "pi-mcp-extension.ts");
 mkdirSync(dirname(piMcpExtDest), { recursive: true });
-await build({ ...nodeEsmBuild, entryPoints: [piMcpExtSrc], outfile: piMcpExtDest,
+await selfContained({ ...nodeEsmBuild, entryPoints: [piMcpExtSrc], outfile: piMcpExtDest,
   target: "node24", external: ["typebox"], });
 
 copyFileSync(join(server, "laterdog", "codex-computer-guard.cjs"), join(root, "dist-server", "laterdog", "codex-computer-guard.cjs"));

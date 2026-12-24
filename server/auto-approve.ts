@@ -42,6 +42,7 @@ export type AutoVerdictSource =
   | "owner-auto"
   | "owner-guard"
   | "late-allow"
+  | "unattended"
   | "no-grant";
 
 export interface AutoVerdict {
@@ -72,6 +73,7 @@ export function autoVerdict(
 export const HELD_NOTE = {
   "approval.held.outbound": "This uses your connected account, so it asks first.",
   "approval.held.native": "This always asks you first.",
+  "approval.held.webhook": "A webhook started this work, so it asks you first.",
   "approval.held.sandbox":
     "This changes the provider sandbox, so only Full access can approve it automatically.",
   "approval.held.undeliveredFull": "Full access couldn't deliver this approval.",
@@ -88,6 +90,7 @@ export function approvalHeldNote(context: {
   if (context.source === "outbound-guard") return "approval.held.outbound";
   if (context.source === "explicit-approval-block") return "approval.held.sandbox";
   if (context.source === "native-approval") return "approval.held.native";
+  if (context.source === "unattended") return "approval.held.webhook";
   return undefined;
 }
 
