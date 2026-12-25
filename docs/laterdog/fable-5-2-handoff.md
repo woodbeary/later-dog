@@ -68,7 +68,7 @@ You have full authority over code structure, module decomposition, types, tests,
 
 ## 2. Authoritative Ground Truth Snapshot (Proven vs. Remaining)
 
-### 2.0 Where the work stands (24 December, about 5:45 AM Pacific; `origin/main` at `7fd9cfe46`, plus the pull request that carries this section)
+### 2.0 Where the work stands (25 December, about 11:15 AM Pacific; `origin/main` at `afff2859f`, plus the pull request that carries this section)
 
 Update this section after anything lands, deploys or publishes.
 
@@ -95,6 +95,9 @@ Update this section after anything lands, deploys or publishes.
   after the fix it was still awake, with its dogs idle and no routine holding it. The cause is not
   found.
 - Phone (`later-dog-phone`): #367 to #369, #371, #374 and #375.
+- Website (`later-dog-site`): a pricing section (free in beta, a Cloud plan at $10 a month shown as
+  planned, no buy button), the included models named as they run, and two link fixes. Live from
+  `99c64ce`, Worker version `a9a1688d-40ff-4cb5-929c-ed50d550a9a7`.
 
 **Live on 24 December**
 
@@ -163,13 +166,11 @@ Sections 2.4 and Lane A are the 21 December snapshot. `b73ed631`, `74259685`, `1
 not promote them again), and Cloud home releases are no longer held. Lane A's safety rules still
 apply. Never deploy a computers build from before #641.
 
-**Next, in order**
+**Next**
 
-1. Live proofs, then a gated pull request for each switch that passes. Recipes with pass marks are
-   in `/Volumes/fable-work/NEXT/survey-2026-12-23.md`, section "proofs".
-2. The phone check on a cloud iPhone, when minutes return.
-3. A shared pool image that carries Claude Code 2.1.316 and a newer one, then the home's pin.
-4. A live-model arm for the scorecard, then push the Kaggle tasks.
+What is left is tracked in issue #711. Recipes with pass marks for the live proofs are in
+`/Volumes/fable-work/NEXT/survey-2026-12-23.md`, section "proofs". A timer set to start them at
+4:07 PM on 24 December did not run, because the Mac restarted that afternoon, so no switch changed.
 
 **The person's to decide or do**
 
@@ -179,17 +180,12 @@ apply. Never deploy a computers build from before #641.
    `laterdog_anthropic_default`, then set `ANTHROPIC_FIRST` to `"1"`. Keep the AI Gateway cap of
    $16 a day. This path has been tested only against a fake upstream: run `pnpm run eval:haiku` in
    `deploy/laterdog/computers` first.
-4. The price, $20 or $10 a month (the computers service is set to $10 today,
-   `PLAN_PRICE_CENTS`). Then Square, and publish the site with a pricing section
-   (`later-dog-site` `main` has had none since 15 October; do not restore the old "Coming soon" one
-   unchanged) and without the old "Kimi K2.6" mentions (9 lines in 6 files; its draft #7 removes
-   them, but says its build failed).
-5. Sign a Claude or ChatGPT test account into a test home, for the live proofs and the 5.6
+4. Sign a Claude or ChatGPT test account into a test home, for the live proofs and the 5.6
    rare-tool check.
-6. Allow a computer image build and pin. It restarts computers.
-7. Whether Auto-review should be on by default. It is off, and with it off the offline
+5. Allow a computer image build and pin. It restarts computers.
+6. Whether Auto-review should be on by default. It is off, and with it off the offline
    planted-instruction track passes none of its four attack cases (`docs/approval-levels.md`).
-8. Whether the settled screen stays on.
+7. Whether the settled screen stays on.
 
 The security and billing work has its own private handoff,
 `/Volumes/fable-work/HANDOFF-12-21/SECURITY-BILLING-HANDOFF.md`; leave that work to its session
