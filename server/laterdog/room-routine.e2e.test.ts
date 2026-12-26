@@ -38,6 +38,7 @@ it("runs a group chat routine as one plain reply from its dog and finishes the r
     const messages = (await api("GET", `/api/threads/${group.threadId}/messages?limit=50`)).messages as any[];
     expect(messages.some((message) => message.kind === "goal.run")).toBe(false);
     expect(messages.filter((message) => message.role === "user").map((message) => message.text)).toEqual(["Say good morning to the room."]);
+    expect(messages.find((message) => message.role === "user").fromRoutine).toBe(true);
     const replies = messages.filter((message) => message.role === "bot" && message.kind === "text");
     expect(replies.map((message) => message.from?.botId)).toEqual([lead.id]);
     expect(replies[0].text).toContain("hello from fake claude");

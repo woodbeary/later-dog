@@ -318,6 +318,7 @@ export interface WireMessage {
   fyi?: { text: string; to?: string; read?: number; home?: true };
   webhookPost?: boolean;
   ownersRoutine?: boolean;
+  fromRoutine?: boolean;
   steered?: boolean;
   readAt?: number;
   aside?: boolean;

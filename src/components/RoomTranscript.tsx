@@ -1,3 +1,4 @@
+import { isRoutinePrompt } from "../../shared/routine-prompt";
 import { Fragment, memo, useMemo, useState } from "react";
 import { t } from "@/lib/i18n";
 import { ChevronRight, MessageSquareReply } from "lucide-react";
@@ -198,7 +199,7 @@ export const TranscriptRows = memo(function TranscriptRows({
   const receipts = useMemo(() => nativeReceiptAnchors(nativeRuns, messages), [nativeRuns, messages]);
   const memberOf = (id?: string) => members.find((b) => b.id === id);
   const items = useMemo(() => groupActivityRuns(messages.filter(message =>
-    message.kind !== "activity" || roomActivityVisible(message, showToolCalls))), [messages, showToolCalls]);
+    !isRoutinePrompt(message) && (message.kind !== "activity" || roomActivityVisible(message, showToolCalls)))), [messages, showToolCalls]);
   const newestMessageId = messages.at(-1)?.id;
   const newestUserMessageId = [...messages].reverse().find((message) => message.role === "user")?.id;
   let unreadPlaced = false;

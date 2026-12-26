@@ -66,6 +66,7 @@ import { sideJobCount } from "@/lib/work-line";
 import { WorkPanel } from "./WorkPanel";
 import { closeWorkPanel, useWorkPanel } from "@/lib/work-panel";
 import { transcriptRowShown } from "@/lib/room-activity";
+import { isRoutinePrompt } from "../../shared/routine-prompt";
 import { turnState } from "@/lib/mascot";
 import { liveActivity } from "@/lib/live-activity";
 import type { LiveStep } from "../../shared/step-words";
@@ -1085,10 +1086,10 @@ export function ChatView({ bot: profile }: { bot: Bot }) {
     },
     [bot.id, bot.threadId, dispatch],
   );
-  const lastUserMessage = useMemo(
-    () => [...messages].reverse().find((m) => m.role === "user" && m.kind === "text" && !peerLine(m)),
-    [messages],
-  );
+  const lastUserMessage = useMemo(() => {
+    const last = [...thread].reverse().find((m) => m.role === "user" && m.kind === "text" && !peerLine(m));
+    return last && !isRoutinePrompt(last) ? last : undefined;
+  }, [thread]);
   const lastUserMessageCites = useMemo(
     () => Boolean(lastUserMessage?.text && splitTranscriptCitations(lastUserMessage.text).citations.length > 0),
     [lastUserMessage],
