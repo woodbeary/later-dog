@@ -66,6 +66,7 @@ import { sideJobCount } from "@/lib/work-line";
 import { WorkPanel } from "./WorkPanel";
 import { closeWorkPanel, useWorkPanel } from "@/lib/work-panel";
 import { transcriptRowShown } from "@/lib/room-activity";
+import { isRoutinePrompt } from "../../shared/routine-prompt";
 import { turnState } from "@/lib/mascot";
 import { liveActivity } from "@/lib/live-activity";
 import type { LiveStep } from "../../shared/step-words";
@@ -1086,8 +1087,8 @@ export function ChatView({ bot: profile }: { bot: Bot }) {
     [bot.id, bot.threadId, dispatch],
   );
   const lastUserMessage = useMemo(
-    () => [...messages].reverse().find((m) => m.role === "user" && m.kind === "text" && !peerLine(m)),
-    [messages],
+    () => [...thread].reverse().find((m) => m.role === "user" && m.kind === "text" && !peerLine(m)),
+    [thread],
   );
   const lastUserMessageCites = useMemo(
     () => Boolean(lastUserMessage?.text && splitTranscriptCitations(lastUserMessage.text).citations.length > 0),
@@ -1343,7 +1344,7 @@ export function ChatView({ bot: profile }: { bot: Bot }) {
         onClearReply={clearReply}
         onConsumeReply={consumeReply}
         onRestoreReply={restoreReply}
-        onEditLast={lastUserMessage && !lastUserMessageCites && !bot.busy && !lastUserMessage.id.startsWith("optimistic-")
+        onEditLast={lastUserMessage && !isRoutinePrompt(lastUserMessage) && !lastUserMessageCites && !bot.busy && !lastUserMessage.id.startsWith("optimistic-")
           ? () => setEditingId(lastUserMessage.id)
           : undefined}
       />

@@ -1084,6 +1084,18 @@ describe("optimistic sent messages", () => {
       expect(late.bots[0]?.messages.some((message) => message.id.startsWith("optimistic-"))).toBe(false);
     });
 
+    it.each([
+      ["a routine's instructions sent again", { fromRoutine: true }, "first try", true],
+      ["a Cloud home's saved routine line sent again", { ownersRoutine: true }, "first try", true],
+      ["a routine's instructions rewritten by the person", { fromRoutine: true }, "second try", undefined],
+      ["the person's own words sent again", {}, "first try", undefined],
+    ])("marks the sending copy of %s only when it is still the routine's", (_case, mark, text, marked) => {
+      const state = conversation();
+      state.bots[0]!.messages = [root, { ...question, ...mark }, answer];
+      const edited = reducer(state, { type: "editMessage", botId: bot.id, threadId: bot.threadId, messageId: question.id, text, sendId: "edit-4" });
+      expect(visibleMessages(edited.bots[0]!).at(-1)?.fromRoutine).toBe(marked);
+    });
+
     it("puts the old question and answer back when the edit fails", () => {
       const edited = reducer(conversation(), {
         type: "editMessage", botId: bot.id, threadId: bot.threadId, messageId: question.id, text: "second try", sendId: "edit-3",

@@ -415,6 +415,8 @@ import { SHADOW_INDEX_BUDGETS, SearchIndexWiring } from "./laterdog/search-index
 import { searchIndexClient } from "./laterdog/search-index-feed.ts";
 import { readSearchIndexMode, saveSearchIndexMode } from "./laterdog/search-index-setting.ts";
 import { PERSON_SEARCH_MAX_CHARS, compareSearches, sampleNeedles } from "./laterdog/person-search-compare.ts";
+import { withoutRoutinePrompts } from "./laterdog/routine-hits.ts";
+import { isRoutinePrompt } from "../shared/routine-prompt.ts";
 import { createSearchIndexRoutes } from "./routes/search-index.ts";
 import { createCoordinatorRoutes } from "./routes/coordinator.ts";
 import { BOT_BROADCAST_MS, coalescedBroadcasts } from "./laterdog/coalesced-broadcasts.ts";
@@ -10471,6 +10473,7 @@ async function startTurn(
           ...(opts?.via ? { via: opts.via } : {}),
           ...(opts?.relayed ? { relayed: true } : {}),
           ...(opts?.ownersRoutine !== undefined ? { ownersRoutine: opts.ownersRoutine } : {}),
+          ...(opts?.routineRunId && opts.automationSource && opts.automationSource !== "webhook" ? { fromRoutine: true } : {}),
         });
   }
   const recoveryUserMessageId = opts?.coordination
@@ -13801,6 +13804,7 @@ function startGroupTurn(
         via: options.via,
         sender: options.sender,
         ...(options.ownersRoutine !== undefined ? { ownersRoutine: options.ownersRoutine } : {}),
+        ...(options.routineRun ? { fromRoutine: true } : {}),
       });
   if (options.trigger) turnTriggers.set(threadId, options.trigger);
   const titled = group.dm ? null : store.titleGroupTaskFromFirstMessage(group.id, text, threadId);
@@ -14901,7 +14905,10 @@ ROUTES.push(createSearchCompareRoutes({
   available: () => searchIndex !== null,
   compare: (ask) => compareSearches({
     local: (query, limit) => searchMessagesAsync(query, limit),
-    index: (query, limit) => searchIndex!.indexSearch(query, limit),
+    index: async (query, limit) => {
+      const hits = await searchIndex!.indexSearch(query, Math.min(limit * 10, 1_000));
+      return hits && withoutRoutinePrompts(hits, (id) => store.messagesWithoutCaching(id), limit);
+    },
     sample: (count) => sampleNeedles(readForIndex, count),
   }, ask),
 }));
@@ -18480,7 +18487,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise
         if (!ids) activePaths.set(threadId, (ids = new Set(store.activePath(threadId).map((m) => m.id))));
         return ids.has(messageId);
       };
-      const searchLimit = visible.everything ? limit : Math.min(limit * 10, 1_000);
+      const searchLimit = visible.everything && !searchIndex ? limit : Math.min(limit * 10, 1_000);
       const found = searchIndex && q.trim() && q.trim().length <= PERSON_SEARCH_MAX_CHARS
         ? await searchIndex.search({ query: q, limit: searchLimit, chats: threadId ? [threadId] : store.knownThreadIds(), scoped: Boolean(threadId), localReady: messagesMirrorReady() }, (chats) => searchMessagesAsync(q, searchLimit, threadId, chats))
         : await searchMessagesAsync(q, searchLimit, threadId);
@@ -18497,9 +18504,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise
       if (!current.auth) return json(res, current.status, { error: current.error });
       const currentVisible = visibleTo(viewerFor(current.auth));
       if (threadId && !currentVisible.thread(threadId)) return json(res, 404, { error: "no such conversation" });
-      const hits = found
-        .filter((hit) => currentVisible.thread(hit.threadId))
-        .slice(0, limit)
+      const hits = withoutRoutinePrompts(found.filter((hit) => currentVisible.thread(hit.threadId)), (id) => store.messagesWithoutCaching(id), limit)
         .map((hit) => {
           const bot = store.botByThread(hit.threadId);
           const group = bot ? undefined : store.groupByThread(hit.threadId);
@@ -18545,6 +18550,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise
       const userName = cfg.profile?.name?.trim() || "User";
       const lines: string[] = [`# ${title}`, ""];
       for (const msg of messages) {
+        if (isRoutinePrompt(msg)) continue;
         const sentBy = msg.sender?.name ?? userName;
         const who = msg.role === "user"
           ? msg.via === "api" ? `${sentBy} (via the local API)` : sentBy

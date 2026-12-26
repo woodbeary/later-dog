@@ -22,6 +22,7 @@ export function searchMessagesInDatabase(database: DatabaseSync, query: string, 
     "SELECT thread_id, id, at, role, kind, text, json_extract(json, '$.tool.name') AS tool_name, json_extract(json, '$.from.name') AS from_name FROM messages " +
       `WHERE ${scope}((kind = 'text' AND text IS NOT NULL AND lower(text) LIKE ? ESCAPE '\\') ` +
       "   OR (kind = 'activity' AND tool_name IS NOT NULL AND lower(tool_name) LIKE ? ESCAPE '\\')) " +
+      "AND NOT (role = 'user' AND (json_extract(json, '$.fromRoutine') IS 1 OR json_extract(json, '$.ownersRoutine') IS 1)) " +
       "ORDER BY at DESC LIMIT ?",
   );
   const scoped = [...(threadId ? [threadId] : []), ...(chats ? [JSON.stringify(chats)] : [])];

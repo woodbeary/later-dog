@@ -319,6 +319,16 @@ describe("message-db", () => {
     expect(recallMessages("forecast", ["t-old"]).map((hit) => hit.messageId).sort()).toEqual(["m1", "m2"]);
   });
 
+  it("search leaves out a routine's saved instructions and keeps what the person typed", () => {
+    insertMessage("t7", msg("typed", "heartbeat from me"));
+    insertMessage("t7", msg("marked", "heartbeat from a routine", { fromRoutine: true }));
+    insertMessage("t7", msg("cloud", "heartbeat from an older routine line", { ownersRoutine: true }));
+    insertMessage("t7", msg("webhook", "heartbeat from a webhook", { ownersRoutine: false }));
+    insertMessage("t7", { ...msg("answer", "heartbeat is fine"), role: "bot" });
+
+    expect(searchMessages("heartbeat").map((hit) => hit.messageId).sort()).toEqual(["answer", "typed", "webhook"]);
+  });
+
   it("search is case-insensitive, escapes LIKE wildcards, and snips long text", () => {
     insertMessage("t5", msg("m1", "Deploy with `railway up --service workers` and verify the heartbeat"));
     insertMessage("t5", msg("m2", "totally unrelated"));

@@ -1,6 +1,7 @@
 import type { Message } from "@/state/store";
 import { splitTranscriptAttachments } from "./composer-attachments";
 import { copyText } from "./copy-text";
+import { isRoutinePrompt } from "../../shared/routine-prompt";
 
 export interface ExportTranscriptOptions {
   title: string;
@@ -71,6 +72,7 @@ export function formatTranscriptMarkdown(options: ExportTranscriptOptions): stri
   }
 
   for (const message of messages) {
+    if (isRoutinePrompt(message)) continue;
     const isUser = message.role === "user";
     const author = isUser ? "User" : message.from?.name || botName || "Assistant";
     const time = formatMessageTime(message.at);

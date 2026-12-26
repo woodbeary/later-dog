@@ -4,6 +4,7 @@ import { join } from "node:path";
 
 import { writeFileAtomic, writeFileAtomicIfChanged, writeFileAtomicWhileCurrent } from "./atomic.ts";
 import { parseToolScope, toolScopeWidens } from "../shared/tool-scope.ts";
+import { resendsRoutinePrompt } from "../shared/routine-prompt.ts";
 import { ensureSections, readSections, changeEmptySection, orderSections } from "./section-context.ts";
 import type { TeamComputers } from "./team-computers.ts";
 import { removeBotFolder, soulFile, soulHash, writeSoulMirror } from "./bot-folder.ts";
@@ -1637,6 +1638,7 @@ export class Store {
       replyToId: source.replyToId,
       ...(sendId ? { sendId } : {}),
       ...(sender ? { sender } : {}),
+      ...(resendsRoutinePrompt(source, text) ? { fromRoutine: true } : {}),
     };
     t.messages.push(full);
     t.activeLeafId = full.id;

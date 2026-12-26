@@ -18,6 +18,7 @@ import type { BotVisibility, CardAnswerer, CloudBackend, ConnectorToolGrant, Eff
 import type { TurnDigest } from "../../shared/digest";
 import type { DamagedData } from "../../shared/damaged-data";
 import { mainDogId } from "../../shared/main-dog";
+import { resendsRoutinePrompt } from "../../shared/routine-prompt";
 import { withPinRanks } from "@/lib/sidebar-layout";
 import type { AppLinkSettingsSection } from "../../shared/app-link";
 import type { ToolScope } from "../../shared/tool-scope";
@@ -170,6 +171,8 @@ export interface SecretRequestCardData {
 }
 
 export interface Message {
+  fromRoutine?: boolean;
+  ownersRoutine?: boolean;
   roomRequest?: import("../../shared/wire").WireMessage["roomRequest"];
   handoffId?: string;
   exchange?: import("../../shared/room-exchange").WireExchange;
@@ -2110,12 +2113,13 @@ function baseReducer(state: AppState, action: Action): AppState {
       if (bot.messages.some((message) => message.sendId === action.sendId)) return animated;
       const source = bot.messages.find((message) => message.id === action.messageId);
       if (!source || source.role !== "user" || source.kind !== "text") return animated;
-      const message = optimisticUserMessage(
+      const sent = optimisticUserMessage(
         action.text.trim(),
         action.sendId,
         source.replyToId,
         source.parentId ?? null,
       );
+      const message: Message = resendsRoutinePrompt(source, action.text) ? { ...sent, fromRoutine: true } : sent;
       return updateBot(animated, bot.id, (current) => ({
         ...current,
         messages: [...current.messages, message],
