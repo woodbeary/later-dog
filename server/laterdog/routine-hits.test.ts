@@ -17,9 +17,17 @@ describe("routine instructions in search results from the index", () => {
         reads.push(threadId);
         return rows;
       },
+      10,
     );
 
     expect(kept.map((entry) => entry.messageId)).toEqual(["typed", "answer", "answer"]);
     expect(reads).toEqual(["a"]);
+  });
+
+  it("fills the page from further down when the newest matches are a routine's", () => {
+    const rows = [{ id: "r1", role: "user", fromRoutine: true }, { id: "r2", role: "user", fromRoutine: true }, { id: "old", role: "user" }, { id: "older", role: "user" }];
+    const kept = withoutRoutinePrompts([hit("a", "r1"), hit("a", "r2"), hit("a", "old"), hit("a", "older")], () => rows, 1);
+
+    expect(kept.map((entry) => entry.messageId)).toEqual(["old"]);
   });
 });

@@ -1,5 +1,6 @@
 import type { Message } from "@/state/store";
 import { activeLocale, t } from "@/lib/i18n";
+import { isRoutinePrompt } from "../../shared/routine-prompt";
 
 export interface TranscriptLookups {
   editVersions(message: Message): readonly Message[] | undefined;
@@ -12,7 +13,7 @@ export function transcriptLookups(all: readonly Message[], branch: readonly Mess
   const forks = new Map<string | null, Message[]>();
   for (const message of all) {
     byId.set(message.id, message);
-    if (message.role !== "user" || message.kind !== "text") continue;
+    if (message.role !== "user" || message.kind !== "text" || isRoutinePrompt(message)) continue;
     const parent = message.parentId ?? null;
     const siblings = forks.get(parent);
     if (siblings) siblings.push(message);
