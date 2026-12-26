@@ -10471,6 +10471,7 @@ async function startTurn(
           ...(opts?.via ? { via: opts.via } : {}),
           ...(opts?.relayed ? { relayed: true } : {}),
           ...(opts?.ownersRoutine !== undefined ? { ownersRoutine: opts.ownersRoutine } : {}),
+          ...(opts?.routineRunId && opts.automationSource && opts.automationSource !== "webhook" ? { fromRoutine: true } : {}),
         });
   }
   const recoveryUserMessageId = opts?.coordination
@@ -13801,6 +13802,7 @@ function startGroupTurn(
         via: options.via,
         sender: options.sender,
         ...(options.ownersRoutine !== undefined ? { ownersRoutine: options.ownersRoutine } : {}),
+        ...(options.routineRun ? { fromRoutine: true } : {}),
       });
   if (options.trigger) turnTriggers.set(threadId, options.trigger);
   const titled = group.dm ? null : store.titleGroupTaskFromFirstMessage(group.id, text, threadId);

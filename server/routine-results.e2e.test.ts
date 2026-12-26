@@ -52,7 +52,9 @@ it("runs every routine in the dog's one conversation, waits behind the person's 
       expect(card).not.toHaveProperty("summary");
     }
     for (const card of cards) expect(card.text).toBe("Routine “Persistent report” completed");
-    expect(main.filter((message) => message.role === "user" && message.text?.includes("Report this run's state."))).toHaveLength(2);
+    const prompts = main.filter((message) => message.role === "user" && message.text?.includes("Report this run's state."));
+    expect(prompts).toHaveLength(2);
+    for (const prompt of prompts) expect(prompt.fromRoutine).toBe(true);
     expect(main.filter((message) => message.role === "bot" && message.kind === "text" && message.text === "hello from fake claude").length).toBeGreaterThanOrEqual(2);
     const savedBot = await currentBot();
     expect(savedBot.threadId).toBe(mainThread);
@@ -73,6 +75,8 @@ it("runs every routine in the dog's one conversation, waits behind the person's 
     await api("PATCH", "/api/instances/claude", { cli: wrapper });
 
     await api("POST", `/api/bots/${bot.id}/messages`, { threadId: mainThread, text: "Tell me something first." }, 202);
+    await expect.poll(async () => (await messages(mainThread)).find((message) => message.text === "Tell me something first.")).toMatchObject({ role: "user" });
+    expect((await messages(mainThread)).find((message) => message.text === "Tell me something first.")).not.toHaveProperty("fromRoutine");
     await expect.poll(async () => (await currentBot()).busy, { timeout: 15_000 }).toBe(true);
     const { run: deferred } = await api("POST", `/api/routines/${routine.id}/run`, undefined, 201);
     await expect.poll(async () => (await runState(deferred.id))?.deferredAt, { timeout: 15_000 }).toEqual(expect.any(Number));

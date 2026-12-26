@@ -5,6 +5,7 @@ import { isRecoveryActivity, isStatusActivity, type TranscriptItem } from "./act
 import { failedTurnCause } from "./failed-turn";
 import { isProviderSafetyBlock } from "../../shared/provider-safety";
 import { peerLine } from "./peer-message";
+import { isRoutinePrompt } from "../../shared/routine-prompt";
 import { localDay } from "./transcript-derivations";
 
 export type ExchangeDirection = "to" | "from";
@@ -349,5 +350,5 @@ export function exchangeGist(item: Pick<ExchangeItem, "messages" | "rows">, thre
 }
 
 export function shownToPerson(message: Message): boolean {
-  return !(message.role === "bot" && message.kind === "text" && message.roomRequest);
+  return !isRoutinePrompt(message) && !(message.role === "bot" && message.kind === "text" && message.roomRequest);
 }

@@ -170,6 +170,8 @@ export interface SecretRequestCardData {
 }
 
 export interface Message {
+  fromRoutine?: boolean;
+  ownersRoutine?: boolean;
   roomRequest?: import("../../shared/wire").WireMessage["roomRequest"];
   handoffId?: string;
   exchange?: import("../../shared/room-exchange").WireExchange;
