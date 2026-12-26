@@ -1086,10 +1086,10 @@ export function ChatView({ bot: profile }: { bot: Bot }) {
     },
     [bot.id, bot.threadId, dispatch],
   );
-  const lastUserMessage = useMemo(() => {
-    const last = [...thread].reverse().find((m) => m.role === "user" && m.kind === "text" && !peerLine(m));
-    return last && !isRoutinePrompt(last) ? last : undefined;
-  }, [thread]);
+  const lastUserMessage = useMemo(
+    () => [...thread].reverse().find((m) => m.role === "user" && m.kind === "text" && !peerLine(m)),
+    [thread],
+  );
   const lastUserMessageCites = useMemo(
     () => Boolean(lastUserMessage?.text && splitTranscriptCitations(lastUserMessage.text).citations.length > 0),
     [lastUserMessage],
@@ -1344,7 +1344,7 @@ export function ChatView({ bot: profile }: { bot: Bot }) {
         onClearReply={clearReply}
         onConsumeReply={consumeReply}
         onRestoreReply={restoreReply}
-        onEditLast={lastUserMessage && !lastUserMessageCites && !bot.busy && !lastUserMessage.id.startsWith("optimistic-")
+        onEditLast={lastUserMessage && !isRoutinePrompt(lastUserMessage) && !lastUserMessageCites && !bot.busy && !lastUserMessage.id.startsWith("optimistic-")
           ? () => setEditingId(lastUserMessage.id)
           : undefined}
       />

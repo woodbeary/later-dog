@@ -1589,6 +1589,15 @@ describe("Store", () => {
     expect(store.branchMessage(bot.threadId, "nope", "x")).toBeNull();
   });
 
+  it("branchMessage keeps a routine's instructions marked until the person rewrites them", () => {
+    const store = new Store(selection);
+    const bot = store.createBot();
+    const prompt = store.appendMessage(bot.threadId, { role: "user", kind: "text", text: "Check the fleet.", fromRoutine: true });
+
+    expect(store.branchMessage(bot.threadId, prompt.id, "Check the fleet.")!.fromRoutine).toBe(true);
+    expect(store.branchMessage(bot.threadId, prompt.id, "Check only the laptop.")!.fromRoutine).toBeUndefined();
+  });
+
   it("branchMessage tells clients to show the fork, keeping the edit's sendId", () => {
     const store = new Store(selection);
     const bot = store.createBot();

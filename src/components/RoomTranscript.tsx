@@ -201,7 +201,7 @@ export const TranscriptRows = memo(function TranscriptRows({
   const items = useMemo(() => groupActivityRuns(messages.filter(message =>
     !isRoutinePrompt(message) && (message.kind !== "activity" || roomActivityVisible(message, showToolCalls)))), [messages, showToolCalls]);
   const newestMessageId = messages.at(-1)?.id;
-  const newestUserMessageId = [...messages].reverse().find((message) => message.role === "user")?.id;
+  const newestUserMessageId = [...messages].reverse().find((message) => message.role === "user" && !isRoutinePrompt(message))?.id;
   let unreadPlaced = false;
   const unreadDivider = (rows: readonly Message[]) => {
     if (unreadPlaced || !rows.some((row) => isUnread(row, unreadSince))) return null;

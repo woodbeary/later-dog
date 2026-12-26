@@ -415,6 +415,7 @@ import { SHADOW_INDEX_BUDGETS, SearchIndexWiring } from "./laterdog/search-index
 import { searchIndexClient } from "./laterdog/search-index-feed.ts";
 import { readSearchIndexMode, saveSearchIndexMode } from "./laterdog/search-index-setting.ts";
 import { PERSON_SEARCH_MAX_CHARS, compareSearches, sampleNeedles } from "./laterdog/person-search-compare.ts";
+import { withoutRoutinePrompts } from "./laterdog/routine-hits.ts";
 import { createSearchIndexRoutes } from "./routes/search-index.ts";
 import { createCoordinatorRoutes } from "./routes/coordinator.ts";
 import { BOT_BROADCAST_MS, coalescedBroadcasts } from "./laterdog/coalesced-broadcasts.ts";
@@ -18499,8 +18500,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise
       if (!current.auth) return json(res, current.status, { error: current.error });
       const currentVisible = visibleTo(viewerFor(current.auth));
       if (threadId && !currentVisible.thread(threadId)) return json(res, 404, { error: "no such conversation" });
-      const hits = found
-        .filter((hit) => currentVisible.thread(hit.threadId))
+      const hits = withoutRoutinePrompts(found.filter((hit) => currentVisible.thread(hit.threadId)), (id) => store.messagesWithoutCaching(id))
         .slice(0, limit)
         .map((hit) => {
           const bot = store.botByThread(hit.threadId);
