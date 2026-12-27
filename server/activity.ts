@@ -59,6 +59,7 @@ const COMPOSIO_TOOL = /^([A-Z][A-Z0-9]+)_([A-Z0-9_]+)$/;
 export function describeTool(name: string): { app: string | null; label: string } {
   const builtin = BUILTIN_LABELS[name];
   if (builtin) return { app: null, label: builtin };
+  if (name === "COMPOSIO_PROXY_EXECUTE") return { app: "Connected app", label: "Run code" };
 
   if (name.startsWith("mcp__")) {
     const [, server = "", ...rest] = name.split("__");

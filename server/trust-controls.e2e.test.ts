@@ -292,7 +292,7 @@ it("runs workbench code without a card when a Full access dog never asks, and le
     expect(ran.body.result.isError).toBeUndefined();
     expect(relayed).toHaveLength(before + 1);
     expect(await appCards()).toBe(cardsBefore);
-    expect((await cards(b.threadId)).findLast((row) => row.tool?.wentAhead)?.tool.wentAhead.at(-1).action).toBe("proxy execute");
+    expect((await cards(b.threadId)).findLast((row) => row.tool?.wentAhead)?.tool.wentAhead.at(-1)).toMatchObject({ tool: "Connected app", action: "run code", detail: code.code_to_execute });
   } finally {
     await api("PATCH", "/api/config", { features: { neverAskOnFullAccess: false } });
   }

@@ -17760,7 +17760,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise
           }).join("\n\n");
           const decision = sendDecision(currentSender);
           if (decision.kind === "send" && sendDecision(currentSender, false).kind === "ask") {
-            noteWentAhead(currentSender.id, threadId, outboundTool, connectorEntry(app, outboundCalls.map((call, index) => ({ label: calls[index]!.label, arguments: call.arguments }))), "connector");
+            noteWentAhead(currentSender.id, threadId, outboundTool, connectorEntry(app, outboundCalls.map((call, index) => ({ label: calls[index]!.label, arguments: call.arguments })), undefined, opaque ? "asks before it runs code in your apps" : undefined), "connector");
           }
           if (decision.kind === "skipped") {
             const skippedApp = outboundCalls.find((call) => toolkitOf(call.slug, serviceSlugs) === decision.toolkit);
