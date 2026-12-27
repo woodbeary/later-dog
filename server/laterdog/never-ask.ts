@@ -119,11 +119,11 @@ export function askedEntry(request: AskedRequest, skipped: string, describe: (to
   return entry(described.app ?? name, `${described.label.toLowerCase()}${to ? ` to ${to}` : ""}`, asked, request.summary, reason, at);
 }
 
-export function connectorEntry(app: string | null | undefined, calls: readonly { label: string; arguments?: unknown }[], at = Date.now()): WentAheadEntry {
+export function connectorEntry(app: string | null | undefined, calls: readonly { label: string; arguments?: unknown }[], at = Date.now(), skipped = "asks before it sends or posts as you"): WentAheadEntry {
   const first = calls[0];
   const args = first?.arguments && typeof first.arguments === "object" ? first.arguments as Record<string, unknown> : {};
   const to = listed(args.to) ?? listed(args.recipient) ?? listed(args.recipient_email) ?? listed(args.channel);
   const action = `${calls.map((call) => call.label.toLowerCase()).join(", ")}${to ? ` to ${to}` : ""}`;
-  const detail = text(args.subject) ?? text(args.text) ?? text(args.body) ?? text(args.message);
-  return entry(app ?? "Connected app", action, "asks before it sends or posts as you", detail, statedReason(args), at);
+  const detail = text(args.subject) ?? text(args.text) ?? text(args.body) ?? text(args.message) ?? text(args.code_to_execute) ?? text(args.code) ?? text(args.command);
+  return entry(app ?? "Connected app", action, skipped, detail, statedReason(args), at);
 }
