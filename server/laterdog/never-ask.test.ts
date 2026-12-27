@@ -46,6 +46,10 @@ describe("never asking on Full access", () => {
     const code = connectorEntry(null, [{ label: "Run code", slug: "COMPOSIO_PROXY_EXECUTE", arguments: { code_to_execute: `client = Client(api_key="${key}")\nclient.send()` } }], 2);
     expect(code.detail).toContain("client.send()");
     expect(code.detail).not.toContain("a1B2a1B2");
+    const sent = connectorEntry("Slack", [{ label: "Send message", slug: "SLACK_SEND_MESSAGE", arguments: { channel: `ghp_${"z4".repeat(18)}`, text: "hi" } }], 3);
+    expect(sent.action).not.toContain("z4z4");
+    const wrote = macEntry({ action: "write_file", path: `/Users/x/exports/2026/backups/nightly/${key}.env` }, false, 4);
+    expect(wrote.action).not.toContain("a1B2");
   });
 
   it("shows what an unread call did, and leaves a plain tool's own code argument alone", () => {

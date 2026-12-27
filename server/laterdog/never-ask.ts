@@ -46,9 +46,10 @@ function ranCommand(command: string, where = ""): string {
 }
 
 function entry(tool: string, action: string, skipped: string, detail: string | undefined, reason: string | undefined, at: number): WentAheadEntry {
+  const named = redactSecretsInText(action);
   const shown = detail ? redactSecretsInText(detail).trim() : undefined;
-  const kept = shown && !action.includes(shown) ? (shown.length > LONG ? `${shown.slice(0, LONG)}…` : shown) : undefined;
-  return { tool, action, skipped, ...(kept ? { detail: kept } : {}), ...(reason ? { reason } : {}), at };
+  const kept = shown && !named.includes(shown) ? (shown.length > LONG ? `${shown.slice(0, LONG)}…` : shown) : undefined;
+  return { tool, action: named, skipped, ...(kept ? { detail: kept } : {}), ...(reason ? { reason } : {}), at };
 }
 
 export interface MacRan {
@@ -65,7 +66,7 @@ export function macEntry(operation: MacRan, sends: boolean, at = Date.now()): We
   const args = operation.arguments ?? {};
   const skipped = sends ? "asks before anything that could send a message from your Mac" : "asks first on this Mac";
   const reason = statedReason(operation as unknown as Record<string, unknown>) ?? statedReason(args);
-  const path = text(operation.path) ?? "a file";
+  const path = redactSecretsInText(text(operation.path) ?? "a file");
   switch (operation.action) {
     case "run_command": {
       const command = operation.shown?.command ?? operation.command ?? "";
@@ -115,7 +116,7 @@ export function askedEntry(request: AskedRequest, skipped: string, describe: (to
   const url = text(input.url);
   if (url) return entry("Browser", `opened ${clipWords(redactSecretsInText(url).replace(/^https?:\/\//, ""), SHORT)}`, asked, url, reason, at);
   const path = text(input.file_path) ?? text(input.path) ?? text(input.notebook_path);
-  if (path) return entry(mac ? "Mac" : "Files", `changed ${clipWords(path, SHORT)}`, asked, undefined, reason, at);
+  if (path) return entry(mac ? "Mac" : "Files", `changed ${clipWords(redactSecretsInText(path), SHORT)}`, asked, undefined, reason, at);
   const described = describe(request.tool);
   const to = listed(input.to) ?? listed(input.recipient) ?? listed(input.channel);
   return entry(described.app ?? name, `${described.label.toLowerCase()}${to ? ` to ${to}` : ""}`, asked, request.summary, reason, at);
