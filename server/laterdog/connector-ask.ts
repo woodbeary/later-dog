@@ -38,12 +38,14 @@ export function connectorSendDecision(input: {
   connected: readonly string[];
   alwaysAllow: readonly string[] | undefined;
   ownerSends: boolean;
+  neverAsk?: boolean;
   alwaysAsks?: boolean;
   skipped: (toolkit: string) => boolean;
   allowedThisTurn: (toolkit: string) => boolean;
 }): ConnectorSendDecision {
   const opaque = input.calls.some((call) => call.slug === OPAQUE_CALL);
   const toolkit = askedConnector(input.calls, input.connected);
+  if (opaque && input.neverAsk) return { kind: "send", rule: "owner-auto" };
   if (!opaque) {
     const skippedToolkit = input.calls
       .map((call) => toolkitOf(call.slug, input.connected))
