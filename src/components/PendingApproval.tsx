@@ -244,7 +244,7 @@ export function PendingApprovalActions({
   const reach = lastingAlways && bot
     ? t("lasting.reach.search", { name: bot.name })
     : lasting
-    ? outbound && bot && !lasting.offered && lasting.why === "always-asks"
+    ? outbound && bot && !lasting.offered && lasting.why === "always-asks" && !(pending.tool === "COMPOSIO_PROXY_EXECUTE" && pending.message.card?.outboundRequest?.calls?.length === 1)
       ? t("approval.reach.connectorSkip", { name: bot.name, app: outbound.app ?? t("approval.reach.connectorApp") })
       : null
     : !durableRequest && bot && pending.allowKey

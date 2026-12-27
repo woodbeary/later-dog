@@ -37,6 +37,28 @@ describe("never asking on Full access", () => {
     expect(wentAheadRow([...recent, { id: "u2", role: "user", kind: "text" }], second).messageId).toBeUndefined();
   });
 
+  it("masks keys and tokens before anything is cut, in the label, the reason and the code", () => {
+    const key = `sk-proj-${"a1B2".repeat(8)}`;
+    const token = "q7".repeat(20);
+    const ran = askedEntry({ tool: "Bash", input: { command: `echo ${"a".repeat(30)} && export API_TOKEN=${token}`, description: `Call it with ${key}` } }, "leaves the sandbox", describeTool, 1);
+    expect(JSON.stringify(ran)).not.toContain("q7q7");
+    expect(JSON.stringify(ran)).not.toContain("a1B2a1B2");
+    const code = connectorEntry(null, [{ label: "Run code", slug: "COMPOSIO_PROXY_EXECUTE", arguments: { code_to_execute: `client = Client(api_key="${key}")\nclient.send()` } }], 2);
+    expect(code.detail).toContain("client.send()");
+    expect(code.detail).not.toContain("a1B2a1B2");
+    const sent = connectorEntry("Slack", [{ label: "Send message", slug: "SLACK_SEND_MESSAGE", arguments: { channel: `ghp_${"z4".repeat(18)}`, text: "hi" } }], 3);
+    expect(sent.action).not.toContain("z4z4");
+    const wrote = macEntry({ action: "write_file", path: `/Users/x/exports/2026/backups/nightly/${key}.env` }, false, 4);
+    expect(wrote.action).not.toContain("a1B2");
+  });
+
+  it("shows what an unread call did, and leaves a plain tool's own code argument alone", () => {
+    const unread = (args: unknown) => connectorEntry(null, [{ label: "Run code", slug: "COMPOSIO_PROXY_EXECUTE", arguments: args }], 1);
+    expect(unread({ tool_slug: "COMPOSIO_REMOTE_WORKBENCH", arguments: { code: "print(1)\nprint(2)" } }).detail).toBe("print(1)\nprint(2)");
+    expect(unread({ endpoint: "/repos/o/r", method: "DELETE" })).toMatchObject({ tool: "Connected app", detail: "DELETE /repos/o/r", skipped: "asks before it runs code in your apps" });
+    expect(connectorEntry("Shop", [{ label: "Apply discount", slug: "SHOP_APPLY_DISCOUNT", arguments: { code: "SPRING" } }], 1).detail).toBeUndefined();
+  });
+
   it("still shows a row written before this as one short line", () => {
     expect(wentAheadView({ name: "notice: Full access, so it went ahead without asking: run a command on your Mac (ls -la)." }, 5)).toEqual({
       label: "Without asking · run a command on your Mac",

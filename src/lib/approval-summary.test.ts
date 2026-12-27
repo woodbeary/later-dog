@@ -104,6 +104,7 @@ describe("composioActionPhrase", () => {
   it("turns a Composio slug into a verb phrase", () => {
     expect(composioActionPhrase("LINEAR_CREATE_LINEAR_COMMENT")).toBe("create linear comment");
     expect(composioActionPhrase("GMAIL_SEND_EMAIL")).toBe("send email");
+    expect(composioActionPhrase("COMPOSIO_PROXY_EXECUTE")).toBe("run code");
   });
 
   it("leaves other tool names alone", () => {
