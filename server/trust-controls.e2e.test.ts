@@ -278,6 +278,31 @@ it("always asks before running workbench code, even when the connector is always
   expect(relayed).toHaveLength(before);
 });
 
+it("runs workbench code without a card when a Full access dog never asks, and leaves a row saying so", async () => {
+  const b = fullBot;
+  const code = { code_to_execute: 'run_composio_tool("GMAIL_FETCH_EMAILS", {})' };
+  const appCards = async () => (await cards(b.threadId)).filter((row) => row.card?.outboundRequest).length;
+  expect((await api("PATCH", `/api/bots/${b.id}`, { composio: true })).status).toBe(200);
+  expect((await api("PATCH", "/api/config", { features: { neverAskOnFullAccess: true } })).status).toBe(200);
+  try {
+    const token = await mint(b.id, b.threadId);
+    const before = relayed.length;
+    const cardsBefore = await appCards();
+    const ran = await relay(token, "COMPOSIO_REMOTE_WORKBENCH", code);
+    expect(ran.body.result.isError).toBeUndefined();
+    expect(relayed).toHaveLength(before + 1);
+    expect(await appCards()).toBe(cardsBefore);
+    expect((await cards(b.threadId)).findLast((row) => row.tool?.wentAhead)?.tool.wentAhead.at(-1).action).toBe("proxy execute");
+  } finally {
+    await api("PATCH", "/api/config", { features: { neverAskOnFullAccess: false } });
+  }
+  const token = await mint(b.id, b.threadId);
+  const held = relay(token, "COMPOSIO_REMOTE_WORKBENCH", code);
+  const card = await pending(b.threadId);
+  await api("POST", `/api/threads/${b.threadId}/respond`, { requestId: card.card.requestId, behavior: "deny" });
+  expect((await held).body.result.isError).toBe(true);
+});
+
 it("settles only the source task after approval or Stop, leaving the selected sibling unchanged", async () => {
   for (const stop of [true, false]) {
     const b = await bot("Task activity " + stop);

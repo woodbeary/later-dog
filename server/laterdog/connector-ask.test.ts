@@ -55,6 +55,11 @@ describe("connectorSendDecision", () => {
       .toEqual({ kind: "ask", toolkit: null });
   });
 
+  it("runs code it cannot read without a card when a Full access dog never asks", () => {
+    expect(connectorSendDecision({ calls: [{ slug: "COMPOSIO_PROXY_EXECUTE" }], connected: [], alwaysAllow: [], ownerSends: true, neverAsk: true, skipped: never, allowedThisTurn: never }))
+      .toEqual({ kind: "send", rule: "owner-auto" });
+  });
+
   it("refuses a skipped connector without asking again", () => {
     expect(connectorSendDecision({ calls: gmail, connected: [], alwaysAllow: [connectorAllowKey("gmail")], ownerSends: false, skipped: (toolkit) => toolkit === "gmail", allowedThisTurn: (toolkit) => toolkit === "gmail" }))
       .toEqual({ kind: "skipped", toolkit: "gmail" });
