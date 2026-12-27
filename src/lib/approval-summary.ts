@@ -77,6 +77,7 @@ export function outboundSummary(card: Pick<OptionCardData, "outboundRequest" | "
 const COMPOSIO_TOOL = /^[A-Z][A-Z0-9]+_([A-Z0-9_]+)$/;
 
 export function composioActionPhrase(tool: string): string | undefined {
+  if (tool === "COMPOSIO_PROXY_EXECUTE") return "run code";
   const match = COMPOSIO_TOOL.exec(tool);
   if (!match) return undefined;
   return match[1]!.replace(/_+/g, " ").trim().toLowerCase() || undefined;

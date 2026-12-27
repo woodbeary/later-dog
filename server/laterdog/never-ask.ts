@@ -1,3 +1,4 @@
+import { redactSecretsInText } from "../../shared/redact.ts";
 import { clipWords, MOST_WENT_AHEAD_ENTRIES, wentAheadLabel, type WentAheadEntry } from "../../shared/went-ahead.ts";
 import type { Shown } from "./card-text.ts";
 
@@ -31,7 +32,7 @@ const listed = (value: unknown): string | undefined =>
 
 export function statedReason(input: Record<string, unknown> | undefined): string | undefined {
   const reason = text(input?.description) ?? text(input?.reason) ?? text(input?.purpose) ?? text(input?.why);
-  return reason ? clipWords(reason, 200) : undefined;
+  return reason ? clipWords(redactSecretsInText(reason), 200) : undefined;
 }
 
 function firstLine(command: string): string {
@@ -39,12 +40,13 @@ function firstLine(command: string): string {
 }
 
 function ranCommand(command: string, where = ""): string {
-  const lines = command.trim().split("\n").filter((line) => line.trim()).length;
-  return `ran ${clipWords(firstLine(command), SHORT)}${lines > 1 ? ` (+${lines - 1} lines)` : ""}${where}`;
+  const safe = redactSecretsInText(command);
+  const lines = safe.trim().split("\n").filter((line) => line.trim()).length;
+  return `ran ${clipWords(firstLine(safe), SHORT)}${lines > 1 ? ` (+${lines - 1} lines)` : ""}${where}`;
 }
 
 function entry(tool: string, action: string, skipped: string, detail: string | undefined, reason: string | undefined, at: number): WentAheadEntry {
-  const shown = detail?.trim();
+  const shown = detail ? redactSecretsInText(detail).trim() : undefined;
   const kept = shown && !action.includes(shown) ? (shown.length > LONG ? `${shown.slice(0, LONG)}…` : shown) : undefined;
   return { tool, action, skipped, ...(kept ? { detail: kept } : {}), ...(reason ? { reason } : {}), at };
 }
@@ -111,7 +113,7 @@ export function askedEntry(request: AskedRequest, skipped: string, describe: (to
   const asked = `asks before it ${skipped}`;
   if (command) return entry(mac ? "Mac" : SHELL_TOOLS.test(name) || name === "run_on_computer" ? "Shell" : describe(request.tool).app ?? name, ranCommand(command), asked, command, reason, at);
   const url = text(input.url);
-  if (url) return entry("Browser", `opened ${clipWords(url.replace(/^https?:\/\//, ""), SHORT)}`, asked, url, reason, at);
+  if (url) return entry("Browser", `opened ${clipWords(redactSecretsInText(url).replace(/^https?:\/\//, ""), SHORT)}`, asked, url, reason, at);
   const path = text(input.file_path) ?? text(input.path) ?? text(input.notebook_path);
   if (path) return entry(mac ? "Mac" : "Files", `changed ${clipWords(path, SHORT)}`, asked, undefined, reason, at);
   const described = describe(request.tool);
@@ -119,11 +121,27 @@ export function askedEntry(request: AskedRequest, skipped: string, describe: (to
   return entry(described.app ?? name, `${described.label.toLowerCase()}${to ? ` to ${to}` : ""}`, asked, request.summary, reason, at);
 }
 
-export function connectorEntry(app: string | null | undefined, calls: readonly { label: string; arguments?: unknown }[], at = Date.now(), skipped = "asks before it sends or posts as you"): WentAheadEntry {
-  const first = calls[0];
-  const args = first?.arguments && typeof first.arguments === "object" ? first.arguments as Record<string, unknown> : {};
+const record = (value: unknown): Record<string, unknown> =>
+  value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+
+function unreadRan(input: unknown): string | undefined {
+  const outer = record(input);
+  const args = outer.arguments && typeof outer.arguments === "object" ? record(outer.arguments) : outer;
+  const endpoint = text(args.endpoint);
+  return (
+    text(args.code_to_execute) ?? text(args.code) ?? text(args.command)
+    ?? (endpoint ? [text(args.method), endpoint].filter(Boolean).join(" ") : undefined)
+    ?? text(outer.tool_slug)
+  );
+}
+
+export function connectorEntry(app: string | null | undefined, calls: readonly { label: string; slug?: string; arguments?: unknown }[], at = Date.now()): WentAheadEntry {
+  const args = record(calls[0]?.arguments);
   const to = listed(args.to) ?? listed(args.recipient) ?? listed(args.recipient_email) ?? listed(args.channel);
   const action = `${calls.map((call) => call.label.toLowerCase()).join(", ")}${to ? ` to ${to}` : ""}`;
-  const detail = text(args.subject) ?? text(args.text) ?? text(args.body) ?? text(args.message) ?? text(args.code_to_execute) ?? text(args.code) ?? text(args.command);
+  const unread = calls.filter((call) => call.slug === "COMPOSIO_PROXY_EXECUTE");
+  const written = text(args.subject) ?? text(args.text) ?? text(args.body) ?? text(args.message);
+  const detail = [written, ...unread.map((call) => unreadRan(call.arguments))].filter(Boolean).join("\n\n") || undefined;
+  const skipped = unread.length ? "asks before it runs code in your apps" : "asks before it sends or posts as you";
   return entry(app ?? "Connected app", action, skipped, detail, statedReason(args), at);
 }
