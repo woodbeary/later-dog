@@ -63,7 +63,8 @@ import { claudeModelChange } from "../laterdog/model-change.ts";
 import { claudeLiveReading, noteLiveReading } from "../laterdog/plan-readings.ts";
 import { chatEngineEnvironment } from "../laterdog/chat-environment.ts";
 import { CLAUDE_REFRESH_LOCK_RETRY_DELAYS_MS, claudeRefreshGate, claudeRefreshLockFrame, claudeRefreshLockResult, claudeSignInAgainMessage, retryClaudeRefreshLock, type RefreshLockState } from "../laterdog/claude-refresh-lock.ts";
-import { claudeSignedInAtHome, freshSignInRetryText, retriesOnSameAccount, type FreshSignInCause } from "../laterdog/claude-fresh-sign-in.ts";
+import { claudeHomeSignInStamp, claudeSignedInAtHome, freshSignInRetryText, retriesOnSameAccount, type FreshSignInCause } from "../laterdog/claude-fresh-sign-in.ts";
+import { claudeSignInWords, noteSignInRetry, signInReady, signInRetriesSpent, waitForSignIn, type SignInRetries } from "../laterdog/claude-sign-in-retries.ts";
 import { noteAccount, signInCause } from "../laterdog/account-journal.ts";
 import { permissionCommand, permissionLaunchCwd } from "./permission-command.ts";
 import { SPAWNED_PROXIES } from "../proxy-paths.ts";
@@ -1032,6 +1033,12 @@ function diagnosticClaudeUserMessage(message: ClaudeUserMessage): ClaudeUserMess
   };
 }
 
+interface WaitingMessage {
+  read?: () => void;
+  text: string;
+  images?: readonly ClaudeImage[];
+}
+
 export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
   driverKind: DRIVER_KIND,
   metadata: { displayName: "Claude", supportsMultipleInstances: true },
@@ -1137,13 +1144,16 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
         failureShown?: boolean;
         refreshLock?: RefreshLockState;
         freshSignIn?: FreshSignInCause;
+        freshSignInText?: string;
+        freshSignInStamp?: number | null;
         signInRetry?: FreshSignInCause;
+        signInRetries?: SignInRetries;
         startedWork?: boolean;
         updateRequired?: boolean;
         usageLimited?: boolean;
         rateLimit?: UsageLimit;
         stopRequested?: boolean;
-        pendingSteers: Map<string, (() => void) | undefined>;
+        pendingSteers: Map<string, WaitingMessage>;
         deferred: NativeTurnResult | null;
         heldForHelpers?: boolean;
         continuationGrace: ReturnType<typeof setTimeout> | null;
@@ -1284,7 +1294,8 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       turnId,
       createdAt: new Date().toISOString(),
     });
-    const retryState = new Map<string, { attempt: number; cancelled: boolean; rebuilt?: boolean; signInRetried?: FreshSignInCause }>();
+    const retryState = new Map<string, { attempt: number; cancelled: boolean; rebuilt?: boolean; signInRetried?: FreshSignInCause; signInRetries?: SignInRetries }>();
+    const carried = new Map<string, WaitingMessage[]>();
 
     const rareLaunches = new Map<string, boolean>();
     const sendTurn = async (turn: SendTurnInput, logicalTurnId?: string) => {
@@ -1365,9 +1376,10 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
         retry.cancelled = false;
         retry.rebuilt = false;
         retry.signInRetried = undefined;
+        retry.signInRetries = undefined;
       }
       const signInRetry = relaunch ? retry.signInRetried : undefined;
-      const retriedTurn = signInRetry ? { signInRetry, refreshLock: { failed: false, retries: CLAUDE_REFRESH_LOCK_RETRY_DELAYS_MS.length } } : {};
+      const retriedTurn = signInRetry ? { signInRetry, signInRetries: retry.signInRetries, refreshLock: { failed: false, retries: CLAUDE_REFRESH_LOCK_RETRY_DELAYS_MS.length } } : {};
       retryState.set(threadId, retry);
       const retryScale = Number(process.env.FAKE_CLAUDE_RETRY_SCALE ?? "1");
       const sessionId = !turn.sessionReset && typeof turn.resumeCursor === "string" ? turn.resumeCursor : null;
@@ -1850,6 +1862,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
         active.delete(threadId);
         session.turn = null;
         retryState.delete(threadId);
+        carried.delete(threadId);
         if (stopReason === "update_required") closeSession(threadId, "update required");
         const cost = turnCostFromRunningTotal(total, session.costTotal ?? null);
         if (total !== null) session.costTotal = total;
@@ -1893,7 +1906,8 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
           resend: () => writeUser(session, threadId, claudeUserMessage(held.input.text, held.input.images)),
           resendFailed: () => settle(false, "stdin_write_failed"),
         })) return true;
-        if (retriesOnSameAccount({ cause: "refresh-lock-busy", alreadyRetried: Boolean(held.signInRetry), signedInAtHome: () => false })) {
+        const spent = signInRetriesSpent(held.signInRetries, "refresh-lock-busy", claudeHomeSignInStamp(instanceId, env), Date.now());
+        if (retriesOnSameAccount({ cause: "refresh-lock-busy", spent, signedInAtHome: () => false })) {
           held.freshSignIn = "refresh-lock-busy";
           return false;
         }
@@ -1901,9 +1915,13 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
         emit({ ...base(threadId, held.turnId), type: "runtime.error", message: claudeSignInAgainMessage(input.displayName), setup: true, cause: "refresh-lock-busy" });
         return false;
       };
-      const relaunchWithFreshSignIn = (): boolean => {
+      const relaunchWithFreshSignIn = (failed: boolean): boolean => {
         const held = session.turn;
         if (!held?.freshSignIn || held.settled || held.stopRequested || session.closing) return false;
+        if (!failed) {
+          held.freshSignIn = undefined;
+          return false;
+        }
         appendNative(threadId, { dir: "out", source: "claude.session", msg: { hold: `result: ${held.freshSignIn}; starting a fresh engine on the same account` } });
         void killCliTree(session.child);
         return true;
@@ -2060,12 +2078,16 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
             }
             if (claudeAuthFailure(o, text)) {
               const cause = signInCause(text);
-              if (session.turn && retriesOnSameAccount({ cause, alreadyRetried: Boolean(session.turn.signInRetry), signedInAtHome: () => claudeSignedInAtHome(instanceId, env) })) {
-                session.turn.freshSignIn = cause;
+              const held = session.turn;
+              const stamp = () => claudeHomeSignInStamp(instanceId, env);
+              if (held && retriesOnSameAccount({ cause, spent: signInRetriesSpent(held.signInRetries, cause, stamp(), Date.now()), signedInAtHome: () => claudeSignedInAtHome(instanceId, env), heldAtHome: () => stamp() !== null })) {
+                held.freshSignIn = cause;
+                held.freshSignInText = text;
+                held.freshSignInStamp = stamp();
                 break;
               }
-              if (session.turn) session.turn.authFailed = true;
-              emit({ ...base(threadId, currentTurnId()), type: "runtime.error", message: text, setup: true, cause });
+              if (held) held.authFailed = true;
+              emit({ ...base(threadId, currentTurnId()), type: "runtime.error", message: claudeSignInWords(cause, text, input.displayName), setup: true, cause });
               break;
             }
             if (claudeVersionTooOld(o, text)) {
@@ -2157,9 +2179,9 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
             if (o.isReplay === true) {
               const steers = session.turn?.pendingSteers;
               if (typeof o.uuid === "string" && steers?.has(o.uuid)) {
-                const read = steers.get(o.uuid);
+                const sent = steers.get(o.uuid);
                 steers.delete(o.uuid);
-                read?.();
+                sent?.read?.();
               }
               break;
             }
@@ -2205,7 +2227,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
               break;
             }
             if (recoverRefreshLock(o)) break;
-            if (relaunchWithFreshSignIn()) break;
+            if (relaunchWithFreshSignIn(o.is_error === true)) break;
             noteCostState(o.total_cost_usd, o.modelUsage, {
               input: o.usage?.input_tokens || 0,
               cacheRead: o.usage?.cache_read_input_tokens || 0,
@@ -2256,9 +2278,9 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
             const queuedTurns = typeof o.queued_turn_count === "number" ? o.queued_turn_count : 0;
             if (t && !t.settled && (queuedTurns > 0 || t.pendingSteers.size > 0)) {
               if (!session.replaysUserMessages) {
-                const reads = [...t.pendingSteers.values()];
+                const sent = [...t.pendingSteers.values()];
                 t.pendingSteers.clear();
-                for (const read of reads) read?.();
+                for (const { read } of sent) read?.();
               }
               t.deferred = sumNativeTurnResults(t.deferred, native);
               t.armGrace = () => {
@@ -2327,8 +2349,9 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
         if (session.turn?.stopRequested && !session.turn.settled) {
           settle(false, "interrupted");
         } else if (session.turn?.freshSignIn && !session.turn.settled && !(retryState.get(threadId)?.cancelled)) {
-          const { turnId, input: turn, retryAbort, freshSignIn: cause } = session.turn;
-          const startedWork = session.turn.sawStreamDelta || session.turn.startedWork === true;
+          const { turnId, input: turn, retryAbort, freshSignIn: cause, freshSignInText, freshSignInStamp } = session.turn;
+          const startedWork = session.turn.sawStreamDelta || session.turn.startedWork === true || session.turn.deferred !== null;
+          if (session.replaysUserMessages) carried.set(threadId, [...session.turn.pendingSteers.values()]);
           const retry = retryState.get(threadId) ?? { attempt: 0, cancelled: false };
           session.broker?.close();
           session.broker = undefined;
@@ -2348,13 +2371,34 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
           retryState.set(threadId, retry);
           active.set(threadId, { stop: () => { retry.cancelled = true; retryAbort.abort(); }, turnId });
           void (async () => {
+            const stamp = () => claudeHomeSignInStamp(instanceId, env);
             try {
+              const back = await waitForSignIn({
+                ready: () => signInReady({ cause, before: retry.signInRetries, refused: freshSignInStamp ?? null, stamp: stamp(), signedInAtHome: claudeSignedInAtHome(instanceId, env), now: Date.now() }),
+                renew: () => claudeSignInRefresh.ensure(instanceId, { command: resolveCli(config.cli, [], env).command, env: plainEnvironment(env) }),
+                signal: retryAbort.signal,
+                delayScale: retryScale,
+              });
+              if (retry.cancelled || !back) {
+                if (active.get(threadId)?.turnId === turnId) active.delete(threadId);
+                retryState.delete(threadId);
+                carried.delete(threadId);
+                if (!retry.cancelled) {
+                  noteAccount("retried-same", instanceId, { cause, outcome: "no-new-sign-in" }, { threadId, botId });
+                  emit({ ...base(threadId, turnId), type: "runtime.error", message: claudeSignInWords(cause, freshSignInText ?? claudeSignInAgainMessage(input.displayName), input.displayName), setup: true, cause });
+                }
+                emit({ ...base(threadId, turnId), type: "turn.completed", ok: false, stopReason: retry.cancelled ? "interrupted" : "auth_required", cost: null });
+                return;
+              }
+              retry.signInRetries = noteSignInRetry(retry.signInRetries, stamp(), Date.now());
               const cursor = session.sessionId ?? sessionId ?? undefined;
               const text = freshSignInRetryText(turn.text, startedWork);
               await sendTurn({ ...turn, fork: undefined, sessionReset: false, resumeCursor: cursor, text, ...(text === turn.text ? {} : { images: undefined }) }, turnId);
+              carried.delete(threadId);
             } catch (e) {
               if (active.get(threadId)?.turnId === turnId) active.delete(threadId);
               retryState.delete(threadId);
+              carried.delete(threadId);
               noteAccount("retried-same", instanceId, { cause, outcome: "could-not-start" }, { threadId, botId });
               emit({ ...base(threadId, turnId), type: "runtime.error", message: e instanceof Error ? e.message : String(e) });
               emit({ ...base(threadId, turnId), type: "turn.completed", ok: false, stopReason: "exit_before_result", cost: null });
@@ -2561,7 +2605,11 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       const remembered = sessionId ? deliveredVolatile.get(threadId) : undefined;
       const launchNote = turn.systemStable === undefined ? "" : claudeContextNote(turn, remembered?.sessionId === sessionId ? remembered.volatile : null).note;
       const launchMsg = launchNote ? claudeUserMessage(withVolatileNote(turn.text, launchNote), turn.images) : promptMsg;
-      if (!(await writeUser(session, threadId, launchMsg))) {
+      const launched = writeUser(session, threadId, launchMsg);
+      const unread = carried.get(threadId) ?? [];
+      carried.delete(threadId);
+      for (const sent of unread) void steer(threadId, sent.text, sent.images, sent.read);
+      if (!(await launched)) {
         if (!session.turn?.stopRequested) settle(false, "stdin_write_failed");
         closeSession(threadId, "stdin write failed");
       } else {
@@ -2577,7 +2625,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       if (!s || !s.turn || s.turn.settled || s.closing || s.child.exitCode !== null) return "refused";
       const turn = s.turn;
       const id = randomUUID();
-      turn.pendingSteers.set(id, onRead);
+      turn.pendingSteers.set(id, { read: onRead, text, images });
       if (!(await writeUser(s, threadId, { ...claudeUserMessage(text, images), uuid: id }))) {
         turn.pendingSteers.delete(id);
         return "refused";

@@ -40,6 +40,9 @@ words used elsewhere in the app:
 | no space left, disk full, insufficient disk space | Scout stopped (or could not start) because this computer is almost out of space. Free up some space and try again. | same | same |
 | 5xx, overloaded, rate limit | Scout stopped because the service behind its account is busy or briefly unavailable. Try again in a moment. | same | same |
 
+The stall watch adds no line under a row that already asks the person to sign
+in; it records the chat as stopped and leaves that row as the one message.
+
 A sign-in reason also sets `setup` on the row, so the desktop shows the sign-in
 button it shows for every other sign-in row. A usage-limit reason is said in
 words only: the row does not get `quota`, because the time is not known in a

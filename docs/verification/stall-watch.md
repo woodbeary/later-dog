@@ -22,6 +22,8 @@ already says what failed, and the cause goes to the server log only:
 - "Clover stopped before finishing, so it is carrying on by itself."
 - "Patch stopped before replying, so Clover is picking the work back up."
 - "Clover stopped before finishing and has not picked it up again. Send a message to carry on." (state **Stopped**)
+- Nothing more, when the failing row already asks the person to sign in; the
+  chat is still recorded as stopped.
 - "Clover stopped because its account needs you to sign in again." or "Clover stopped because it needs your permission to go on." (sign-in and permission stops are never retried; safety stops get the plain stopped line)
 
 A turn that used all its steps ("Stopped after 64 steps without a final

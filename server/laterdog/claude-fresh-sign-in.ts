@@ -11,30 +11,36 @@ export interface HomeSignInReads {
   now?: () => number;
 }
 
-export function claudeSignedInAtHome(instanceId: string, env: NodeJS.ProcessEnv, reads: HomeSignInReads = {}): boolean {
-  if ((reads.platform ?? process.platform) !== "linux") return false;
+export function claudeHomeSignInStamp(instanceId: string, env: NodeJS.ProcessEnv, reads: HomeSignInReads = {}): number | null {
+  if ((reads.platform ?? process.platform) !== "linux") return null;
   let file: string | null;
   try {
     file = claudeAccountFile({ command: "", env: plainEnvironment(env) });
   } catch {
-    return false;
+    return null;
   }
-  if (!file) return false;
+  if (!file) return null;
   const saved = (reads.read ?? readSavedClaudeSignIn)(file);
-  if (saved.kind !== "token") return false;
-  if ((reads.signedOut ?? claudeSignInRefresh.signedOut)(instanceId)) return false;
-  return saved.expiresAt - (reads.now ?? Date.now)() > CLAUDE_LEND_MIN_LEFT_MS;
+  if (saved.kind !== "token") return null;
+  if ((reads.signedOut ?? claudeSignInRefresh.signedOut)(instanceId)) return null;
+  return saved.expiresAt;
+}
+
+export function claudeSignedInAtHome(instanceId: string, env: NodeJS.ProcessEnv, reads: HomeSignInReads = {}): boolean {
+  const stamp = claudeHomeSignInStamp(instanceId, env, reads);
+  return stamp !== null && stamp - (reads.now ?? Date.now)() > CLAUDE_LEND_MIN_LEFT_MS;
 }
 
 export interface SameAccountRetryFacts {
   cause: FreshSignInCause;
-  alreadyRetried: boolean;
+  spent: boolean;
   signedInAtHome: () => boolean;
+  heldAtHome?: () => boolean;
 }
 
 export function retriesOnSameAccount(facts: SameAccountRetryFacts): boolean {
-  if (facts.alreadyRetried) return false;
-  return facts.cause === "refresh-lock-busy" || facts.signedInAtHome();
+  if (facts.spent) return false;
+  return facts.cause === "refresh-lock-busy" || facts.signedInAtHome() || Boolean(facts.heldAtHome?.());
 }
 
 export function freshSignInRetryText(text: string, startedWork: boolean): string {

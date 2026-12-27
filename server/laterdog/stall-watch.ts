@@ -66,7 +66,7 @@ export type StallVerdict =
   | { kind: "fine"; why: "busy" | "asking" | "helpers" | "usage" | "queued" | "teammates" | "stopped" | "settled" | "recent" | "old" | "explained" | "routine" }
   | { kind: "needs-you"; what: string; dogs: string[] }
   | { kind: "continue"; source: Message; cause: string; line: string; prompt: string }
-  | { kind: "explain"; source: Message; cause: string; line: string; stopped: WorkStopCause }
+  | { kind: "explain"; source: Message; cause: string; line: string; stopped: WorkStopCause; said?: true }
   | { kind: "unstick"; why: string };
 
 type Need = "sign-in" | "permission" | "account-off" | "other";
@@ -75,6 +75,7 @@ const TEAMMATE_GAVE_UP = /\b(?:couldn't finish|never got started|was interrupted
 const SIGN_IN = /sign(?:ed)?[ -]?in|log(?:ged)?[ -]?in|\b401\b|unauthori[sz]ed|api key|credential/i;
 const SIGN_IN_OFFER = /,?\s*\bor sign in to [^.]*\.?/gi;
 const PERMISSION = /permission|forbidden|not allowed|approval|\b403\b/i;
+const ASKS_TO_SIGN_IN = /\bsign in to\b|\b(?:sign|log)(?:ed|ged|ing|ging)? in again\b|\bneeds? (?:you to )?sign(?:ing)? in\b/i;
 const TURNED_OFF = / is turned off\.?$/i;
 const TURNED_OFF_PART = /[^:—–.]+ is turned off(?=\.?$)/i;
 
@@ -95,7 +96,7 @@ function teammateEnd(message: Message): { name: string; cause: string } | undefi
   return TEAMMATE_GAVE_UP.test(label) ? { name: message.comm.withName, cause: label } : undefined;
 }
 
-function failureOf(message: Message): { cause: string; retry: boolean; need: Need } | undefined {
+function failureOf(message: Message): { cause: string; retry: boolean; need: Need; asked: boolean } | undefined {
   const tool = message.tool;
   if (message.role !== "bot" || message.kind !== "activity" || !tool || tool.ok !== false) return undefined;
   if (tool.itemId || tool.pickup || tool.quota || tool.statusLine || message.comm || message.queued) return undefined;
@@ -105,7 +106,8 @@ function failureOf(message: Message): { cause: string; retry: boolean; need: Nee
   const cause = sentence(TURNED_OFF_PART.exec(raw)?.[0] ?? raw) || "an error";
   const asked = raw.replace(SIGN_IN_OFFER, "");
   const need: Need = TURNED_OFF.test(raw) ? "account-off" : tool.setup || SIGN_IN.test(asked) ? "sign-in" : PERMISSION.test(asked) ? "permission" : "other";
-  return { cause, need, retry: need === "other" && !retryCannotFix(raw) };
+  const shown = label.replace(/^error:\s*/i, "").replace(SIGN_IN_OFFER, "");
+  return { cause, need, retry: need === "other" && !retryCannotFix(raw), asked: ASKS_TO_SIGN_IN.test(shown) };
 }
 
 function watchRows(after: readonly Message[]): Message[] {
@@ -124,6 +126,7 @@ export interface OwedWork {
   teammate?: string;
   retry: boolean;
   need: Need;
+  asked?: boolean;
   interrupted?: boolean;
 }
 
@@ -237,7 +240,8 @@ export function judgeChat(chat: ChatNow, options: { quietMs?: number; tries?: nu
     const line = owed.teammate ? teammateCarryOnLine(owed.teammate, chat.name) : carryOnLine(chat.name);
     return { kind: "continue", source: owed.source, cause: owed.cause, line, prompt: stallPrompt(owed.source.text ?? "", owed.teammate) };
   }
-  return { kind: "explain", source: owed.source, cause: owed.cause, line: explainLine(chat.name, owed), stopped: owed.teammate ? "engine" : "infrastructure" };
+  const said = owed.need === "sign-in" && owed.asked && !owed.teammate;
+  return { kind: "explain", source: owed.source, cause: owed.cause, line: explainLine(chat.name, owed), stopped: owed.teammate ? "engine" : "infrastructure", ...(said ? { said: true as const } : {}) };
 }
 
 export interface StallFacts {
@@ -310,9 +314,10 @@ export function createStallWatch(host: StallWatchHost, options: { everyMs?: numb
       return;
     }
     if (verdict.kind === "explain") {
-      host.append(threadId, { role: "bot", kind: "activity", tool: { ...failedTurnTool(verdict.line, { written: true }), pickup: "watch" } });
+      const known = facts.get(threadId)?.stopped;
+      if (!verdict.said) host.append(threadId, { role: "bot", kind: "activity", tool: { ...failedTurnTool(verdict.line, { written: true }), pickup: "watch" } });
       record(threadId, { stopped: { cause: verdict.stopped, detail: "stalled" } });
-      log(`stall watch: ${threadId} stopped before finishing (${verdict.cause}); said so`);
+      if (!verdict.said || !known) log(`stall watch: ${threadId} stopped before finishing (${verdict.cause}); ${verdict.said ? "the chat already asks to sign in" : "said so"}`);
       return;
     }
     host.append(threadId, { role: "bot", kind: "activity", tool: { name: `recovery: ${verdict.line}`, ok: true, pickup: "watch" } });
