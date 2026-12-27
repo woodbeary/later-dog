@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { appendFileSync, closeSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { createPuppies } from "./fake-claude-puppies.ts";
 import { createNativeActivity } from "./fake-claude-native-activity.ts";
 import { createBackgroundHelper } from "./fake-claude-background-helper.ts";
@@ -529,10 +529,9 @@ const playTurn = async (prompt: JsonValue, late = false) => {
   if (!late) chain?.turn(steerText(prompt));
   if (!late && process.env.FAKE_CLAUDE_DUMP) {
     launchFiles ??= readLaunchFiles();
-    writeFileSync(
-      process.env.FAKE_CLAUDE_DUMP,
-      JSON.stringify({ pid: process.pid, argv, env: process.env, cwd: process.cwd(), prompt, ...launchFiles }, null, 2),
-    );
+    const launch = JSON.stringify({ pid: process.pid, argv, env: process.env, cwd: process.cwd(), prompt, ...launchFiles }, null, 2);
+    writeFileSync(process.env.FAKE_CLAUDE_DUMP, launch);
+    if (process.env.FAKE_CLAUDE_DUMP_DIR) writeFileSync(join(process.env.FAKE_CLAUDE_DUMP_DIR, `claude-${basename(process.cwd())}.json`), launch);
   }
 
   if (process.env.FAKE_CLAUDE_ROUTER_PING === "1" && process.env.ANTHROPIC_BASE_URL) {

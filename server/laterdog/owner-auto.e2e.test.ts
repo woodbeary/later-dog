@@ -51,7 +51,8 @@ async function ownerPairing(): Promise<string> {
 
 const dump = () => join(home, "claude.json");
 type Launch = { argv: string[]; cwd: string; prompt: unknown; systemPrompt: string | null; settings: any; mcpConfig: { mcpServers: { dog: { args: string[] } } } };
-const launched = () => JSON.parse(readFileSync(dump(), "utf8")) as Launch;
+const dumpOf = (threadId: string) => join(home, `claude-${threadId}.json`);
+const launched = (file = dump()) => JSON.parse(readFileSync(file, "utf8")) as Launch;
 
 async function startBroker(): Promise<string> {
   broker = createServer(async (req, res) => {
@@ -86,7 +87,7 @@ beforeAll(async () => {
   writeFileSync(cli, `#!/usr/bin/env node
 if (process.argv[2] === "auth") { console.log(JSON.stringify({ loggedIn: true, email: "person@example.test" })); process.exit(0); }
 process.env.FAKE_CLAUDE_VERSION = "2.1.293";
-if (process.argv[2] !== "--version") { process.env.FAKE_CLAUDE_DUMP = ${JSON.stringify(dump())}; process.env.FAKE_CLAUDE_MODE = "hang"; process.env.FAKE_CLAUDE_RELEASE = process.cwd() + "/.release-turn"; }
+if (process.argv[2] !== "--version") { process.env.FAKE_CLAUDE_DUMP_DIR = ${JSON.stringify(home)}; process.env.FAKE_CLAUDE_DUMP = ${JSON.stringify(dump())}; process.env.FAKE_CLAUDE_MODE = "hang"; process.env.FAKE_CLAUDE_RELEASE = process.cwd() + "/.release-turn"; }
 await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-claude-cli.ts")).href)});
 `, { mode: 0o755 });
   writeFileSync(join(dataDir, "config.json"), JSON.stringify({
@@ -161,9 +162,9 @@ async function newDog(name: string, approvalMode: "ask" | "auto") {
   return created.body.bot as { id: string; threadId: string };
 }
 
-async function attach(bot: { id: string }, threadId: string) {
-  await expect.poll(() => existsSync(dump()), { timeout: 15_000 }).toBe(true);
-  const launch = launched();
+async function attach(bot: { id: string }, threadId: string, file = dump()) {
+  await expect.poll(() => existsSync(file), { timeout: 15_000 }).toBe(true);
+  const launch = launched(file);
   const socket = connect(launch.mcpConfig.mcpServers.dog.args.at(-1)!);
   sockets.push(socket);
   socket.setEncoding("utf8");
@@ -940,11 +941,11 @@ it("work a webhook started is still held after a restart and a late Allow", asyn
   const { dog, turn } = await webhookTurn("Survivor");
   const push = await expectHeld(turn);
   const requestId = (await turn.card(push)).requestId as string;
+  rmSync(dumpOf(turn.threadId), { force: true });
   await restartHome();
-  rmSync(dump(), { force: true });
   const answered = await api("POST", `/api/threads/${turn.threadId}/respond`, { requestId, behavior: "allow" });
   expect(answered.body.outcome, JSON.stringify(answered.body)).toBe("allowed-once");
-  const resumed = await attach(dog, turn.threadId);
+  const resumed = await attach(dog, turn.threadId, dumpOf(turn.threadId));
   expect(mode(resumed)).toBe("auto");
   const other = resumed.ask("Bash", { command: "git push origin other" });
   await expect.poll(() => resumed.card(other), { timeout: 10_000 }).toMatchObject({ requestType: "permission" });
