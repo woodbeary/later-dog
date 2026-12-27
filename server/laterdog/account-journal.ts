@@ -40,7 +40,8 @@ export function accountCause(value: unknown): AccountCause | undefined {
   return typeof value === "string" && CAUSE_NAMES.has(value) ? value as AccountCause : undefined;
 }
 
-export function errorClass(text: string | undefined): string {
+export function errorClass(text: string | undefined, cause?: AccountCause): string {
+  if (cause === "token-revoked") return "auth";
   if (!text?.trim()) return "none";
   if (claudeRefreshLockWords(text)) return "refresh_lock";
   return classifyError({ text }).reason.slice(0, 40);

@@ -9157,7 +9157,7 @@ bus.subscribe(guardTurnEnd((event: RuntimeEvent) => {
       if (event.setup && bot) {
         store.setTaskActivity(bot.id, event.threadId, "dead");
         setupFailedTurns.set(event.threadId, event.providerInstanceId);
-        setupFailureWhy.set(event.threadId, { cause: accountCause(event.cause) ?? signInCause(event.message), errorClass: errorClass(event.message), threadId: event.threadId, botId: bot.id });
+        setupFailureWhy.set(event.threadId, { cause: accountCause(event.cause) ?? signInCause(event.message), errorClass: errorClass(event.message, accountCause(event.cause)), threadId: event.threadId, botId: bot.id });
       }
       if (bot && !event.setup && !event.quota) rateBackoff.note(event.threadId, event.message);
       if (bot) contextCarry.note(event.threadId, event.message);

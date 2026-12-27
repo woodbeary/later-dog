@@ -76,11 +76,11 @@ describe("a sign-in error on an account the home still holds", () => {
   });
 
   it("retries once on the same account after the refresh lock stays busy, or when the home says signed in, and never twice", () => {
-    expect(retriesOnSameAccount({ cause: "refresh-lock-busy", alreadyRetried: false, signedInAtHome: () => false })).toBe(true);
-    expect(retriesOnSameAccount({ cause: "token-revoked", alreadyRetried: false, signedInAtHome: () => true })).toBe(true);
-    expect(retriesOnSameAccount({ cause: "token-revoked", alreadyRetried: false, signedInAtHome: () => false })).toBe(false);
-    expect(retriesOnSameAccount({ cause: "refresh-lock-busy", alreadyRetried: true, signedInAtHome: () => true })).toBe(false);
-    expect(retriesOnSameAccount({ cause: "token-revoked", alreadyRetried: true, signedInAtHome: () => true })).toBe(false);
+    expect(retriesOnSameAccount({ cause: "refresh-lock-busy", spent: false, signedInAtHome: () => false })).toBe(true);
+    expect(retriesOnSameAccount({ cause: "token-revoked", spent: false, signedInAtHome: () => true })).toBe(true);
+    expect(retriesOnSameAccount({ cause: "token-revoked", spent: false, signedInAtHome: () => false })).toBe(false);
+    expect(retriesOnSameAccount({ cause: "refresh-lock-busy", spent: true, signedInAtHome: () => true })).toBe(false);
+    expect(retriesOnSameAccount({ cause: "token-revoked", spent: true, signedInAtHome: () => true })).toBe(false);
   });
 
   it("sends the first message again when nothing ran yet, and a carry-on note once the turn had started work", () => {

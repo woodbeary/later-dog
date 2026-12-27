@@ -654,19 +654,24 @@ const playTurn = async (prompt: JsonValue, late = false) => {
 
   const revokedFails = Number(process.env.FAKE_CLAUDE_REVOKED_FAILS) || 0;
   const revokedState = process.env.FAKE_CLAUDE_REVOKED_STATE;
-  if (revokedFails > 0 && revokedState) {
+  if (revokedFails > 0 && revokedState && (process.env.FAKE_CLAUDE_REVOKED_LATE_ONLY !== "1" || late)) {
     let failed = 0;
     try {
       failed = Number(readFileSync(revokedState, "utf8")) || 0;
     } catch {}
     if (failed < revokedFails) {
       writeFileSync(revokedState, String(failed + 1));
+      const gate = process.env.FAKE_CLAUDE_REVOKED_GATE;
+      while (gate && !existsSync(gate)) await new Promise((resolve) => setTimeout(resolve, 10));
       const text = "OAuth token revoked \u00b7 Please run /login";
-      out({ type: "assistant", message: { model: "<synthetic>", content: [{ type: "text", text }] }, error: "authentication_failed", is_api_error_message: true });
-      out({ type: "result", is_error: true, stop_reason: "stop_sequence", terminal_reason: "api_error", result: text });
-      turnRunning = false;
-      finishIfDone();
-      return;
+      const fromHelper = process.env.FAKE_CLAUDE_REVOKED_HELPER === "1";
+      out({ type: "assistant", ...(fromHelper ? { parent_tool_use_id: "toolu_fixture_helper" } : {}), message: { model: "<synthetic>", content: [{ type: "text", text }] }, error: "authentication_failed", is_api_error_message: true });
+      if (!fromHelper && process.env.FAKE_CLAUDE_REVOKED_RECOVERS !== "1") {
+        out({ type: "result", is_error: true, stop_reason: "stop_sequence", terminal_reason: "api_error", result: text });
+        turnRunning = false;
+        finishIfDone();
+        return;
+      }
     }
   }
 

@@ -113,6 +113,23 @@ describe("what the person reads", () => {
     expect(stop("error: stopped by a safety classifier")).toMatchObject({ kind: "explain", line: "Clover stopped before finishing and has not picked it up again. Send a message to carry on." });
   });
 
+  it("adds no second sign-in line under a row that already asks the person to sign in", () => {
+    for (const name of ["error: Work needs signing in again. Sign in to Claude to carry on.", "error: Failed to authenticate: OAuth token revoked. Please log in again or contact your administrator."]) {
+      const path = [ask(T0), tool(T0 + 1, "t1"), failure(T0 + 2, name)];
+      const append = vi.fn();
+      const watch = createStallWatch({ chats: () => [{ botId: "clover", threadId: "main" }], look: () => chat(path), append, start: vi.fn(async () => undefined), log: () => undefined });
+      expect(watch.sweep()).toMatchObject([{ kind: "explain", said: true }]);
+      watch.sweep();
+      expect(append).not.toHaveBeenCalled();
+      expect(watch.facts("main")).toMatchObject({ stopped: { detail: "stalled" } });
+    }
+    expect(judgeChat(chat([ask(T0), tool(T0 + 1, "t1"), failure(T0 + 2, "error: unexpected status 401 Unauthorized")]))).not.toHaveProperty("said");
+    const hidden = row(T0 + 2, { kind: "activity", tool: { name: "error: Clover stopped before it finished.", ok: false, detail: "Failed to authenticate: OAuth token revoked. Please log in again." } });
+    expect(judgeChat(chat([ask(T0), tool(T0 + 1, "t1"), hidden]))).toMatchObject({ kind: "explain", line: "Clover stopped because its account needs you to sign in again." });
+    expect(judgeChat(chat([ask(T0), tool(T0 + 1, "t1"), hidden]))).not.toHaveProperty("said");
+    expect(judgeChat(chat([ask(T0), tool(T0 + 1, "t1"), failure(T0 + 2, "error: Not logged in · Please run /login")]))).not.toHaveProperty("said");
+  });
+
   it("a free model's offer to sign in to another account is not a sign-in stop, and its daily limit is left to the limit line", () => {
     const stop = (name: string) => judgeChat(chat([ask(T0), tool(T0 + 1, "t1"), failure(T0 + 2, name)]));
     expect(stop("error: The free model is busy right now. Try again in a minute, or sign in to Claude, ChatGPT, Grok or Cursor.")).toMatchObject({ kind: "continue", line: "Clover stopped before finishing, so it is carrying on by itself." });
