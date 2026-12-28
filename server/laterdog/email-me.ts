@@ -1,10 +1,12 @@
 import { extname } from "node:path";
 import { z } from "zod";
 import { fileType } from "../../shared/file-types.ts";
+import { readMacFileParts, type MacRead } from "./mac-file.ts";
+
+export type { MacRead };
 
 export const EMAIL_ME_MAX_BYTES = 3_500_000;
 export const EMAIL_ME_MAX_ATTACHMENTS = 10;
-const PART = 256 * 1024;
 const FILENAME = /^[^\p{Cc}/\\]{1,200}$/u;
 
 const fromText = z.object({ filename: z.string().regex(FILENAME), text: z.string().max(EMAIL_ME_MAX_BYTES) }).strict();
@@ -34,16 +36,6 @@ export interface OutgoingEmail {
   attachments: OutgoingAttachment[];
 }
 
-export interface MacRead {
-  computer_id?: string;
-  action: "read_file";
-  folder_id?: string;
-  path: string;
-  encoding: "base64";
-  offset?: number;
-  length?: number;
-}
-
 export interface EmailMeDeps {
   botName: string;
   readMacFile(operation: MacRead): Promise<unknown>;
@@ -56,20 +48,18 @@ export function attachmentType(filename: string): string {
   return extname(filename).toLowerCase() === ".html" ? "text/html" : fileType(filename);
 }
 
-function readResult(result: unknown): { content: string; bytes: number; size?: number } {
-  const answer = result as { isError?: boolean; content?: Array<{ type?: string; text?: string }> } | null;
-  const content = answer?.content;
-  const text = Array.isArray(content) ? content.find((part) => part.type === "text")?.text : undefined;
-  if (answer?.isError) throw new Error(text ?? "The Mac refused to read the file");
-  if (typeof text !== "string") throw new Error("The Mac did not send the file");
-  const parsed = JSON.parse(text) as { content?: unknown; bytes?: unknown; size?: unknown; encoding?: unknown };
-  if (typeof parsed.content !== "string" || parsed.encoding !== "base64") throw new Error("The Mac did not send the file");
-  return { content: parsed.content, bytes: Number(parsed.bytes ?? 0), ...(typeof parsed.size === "number" ? { size: parsed.size } : {}) };
+function tooBig(bytes: number, instead = ""): EmailMeAnswer {
+  const megabytes = (bytes / 1_000_000).toFixed(1);
+  return { status: 413, body: { error: `That's ${megabytes} MB, too big to email. One email holds up to ${EMAIL_ME_MAX_BYTES / 1_000_000} MB of attachments.${instead}` } };
 }
 
-function tooBig(bytes: number): EmailMeAnswer {
-  const megabytes = (bytes / 1_000_000).toFixed(1);
-  return { status: 413, body: { error: `That's ${megabytes} MB, too big to email. One email holds up to ${EMAIL_ME_MAX_BYTES / 1_000_000} MB of attachments.` } };
+class OverBudget extends Error {
+  readonly size: number;
+
+  constructor(size: number) {
+    super("too big to email");
+    this.size = size;
+  }
 }
 
 async function macFile(input: z.infer<typeof fromMac>, deps: EmailMeDeps, budget: number): Promise<Buffer | EmailMeAnswer> {
@@ -81,15 +71,14 @@ async function macFile(input: z.infer<typeof fromMac>, deps: EmailMeDeps, budget
     encoding: "base64",
   };
   const parts: Buffer[] = [];
-  let offset = 0;
-  let size = Number.POSITIVE_INFINITY;
-  while (offset < size) {
-    const part = readResult(await deps.readMacFile({ ...base, offset, length: PART }));
-    size = part.size ?? offset + part.bytes;
-    if (size > budget) return tooBig(size);
-    if (part.bytes === 0) break;
-    parts.push(Buffer.from(part.content, "base64"));
-    offset += part.bytes;
+  try {
+    await readMacFileParts(base, (operation) => deps.readMacFile(operation), (bytes, size) => {
+      if (size > budget) throw new OverBudget(size);
+      parts.push(bytes);
+    });
+  } catch (error) {
+    if (error instanceof OverBudget) return tooBig(error.size, " You can post it in this chat instead: attach_file with computer \"mac\" and the same path.");
+    throw error;
   }
   return Buffer.concat(parts);
 }

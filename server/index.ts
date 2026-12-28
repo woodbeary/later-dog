@@ -1075,6 +1075,7 @@ import { heldAccountReason } from "./laterdog/held-accounts.ts";
 import { TurnReads, unreadUserTail } from "./laterdog/turn-reads.ts";
 import { boxScreenExec, createBoxScreenRoutes, readBoxScreens, screenOnBox, screensOnBox, setBoxScreen, useBoxScreens, workOnBox } from "./laterdog/box-screen.ts";
 import { missingFile, missingFileText, withComputerFile, type ComputerFiles, type FilePlace } from "./laterdog/attach-from-computer.ts";
+import { MAC_ATTACH_WORDS, macPathHint, withMacFile } from "./laterdog/attach-from-mac.ts";
 import { createDogRetirementRoutes } from "./routes/dog-retirements.ts";
 import { createBoxSharedRoutes, shareQuestion } from "./laterdog/box-shared-logins.ts";
 import { createBoxOwnerRoutes } from "./laterdog/box-owner.ts";
@@ -2141,6 +2142,13 @@ async function approveMac(capability: InternalCapability, target: SharedComputer
   });
   if (!verdict.ok) throw Object.assign(new Error(verdict.error), { status: verdict.status });
   if (gone()) throw Object.assign(new Error(MAC_CALLER_GONE), { status: 409 });
+}
+
+async function macForAttaching(capability: InternalCapability, computerId: string | undefined): Promise<string> {
+  const principal = sharedComputerPrincipal(capability, true);
+  const unavailable = macLendingNotice(capability, principal);
+  if (unavailable) throw Object.assign(new Error(unavailable), { status: 403 });
+  return (await pickMac(principal, computerId)).id;
 }
 
 async function messagesMac(capability: InternalCapability, computerId: string | undefined, gone: () => boolean): Promise<MessagesMac> {
@@ -15660,7 +15668,7 @@ INTERNAL_ROUTES.push(createEmailMeRoute({
   active: (capability) => internalCapabilityIsActive(capability as InternalCapability),
   readMacFile: async (operation, capability, gone) => {
     if (!lendingEnabled()) throw Object.assign(new Error(CONNECT_MAC), { status: 409 });
-    return await useMac(sharedComputerOperation.parse(operation), capability as InternalCapability, false, gone);
+    return await useMac(sharedComputerOperation.parse(operation), capability as InternalCapability, (operation.offset ?? 0) > 0, gone);
   },
 }));
 INTERNAL_ROUTES.push(createNearbyPlacesRoute({
@@ -16678,12 +16686,27 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise
         const body = await readInternalBody();
         const requestedPath = typeof body.path === "string" ? body.path : "";
         const requestedName = typeof body.name === "string" ? body.name : undefined;
+        if (body.computer !== undefined && body.computer !== "mac") return json(res, 400, { error: "computer can only be \"mac\"" });
+        const fromMac = body.computer === "mac";
+        const computerId = z.string().uuid().optional().safeParse(body.computer_id);
+        if (fromMac && !computerId.success) return json(res, 400, { error: "computer_id must be the id of a connected Mac" });
+        if (fromMac && !CLOUD_HOME) return json(res, 400, { error: MAC_ATTACH_WORDS.cloudOnly });
+        if (fromMac && !allowsTool(store.bot(from.id)?.toolScope, { kind: "mcp", server: "agents", name: "shared_computer" })) {
+          return json(res, 403, { error: MAC_ATTACH_WORDS.notAllowed });
+        }
         let place: FilePlace = "folders";
         try {
-          const vm = await attachmentVmForTurn(internalCapability);
+          const vm = fromMac ? null : await attachmentVmForTurn(internalCapability);
           if (vm) place = "local-vm";
           const outcome = await attachForTurn(internalCapability, MAX_ATTACHED_FILES_PER_TURN, {
             save: async () => {
+              if (fromMac) {
+                return withMacFile(
+                  { path: requestedPath, computerId: await macForAttaching(internalCapability, computerId.data) },
+                  { read: (operation, alreadyAllowed) => useMac({ ...sharedComputerOperation.parse(operation), shown: { notes: [MAC_ATTACH_WORDS.card] } }, internalCapability, alreadyAllowed, () => callerGone(res)) },
+                  (copy) => saveBotAttachment({ path: copy.path, name: requestedName?.trim() || copy.name, roots: [copy.root] }),
+                );
+              }
               try {
                 return await saveBotAttachment({
                   path: requestedPath,
@@ -16699,7 +16722,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise
               }
             },
             stillLive: () => internalCapabilityIsActive({ ...internalCapability, ...(vm ? { localVmTarget: vm } : {}) }) &&
-              connectorThread(from.id, threadId) !== null,
+              connectorThread(from.id, threadId) !== null && !(fromMac && callerGone(res)),
             publish: (saved) => {
               const turnId = liveTurnByThread.get(threadId);
               store.appendMessage(threadId, {
@@ -16726,8 +16749,8 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise
           return json(res, 200, { ok: true, name: label, bytes: saved.bytes });
         } catch (error) {
           const status = typeof (error as { status?: unknown }).status === "number" ? (error as { status: number }).status : 500;
-          const message = status === 404
-            ? missingFileText(requestedPath, place)
+          const message = status === 404 && !fromMac
+            ? missingFileText(requestedPath, place) + (CLOUD_HOME ? macPathHint(requestedPath) : "")
             : error instanceof Error ? error.message : "could not attach that file";
           return json(res, status, { error: message });
         }
