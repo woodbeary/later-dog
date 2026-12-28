@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { spawn, type ChildProcess } from "node:child_process";
 import { createServer, type Server } from "node:http";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
@@ -23,6 +23,8 @@ let base = "";
 let child: ChildProcess;
 let log = "";
 let owner = "";
+let macHome = "";
+let invoice = Buffer.alloc(0);
 let connector: ReturnType<typeof createComputerSharing> | undefined;
 let mailbox: Server;
 let mailboxUrl = "";
@@ -91,7 +93,7 @@ process.env.FAKE_CLAUDE_VERSION = "2.1.284";
 if (process.argv[2] !== "--version") { process.env.FAKE_CLAUDE_DUMP = ${JSON.stringify(join(home, "spawn.json"))}; process.env.FAKE_CLAUDE_MODE = "hang"; }
 await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-claude-cli.ts")).href)});
 `, { mode: 0o755 });
-  writeFileSync(join(dataDir, "config.json"), JSON.stringify({ instances: {
+  writeFileSync(join(dataDir, "config.json"), JSON.stringify({ features: { exactApprovals: true }, instances: {
     ...Object.fromEntries(["codex", "cursor", "openaiCompat", "qwen", "hermes", "pi", "grok"].map((id) => [id, { driver: "not-a-real-driver" }])),
     claude: { driver: "claudeAgent", displayName: "Claude", config: { cli } },
   } }));
@@ -138,6 +140,7 @@ afterAll(async () => {
   if (child) await waitForExit(child, { signal: "SIGTERM" });
   await new Promise<void>((resolve) => mailbox?.close(() => resolve()));
   if (home) await removeTempDir(home);
+  if (macHome) rmSync(macHome, { recursive: true, force: true });
 });
 
 it("a dog asked to use the Mac before one is lent explains how to connect it", async () => {
@@ -152,10 +155,10 @@ it("a dog asked to use the Mac before one is lent explains how to connect it", a
 }, 60_000);
 
 it("a dog on the home finds the newest PDF in the owner's Mac's Downloads with no card, and emails it to its owner", async () => {
-  const macHome = realpathSync(mkdtempSync(join(tmpdir(), "laterdog-mac-home-")));
+  macHome = realpathSync(mkdtempSync(join(tmpdir(), "laterdog-mac-home-")));
   const downloads = join(macHome, "Downloads");
   mkdirSync(downloads);
-  const invoice = Buffer.alloc(700_000);
+  invoice = Buffer.alloc(700_000);
   for (let index = 0; index < invoice.length; index += 1) invoice[index] = (index * 31 + 7) % 251;
   invoice.write("%PDF-1.7\n", 0);
   writeFileSync(join(downloads, "invoice-october.pdf"), invoice);
@@ -206,7 +209,97 @@ it("a dog on the home finds the newest PDF in the owner's Mac's Downloads with n
   expect(delivered[0].body.attachments[0]).toMatchObject({ filename: "invoice-october.pdf", type: "application/pdf" });
   expect(Buffer.compare(Buffer.from(delivered[0].body.attachments[0].content, "base64"), invoice)).toBe(0);
   expect(connector.activity(env.id).filter((entry) => entry.action === "read_file").every((entry) => entry.ok)).toBe(true);
-  rmSync(macHome, { recursive: true, force: true });
+}, 60_000);
+
+const macReads = () => connector!.activity("my-cloud").filter((entry: { action: string }) => entry.action === "read_file").length;
+const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhWmHNQAAAABJRU5ErkJggg==", "base64");
+
+async function dogWithTools(name: string, text: string, patch: { task?: object; bot?: object } = {}) {
+  const bot = (await api("POST", "/api/bots", { token: owner, body: { name, modelSelection: { instanceId: "claude", model: "claude-sonnet-5" } } })).body.bot;
+  if (patch.task) expect((await api("PATCH", `/api/bots/${bot.id}/tasks/${bot.threadId}`, { token: owner, body: patch.task })).status).toBe(200);
+  if (patch.bot) expect((await api("PATCH", `/api/bots/${bot.id}`, { token: owner, body: patch.bot })).status).toBe(200);
+  const tools = await toolsFor(async () => {
+    expect((await api("POST", `/api/bots/${bot.id}/messages`, { token: owner, body: { text } })).status).toBe(202);
+  });
+  const messages = async () => (await api("GET", `/api/threads/${bot.threadId}/messages?limit=50`, { token: owner })).body.messages as any[];
+  const posted = async () => (await messages()).flatMap((message) => message.attachments ?? []);
+  const cards = async () => (await messages()).filter((message) => message.card?.approvalScope === "local-computer");
+  return { bot, tools, posted, cards };
+}
+
+it("a dog posts a PDF and a picture from the owner's Mac straight into the chat, with no card", async () => {
+  writeFileSync(join(macHome, "Downloads", "look #2 50%.png"), PNG);
+  const dog = await dogWithTools("Juniper", "Show me the invoice and the picture.");
+  expect(await dog.tools.names()).toContain("attach_file");
+
+  const pdf = await dog.tools.call("attach_file", { path: "~/Downloads/invoice-october.pdf", computer: "mac", name: "October invoice.pdf" });
+  expect(pdf.isError, JSON.stringify(pdf)).toBeFalsy();
+  expect(pdf.content[0].text).toContain("October invoice.pdf");
+  const picture = await dog.tools.call("attach_file", { path: join(macHome, "Downloads", "look #2 50%.png"), computer: "mac" });
+  expect(picture.isError, JSON.stringify(picture)).toBeFalsy();
+
+  const posted = await dog.posted();
+  expect(posted.map((attachment) => [attachment.kind, attachment.name])).toEqual([["file", "October invoice.pdf"], ["image", undefined]]);
+  expect(Buffer.compare(readFileSync(posted[0].path), invoice)).toBe(0);
+  expect(Buffer.compare(readFileSync(posted[1].path), PNG)).toBe(0);
+  expect(await dog.cards()).toEqual([]);
+
+  const reads = macReads();
+  const unnamed = await dog.tools.call("attach_file", { path: "/Users/jo/Desktop/nothing.png" });
+  expect(unnamed.isError).toBe(true);
+  expect(unnamed.content[0].text).toContain('call attach_file again with computer "mac"');
+  expect(macReads()).toBe(reads);
+}, 60_000);
+
+it("posts nothing from the Mac that the Mac will not give, or that is too big", async () => {
+  symlinkSync(join(macHome, "Downloads", "invoice-october.pdf"), join(macHome, "Downloads", "link.pdf"));
+  writeFileSync(join(macHome, "Downloads", "huge.png"), Buffer.alloc(11 * 1024 * 1024));
+  const dog = await dogWithTools("Clementine", "Attach some files.");
+  const refused = async (path: string) => {
+    const result = await dog.tools.call("attach_file", { path, computer: "mac" });
+    expect(result.isError, path).toBe(true);
+    return result.content[0].text as string;
+  };
+  expect(await refused("/etc/hosts")).toContain("only shares files inside its home folder");
+  expect(await refused("~/Downloads/nope.pdf")).toContain("on their Mac");
+  expect(await refused("~/Downloads/link.pdf")).toContain("Their Mac did not give that file");
+  expect(await refused("~/Downloads/huge.png")).toContain("an image can be at most 10 MB");
+  expect(await dog.posted()).toEqual([]);
+}, 60_000);
+
+it("with the Mac on Ask one Allow covers every part of a file, and on Never nothing is read", async () => {
+  const dog = await dogWithTools("Maple", "Send me the invoice.", { task: { approvalMode: "ask" } });
+  const macId = JSON.parse((await dog.tools.call("list_shared_computers")).content[0].text).computers[0].id;
+  const mode = async (value: string) => expect((await api("PUT", "/api/mac-access", { token: owner, body: { computers: { [macId]: value } } })).status).toBe(200);
+  await mode("ask");
+  const attaching = dog.tools.call("attach_file", { path: "~/Downloads/invoice-october.pdf", computer: "mac" });
+  await expect.poll(async () => (await dog.cards()).length, { timeout: 15_000 }).toBe(1);
+  const [asked] = await dog.cards();
+  expect(asked.card.subtitle).toContain("It will be posted in this chat.");
+  expect((await api("POST", `/api/bots/${dog.bot.id}/respond`, { token: owner, body: { requestId: asked.card.requestId, behavior: "allow" } })).status).toBe(200);
+  const attached = await attaching;
+  expect(attached.isError, JSON.stringify(attached)).toBeFalsy();
+  expect(await dog.cards()).toHaveLength(1);
+  expect(await dog.posted()).toHaveLength(1);
+
+  await mode("never");
+  const reads = macReads();
+  const never = await dog.tools.call("attach_file", { path: "~/Downloads/invoice-october.pdf", computer: "mac" });
+  expect(never.isError).toBe(true);
+  expect(never.content[0].text).toContain("set this Mac to Never");
+  expect(macReads()).toBe(reads);
+  expect(await dog.posted()).toHaveLength(1);
+  await mode("always");
+}, 60_000);
+
+it("a dog not allowed to use the Mac cannot reach it by attaching", async () => {
+  const dog = await dogWithTools("Basil", "Attach the invoice.", { bot: { toolScope: { deny: ["mcp:agents:shared_computer"] } } });
+  const reads = macReads();
+  const result = await dog.tools.call("attach_file", { path: "~/Downloads/invoice-october.pdf", computer: "mac" });
+  expect(result.isError).toBe(true);
+  expect(result.content[0].text).toContain("isn't allowed to use their Mac");
+  expect(macReads()).toBe(reads);
+  expect(await dog.posted()).toEqual([]);
 }, 60_000);
 
 it("emails nobody but the owner, whatever address the dog asks for", async () => {

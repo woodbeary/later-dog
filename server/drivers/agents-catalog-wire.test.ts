@@ -54,7 +54,7 @@ const CLOUD_HOME_ONLY = [...MAC_MESSAGE_TOOLS, "run_on_computer", "connect_googl
 
 const SWITCHED_TOOLS = ["table_create", "table_claim", "table_finish", "table_show", "cg_symbol", "cg_callers", "cg_impact"];
 
-const CLOUD_HOME_RESHAPED = ["select_computer", "run_on_computer", "shared_computer"];
+const CLOUD_HOME_RESHAPED = ["select_computer", "run_on_computer", "shared_computer", "attach_file"];
 
 const BUDGET_BASELINE: Record<string, number> = {
   "direct": 46256,
@@ -65,8 +65,8 @@ const BUDGET_BASELINE: Record<string, number> = {
   "direct+skills+voice": 49003,
   "direct+skills+shared": 53543,
   "direct+skills+shared+voice": 54426,
-  "direct+skills+shared+voice+cloud-home": 62118,
-  "direct+skills+shared+voice+cloud-home+phone": 66148,
+  "direct+skills+shared+voice+cloud-home": 63843,
+  "direct+skills+shared+voice+cloud-home+phone": 67873,
   "direct+skills+shared+voice+task-table+code-map": 60852,
 };
 
@@ -187,6 +187,17 @@ describe("agents proxy tools/list golden", () => {
     expect(mac.description).toMatch(/Commands on this Mac run through run_on_computer with computer "mac"\./);
     const full = toolsOf(wires["direct+skills+shared+voice"]!) as Shaped[];
     expect(full.find((tool) => tool.name === "shared_computer")!.inputSchema.properties.action?.enum).toContain("run_command");
+  });
+
+  it("lets only a Cloud home's dogs attach a file straight from the Mac", () => {
+    type Shaped = Tool & { description: string; inputSchema: { properties: Record<string, { enum?: string[] }> } };
+    const attach = (profile: string) => (toolsOf(wires[profile]!) as Shaped[]).find((tool) => tool.name === "attach_file")!;
+    const cloud = attach("direct+skills+shared+voice+cloud-home");
+    expect(cloud.inputSchema.properties.computer?.enum).toEqual(["mac"]);
+    expect(cloud.description).toContain('pass computer "mac"');
+    const desktop = attach("direct+skills+shared+voice");
+    expect(desktop.inputSchema.properties.computer).toBeUndefined();
+    expect(desktop.description).not.toContain("their Mac");
   });
 
   it("gives a Cloud home's dogs the person's iPhone as three tools, and only reading goes unasked", () => {

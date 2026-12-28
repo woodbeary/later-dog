@@ -56,6 +56,22 @@ describe("email_me", () => {
     expect(sent[0].attachments[0]).toEqual({ filename: "october.pdf", type: "application/pdf", content: pdf.toString("base64") });
   });
 
+  it("passes on why a busy Mac did not give the file", async () => {
+    const queued = JSON.stringify({ busy: true, ran: false, reason: "Another dog is using the Mac. Nothing was run.", retry_after_seconds: 15 });
+    const { sent, deps } = harness(async () => ({ content: [{ type: "text", text: queued }], isError: true }));
+    await expect(emailMe({ subject: "Scan", body: "Here.", attachments: [{ path: "Downloads/scan.pdf" }] }, deps)).rejects.toThrow("Another dog is using the Mac");
+    expect(sent).toEqual([]);
+  });
+
+  it("emails nothing when the file is cut short while it is read", async () => {
+    const { sent, deps } = harness(async (operation) => {
+      const part = operation.offset ? Buffer.alloc(0) : Buffer.alloc(262_144, 7);
+      return macAnswer({ content: part.toString("base64"), encoding: "base64", bytes: part.length, offset: operation.offset, size: 600_000 });
+    });
+    await expect(emailMe({ subject: "Scan", body: "Here.", attachments: [{ path: "Downloads/scan.pdf" }] }, deps)).rejects.toThrow("changed while it was being read");
+    expect(sent).toEqual([]);
+  });
+
   it("fetches a big file from the lent Mac in parts and puts it back together, never asking for more than a part", async () => {
     const big = Buffer.alloc(600_000, 7);
     const reads: MacRead[] = [];

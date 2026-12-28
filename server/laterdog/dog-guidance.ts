@@ -316,7 +316,7 @@ export function connectedNowPrompt(kit: DogKit | undefined): string {
   const connected = [
     kit?.github && "GitHub, signed in on this home",
     kit?.google && "Google through connect_google and the gmail tools",
-    kit?.mac && "a lent Mac, only for what only that Mac has (its files, its apps, what is signed in there) and never for work your own computer can do: its commands through run_on_computer with computer \"mac\", its files and apps through shared_computer",
+    kit?.mac && "a lent Mac, only for what only that Mac has (its files, its apps, what is signed in there) and never for work your own computer can do: its commands through run_on_computer with computer \"mac\", its files and apps through shared_computer, and a file to show them in this chat with attach_file and computer \"mac\"",
   ].filter((item): item is string => Boolean(item));
   if (!connected.length) return "";
   return ` Connected now: ${connected.join("; ")}.`;

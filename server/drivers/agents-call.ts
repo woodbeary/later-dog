@@ -396,10 +396,12 @@ export async function callTool(name: string, args: Json, context: ToolCallContex
     return folderToolResult(body);
   }
   if (name === "attach_file") {
-    const { ok, body } = await apiResponse("/api/internal/attach-file", {
-      method: "POST",
-      body: JSON.stringify({ path: args.path, ...(typeof args.name === "string" ? { name: args.name } : {}) }),
-    });
+    const file = { path: args.path, ...(typeof args.name === "string" ? { name: args.name } : {}) };
+    const onMac = args.computer === "mac";
+    if (onMac && !context.sharedComputers) return { text: "Computer sharing is turned off in this workspace. There is no Mac to use.", isError: true };
+    const { ok, body } = onMac
+      ? await postAndStay(context, "/api/internal/attach-file", { ...file, computer: "mac", ...(typeof args.computer_id === "string" ? { computer_id: args.computer_id } : {}) })
+      : await apiResponse("/api/internal/attach-file", { method: "POST", body: JSON.stringify(file) });
     if (!ok) return { text: String(body.error ?? "Could not attach that file."), isError: true };
     return { text: `Attached ${String(body.name ?? "the file")} (${Number(body.bytes ?? 0)} bytes). It now appears in the chat with a preview.` };
   }

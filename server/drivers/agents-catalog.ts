@@ -1160,7 +1160,27 @@ type CatalogTool = { name: string; description: string; inputSchema: { propertie
 
 const MAC_COMMAND_ONLY = new Set(["command", "cwd", "wait_seconds", "vault", "vault_capture"]);
 
+const ATTACH_FROM_MAC =
+  " For a file on their Mac, pass computer \"mac\" and its path there, such as ~/Desktop/photo.png: it is posted in this chat straight from the Mac, so do not email it or copy it first. It must be in the home folder there, at most 25 MB (images 10 MB).";
+
+const ATTACH_FROM_MAC_PROPERTIES = {
+  computer: { type: "string", enum: ["mac"], description: "Set to mac when the file is on the person's Mac." },
+  computer_id: { type: "string", description: "Only when more than one Mac is connected." },
+};
+
+const EMAIL_OR_CHAT =
+  "Use it when they ask for email. When they only want to see or get a file from their Mac, post it in this chat instead with attach_file and computer \"mac\".";
+
+const SHOW_A_MAC_FILE =
+  " To show the person a file from this Mac in the chat, call attach_file with computer \"mac\"; you do not need to read it yourself first.";
+
 function withMacCommands<T extends CatalogTool>(tool: T): T {
+  if (tool.name === "email_me") {
+    return { ...tool, description: tool.description.replace("Use it when they ask you to email or send them something.", EMAIL_OR_CHAT) };
+  }
+  if (tool.name === "attach_file") {
+    return { ...tool, description: tool.description + ATTACH_FROM_MAC, inputSchema: { ...tool.inputSchema, properties: { ...tool.inputSchema.properties, ...ATTACH_FROM_MAC_PROPERTIES } } };
+  }
   if (tool.name === "run_on_computer") {
     return { ...tool, description: tool.description + RUN_ON_MAC, inputSchema: { ...tool.inputSchema, properties: { ...tool.inputSchema.properties, ...MAC_COMMAND_PROPERTIES } } };
   }
@@ -1168,7 +1188,7 @@ function withMacCommands<T extends CatalogTool>(tool: T): T {
   const description = tool.description.replace(/run_command needs a SEPARATE terminal grant.*?then check back\. /s, MAC_COMMANDS_MOVED);
   const properties = Object.fromEntries(Object.entries(tool.inputSchema.properties).filter(([key]) => !MAC_COMMAND_ONLY.has(key)));
   const action = properties.action as { enum: string[] };
-  return { ...tool, description, inputSchema: { ...tool.inputSchema, properties: { ...properties, action: { ...action, enum: action.enum.filter((name) => name !== "run_command" && name !== "command_output") } } } };
+  return { ...tool, description: description + SHOW_A_MAC_FILE, inputSchema: { ...tool.inputSchema, properties: { ...properties, action: { ...action, enum: action.enum.filter((name) => name !== "run_command" && name !== "command_output") } } } };
 }
 
 export function availableTools(profile: CatalogProfile) {

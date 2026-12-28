@@ -685,6 +685,11 @@ describe("agents-proxy MCP surface", () => {
     expect(lastAttachBody).toEqual({ path: "clip.mp4" });
   });
 
+  it("attach_file for a file on their Mac names the Mac", async () => {
+    await callTool("attach_file", { path: "~/Pictures/look.png", computer: "mac", computer_id: "6f1c2a9e-0d34-4d8b-9a57-1f0e2b3c4d5e" });
+    expect(lastAttachBody).toEqual({ path: "~/Pictures/look.png", computer: "mac", computer_id: "6f1c2a9e-0d34-4d8b-9a57-1f0e2b3c4d5e" });
+  });
+
   it("attach_file hands a refusal to the model so it can fix the file and retry", async () => {
     attachStatus = 413;
     attachResponse = { error: "file exceeds 104857600 bytes" };
