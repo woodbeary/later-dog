@@ -39,7 +39,7 @@ import { classifyError, computeBackoff, interruptibleDelay, RETRY_MAX_ATTEMPTS }
 import { appendNative } from "./native.ts";
 import { permissionCommand, permissionLaunchCwd } from "./permission-command.ts";
 import { commandSummary, toolDetailPreview } from "../tool-summary.ts";
-import { toolAnswer } from "../laterdog/tool-answer.ts";
+import { toolAnswer, toolInputDigest } from "../laterdog/tool-answer.ts";
 import { codexDeveloperInstructions, forgetDeliveredContext, syncCodexInstructions } from "./codex-instructions.ts";
 import { withContextNote } from "./prompt-split.ts";
 import type { ApprovalMode } from "../../shared/approval-mode.ts";
@@ -1529,6 +1529,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
                       ? "web_search"
                       : null;
             if (title) {
+              const ran = item.type === "commandExecution" ? { command: item.command, cwd: item.cwd } : item.type === "mcpToolCall" ? (runs ? item.arguments?.arguments ?? {} : item.arguments) : item.type === "fileChange" ? item.changes : item.query;
               emit({
                 ...base(threadId, turnId),
                 type: "item.started",
@@ -1536,7 +1537,8 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
                 itemId: item.id,
                 title,
                 summary: item.type === "commandExecution" ? commandSummary({ command: item.command }) : undefined,
-                input: toolDetailPreview(item.type === "commandExecution" ? { command: item.command, cwd: item.cwd } : item.type === "mcpToolCall" ? (runs ? item.arguments?.arguments ?? {} : item.arguments) : item.type === "fileChange" ? item.changes : item.query),
+                input: toolDetailPreview(ran),
+                inputDigest: toolInputDigest(ran),
                 touches: codexToolTouch(item),
               });
             }
