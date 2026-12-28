@@ -9,6 +9,7 @@ function rig() {
   const asked: string[] = [];
   const stopped: string[] = [];
   const stuck: string[] = [];
+  const unanswered: number[] = [];
   const limit = new HelperLimit({
     maxMs: 4 * HOUR,
     waitMs: 30_000,
@@ -16,6 +17,7 @@ function rig() {
     askToStop: (id) => asked.push(id),
     stopped: (label) => stopped.push(label),
     wouldNotStop: (label) => stuck.push(label),
+    unanswered: () => unanswered.push(Date.now()),
   });
   const start = (id: string) => {
     helpers.set(id, { id, label: id, startedAt: Date.now(), running: true, stopped: false });
@@ -25,7 +27,7 @@ function rig() {
     helpers.set(id, { ...helpers.get(id)!, running: false, stopped: how === "stopped" });
     limit.check();
   };
-  return { limit, start, end, asked, stopped, stuck, pass: (ms: number) => vi.advanceTimersByTime(ms) };
+  return { limit, start, end, asked, stopped, stuck, unanswered, pass: (ms: number) => vi.advanceTimersByTime(ms) };
 }
 
 beforeEach(() => vi.useFakeTimers({ now: 0 }));
@@ -60,6 +62,26 @@ describe("how long one helper may run", () => {
     expect(dog.stuck).toEqual([]);
     dog.pass(HOUR - 30_000);
     expect(dog.asked).toEqual(["old", "young"]);
+  });
+
+  it("carries the turn on itself when the engine says nothing after a stop", () => {
+    const dog = rig();
+    dog.start("command");
+    dog.pass(4 * HOUR);
+    dog.end("command", "stopped");
+    dog.limit.heard({ type: "system", subtype: "task_notification" });
+    dog.pass(30_000);
+    expect(dog.unanswered).toHaveLength(1);
+  });
+
+  it("leaves the turn to the engine when it speaks after a stop", () => {
+    const dog = rig();
+    dog.start("agent");
+    dog.pass(4 * HOUR);
+    dog.end("agent", "stopped");
+    dog.limit.heard({ type: "system", subtype: "init" });
+    dog.pass(HOUR);
+    expect(dog.unanswered).toEqual([]);
   });
 
   it("gives up on a helper that keeps running after it was asked to stop", () => {

@@ -44,6 +44,7 @@ export function createPuppies(host: PuppiesHost): Puppies {
   const reportsItself = env.FAKE_CLAUDE_PUPPIES_REPORTS_ITSELF === "1";
   const notes = env.FAKE_CLAUDE_PUPPIES_NOTES === "1";
   const deaf = env.FAKE_CLAUDE_PUPPIES_DEAF === "1";
+  const silentStop = env.FAKE_CLAUDE_PUPPIES_SILENT_STOP === "1";
   const { out } = host;
   let stage: Stage = "idle";
   let round = 0;
@@ -218,7 +219,7 @@ export function createPuppies(host: PuppiesHost): Puppies {
     system("task_updated", { task_id: taskId, patch: { status: "killed", end_time: Date.now() } });
     system("task_notification", { task_id: taskId, status: "stopped", summary: "Stopped", output_file: join(tmpdir(), `fake-claude-${taskId}.output`) });
     system("background_tasks_changed", { tasks: running() });
-    notificationResult();
+    if (!silentStop) notificationResult();
     if (!agentDone || !flowDone) return;
     if (ticker) clearInterval(ticker);
     ticker = null;

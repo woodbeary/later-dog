@@ -7,6 +7,7 @@ export const HELPER_STOP_WAIT_MS = 30_000;
 export const HELPER_LIMIT_BACKSTOP_MS = 5 * 60_000;
 const LONGEST_TIMER_MS = 2_147_483_647;
 const LONGEST_NAME = 60;
+export const HELPER_LIMIT_FOLLOW_UP = "A background job reached the time limit for one job, so later.dog stopped it. Review the reported results and reply with where the request stands. Start that job again only if the request still needs it.";
 
 export interface LimitedHelper {
   id: string;
@@ -23,6 +24,7 @@ export interface HelperLimitHost {
   askToStop(id: string): void;
   stopped(label: string): void;
   wouldNotStop(label: string): void;
+  unanswered(): void;
 }
 
 export function helperLimitMs(configured: string | undefined): number {
@@ -50,9 +52,15 @@ export function helperWouldNotStopLine(label: string, maxMs: number): string {
   return `“${named(label)}” ran past ${plainDuration(maxMs)}, the longest one side job may run, and would not stop, so the whole turn was stopped. Send a message to carry on.`;
 }
 
+function engineSpoke(frame: unknown): boolean {
+  const { type, subtype } = (frame ?? {}) as { type?: unknown; subtype?: unknown };
+  return type === "assistant" || type === "stream_event" || type === "result" || (type === "system" && subtype === "init");
+}
+
 export class HelperLimit {
   private due: ReturnType<typeof setTimeout> | null = null;
   private dueFor: string | null = null;
+  private silence: ReturnType<typeof setTimeout> | null = null;
   private over = false;
   private readonly asked = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly host: HelperLimitHost;
@@ -69,7 +77,9 @@ export class HelperLimit {
       if (helper?.running) continue;
       clearTimeout(wait);
       this.asked.delete(id);
-      if (helper?.stopped) this.host.stopped(helper.label);
+      if (!helper?.stopped) continue;
+      this.host.stopped(helper.label);
+      this.awaitEngine();
     }
     const next = helpers
       .filter((helper) => helper.running && !this.asked.has(helper.id))
@@ -82,7 +92,12 @@ export class HelperLimit {
     this.due.unref?.();
   }
 
+  heard(frame: unknown): void {
+    if (this.silence && engineSpoke(frame)) this.hush();
+  }
+
   close(): void {
+    this.hush();
     this.disarm();
     for (const wait of this.asked.values()) clearTimeout(wait);
     this.asked.clear();
@@ -109,6 +124,20 @@ export class HelperLimit {
       return;
     }
     this.check();
+  }
+
+  private awaitEngine(): void {
+    this.hush();
+    this.silence = setTimeout(() => {
+      this.silence = null;
+      this.host.unanswered();
+    }, this.host.waitMs);
+    this.silence.unref?.();
+  }
+
+  private hush(): void {
+    if (this.silence) clearTimeout(this.silence);
+    this.silence = null;
   }
 
   private disarm(): void {

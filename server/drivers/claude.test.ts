@@ -2645,6 +2645,14 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     expect(recorder.events.flatMap(e => e.type === "runtime.error" ? [e.message] : [])).toEqual([]);
   });
 
+  it("carries a held turn on when the engine says nothing after a stop", async () => {
+    await create("puppies", { FAKE_CLAUDE_PUPPIES_GATE: join(scratch, "never"), FAKE_CLAUDE_PUPPIES_SILENT_STOP: "1", LATERDOG_HELPERS_MAX_MS: "1000", LATERDOG_HELPER_STOP_WAIT_MS: "200" });
+    await instance.adapter.sendTurn({ threadId: "t-silent-puppies", text: "Check these notes" });
+    expect(await recorder.until(e => e.type === "turn.completed")).toMatchObject({ ok: true });
+    expect(recorder.events).toContainEqual(expect.objectContaining({ type: "item.completed", itemType: "assistant_text", text: expect.stringContaining("Both helpers are back") }));
+    expect(recorder.events.flatMap(e => e.type === "runtime.error" ? [e.message] : [])).toEqual([]);
+  });
+
   it("stops the turn with a single line when a helper over the time limit will not stop", async () => {
     await create("puppies", { FAKE_CLAUDE_PUPPIES_GATE: join(scratch, "never"), FAKE_CLAUDE_PUPPIES_DEAF: "1", LATERDOG_HELPERS_MAX_MS: "1000", LATERDOG_HELPER_STOP_WAIT_MS: "200" });
     await instance.adapter.sendTurn({ threadId: "t-deaf-puppies", text: "Check these notes" });

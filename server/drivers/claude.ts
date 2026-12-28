@@ -102,7 +102,7 @@ import { claudeRareToolsOnDemand } from "../laterdog/defer-by-model.ts";
 import { CLAUDE_PICKS_CACHE_LIFETIME, claudeCacheLifetime } from "../laterdog/cache-lifetime.ts";
 import { claudeCompactionSwitchedOff } from "../laterdog/native-compaction.ts";
 import { engineLossTold, helpersStoppedEvent } from "../laterdog/helpers-stopped.ts";
-import { HelperLimit, helperLimitMs, helperStoppedAtLimitLine, helperStopWaitMs, helperWouldNotStopLine, stopHelperRequest } from "../laterdog/helper-limit.ts";
+import { HELPER_LIMIT_FOLLOW_UP, HelperLimit, helperLimitMs, helperStoppedAtLimitLine, helperStopWaitMs, helperWouldNotStopLine, stopHelperRequest } from "../laterdog/helper-limit.ts";
 import { claudeApiErrorFrame } from "../laterdog/claude-api-error.ts";
 import { APPROVAL_REVIEW_MODEL } from "../laterdog/dog-writer.ts";
 import { RESUME_REJECTED } from "../../shared/resume-pickup.ts";
@@ -1823,6 +1823,11 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
             if (runningTurn) runningTurn.stop("helper limit");
             else { closeSession(threadId, "helper time limit"); stopSession(session); }
           },
+          unanswered: () => {
+            const held = session.turn;
+            if (!held?.deferred || held.settled || held.stopRequested || session.closing || session.helpers.backgroundRunning()) return;
+            if (!continueAfterHelpers(HELPER_LIMIT_FOLLOW_UP)) settleResult(held.deferred);
+          },
         }),
         repliedSinceResult: false,
         closing: false,
@@ -1892,7 +1897,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       };
       const settleResult = (result: NativeTurnResult) => settle(result.ok, result.stopReason, result.cost, result.usage);
       const currentTurnId = () => session.turn?.turnId ?? session.helperTurnId;
-      const continueAfterHelpers = (): boolean => {
+      const continueAfterHelpers = (note = "Your background helpers have finished. Review their reported results, complete the original request, and reply. Do not repeat work that is already complete."): boolean => {
         const held = session.turn;
         if (!held?.deferred || held.settled || held.stopRequested || session.helpers.backgroundRunning()) return false;
         if (session.helpers.continuationLimitReached()) {
@@ -1901,7 +1906,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
           return true;
         }
         if (!session.helpers.takeContinuation()) return false;
-        void writeUser(session, threadId, claudeUserMessage("Your background helpers have finished. Review their reported results, complete the original request, and reply. Do not repeat work that is already complete.", undefined)).then((written) => {
+        void writeUser(session, threadId, claudeUserMessage(note, undefined)).then((written) => {
           if (!written && session.turn === held && !held.settled) {
             emit({ ...base(threadId, held.turnId), type: "runtime.error", message: "Your helpers finished, but their results could not be delivered to the dog." });
             settle(false, "helper_continuation_failed");
@@ -1980,6 +1985,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
           recordEngineTurn(DATA_DIR, DRIVER_KIND, instanceId, session.turn.input, session.turn.turnId, acceptedEnginePlacement(session.child));
         }
         if ((o.type === "assistant" || o.type === "user") && typeof o.uuid === "string" && o.uuid) session.lastChainUuid = o.uuid;
+        session.helperLimit.heard(o);
         if (session.turn?.continuationSilence && !(o.type === "system" && o.subtype === "init") && !(o.type === "user" && o.isReplay === true)) {
           clearTimeout(session.turn.continuationSilence);
           session.turn.continuationSilence = null;
