@@ -89,13 +89,13 @@ it("keeps inherited home and store credentials out of both remote launch environ
     LC_SECRET: "fixture-disguised-secret",
   };
   writeFileSync(settings, JSON.stringify({ ...JSON.parse(readFileSync(settings, "utf8")), env: { ...authority, ANTHROPIC_AUTH_TOKEN: "fixture-model-token" } }));
-  const planned = planClaudeRemote({ ...input, env: { ...input.env, ...authority, LC_ALL: "C.UTF-8", CLAUDE_CODE_SUBAGENT_MODEL: "haiku" } });
+  const planned = planClaudeRemote({ ...input, env: { ...input.env, ...authority, LC_ALL: "C.UTF-8", CLAUDE_CODE_SUBAGENT_MODEL: "haiku", ANTHROPIC_DEFAULT_OPUS_MODEL: "claude-opus-5-6" } });
   if (!("plan" in planned)) throw new Error(planned.stay);
   const { launch } = planned.plan;
   const settingsForComputer = JSON.parse(readFileSync(launch.args[launch.args.indexOf("--settings") + 1], "utf8"));
   for (const name of Object.keys(authority)) expect(launch.env[name]).toBeUndefined();
   expect(settingsForComputer.env).toEqual({ ANTHROPIC_AUTH_TOKEN: "fixture-model-token" });
-  expect(launch.env).toMatchObject({ LC_ALL: "C.UTF-8", CLAUDE_CODE_SUBAGENT_MODEL: "haiku" });
+  expect(launch.env).toMatchObject({ LC_ALL: "C.UTF-8", CLAUDE_CODE_SUBAGENT_MODEL: "haiku", ANTHROPIC_DEFAULT_OPUS_MODEL: "claude-opus-5-6" });
   expect(launch.hookEnv.LATERDOG_HOOK_TOKEN_FILE).toBe("/data/t");
   expect(launch.pushes).toBeUndefined();
 

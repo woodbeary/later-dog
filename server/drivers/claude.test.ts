@@ -1485,6 +1485,14 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     expect(explicit.env.CLAUDE_CODE_SUBAGENT_MODEL).toBe("claude-haiku-5-5");
   });
 
+  it.each([["2.1.316", "claude-opus-5-6"], ["2.1.358", undefined]] as const)("tells Claude Code %s which model opus means only where it would answer with an older one", async (version, opus) => {
+    const dump = join(scratch, `families-${version}.json`);
+    await create(undefined, { FAKE_CLAUDE_VERSION: version, FAKE_CLAUDE_DUMP: dump });
+    const { turnId } = await instance.adapter.sendTurn({ threadId: `t-families-${version}`, text: "go", model: "claude-sonnet-5-6" });
+    await recorder.until((e) => e.type === "turn.completed" && e.turnId === turnId);
+    expect(JSON.parse(readFileSync(dump, "utf8")).env.ANTHROPIC_DEFAULT_OPUS_MODEL).toBe(opus);
+  });
+
   it("redelivers unchanged mention context on every tagged turn", async () => {
     await create();
     const dump = join(scratch, "mention.json");
