@@ -15,6 +15,7 @@ import {
 import type { PromptSplitReceipt } from "./prompt-split.ts";
 import { SPAWNED_PROXIES } from "../proxy-paths.ts";
 import { commandSummary, toolDetailPreview } from "../tool-summary.ts";
+import { toolAnswer } from "../laterdog/tool-answer.ts";
 
 import type {
   DriverCreateInput,
@@ -780,7 +781,7 @@ export const PiDriver: ProviderDriver<PiConfig> = {
               itemType: "tool",
               itemId: evt.toolCallId,
               ok: !evt.isError,
-              output: toolDetailPreview(evt.result),
+              ...toolAnswer(evt.result),
             });
             return;
           }

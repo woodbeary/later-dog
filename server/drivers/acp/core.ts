@@ -47,6 +47,7 @@ import { MAX_QUESTION_TEXT, parseAskQuestions, parseChoices, questionAnswersByQu
 import { appendNative } from "../native.ts";
 import { acpPermissionCommand, permissionLaunchCwd } from "../permission-command.ts";
 import { commandSummary, toolDetailPreview } from "../../tool-summary.ts";
+import { toolAnswer } from "../../laterdog/tool-answer.ts";
 import { extractMcpImages } from "../../mcp-tool-images.ts";
 import { redactSecretsInText } from "../../redact.ts";
 import { recoveryPromptFor } from "../../resume-recovery.ts";
@@ -1056,7 +1057,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
                   itemType: "tool",
                   itemId: toolItemId,
                   ok: u.status !== "failed",
-                  output: toolDetailPreview(u.rawOutput ?? u.content),
+                  ...toolAnswer(u.rawOutput ?? u.content),
                 });
                 for (const img of extractMcpImages(u.content ?? u.rawOutput)) {
                   emit({ ...base(threadId, current.turnId), type: "item.completed", itemType: "assistant_image", itemId: toolItemId, data: img.data });

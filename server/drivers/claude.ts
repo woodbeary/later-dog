@@ -46,6 +46,7 @@ import { assertToolScopeSupported } from "../../shared/tool-scope-support.ts";
 import { newEventId, newId } from "../contracts.ts";
 import type { EngineForkPoint } from "../../shared/runtime-events.ts";
 import { askInputSummary, commandSummary, toolDetailPreview } from "../tool-summary.ts";
+import { toolAnswer } from "../laterdog/tool-answer.ts";
 import { classifyError, computeBackoff, interruptibleDelay, RETRY_MAX_ATTEMPTS } from "./retry.ts";
 import { ClaudeTasks, helperStep } from "./claude-tasks.ts";
 import { ClaudeNativeActivity, claudeChildMessage } from "../laterdog/claude-native-activity.ts";
@@ -2195,7 +2196,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
             }
             for (const b of Array.isArray(o.message?.content) ? o.message.content : []) {
               if (b.type === "tool_result") {
-                emit({ ...base(threadId, currentTurnId()), type: "item.completed", itemType: "tool", itemId: b.tool_use_id, ok: !b.is_error, output: toolDetailPreview(b.content) });
+                emit({ ...base(threadId, currentTurnId()), type: "item.completed", itemType: "tool", itemId: b.tool_use_id, ok: !b.is_error, ...toolAnswer(b.content) });
                 for (const img of extractMcpImages(b.content)) {
                   emit({ ...base(threadId, currentTurnId()), type: "item.completed", itemType: "assistant_image", itemId: b.tool_use_id, data: img.data });
                 }
