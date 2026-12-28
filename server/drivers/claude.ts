@@ -46,7 +46,7 @@ import { assertToolScopeSupported } from "../../shared/tool-scope-support.ts";
 import { newEventId, newId } from "../contracts.ts";
 import type { EngineForkPoint } from "../../shared/runtime-events.ts";
 import { askInputSummary, commandSummary, toolDetailPreview } from "../tool-summary.ts";
-import { toolAnswer } from "../laterdog/tool-answer.ts";
+import { toolAnswer, toolInputDigest } from "../laterdog/tool-answer.ts";
 import { classifyError, computeBackoff, interruptibleDelay, RETRY_MAX_ATTEMPTS } from "./retry.ts";
 import { ClaudeTasks, helperStep } from "./claude-tasks.ts";
 import { ClaudeNativeActivity, claudeChildMessage } from "../laterdog/claude-native-activity.ts";
@@ -2152,6 +2152,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
                   title: b.name,
                   summary: commandSummary(b.input),
                   input: toolDetailPreview(b.input),
+                  inputDigest: toolInputDigest(b.input, b.name),
                   touches: claudeToolTouch(b.name, b.input),
                 });
               }

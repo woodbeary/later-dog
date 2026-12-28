@@ -108,6 +108,7 @@ export type RuntimeEvent = RuntimeEventBase &
         title?: string;
         summary?: string;
         input?: string;
+        inputDigest?: string;
         touches?: ToolTouch;
       }
     | { type: "item.updated"; itemType: "tool" | "reasoning"; tokens?: number | null }

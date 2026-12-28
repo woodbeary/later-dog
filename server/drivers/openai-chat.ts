@@ -13,7 +13,7 @@ import { ASK_USER_TOOL, ASK_USER_TOOL_DEFINITION, askQuestionSummary, parseAskQu
 import { allowsTool, parseToolScope } from "../../shared/tool-scope.ts";
 import { redactSecretsInText } from "../redact.ts";
 import { toolDetailPreview } from "../tool-summary.ts";
-import { toolAnswer } from "../laterdog/tool-answer.ts";
+import { toolAnswer, toolInputDigest } from "../laterdog/tool-answer.ts";
 import { ChatToolSessionError, mountChatTools, type ChatToolDefinition, type ChatToolSession, type ChatToolResult } from "./chat-mcp-tools.ts";
 import { assertImageTransport, chatImageBudget, chatToolImages, chatUserContent, retireScreenshots, type ChatContentPart } from "./chat-images.ts";
 import { promptHalves, volatileContextNote, withContextNote } from "./prompt-split.ts";
@@ -705,7 +705,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
                 const questions = parseAskQuestions(args);
                 abort.signal.throwIfAborted();
                 emit({ ...base(turn.threadId, turnId), type: "item.started", itemType: "tool", itemId: call.id,
-                  title: call.function.name, ...(inputPreview ? { input: inputPreview } : {}),
+                  title: call.function.name, ...(inputPreview ? { input: inputPreview } : {}), inputDigest: toolInputDigest(args, call.function.name),
                 });
                 started = true;
                 if (!questions) {
@@ -730,7 +730,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
                   || await approval.ask(shown.title, shownPreview ?? "This tool has no arguments.", shown.approvalScope, callDigest(call.function.name, args));
                 abort.signal.throwIfAborted();
                 emit({ ...base(turn.threadId, turnId), type: "item.started", itemType: "tool", itemId: call.id,
-                  title: tools.step(call.function.name, args), ...(shownPreview ? { input: shownPreview } : {}),
+                  title: tools.step(call.function.name, args), ...(shownPreview ? { input: shownPreview } : {}), inputDigest: toolInputDigest(args, call.function.name),
                 });
                 started = true;
                 if (allowed) {

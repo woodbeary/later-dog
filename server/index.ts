@@ -9828,7 +9828,8 @@ bus.subscribe((event: RuntimeEvent) => {
   if (event.type === "item.completed" && event.itemType === "tool") return endSameAnswerLoop(event.threadId, sameAnswers.completed(event.threadId, event));
   let key: string | null = null;
   if (event.type === "item.started" && event.itemType === "tool") {
-    sameAnswers.started(event.threadId, { itemId: event.itemId, tool: event.title ?? "tool", args: event.input ?? event.summary, shown: event.summary ?? event.title });
+    const owed = sameAnswers.started(event.threadId, { itemId: event.itemId, tool: event.title ?? "tool", args: event.input ?? event.summary, inputDigest: event.inputDigest, shown: event.summary ?? event.title });
+    if (owed) tellDogItRepeats(event.threadId, owed);
     const title = event.title ?? "";
     if (/\s|\//.test(title.trim())) key = callKey("tool", title);
   } else if (event.type === "request.opened" && event.requestType === "permission") key = permissionCallKey(event);
@@ -9842,14 +9843,15 @@ bus.subscribe((event: RuntimeEvent) => {
   });
 });
 
+function tellDogItRepeats(threadId: string, found: SameAnswerLoopFound): void {
+  const bot = directTurnBots.get(threadId);
+  const adapter = bot ? runningTurnInstance(botForThread(bot.id, threadId), threadId)?.adapter : undefined;
+  if (adapter?.capabilities.queueing) void adapter.steer?.(threadId, sameAnswerNote(found)).catch(() => {});
+}
+
 function endSameAnswerLoop(threadId: string, found: SameAnswerLoopFound | undefined): void {
   const bot = found ? directTurnBots.get(threadId) : undefined;
   if (!found || !bot) return;
-  if (found.step === "nudge") {
-    const adapter = runningTurnInstance(botForThread(bot.id, threadId), threadId)?.adapter;
-    if (adapter?.capabilities.queueing) void adapter.steer?.(threadId, sameAnswerNote(found)).catch(() => {});
-    return;
-  }
   const line = sameAnswerLine(bot.name, found);
   store.appendMessage(threadId, { role: "bot", kind: "activity", tool: failedTurnTool(line, { written: true }) });
   void interruptDirectThread(bot.id, threadId).catch(() => {});

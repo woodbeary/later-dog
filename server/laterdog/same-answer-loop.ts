@@ -8,25 +8,35 @@ export const SAME_ANSWER_LIMIT = 10;
 export interface SameAnswerLoopFound {
   call: string;
   times: number;
-  step: "nudge" | "stop";
 }
 
-interface CallRun {
-  answer: string;
-  times: number;
+interface StartedCall {
+  key: string;
+  call: string;
+  counted: boolean;
 }
 
 interface ThreadCalls {
-  pending: Map<string, { key: string; call: string }>;
+  pending: Map<string, StartedCall>;
   seen: Set<string>;
-  runs: Map<string, CallRun>;
-  nudged: boolean;
+  runs: Map<string, { answer: string; times: number }>;
+  owed?: SameAnswerLoopFound;
+  told: boolean;
   ended: boolean;
 }
 
-const PURE_WAIT = /^\s*sleep\s+\d+(\.\d+)?[smh]?\s*$/;
+interface CallStart {
+  itemId?: string;
+  tool: string;
+  args?: string;
+  inputDigest?: string;
+  shown?: string;
+}
 
-function fieldsOfArgs(args: string | undefined): { command?: unknown; file_path?: unknown; path?: unknown } {
+const PURE_WAIT = /^\s*sleep\s+\d+(\.\d+)?[smh]?\s*$/;
+const IN_A_SHELL = /^\s*(?:\S*\/)?(?:ba|z)?sh\s+-l?c\s+(["'])([\s\S]*)\1\s*$/;
+
+function fieldsOfArgs(args: string | undefined): { command?: unknown; file_path?: unknown; path?: unknown; run_id?: unknown } {
   try {
     const parsed: unknown = JSON.parse(args ?? "");
     return parsed && typeof parsed === "object" ? parsed : {};
@@ -35,12 +45,18 @@ function fieldsOfArgs(args: string | undefined): { command?: unknown; file_path?
   }
 }
 
-function onlyWaits(args: string | undefined): boolean {
-  const command = fieldsOfArgs(args).command;
-  return PURE_WAIT.test(typeof command === "string" ? command : args ?? "");
+function waitsOnARun(tool: string, args: string | undefined): boolean {
+  const { command, run_id: runId } = fieldsOfArgs(args);
+  return typeof command !== "string" && typeof runId === "string" && tool.includes("run_on_computer");
 }
 
-function callName(tool: string, args: string | undefined, shown: string | undefined): string {
+function onlySleeps(args: string | undefined): boolean {
+  const { command } = fieldsOfArgs(args);
+  const ran = typeof command === "string" ? command : args ?? "";
+  return PURE_WAIT.test(IN_A_SHELL.exec(ran)?.[2] ?? ran);
+}
+
+function callName({ tool, args, shown }: CallStart): string {
   const said = (shown ?? "").replace(/\s+/g, " ").trim();
   if (said && said !== tool) return said;
   const { file_path: filePath, path } = fieldsOfArgs(args);
@@ -61,13 +77,12 @@ export class SameAnswerLoop {
     if (!Number.isInteger(this.limit) || this.limit < 2) throw new Error("limit must be an integer of at least 2");
   }
 
-  started(threadId: string, call: { itemId?: string; tool: string; args?: string; shown?: string }): void {
-    if (!call.itemId || onlyWaits(call.args)) return;
-    const key = callKey(call.tool, call.args);
-    if (!key) return;
-    const thread = this.thread(threadId);
-    if (thread.pending.size >= this.maxCallsPerThread) thread.pending.delete(thread.pending.keys().next().value!);
-    thread.pending.set(call.itemId, { key, call: callName(call.tool, call.args, call.shown) });
+  started(threadId: string, call: CallStart): SameAnswerLoopFound | undefined {
+    const waiting = this.threads.get(threadId);
+    const owed = waiting?.owed;
+    if (waiting) waiting.owed = undefined;
+    if (call.itemId && !onlySleeps(call.args)) this.track(this.thread(threadId), call.itemId, call);
+    return owed;
   }
 
   completed(threadId: string, result: { itemId?: string; ok: boolean; answerDigest?: string }): SameAnswerLoopFound | undefined {
@@ -75,27 +90,40 @@ export class SameAnswerLoop {
     const started = result.itemId ? thread?.pending.get(result.itemId) : undefined;
     if (!thread || !started) return undefined;
     thread.pending.delete(result.itemId!);
-    if (!result.answerDigest) {
+    const answer = result.answerDigest ? `${result.ok ? "ok" : "failed"}:${result.answerDigest}` : "";
+    this.noteNews(thread, `${started.key}\u0000${answer}`);
+    if (!started.counted) return undefined;
+    if (!answer) {
       thread.runs.delete(started.key);
       return undefined;
     }
-    const answer = `${result.ok ? "ok" : "failed"}:${result.answerDigest}`;
-    this.noteNews(thread, `${started.key}\u0000${answer}`);
     const previous = thread.runs.get(started.key);
     const times = previous?.answer === answer ? previous.times + 1 : 1;
     thread.runs.set(started.key, { answer, times });
     if (thread.ended) return undefined;
+    const found = { call: started.call, times };
     if (times >= this.limit) {
       thread.ended = true;
-      return { call: started.call, times, step: "stop" };
+      thread.owed = undefined;
+      return found;
     }
-    if (times < this.nudge || thread.nudged) return undefined;
-    thread.nudged = true;
-    return { call: started.call, times, step: "nudge" };
+    if (times >= this.nudge && !thread.told) {
+      thread.told = true;
+      thread.owed = found;
+    }
+    return undefined;
   }
 
   settle(threadId: string): void {
     this.threads.delete(threadId);
+  }
+
+  private track(thread: ThreadCalls, itemId: string, call: CallStart): void {
+    const previewed = callKey(call.tool, call.args);
+    const key = call.inputDigest ? `${call.tool}:${call.inputDigest}` : previewed ?? call.tool;
+    if (thread.pending.size >= this.maxCallsPerThread) thread.pending.delete(thread.pending.keys().next().value!);
+    const counted = previewed !== null && !waitsOnARun(call.tool, call.args);
+    thread.pending.set(itemId, { key, call: callName(call), counted });
   }
 
   private noteNews(thread: ThreadCalls, observation: string): void {
@@ -103,11 +131,13 @@ export class SameAnswerLoop {
     if (thread.seen.size >= this.maxCallsPerThread) thread.seen.delete(thread.seen.keys().next().value!);
     thread.seen.add(observation);
     thread.runs.clear();
+    thread.owed = undefined;
+    thread.told = false;
   }
 
   private thread(threadId: string): ThreadCalls {
     let thread = this.threads.get(threadId);
-    if (!thread) this.threads.set(threadId, (thread = { pending: new Map(), seen: new Set(), runs: new Map(), nudged: false, ended: false }));
+    if (!thread) this.threads.set(threadId, (thread = { pending: new Map(), seen: new Set(), runs: new Map(), told: false, ended: false }));
     return thread;
   }
 }
