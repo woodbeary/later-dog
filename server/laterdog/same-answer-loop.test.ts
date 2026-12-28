@@ -15,7 +15,7 @@ function run(loop: SameAnswerLoop, threadId: string, args: string, output: strin
 function call(loop: SameAnswerLoop, tool: string, input: Record<string, unknown>, output: unknown, said?: unknown) {
   const itemId = `item-${++ids}`;
   const args = toolDetailPreview(input);
-  const note = loop.started("t1", { itemId, tool, args, inputDigest: toolInputDigest(input), shown: tool });
+  const note = loop.started("t1", { itemId, tool, args, inputDigest: toolInputDigest(input, tool), shown: tool });
   return { note, stop: loop.completed("t1", { itemId, ok: true, ...toolAnswer(output, said) }) };
 }
 
@@ -67,9 +67,10 @@ describe("SameAnswerLoop", () => {
     }
   });
 
-  it("never counts waiting longer on a run that is still going", () => {
+  it("never counts waiting longer on a run that is still going, and takes its new output as news", () => {
     const loop = new SameAnswerLoop();
     expect(stops(times(30, () => call(loop, "mcp__agents__run_on_computer", { run_id: "r1" }, "still running")))).toEqual([]);
+    expect(stops(times(40, (i) => (i % 2 ? call(loop, "mcp__agents__run_on_computer", { run_id: "r1" }, `deploy step ${i}`) : call(loop, "Bash", { command: "curl -s https://site.example/health" }, "503"))))).toEqual([]);
   });
 
   it("sees a new picture under the same file name as a new answer, though both preview alike", () => {
@@ -95,6 +96,17 @@ describe("SameAnswerLoop", () => {
     const loop = new SameAnswerLoop();
     const found = stops(times(SAME_ANSWER_LIMIT, (i) => call(loop, "Bash", { command: "gh auth status", description: `Check sign-in, try ${i}` }, "no")));
     expect(found).toHaveLength(1);
+  });
+
+  it("reads a description as part of the call for any tool that is not a shell", () => {
+    const loop = new SameAnswerLoop();
+    expect(stops(times(30, (i) => call(loop, "mcp__board__tasks", { command: "add", description: `item ${i}` }, "Added")))).toEqual([]);
+  });
+
+  it("keeps ids that are part of the answer apart", () => {
+    const loop = new SameAnswerLoop();
+    expect(stops(times(30, (i) => call(loop, "Bash", { command: "tail -n 1 worker.log" }, `Processed job with ID: ${1041 + i}`)))).toEqual([]);
+    expect(stops(times(30, (i) => call(loop, "Bash", { command: "ls -t tasks" }, `tasks/job-${i}.output`)))).toEqual([]);
   });
 
   it("leaves a dog alone while it keeps trying new things between identical checks", () => {

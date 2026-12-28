@@ -45,9 +45,13 @@ function fieldsOfArgs(args: string | undefined): { command?: unknown; file_path?
   }
 }
 
-function onlyWaits(tool: string, args: string | undefined): boolean {
+function waitsOnARun(tool: string, args: string | undefined): boolean {
   const { command, run_id: runId } = fieldsOfArgs(args);
-  if (typeof command !== "string" && typeof runId === "string" && tool.includes("run_on_computer")) return true;
+  return typeof command !== "string" && typeof runId === "string" && tool.includes("run_on_computer");
+}
+
+function onlySleeps(args: string | undefined): boolean {
+  const { command } = fieldsOfArgs(args);
   const ran = typeof command === "string" ? command : args ?? "";
   return PURE_WAIT.test(IN_A_SHELL.exec(ran)?.[2] ?? ran);
 }
@@ -77,7 +81,7 @@ export class SameAnswerLoop {
     const waiting = this.threads.get(threadId);
     const owed = waiting?.owed;
     if (waiting) waiting.owed = undefined;
-    if (call.itemId && !onlyWaits(call.tool, call.args)) this.track(this.thread(threadId), call.itemId, call);
+    if (call.itemId && !onlySleeps(call.args)) this.track(this.thread(threadId), call.itemId, call);
     return owed;
   }
 
@@ -118,7 +122,8 @@ export class SameAnswerLoop {
     const previewed = callKey(call.tool, call.args);
     const key = call.inputDigest ? `${call.tool}:${call.inputDigest}` : previewed ?? call.tool;
     if (thread.pending.size >= this.maxCallsPerThread) thread.pending.delete(thread.pending.keys().next().value!);
-    thread.pending.set(itemId, { key, call: callName(call), counted: previewed !== null });
+    const counted = previewed !== null && !waitsOnARun(call.tool, call.args);
+    thread.pending.set(itemId, { key, call: callName(call), counted });
   }
 
   private noteNews(thread: ThreadCalls, observation: string): void {

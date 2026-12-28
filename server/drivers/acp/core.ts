@@ -1043,7 +1043,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
                 title: String(u.rawInput?.command ?? u.title ?? "tool").slice(0, 80),
                 summary: commandSummary(u.rawInput),
                 input: toolDetailPreview(u.rawInput),
-                inputDigest: toolInputDigest(u.rawInput),
+                inputDigest: toolInputDigest(u.rawInput, u.kind),
               });
               break;
             }

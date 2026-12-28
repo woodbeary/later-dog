@@ -705,7 +705,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
                 const questions = parseAskQuestions(args);
                 abort.signal.throwIfAborted();
                 emit({ ...base(turn.threadId, turnId), type: "item.started", itemType: "tool", itemId: call.id,
-                  title: call.function.name, ...(inputPreview ? { input: inputPreview } : {}), inputDigest: toolInputDigest(args),
+                  title: call.function.name, ...(inputPreview ? { input: inputPreview } : {}), inputDigest: toolInputDigest(args, call.function.name),
                 });
                 started = true;
                 if (!questions) {
@@ -730,7 +730,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
                   || await approval.ask(shown.title, shownPreview ?? "This tool has no arguments.", shown.approvalScope, callDigest(call.function.name, args));
                 abort.signal.throwIfAborted();
                 emit({ ...base(turn.threadId, turnId), type: "item.started", itemType: "tool", itemId: call.id,
-                  title: tools.step(call.function.name, args), ...(shownPreview ? { input: shownPreview } : {}), inputDigest: toolInputDigest(args),
+                  title: tools.step(call.function.name, args), ...(shownPreview ? { input: shownPreview } : {}), inputDigest: toolInputDigest(args, call.function.name),
                 });
                 started = true;
                 if (allowed) {

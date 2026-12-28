@@ -771,7 +771,7 @@ export const PiDriver: ProviderDriver<PiConfig> = {
               title: String(evt.toolName ?? "tool").slice(0, 80),
               summary: commandSummary(evt.args),
               input: toolDetailPreview(evt.args),
-              inputDigest: toolInputDigest(evt.args),
+              inputDigest: toolInputDigest(evt.args, evt.toolName),
             });
             return;
           }

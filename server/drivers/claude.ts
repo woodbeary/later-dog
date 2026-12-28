@@ -2152,7 +2152,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
                   title: b.name,
                   summary: commandSummary(b.input),
                   input: toolDetailPreview(b.input),
-                  inputDigest: toolInputDigest(b.input),
+                  inputDigest: toolInputDigest(b.input, b.name),
                   touches: claudeToolTouch(b.name, b.input),
                 });
               }
