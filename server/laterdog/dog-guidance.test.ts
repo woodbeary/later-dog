@@ -301,7 +301,7 @@ describe("the guidance every dog gets", () => {
     expect(kit).toMatch(/the vault \(vault_secret\)/);
     expect(kit).not.toMatch(/GitHub|lent Mac|Google|gmail/);
     expect(connectedNowPrompt({ google: true })).toBe(" Connected now: Google through connect_google and the gmail tools.");
-    expect(connectedNowPrompt({ github: true, mac: true })).toBe(" Connected now: GitHub, signed in on this home; a lent Mac, only for what only that Mac has (its files, its apps, what is signed in there) and never for work your own computer can do: its commands through run_on_computer with computer \"mac\", its files and apps through shared_computer, and a file to show them in this chat with attach_file and computer \"mac\".");
+    expect(connectedNowPrompt({ github: true, mac: true })).toBe(" Connected now: GitHub, signed in on this home; a lent Mac, only for what only that Mac has (its files, its apps, what is signed in there) and never for work your own computer can do: its commands through run_on_computer with computer \"mac\", its files and apps through shared_computer.");
     expect(connectedNowPrompt({ ownComputer: true, vault: true })).toBe("");
     expect(kit).not.toMatch(/before asking/);
     expect(EXISTING_ACCESS).toMatch(/^Before any sign-in or credential card, check the access you already have .*vault_secret list, signed-in command-line tools, your signed-in browser, a lent Mac/);
