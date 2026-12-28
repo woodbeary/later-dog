@@ -80,6 +80,16 @@ describe("TurnWatchdog", () => {
     now = 30_000; dog.setWaitingOnHelpers("t", true); dog.sweep(); expect(stalls).toHaveLength(1);
   });
 
+  it("counts the helper deadline from the oldest helper still running, not the first one seen", () => {
+    let now = 0;
+    const stalls: WatchedTurn[] = [];
+    const dog = new TurnWatchdog({ stallMs: STALL, checkMs: 1_000, helpersMaxMs: 30_000, now: () => now, onStall: turn => stalls.push(turn) });
+    dog.watch("t", "b"); dog.setWaitingOnHelpers("t", true, 0);
+    now = 20_000; dog.setWaitingOnHelpers("t", true, 15_000);
+    now = 44_999; dog.sweep(); expect(stalls).toHaveLength(0);
+    now = 45_000; dog.sweep(); expect(stalls).toHaveLength(1);
+  });
+
   it("a settled turn is forgotten", () => {
     const { dog, stalls, tick } = rig();
     dog.watch("t1", "bot1");

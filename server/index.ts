@@ -138,6 +138,7 @@ import { createHealthReader, createHealthReaderKeyRoutes } from "./laterdog/heal
 import { bindDiagnostics, noteDiagnostic } from "./laterdog/diagnostics-journal.ts";
 import { noteLeftRunning } from "./laterdog/left-running.ts";
 import { noticeRow } from "./laterdog/engine-left-running.ts";
+import { HELPER_LIMIT_BACKSTOP_MS, helperLimitMs } from "./laterdog/helper-limit.ts";
 import { noteNudge } from "./laterdog/nudge-diagnostics.ts";
 import { accountCause, errorClass, signInCause, type BenchWhy } from "./laterdog/account-journal.ts";
 import { TurnRecords } from "./laterdog/turn-record.ts";
@@ -6784,7 +6785,7 @@ function announceHelpersChanged(threadId: string): void {
   botBroadcasts.soon(owner.id);
 }
 const watchdog = new TurnWatchdog({
-  helpersMaxMs: Math.max(1_000, Number(process.env.LATERDOG_HELPERS_MAX_MS) || 4 * 60 * 60_000),
+  helpersMaxMs: helperLimitMs(process.env.LATERDOG_HELPERS_MAX_MS) + HELPER_LIMIT_BACKSTOP_MS,
   stallMs: TURN_STALL_MS,
   checkMs: 60_000,
   onStall: (turn) => {
@@ -6860,14 +6861,14 @@ bus.subscribe((event: RuntimeEvent) => {
   const nativeBefore = nativeRuns.runningCount(event.threadId);
   nativeRuns.observe(event);
   if (event.type === "native.observed") {
-    watchdog.setWaitingOnHelpers(event.threadId, helperBoard.running(event.threadId) || nativeRuns.running(event.threadId));
+    watchdog.setWaitingOnHelpers(event.threadId, helperBoard.running(event.threadId) || nativeRuns.running(event.threadId), helperBoard.oldestRunningSince(event.threadId));
     if (nativeRuns.runningCount(event.threadId) !== nativeBefore || liveSteps.due(event.threadId)) announceHelpersChanged(event.threadId);
   }
   if (event.type === "turn.started") helperBoard.start(event.threadId);
   if (event.type === "helper.updated") {
     const before = helperBoard.runningCount(event.threadId);
     helperBoard.update(event.threadId, event.helper);
-    watchdog.setWaitingOnHelpers(event.threadId, helperBoard.running(event.threadId) || nativeRuns.running(event.threadId));
+    watchdog.setWaitingOnHelpers(event.threadId, helperBoard.running(event.threadId) || nativeRuns.running(event.threadId), helperBoard.oldestRunningSince(event.threadId));
     if (helperBoard.runningCount(event.threadId) !== before || nativeRuns.runningCount(event.threadId) !== nativeBefore) announceHelpersChanged(event.threadId);
   }
   if (event.type === "turn.completed") helperBoard.settle(event.threadId);

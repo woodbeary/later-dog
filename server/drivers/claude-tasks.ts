@@ -1,5 +1,6 @@
 import type { Helper, HelperMember, HelperState, HelperStep } from "../../shared/helpers.ts";
 import { claudeTaskState } from "../laterdog/claude-native-activity.ts";
+import type { LimitedHelper } from "../laterdog/helper-limit.ts";
 import type { StoppedWork } from "../laterdog/helpers-stopped.ts";
 
 type Fields = Record<string, unknown>;
@@ -7,7 +8,7 @@ const fields = (value: unknown): Fields => value && typeof value === "object" &&
 const text = (value: unknown): string | undefined => typeof value === "string" && value.trim() ? value.trim().slice(0, 500) : undefined;
 const count = (value: unknown): number | undefined => typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
 const state = (value: unknown): HelperState => { const native = claudeTaskState(value); return native === "waiting" || native === undefined ? "running" : native === "paused" ? "stopped" : native; };
-interface ClaudeHelper extends Helper { nativeId?: string; generation?: string; paused?: boolean; ambient?: boolean; command?: boolean; }
+interface ClaudeHelper extends Helper { nativeId?: string; generation?: string; paused?: boolean; command?: boolean; }
 const RECENT_ACTIVITY_LIMIT = 8;
 export const HELPER_STEP_LIMIT = 40;
 const STEP_FIELDS = ["description", "command", "file_path", "path", "pattern", "url", "query"] as const;
@@ -81,6 +82,11 @@ export class ClaudeTasks {
 
   running(): boolean { return [...this.helpers.values()].some(helper => helper.state === "running" && !helper.ambient); }
   backgroundRunning(): boolean { return [...this.helpers.values()].some(helper => helper.background && helper.state === "running" && !helper.ambient); }
+
+  limited(): LimitedHelper[] {
+    return [...this.helpers.values()].filter(helper => !helper.ambient)
+      .map(helper => ({ id: helper.nativeId ?? helper.id, label: helper.label, startedAt: helper.startedAt, running: helper.state === "running", stopped: helper.state === "stopped" }));
+  }
 
   receive(value: unknown): boolean {
     const event = fields(value);

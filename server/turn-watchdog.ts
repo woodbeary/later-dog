@@ -101,11 +101,10 @@ export class TurnWatchdog {
     turn.lastEventAt = this.now();
   }
 
-  setWaitingOnHelpers(threadId: string, waiting: boolean): void {
+  setWaitingOnHelpers(threadId: string, waiting: boolean, oldestSince?: number): void {
     const turn = this.turns.get(threadId);
     if (!turn) return;
-    if (waiting && !turn.waitingOnHelpers) turn.helpersStartedAt = this.now();
-    if (!waiting) turn.helpersStartedAt = undefined;
+    turn.helpersStartedAt = waiting ? oldestSince ?? turn.helpersStartedAt ?? this.now() : undefined;
     turn.waitingOnHelpers = waiting;
     turn.lastEventAt = this.now();
   }

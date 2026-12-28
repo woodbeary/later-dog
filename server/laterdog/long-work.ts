@@ -72,7 +72,7 @@ export function stoppedWorkLine(by: HandoffEnd | undefined): string {
 }
 
 export function turnStallDetail(turn: WatchedTurn, stallMs: number, toolOverran: boolean): string {
-  if (turn.waitingOnHelpers) return "The helpers reached their time limit and were stopped";
+  if (turn.waitingOnHelpers) return "A side job ran longer than one may, so later.dog stopped the turn. Send a message to carry on.";
   if (toolOverran && toolRunningSince(turn) !== undefined) return "A tool kept running past its time limit, so the turn was stopped";
   return `no activity for ${Math.round(stallMs / 60_000)} minutes — the turn was stopped`;
 }

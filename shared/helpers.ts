@@ -25,6 +25,7 @@ export interface Helper {
   label: string;
   state: HelperState;
   background: boolean;
+  ambient?: boolean;
   startedAt: number;
   endedAt?: number;
   activity?: string;

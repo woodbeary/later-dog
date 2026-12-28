@@ -102,6 +102,7 @@ import { claudeRareToolsOnDemand } from "../laterdog/defer-by-model.ts";
 import { CLAUDE_PICKS_CACHE_LIFETIME, claudeCacheLifetime } from "../laterdog/cache-lifetime.ts";
 import { claudeCompactionSwitchedOff } from "../laterdog/native-compaction.ts";
 import { engineLossTold, helpersStoppedEvent } from "../laterdog/helpers-stopped.ts";
+import { HelperLimit, helperLimitMs, helperStoppedAtLimitLine, helperStopWaitMs, helperWouldNotStopLine, stopHelperRequest } from "../laterdog/helper-limit.ts";
 import { claudeApiErrorFrame } from "../laterdog/claude-api-error.ts";
 import { APPROVAL_REVIEW_MODEL } from "../laterdog/dog-writer.ts";
 import { RESUME_REJECTED } from "../../shared/resume-pickup.ts";
@@ -1165,7 +1166,8 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       helpers: ClaudeTasks;
       nativeActivity: ClaudeNativeActivity;
       contextAsk: EngineContextAsk;
-      helperTimer: ReturnType<typeof setTimeout> | null;
+      helperLimit: HelperLimit;
+      helperLimitReached?: boolean;
       repliedSinceResult: boolean;
       closing: boolean;
       stopAsked?: boolean;
@@ -1782,6 +1784,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
         throw error;
       }
       let markClosed!: () => void;
+      const helperMaxMs = helperLimitMs(input.environment.LATERDOG_HELPERS_MAX_MS ?? process.env.LATERDOG_HELPERS_MAX_MS);
       const session: Session = {
         closed: new Promise<void>((resolve) => { markClosed = resolve; }),
         child,
@@ -1807,7 +1810,20 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
           if (waiting.length < SEEN_BEFORE_FIRST_TURN) waiting.push(tell);
         }, { version: cliVersion?.join("."), sessionId: sessionId ?? newSessionId ?? undefined }),
         contextAsk: new EngineContextAsk((line) => writeEngineLine(child.stdin, line)),
-        helperTimer: null,
+        helperLimit: new HelperLimit({
+          maxMs: helperMaxMs,
+          waitMs: helperStopWaitMs(input.environment.LATERDOG_HELPER_STOP_WAIT_MS ?? process.env.LATERDOG_HELPER_STOP_WAIT_MS),
+          helpers: () => session.helpers.limited(),
+          askToStop: (taskId) => { void writeEngineLine(child.stdin, stopHelperRequest(taskId)); },
+          stopped: (label) => emit({ ...base(threadId, currentTurnId()), type: "runtime.notice", message: helperStoppedAtLimitLine(label, helperMaxMs) }),
+          wouldNotStop: (label) => {
+            session.helperLimitReached = true;
+            emit({ ...base(threadId, currentTurnId()), type: "runtime.error", message: helperWouldNotStopLine(label, helperMaxMs) });
+            const runningTurn = active.get(threadId);
+            if (runningTurn) runningTurn.stop("helper limit");
+            else { closeSession(threadId, "helper time limit"); stopSession(session); }
+          },
+        }),
         repliedSinceResult: false,
         closing: false,
         stderr: "",
@@ -1835,8 +1851,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
         const t = session.turn;
         if (!t || t.settled) return;
         t.settled = true;
-        if (session.helperTimer) clearTimeout(session.helperTimer);
-        session.helperTimer = null;
+        session.helperLimit.close();
         if (session.helpers.running()) {
           session.nativeActivity.stopAll();
           closeSession(threadId, "helpers stopped at turn end");
@@ -1973,21 +1988,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
           case "system":
             if (session.helpers.receive(o)) {
               if (session.helpers.running()) wakeEngine(threadId, session);
-              if (session.helpers.running() && !session.helperTimer) {
-                const helperMaxMs = Math.min(2_147_483_647, Math.max(1_000, Number(input.environment.LATERDOG_HELPERS_MAX_MS ?? process.env.LATERDOG_HELPERS_MAX_MS) || 4 * 60 * 60_000));
-                session.helperTimer = setTimeout(() => {
-                  if (!session.helpers.running()) return;
-                  emit({ ...base(threadId, currentTurnId()), type: "runtime.error", message: "Your helpers reached their time limit and are being stopped." });
-                  const runningTurn = active.get(threadId);
-                  if (runningTurn) runningTurn.stop("helper limit");
-                  else { closeSession(threadId, "helper time limit"); stopSession(session); }
-                }, helperMaxMs);
-                session.helperTimer.unref?.();
-              }
-              if (!session.helpers.running() && session.helperTimer) {
-                clearTimeout(session.helperTimer);
-                session.helperTimer = null;
-              }
+              session.helperLimit.check();
               break;
             }
             if (o.subtype === "init") {
@@ -2340,13 +2341,12 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
         closeFinalized = true;
         if (confirmed) warmEngines.release(ownershipKey(threadId), session);
         if (!confirmed) emit({ ...base(threadId, currentTurnId()), type: "runtime.notice", message: leftoverProgramsNotice("Claude Code"), leftRunning: { engine: "Claude Code", group: child.pid } });
-        if (session.helperTimer) clearTimeout(session.helperTimer);
-        session.helperTimer = null;
+        session.helperLimit.close();
         const lostWhy = botId ? poolLossCause(botId, threadId) : null;
         const helpersStopped = helpersStoppedEvent(session.helpers.stopAll(), session.stopAsked === true && lostWhy === null, lostWhy === null ? undefined : whenPoolLost(lostWhy));
         const lossTold = engineLossTold(helpersStopped, lostWhy);
         session.nativeActivity.stopAll();
-        if (helpersStopped) emit({ ...base(threadId, currentTurnId()), ...helpersStopped });
+        if (helpersStopped && !session.helperLimitReached) emit({ ...base(threadId, currentTurnId()), ...helpersStopped });
         if (session.turn?.stopRequested && !session.turn.settled) {
           settle(false, "interrupted");
         } else if (session.turn?.freshSignIn && !session.turn.settled && !(retryState.get(threadId)?.cancelled)) {

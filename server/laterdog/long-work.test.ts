@@ -70,7 +70,7 @@ describe("timeouts are timeouts", () => {
     const turn = { threadId: "t", botId: "b", startedAt: 0, lastEventAt: 0, waitingOnHuman: false, waitingOnComputer: false, waitingOnHelpers: false };
     expect(turnStallDetail(turn, 20 * 60_000, false)).toBe("no activity for 20 minutes — the turn was stopped");
     expect(turnStallDetail({ ...turn, toolsRunning: new Map([["bash", 0]]) }, 20 * 60_000, true)).toBe("A tool kept running past its time limit, so the turn was stopped");
-    expect(turnStallDetail({ ...turn, waitingOnHelpers: true }, 20 * 60_000, false)).toBe("The helpers reached their time limit and were stopped");
+    expect(turnStallDetail({ ...turn, waitingOnHelpers: true }, 20 * 60_000, false)).toBe("A side job ran longer than one may, so later.dog stopped the turn. Send a message to carry on.");
   });
 });
 
