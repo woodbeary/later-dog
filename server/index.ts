@@ -652,7 +652,7 @@ import { LocalVmLease, LocalVmLeasePool } from "./local-vm-lease.ts";
 import { LocalVmSeatPool, type LocalVmSeatHolder } from "./local-vm-seat-pool.ts";
 import { RepeatDetector, callKey, repeatedCallLine } from "./repeat-detector.ts";
 import { permissionCallKey } from "./laterdog/repeated-tool-call.ts";
-import { SameAnswerLoop, sameAnswerLine, type SameAnswerLoopFound } from "./laterdog/same-answer-loop.ts";
+import { SameAnswerLoop, sameAnswerLine, sameAnswerNote, type SameAnswerLoopFound } from "./laterdog/same-answer-loop.ts";
 import { redactSecretsInText } from "./redact.ts";
 import * as vps from "./vps-computer.ts";
 import { RoutineManager, type Routine, type RoutineGoalStatus, type RoutineRun, type RoutineRunOn, type RoutineRunTrigger } from "./routines.ts";
@@ -9845,6 +9845,11 @@ bus.subscribe((event: RuntimeEvent) => {
 function endSameAnswerLoop(threadId: string, found: SameAnswerLoopFound | undefined): void {
   const bot = found ? directTurnBots.get(threadId) : undefined;
   if (!found || !bot) return;
+  if (found.step === "nudge") {
+    const adapter = runningTurnInstance(botForThread(bot.id, threadId), threadId)?.adapter;
+    if (adapter?.capabilities.queueing) void adapter.steer?.(threadId, sameAnswerNote(found)).catch(() => {});
+    return;
+  }
   const line = sameAnswerLine(bot.name, found);
   store.appendMessage(threadId, { role: "bot", kind: "activity", tool: failedTurnTool(line, { written: true }) });
   void interruptDirectThread(bot.id, threadId).catch(() => {});

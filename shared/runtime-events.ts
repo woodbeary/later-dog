@@ -111,7 +111,7 @@ export type RuntimeEvent = RuntimeEventBase &
         touches?: ToolTouch;
       }
     | { type: "item.updated"; itemType: "tool" | "reasoning"; tokens?: number | null }
-    | { type: "item.completed"; itemType: "tool"; ok: boolean; output?: string }
+    | { type: "item.completed"; itemType: "tool"; ok: boolean; output?: string; answerDigest?: string }
     | { type: "item.completed"; itemType: "assistant_text"; text: string }
     | { type: "item.completed"; itemType: "assistant_image"; data: string; alt?: string }
     | { type: "content.delta"; streamKind: "assistant_text" | "reasoning_text"; delta: string; summary?: boolean }
