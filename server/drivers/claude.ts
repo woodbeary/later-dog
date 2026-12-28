@@ -97,7 +97,7 @@ import { helperContractArgs, helperContractWanted, helperFlagRefused, SUBAGENT_P
 import { disallowedWithOnePlan, hasSetPlan } from "../laterdog/one-plan.ts";
 import { claudeCommandEnvironment } from "../laterdog/claude-command-environment.ts";
 import { agentsServerLaunch } from "../laterdog/tool-loading.ts";
-import { claudeResumeArgs, claudeWindowEnvironment } from "../laterdog/claude-launch.ts";
+import { claudeFamilyEnvironment, claudeResumeArgs, claudeWindowEnvironment } from "../laterdog/claude-launch.ts";
 import { claudeRareToolsOnDemand } from "../laterdog/defer-by-model.ts";
 import { CLAUDE_PICKS_CACHE_LIFETIME, claudeCacheLifetime } from "../laterdog/cache-lifetime.ts";
 import { claudeCompactionSwitchedOff } from "../laterdog/native-compaction.ts";
@@ -1539,6 +1539,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       if (cacheLifetime) env.CLAUDE_CODE_PROMPT_CACHE_TTL = cacheLifetime;
       Object.assign(env, quietWorkEnvironment(turn.quietWork), chatEngineEnvironment(threadId, env));
       Object.assign(env, claudeHelperEnvironment(turnModel, turn.helperModel, { custom: Boolean(config.managed) || injected.injected }));
+      Object.assign(env, claudeFamilyEnvironment({ version: cliVersion, newestFirst: STATIC_CLAUDE_MODELS.options.map((option) => option.id), custom: Boolean(config.managed) || injected.injected, env: { ...env, ...authSettings.env } }));
       Object.assign(env, claudeWindowEnvironment({ model: injected.model, injected: injected.injected, env: { ...env, ...authSettings.env } }));
       const cwd = turn.cwd ?? homedir();
       workFolders.set(threadId, cwd);
