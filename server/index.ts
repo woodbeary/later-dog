@@ -138,6 +138,7 @@ import { createHealthReader, createHealthReaderKeyRoutes } from "./laterdog/heal
 import { bindDiagnostics, noteDiagnostic } from "./laterdog/diagnostics-journal.ts";
 import { noteLeftRunning } from "./laterdog/left-running.ts";
 import { noticeRow } from "./laterdog/engine-left-running.ts";
+import { HELPER_LIMIT_BACKSTOP_MS, helperLimitMs } from "./laterdog/helper-limit.ts";
 import { noteNudge } from "./laterdog/nudge-diagnostics.ts";
 import { accountCause, errorClass, signInCause, type BenchWhy } from "./laterdog/account-journal.ts";
 import { TurnRecords } from "./laterdog/turn-record.ts";
@@ -6784,7 +6785,7 @@ function announceHelpersChanged(threadId: string): void {
   botBroadcasts.soon(owner.id);
 }
 const watchdog = new TurnWatchdog({
-  helpersMaxMs: Math.max(1_000, Number(process.env.LATERDOG_HELPERS_MAX_MS) || 4 * 60 * 60_000),
+  helpersMaxMs: helperLimitMs(process.env.LATERDOG_HELPERS_MAX_MS) + HELPER_LIMIT_BACKSTOP_MS,
   stallMs: TURN_STALL_MS,
   checkMs: 60_000,
   onStall: (turn) => {
@@ -6860,14 +6861,14 @@ bus.subscribe((event: RuntimeEvent) => {
   const nativeBefore = nativeRuns.runningCount(event.threadId);
   nativeRuns.observe(event);
   if (event.type === "native.observed") {
-    watchdog.setWaitingOnHelpers(event.threadId, helperBoard.running(event.threadId) || nativeRuns.running(event.threadId));
+    watchdog.setWaitingOnHelpers(event.threadId, helperBoard.running(event.threadId) || nativeRuns.running(event.threadId), helperBoard.oldestRunningSince(event.threadId));
     if (nativeRuns.runningCount(event.threadId) !== nativeBefore || liveSteps.due(event.threadId)) announceHelpersChanged(event.threadId);
   }
   if (event.type === "turn.started") helperBoard.start(event.threadId);
   if (event.type === "helper.updated") {
     const before = helperBoard.runningCount(event.threadId);
     helperBoard.update(event.threadId, event.helper);
-    watchdog.setWaitingOnHelpers(event.threadId, helperBoard.running(event.threadId) || nativeRuns.running(event.threadId));
+    watchdog.setWaitingOnHelpers(event.threadId, helperBoard.running(event.threadId) || nativeRuns.running(event.threadId), helperBoard.oldestRunningSince(event.threadId));
     if (helperBoard.runningCount(event.threadId) !== before || nativeRuns.runningCount(event.threadId) !== nativeBefore) announceHelpersChanged(event.threadId);
   }
   if (event.type === "turn.completed") helperBoard.settle(event.threadId);
@@ -9148,7 +9149,7 @@ bus.subscribe(guardTurnEnd((event: RuntimeEvent) => {
       break;
     case "runtime.error": {
       const tool = failedTurnTool(event.message, { ...event, who: bot?.name ?? speaker?.name, quota: event.quota && { ...event.quota, instanceId: event.providerInstanceId } });
-      const trouble = bot && event.providerInstanceId ? troubleKind({ quota: event.quota, setup: event.setup, message: event.message }) : undefined;
+      const trouble = bot && event.providerInstanceId && !event.written ? troubleKind({ quota: event.quota, setup: event.setup, message: event.message }) : undefined;
       if (trouble) accountBattery.noteTrouble(event.providerInstanceId!, trouble, event.threadId, event.message);
       const earlier = trouble ? earlierTrouble(store.activePath(event.threadId), event.providerInstanceId!, trouble) : undefined;
       if (earlier) store.patchMessage(event.threadId, earlier.row.id, { tool: foldedTroubleTool(earlier.row.tool ?? {}) });
@@ -9159,8 +9160,8 @@ bus.subscribe(guardTurnEnd((event: RuntimeEvent) => {
         setupFailedTurns.set(event.threadId, event.providerInstanceId);
         setupFailureWhy.set(event.threadId, { cause: accountCause(event.cause) ?? signInCause(event.message), errorClass: errorClass(event.message, accountCause(event.cause)), threadId: event.threadId, botId: bot.id });
       }
-      if (bot && !event.setup && !event.quota) rateBackoff.note(event.threadId, event.message);
-      if (bot) contextCarry.note(event.threadId, event.message);
+      if (bot && !event.setup && !event.quota && !event.written) rateBackoff.note(event.threadId, event.message);
+      if (bot && !event.written) contextCarry.note(event.threadId, event.message);
       break;
     }
     case "thread.token-usage.updated":

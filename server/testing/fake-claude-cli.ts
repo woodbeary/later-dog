@@ -1006,6 +1006,7 @@ process.stdin.on("data", (c) => {
     } catch {
       continue;
     }
+    if (playPuppies.stopRequest(prompt)) continue;
     if (answerControlRequest(prompt, { mode: fakeContextMode(process.env.FAKE_CLAUDE_CONTEXT), turnsPlayed, seenFile: process.env.FAKE_CLAUDE_CONTEXT_SEEN, frame: fakeContextFrame(process.env.FAKE_CLAUDE_MODEL_WINDOW, argAfter("--autocompact")) }, out)) continue;
     if (turnRunning || lateTurnWaiting) {
       if (process.env.FAKE_CLAUDE_LATE_STEER_GATE) lateSteers.push(prompt);

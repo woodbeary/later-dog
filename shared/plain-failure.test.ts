@@ -61,7 +61,7 @@ const REASONS: ReadonlyArray<readonly [string, string, boolean]> = [
 const UNCHANGED = [
   "Your Pro plan includes 2 cloud computers at once. Delete one to start another.",
   "Codex automatic review timed out: \"rm -rf build\". Action did not run. Retry stays Auto. Select Ask for human approval in approval settings.",
-  "Your helpers reached their time limit and are being stopped.",
+  "A side job ran longer than one may, so later.dog stopped the turn. Send a message to carry on.",
   "A tool kept running past its time limit, so the turn was stopped",
   "2 helpers stopped when this turn ended.",
   "Scout's model is unavailable",

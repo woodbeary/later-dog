@@ -14,8 +14,13 @@ meanwhile reaches the engine at once and is answered. When the last background
 task finishes, Claude replies on its own and then emits a result with
 `origin.kind = "task-notification"`; that closes the turn without asking again.
 If Claude ends such a round without replying, later.dog asks it once to review
-the results and reply. Stop ends the turn with every background task, and helpers
-are stopped after `LATERDOG_HELPERS_MAX_MS` (four hours by default).
+the results and reply. Stop ends the turn with every background task. Each helper
+or background command may run for `LATERDOG_HELPERS_MAX_MS` (four hours by
+default), counted from its own start: later.dog asks Claude to stop that one
+(`stop_task`), says so in one line, and the turn carries on. A task still running
+30 seconds later (`LATERDOG_HELPER_STOP_WAIT_MS`) ends the whole turn, again with
+one line. The turn watchdog is a backstop for engines without their own limit and
+acts five minutes later.
 Asynchronous work across bots still uses later.dog's `coordinate_bots` path,
 which owns each recipient's turn, approvals, and the result that resumes the
 sender. This does not change approval modes or disable sandbox protections.

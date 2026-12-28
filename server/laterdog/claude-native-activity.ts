@@ -213,6 +213,9 @@ export class ClaudeNativeActivity {
       const knownState = earlier && terminal(earlier.state) && !terminal(memberState) ? earlier.state : memberState;
       this.actor({ ...earlier, id: memberActorId, parentId: actorId, kind: "subagent", label: text(member.label, 160) || earlier?.label || "Workflow agent", state: knownState, nativeId: memberId, nativeThreadId: this.sessionId, generation, task: text(member.phaseTitle, 500) ?? earlier?.task, activity: text(member.lastToolSummary ?? member.lastToolName, 500), startedAt: earlier?.startedAt ?? this.now(), ...(terminal(knownState) ? { endedAt: earlier?.endedAt ?? this.now() } : {}), canStop: false });
     }
+    if (terminal(state)) for (const member of this.actors.values()) {
+      if (member.parentId === actorId && member.id.startsWith("claude-workflow-agent-") && !terminal(member.state)) this.actor({ ...member, state, endedAt: this.now() });
+    }
     const usage = fields(event.usage);
     if (count(usage.total_tokens) !== undefined) this.activity({ id: `claude-usage-${id(actorId)}`, actorId, kind: "notice", label: "Reported task usage", state: "done", startedAt: actor.startedAt, endedAt: this.now(), output: `${usage.total_tokens} total tokens${count(usage.tool_uses) !== undefined ? ` · ${usage.tool_uses} tool uses` : ""}${count(usage.duration_ms) !== undefined ? ` · ${usage.duration_ms} ms` : ""}` });
   }

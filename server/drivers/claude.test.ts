@@ -42,6 +42,7 @@ import { guidanceParts } from "../laterdog/dog-guidance.ts";
 import { buildSystemPrompt, userProfileSystemPrompt } from "../system-prompt.ts";
 import * as localInject from "./local-inject.ts";
 import { readJsonLines, parseJsonLines } from "../testing/json-lines.ts";
+import { helperStoppedAtLimitLine, helperWouldNotStopLine } from "../laterdog/helper-limit.ts";
 
 const FAKE_CLI = join(dirname(fileURLToPath(import.meta.url)), "..", "testing", "fake-claude-cli.ts");
 const dumpedPid = (dump: string): number => JSON.parse(readFileSync(dump, "utf8")).pid;
@@ -2618,22 +2619,46 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     expect(readFileSync(prompts, "utf8")).not.toContain("Your background helpers have finished");
   });
 
-  it.each([
-    ["the person's stop", "stop", "runtime.notice", []],
-    ["the helper time limit", "cap", "runtime.error", ["Your helpers reached their time limit and are being stopped.", "2 helpers stopped when this turn ended."]],
-  ] as const)("reports helpers stopped by %s", async (_label, reason, kind, errors) => {
-    await create("puppies", { FAKE_CLAUDE_PUPPIES_GATE: join(scratch, "never"), ...(reason === "cap" ? { LATERDOG_HELPERS_MAX_MS: "1000" } : {}) });
+  it("reports helpers stopped by the person's stop", async () => {
+    await create("puppies", { FAKE_CLAUDE_PUPPIES_GATE: join(scratch, "never") });
     await instance.adapter.sendTurn({ threadId: "t-stop-puppies", text: "Check these notes" });
     await recorder.until(e => e.type === "item.completed" && e.itemType === "assistant_text" && e.text.includes("working now"));
-    if (reason === "stop") await instance.adapter.interruptTurn("t-stop-puppies");
+    await instance.adapter.interruptTurn("t-stop-puppies");
     expect(await recorder.until(e => e.type === "turn.completed")).toMatchObject({ ok: false, stopReason: "interrupted" });
     expect(recorder.events.filter(e => e.type === "helper.updated" && e.helper.state === "stopped")).toHaveLength(2);
-    expect(recorder.events).toContainEqual(expect.objectContaining({ type: kind, message: "2 helpers stopped when this turn ended." }));
-    expect(recorder.events.flatMap(e => e.type === "runtime.error" ? [e.message] : [])).toEqual(errors);
+    expect(recorder.events).toContainEqual(expect.objectContaining({ type: "runtime.notice", message: "2 helpers stopped when this turn ended." }));
+    expect(recorder.events.flatMap(e => e.type === "runtime.error" ? [e.message] : [])).toEqual([]);
     const ended = recorder.events.findIndex(e => e.type === "turn.completed");
     const nativeStates = new Map(recorder.events.slice(0, ended).flatMap(e => e.type === "native.observed" && e.observation.kind === "actor" && e.observation.actor.kind !== "parent" ? [[e.observation.actor.id, e.observation.actor.state] as const] : []));
     expect(nativeStates.size).toBeGreaterThan(1);
     expect([...nativeStates.values()]).toEqual(Array(nativeStates.size).fill("stopped"));
+  });
+
+  it("stops only the helper that reached the time limit, says so once for each, and lets the turn carry on", async () => {
+    await create("puppies", { FAKE_CLAUDE_PUPPIES_GATE: join(scratch, "never"), LATERDOG_HELPERS_MAX_MS: "1000" });
+    await instance.adapter.sendTurn({ threadId: "t-limit-puppies", text: "Check these notes" });
+    expect(await recorder.until(e => e.type === "turn.completed")).toMatchObject({ ok: true });
+    expect(recorder.events.flatMap(e => e.type === "runtime.notice" ? [e.message] : [])).toEqual([
+      helperStoppedAtLimitLine("Survey the notes", 1_000),
+      helperStoppedAtLimitLine("Draft and check", 1_000),
+    ]);
+    expect(recorder.events.flatMap(e => e.type === "runtime.error" ? [e.message] : [])).toEqual([]);
+  });
+
+  it("carries a held turn on when the engine says nothing after a stop", async () => {
+    await create("puppies", { FAKE_CLAUDE_PUPPIES_GATE: join(scratch, "never"), FAKE_CLAUDE_PUPPIES_SILENT_STOP: "1", LATERDOG_HELPERS_MAX_MS: "1000", LATERDOG_HELPER_STOP_WAIT_MS: "200" });
+    await instance.adapter.sendTurn({ threadId: "t-silent-puppies", text: "Check these notes" });
+    expect(await recorder.until(e => e.type === "turn.completed")).toMatchObject({ ok: true });
+    expect(recorder.events).toContainEqual(expect.objectContaining({ type: "item.completed", itemType: "assistant_text", text: expect.stringContaining("Both helpers are back") }));
+    expect(recorder.events.flatMap(e => e.type === "runtime.error" ? [e.message] : [])).toEqual([]);
+  });
+
+  it("stops the turn with a single line when a helper over the time limit will not stop", async () => {
+    await create("puppies", { FAKE_CLAUDE_PUPPIES_GATE: join(scratch, "never"), FAKE_CLAUDE_PUPPIES_DEAF: "1", LATERDOG_HELPERS_MAX_MS: "1000", LATERDOG_HELPER_STOP_WAIT_MS: "200" });
+    await instance.adapter.sendTurn({ threadId: "t-deaf-puppies", text: "Check these notes" });
+    expect(await recorder.until(e => e.type === "turn.completed")).toMatchObject({ ok: false, stopReason: "interrupted" });
+    expect(recorder.events.filter(e => e.type === "runtime.error")).toEqual([expect.objectContaining({ message: helperWouldNotStopLine("Survey the notes", 1_000), written: true })]);
+    expect(recorder.events.flatMap(e => e.type === "runtime.notice" ? [e.message] : [])).toEqual([]);
   });
 
   it("tells of helpers stopped when the person stops a turn on a warm engine as a notice, and writes no error", async () => {

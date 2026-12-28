@@ -28,5 +28,9 @@ export class HelperBoard {
     return { helpers: Object.fromEntries([...this.threads].filter(([id]) => visible(id)).map(([id, entry]) => [id, entry.helpers])) };
   }
   running(threadId: string): boolean { return this.runningCount(threadId) > 0; }
+  oldestRunningSince(threadId: string): number | undefined {
+    const started = (this.threads.get(threadId)?.helpers ?? []).filter(helper => helper.state === "running" && !helper.ambient).map(helper => helper.startedAt);
+    return started.length ? Math.min(...started) : undefined;
+  }
   runningCount(threadId: string): number { return this.threads.get(threadId)?.helpers.filter(helper => helper.state === "running").length ?? 0; }
 }

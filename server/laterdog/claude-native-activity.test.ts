@@ -217,6 +217,13 @@ describe("Claude native activity", () => {
     expect(parent.usage?.output).toBeUndefined();
   });
 
+  it("closes out the workflow's own agents when the workflow is stopped without a last report from them", () => {
+    const f = fixture();
+    f.native.receive(start("workflow", "01", { task_type: "local_workflow", workflow_progress: [{ type: "workflow_agent", agentId: "checker", label: "Checker", state: "running" }] }));
+    f.native.receive({ type: "system", subtype: "task_updated", task_id: "workflow", patch: { status: "killed" } });
+    expect(f.actors().filter(actor => actor.label === "Checker").at(-1)).toMatchObject({ state: "stopped", endedAt: expect.any(Number) });
+  });
+
   it("ends parent retries and thinking estimates only when parent work resumes", () => {
     const f = fixture();
     f.native.receive({ type: "system", subtype: "api_retry", uuid: "retry", attempt: 1 });

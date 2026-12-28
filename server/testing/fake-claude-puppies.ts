@@ -25,7 +25,12 @@ function positive(value: string | undefined, fallback: number): number {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
 }
 
-export function createPuppies(host: PuppiesHost): (promptText: string) => void {
+export interface Puppies {
+  (promptText: string): void;
+  stopRequest(message: unknown): boolean;
+}
+
+export function createPuppies(host: PuppiesHost): Puppies {
   const env = host.env ?? process.env;
   const tickMs = positive(env.FAKE_CLAUDE_PUPPIES_TICK_MS, 1_000);
   const runMs = positive(env.FAKE_CLAUDE_PUPPIES_MS, 60_000);
@@ -38,6 +43,8 @@ export function createPuppies(host: PuppiesHost): (promptText: string) => void {
   const foreground = env.FAKE_CLAUDE_PUPPIES_FOREGROUND === "1";
   const reportsItself = env.FAKE_CLAUDE_PUPPIES_REPORTS_ITSELF === "1";
   const notes = env.FAKE_CLAUDE_PUPPIES_NOTES === "1";
+  const deaf = env.FAKE_CLAUDE_PUPPIES_DEAF === "1";
+  const silentStop = env.FAKE_CLAUDE_PUPPIES_SILENT_STOP === "1";
   const { out } = host;
   let stage: Stage = "idle";
   let round = 0;
@@ -205,7 +212,28 @@ export function createPuppies(host: PuppiesHost): (promptText: string) => void {
       waitFor(flowGate, staggerMs, () => finishTask("flow"));
     });
   };
-  return (promptText) => {
+  const stopTask = (which: "agent" | "flow") => {
+    const taskId = ids()[which];
+    if (which === "agent") agentDone = true;
+    else flowDone = true;
+    system("task_updated", { task_id: taskId, patch: { status: "killed", end_time: Date.now() } });
+    system("task_notification", { task_id: taskId, status: "stopped", summary: "Stopped", output_file: join(tmpdir(), `fake-claude-${taskId}.output`) });
+    system("background_tasks_changed", { tasks: running() });
+    if (!silentStop) notificationResult();
+    if (!agentDone || !flowDone) return;
+    if (ticker) clearInterval(ticker);
+    ticker = null;
+    stage = "done";
+  };
+  const stopRequest = (message: unknown): boolean => {
+    const { type, request } = (message ?? {}) as { type?: string; request?: { subtype?: string; task_id?: string } };
+    if (type !== "control_request" || request?.subtype !== "stop_task") return false;
+    const { agent, flow } = ids();
+    if (!deaf && request.task_id === agent && !agentDone) stopTask("agent");
+    if (!deaf && request.task_id === flow && !flowDone) stopTask("flow");
+    return true;
+  };
+  const prompted = (promptText: string) => {
     if (stage === "idle") {
       launch();
       return;
@@ -219,4 +247,5 @@ export function createPuppies(host: PuppiesHost): (promptText: string) => void {
     say(backMessage());
     result();
   };
+  return Object.assign(prompted, { stopRequest });
 }
