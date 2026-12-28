@@ -1818,14 +1818,14 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
           stopped: (label) => emit({ ...base(threadId, currentTurnId()), type: "runtime.notice", message: helperStoppedAtLimitLine(label, helperMaxMs) }),
           wouldNotStop: (label) => {
             session.helperLimitReached = true;
-            emit({ ...base(threadId, currentTurnId()), type: "runtime.error", message: helperWouldNotStopLine(label, helperMaxMs) });
+            emit({ ...base(threadId, currentTurnId()), type: "runtime.error", message: helperWouldNotStopLine(label, helperMaxMs), written: true });
             const runningTurn = active.get(threadId);
             if (runningTurn) runningTurn.stop("helper limit");
             else { closeSession(threadId, "helper time limit"); stopSession(session); }
           },
           unanswered: () => {
             const held = session.turn;
-            if (!held?.deferred || held.settled || held.stopRequested || session.closing || session.helpers.backgroundRunning()) return;
+            if (!held?.deferred || held.settled || held.stopRequested || session.closing || session.helpers.running()) return;
             if (!continueAfterHelpers(HELPER_LIMIT_FOLLOW_UP)) settleResult(held.deferred);
           },
         }),

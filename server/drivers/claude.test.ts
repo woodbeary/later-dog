@@ -2657,7 +2657,7 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     await create("puppies", { FAKE_CLAUDE_PUPPIES_GATE: join(scratch, "never"), FAKE_CLAUDE_PUPPIES_DEAF: "1", LATERDOG_HELPERS_MAX_MS: "1000", LATERDOG_HELPER_STOP_WAIT_MS: "200" });
     await instance.adapter.sendTurn({ threadId: "t-deaf-puppies", text: "Check these notes" });
     expect(await recorder.until(e => e.type === "turn.completed")).toMatchObject({ ok: false, stopReason: "interrupted" });
-    expect(recorder.events.flatMap(e => e.type === "runtime.error" ? [e.message] : [])).toEqual([helperWouldNotStopLine("Survey the notes", 1_000)]);
+    expect(recorder.events.filter(e => e.type === "runtime.error")).toEqual([expect.objectContaining({ message: helperWouldNotStopLine("Survey the notes", 1_000), written: true })]);
     expect(recorder.events.flatMap(e => e.type === "runtime.notice" ? [e.message] : [])).toEqual([]);
   });
 

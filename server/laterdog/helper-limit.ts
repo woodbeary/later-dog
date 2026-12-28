@@ -52,8 +52,9 @@ export function helperWouldNotStopLine(label: string, maxMs: number): string {
   return `“${named(label)}” ran past ${plainDuration(maxMs)}, the longest one side job may run, and would not stop, so the whole turn was stopped. Send a message to carry on.`;
 }
 
-function engineSpoke(frame: unknown): boolean {
-  const { type, subtype } = (frame ?? {}) as { type?: unknown; subtype?: unknown };
+interface EngineFrame { type?: unknown; subtype?: unknown; parent_tool_use_id?: unknown }
+
+function engineSpoke({ type, subtype }: EngineFrame): boolean {
   return type === "assistant" || type === "stream_event" || type === "result" || (type === "system" && subtype === "init");
 }
 
@@ -61,6 +62,7 @@ export class HelperLimit {
   private due: ReturnType<typeof setTimeout> | null = null;
   private dueFor: string | null = null;
   private silence: ReturnType<typeof setTimeout> | null = null;
+  private betweenRounds = false;
   private over = false;
   private readonly asked = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly host: HelperLimitHost;
@@ -92,8 +94,11 @@ export class HelperLimit {
     this.due.unref?.();
   }
 
-  heard(frame: unknown): void {
-    if (this.silence && engineSpoke(frame)) this.hush();
+  heard(value: unknown): void {
+    const frame = (value ?? {}) as EngineFrame;
+    if (!engineSpoke(frame)) return;
+    if (!frame.parent_tool_use_id) this.betweenRounds = frame.type === "result";
+    this.hush();
   }
 
   close(): void {
@@ -130,7 +135,7 @@ export class HelperLimit {
     this.hush();
     this.silence = setTimeout(() => {
       this.silence = null;
-      this.host.unanswered();
+      if (this.betweenRounds) this.host.unanswered();
     }, this.host.waitMs);
     this.silence.unref?.();
   }

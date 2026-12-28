@@ -66,12 +66,25 @@ describe("how long one helper may run", () => {
 
   it("carries the turn on itself when the engine says nothing after a stop", () => {
     const dog = rig();
+    dog.limit.heard({ type: "result" });
     dog.start("command");
     dog.pass(4 * HOUR);
+    dog.limit.heard({ type: "assistant", parent_tool_use_id: "tu-helper" });
     dog.end("command", "stopped");
     dog.limit.heard({ type: "system", subtype: "task_notification" });
     dog.pass(30_000);
     expect(dog.unanswered).toHaveLength(1);
+  });
+
+  it("never interrupts a dog that is in the middle of a round, however quiet", () => {
+    const dog = rig();
+    dog.limit.heard({ type: "result" });
+    dog.start("command");
+    dog.limit.heard({ type: "system", subtype: "init" });
+    dog.pass(4 * HOUR);
+    dog.end("command", "stopped");
+    dog.pass(HOUR);
+    expect(dog.unanswered).toEqual([]);
   });
 
   it("leaves the turn to the engine when it speaks after a stop", () => {
