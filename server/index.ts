@@ -9370,12 +9370,13 @@ bus.subscribe(guardTurnEnd((event: RuntimeEvent) => {
         };
         const tokens = event.usage ?? lastReported;
         const contextModel = store.taskByThread(bot.id, event.threadId)?.modelSelection?.model ?? bot.modelSelection.model;
+        const measuredEngine = registry.get(event.providerInstanceId ?? directTurnBots.get(event.threadId)?.modelSelection.instanceId ?? store.taskByThread(bot.id, event.threadId)?.modelSelection?.instanceId ?? bot.modelSelection.instanceId)?.driverKind;
         store.addTaskUsage(bot.id, event.threadId, {
           input: tokens?.input,
           output: tokens?.output,
           cachedInput: tokens?.cachedInput,
           costUsd: event.cost ?? null,
-          context: { tokens: lastContext?.tokens, window: lastContext?.window ?? modelContextWindow(contextModel), windowSource: lastContext?.window ? "provider" : "model" },
+          context: { tokens: lastContext?.tokens, window: lastContext?.window ?? modelContextWindow(contextModel), windowSource: lastContext?.window ? "provider" : "model", engine: measuredEngine },
         });
         const settledTask = store.taskByThread(bot.id, event.threadId);
         const selection = settledTask?.modelSelection ?? bot.modelSelection;

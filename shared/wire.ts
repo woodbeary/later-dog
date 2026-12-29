@@ -82,7 +82,7 @@ export interface TaskUsage {
   costUsd: number | null;
   turns: number;
   lastTurn?: { input: number; output: number; cachedInput?: number; costUsd: number | null };
-  context?: { tokens: number; window?: number; windowSource?: "provider" | "model" };
+  context?: { tokens: number; window?: number; windowSource?: "provider" | "model"; engine?: string };
 }
 
 export interface GroupThreadUsage extends TaskUsage {
