@@ -185,6 +185,23 @@ describe("reading a request", () => {
       expect(readsAsCorrection(text), text).toBe(false);
     }
   });
+
+  it("reads casual confusion and pushback as a correction, not as approval", () => {
+    for (const text of [
+      "wdym", "lol wdym", "what do you mean?", "i don't follow", "I don’t get it", "ok i don't understand what this is for",
+      "i'm not following", "im confused", "i am lost here", "that doesn't make sense", "maybe you're missing the point",
+      "maybe ur overthinking this", "ok why would you do it that way", "why did you delete that", "don’t add emojis",
+    ]) {
+      expect(readsAsCorrection(text), text).toBe(true);
+    }
+    for (const text of [
+      "ok thanks", "yes. lol", "oh wait", "oh no", "i get it now", "maybe you're right, do that", "maybe ur right",
+      "maybe you're not wrong", "i don't get paid until friday", "i don't follow that account", "i'm not getting any younger",
+      "i'm lost without this, thank you", "why did you pick that one? love it", "don’t worry",
+    ]) {
+      expect(readsAsCorrection(text), text).toBe(false);
+    }
+  });
 });
 
 describe("mining the owner's turns", () => {

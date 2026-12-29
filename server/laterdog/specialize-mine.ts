@@ -102,10 +102,32 @@ const CORRECTION = new RegExp(
   "i",
 );
 
+const FILLER = "(?:(?:lol|haha|ok(?:ay)?|oh|wait|so|but|hm+)\\b[,.!]*\\s+)*";
+const NOTHING_MORE = "(?=\\s*(?:$|[.,!?…]|(?:what|why|how|at all|tbh|lol)\\b))";
+
+const PUSHBACK = new RegExp(
+  "^\\s*" + FILLER + "(?:" + [
+    "wdym\\b",
+    "what do (?:you|u) mean\\b",
+    "i (?:still )?(?:don'?t|do not) (?:even )?(?:follow|get|understand)(?: (?:it|this|that|you|u))?" + NOTHING_MORE,
+    "(?:i'?m|i am) (?:still )?not (?:understanding|following|getting)(?: (?:it|this|that|you|u))?" + NOTHING_MORE,
+    "(?:i'?m|i am) (?:so |still )?confused\\b",
+    "(?:i'?m|i am) (?:so |still )?lost(?=\\s*(?:$|[.,!?…]|(?:here|now|lol)\\b))",
+    "(?:that|this|it) (?:still )?(?:doesn'?t|does not) (?:make sense|explain)\\b",
+    "maybe (?:you'?re|you are|u'?re|ur) (?:just )?(?:too|wrong|missing|misunderstanding|overthinking|focused|focusing|not (?:getting|understanding|following|seeing))\\b",
+    "why would (?:you|u)\\b",
+    "why did (?:you|u) (?:just |even )?(?:do|delete|remove|change|send|stop|skip|ignore)\\b",
+  ].join("|") + ")",
+  "i",
+);
+
 const NEGATIVE = ["👎", "❌", "🙅", "😡"];
 const POSITIVE = ["👍", "❤", "🎉", "✅", "🔥", "💯"];
 
-export const readsAsCorrection = (text: string): boolean => CORRECTION.test(text);
+export function readsAsCorrection(text: string): boolean {
+  const plain = text.replaceAll("’", "'");
+  return CORRECTION.test(plain) || PUSHBACK.test(plain);
+}
 
 function clip(text: string, limit: number): string {
   const trimmed = text.trim();
