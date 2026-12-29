@@ -8,6 +8,7 @@ import { expect, it } from "vitest";
 import { launchVerificationServer, runControlLaterDog, verificationServerEnvironment } from "../../scripts/control-laterdog.ts";
 import { waitForExit } from "../testing/cleanup.ts";
 import { readJsonLines } from "../testing/json-lines.ts";
+import { PROMISE_NUDGE } from "./promise-nudge.ts";
 import { STOPPED_HELPERS_NOTE } from "./resume-helpers.ts";
 
 const CLAUDE = { instanceId: "claude", model: "claude-sonnet-5" };
@@ -99,5 +100,53 @@ it.skipIf(process.platform === "win32")("lets a dog picked up after a restart me
     await fixture.close();
     rmSync(scratch, { recursive: true, force: true });
     console.info(JSON.stringify({ logPath, fixtureRemoved: !existsSync(dataDir) }));
+  }
+}, 180_000);
+
+it.skipIf(process.platform === "win32")("still holds the third round of a turn later.dog starts with a note that stops no helpers", async () => {
+  const scratch = mkdtempSync(join(tmpdir(), "laterdog-nudged-"));
+  const promptsPath = join(scratch, "prompts.jsonl");
+  const deniedPath = join(scratch, "denied.jsonl");
+  const promise = "I'm checking the ledgers now.";
+  const fixture = await launchVerificationServer({
+    FAKE_CLAUDE_MODE: "happy",
+    FAKE_CLAUDE_HOOKS: "1",
+    FAKE_CLAUDE_ASK_BEFORE_TOOLS: "1",
+    FAKE_CLAUDE_TOOL_CALLS: JSON.stringify(CALLS.slice(0, 3)),
+    FAKE_CLAUDE_REPLIES: JSON.stringify([promise, "Both ledgers add up."]),
+    FAKE_CLAUDE_REPLY_STATE: join(scratch, "reply-state"),
+    FAKE_CLAUDE_PROMPTS: promptsPath,
+    FAKE_CLAUDE_DENIALS: deniedPath,
+  });
+  const { url, logPath } = fixture.info;
+  const api = async (method: string, path: string, body?: unknown) => {
+    const response = await fetch(url + path, {
+      method, headers: { "content-type": "application/json", origin: url },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }), signal: AbortSignal.timeout(15_000),
+    });
+    const result = await response.json() as any;
+    expect(response.ok, `${method} ${path}: ${JSON.stringify(result)}`).toBe(true);
+    return result;
+  };
+  const control = async (...args: string[]) => runControlLaterDog([...args, "--url", url]) as Promise<any>;
+  const lines = (path: string): any[] => existsSync(path) ? readJsonLines(path) : [];
+  try {
+    await api("PATCH", "/api/config", { features: { autoReview: false } });
+    const { bot } = await control("new-bot", "--name", "Scout");
+    const threadId = bot.activeTaskId as string;
+    await api("PATCH", `/api/bots/${bot.id}/tasks/${threadId}`, { modelSelection: CLAUDE, updateBotDefault: true });
+    const messages = async (): Promise<any[]> => (await api("GET", `/api/threads/${threadId}/messages?limit=200`)).messages;
+
+    await control("send", "--bot", bot.id, "--task", threadId, "--text", ASKED);
+    await expect.poll(async () => (await messages()).some((message) => message.text === "Both ledgers add up."), { timeout: 90_000, interval: 500 }).toBe(true);
+
+    expect(JSON.stringify(lines(promptsPath)[1])).toContain(JSON.stringify(PROMISE_NUDGE).slice(1, -1));
+    const promisedAt = (await messages()).find((message) => message.text === promise).at;
+    const nudged = lines(deniedPath).filter((denial) => denial.at > promisedAt);
+    expect([...new Set(nudged.map((denial) => denial.tool))]).toEqual(["Bash"]);
+  } finally {
+    await fixture.close();
+    rmSync(scratch, { recursive: true, force: true });
+    console.info(JSON.stringify({ logPath }));
   }
 }, 180_000);

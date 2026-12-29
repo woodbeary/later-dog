@@ -217,6 +217,23 @@ it("lets account 2 check the work and message both helpers that stopped with acc
   });
 }, 90_000);
 
+it("keeps the hand-off rules when account 1 ran out before any tool and the request starts over on account 2", async () => {
+  const secondCalls = [
+    { name: "Read", input: { file_path: "notes.txt" }, ok: true, output: "two ledgers" },
+    { name: "Grep", input: { pattern: "ledger" }, ok: true, output: "notes.txt" },
+    { name: "Bash", input: { command: "echo checked" }, ok: true, output: "checked" },
+  ];
+  await withBatteryFixture({ secondCalls }, async (fixture) => {
+    const chat = await batteryBot(fixture, "Battery starter");
+    writeFileSync(fixture.gate, "out of usage");
+    await chat.send("COUNT_THE_LEDGERS_4T");
+    await chat.settled((rows) => lastReply(rows)?.text === "hello from account 2");
+    expect(promptText(fixture.secondPrompts()[0])).toContain("COUNT_THE_LEDGERS_4T");
+    expect(promptText(fixture.secondPrompts()[0])).not.toContain("do not start a stopped helper over");
+    expect([...new Set(fixture.secondDenials().map((denial) => denial.tool))]).toEqual(["Bash"]);
+  });
+}, 90_000);
+
 const waitingRows = (rows: any[]) => rows.filter((row) => row.tool?.name?.startsWith("recovery: Couldn't carry on just yet."));
 
 async function unstartable(fixture: BatteryFixture, name: string) {

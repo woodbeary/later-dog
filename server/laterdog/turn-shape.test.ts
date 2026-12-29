@@ -77,7 +77,7 @@ describe("the shape of a turn the person started", () => {
 
   it("still asks for the first reply before a message to a helper", () => {
     const shape = new TurnShape();
-    shape.begin("t", { replyFirst: true, handOff: true, carriesOnWork: true });
+    shape.begin("t", { replyFirst: true, handOff: true, resumesHelpers: true });
     expect(reason(shape.beforeTool("t", pre("SendMessage", { to: "helper-1" })))).toBe(REPLY_FIRST_HELD);
     shape.replied("t");
     expect(shape.beforeTool("t", pre("SendMessage", { to: "helper-1" }))).toBeNull();
@@ -122,9 +122,9 @@ describe("the shape of a turn the person started", () => {
     expect(shape.afterTool("t", started)).toBeNull();
   });
 
-  it("lets a turn that carries on stopped work resume every helper without a hand-off hold or an early end", () => {
+  it("lets a turn that is told to resume stopped helpers reach every one without a hand-off hold or an early end", () => {
     const shape = new TurnShape();
-    shape.begin("t", { replyFirst: true, handOff: true, questions: false, carriesOnWork: true });
+    shape.begin("t", { replyFirst: true, handOff: true, questions: false, resumesHelpers: true });
     shape.replied("t");
     for (const tool of ["Read", "Grep", "Bash", "Edit"]) {
       expect(shape.beforeTool("t", pre(tool))).toBeNull();

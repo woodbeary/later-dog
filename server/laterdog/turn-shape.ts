@@ -1,6 +1,6 @@
 import { fromHelper } from "./helper-hook.ts";
 
-export type TurnShapeStart = { replyFirst: boolean; handOff: boolean; questions?: boolean; carriesOnWork?: boolean };
+export type TurnShapeStart = { replyFirst: boolean; handOff: boolean; questions?: boolean; resumesHelpers?: boolean };
 
 export type PreToolDenial = { hookEventName: "PreToolUse"; permissionDecision: "deny"; permissionDecisionReason: string };
 
@@ -70,7 +70,7 @@ export class TurnShape {
       this.#turns.delete(threadId);
       return;
     }
-    const handOff = start.handOff && !start.carriesOnWork;
+    const handOff = start.handOff && !start.resumesHelpers;
     this.#turns.set(threadId, { ...start, handOff, replied: false, rounds: 0, resultSince: false, handedOff: false, held: 0 });
   }
 
@@ -130,7 +130,7 @@ export class TurnShape {
     const name = toolName(payload);
     if (REPLYING_TOOLS.test(name)) turn.replied = true;
     const helperWorking = handsWorkToHelper(name, payload.tool_input);
-    if (!helperWorking || !turn.replied || turn.carriesOnWork) return null;
+    if (!helperWorking || !turn.replied || turn.resumesHelpers) return null;
     return { why: "helper-working", output: { hookEventName: "PostToolUse", additionalContext: HELPER_WORKING_AFTER_REPLY }, stopReason: HELPER_WORKING_STOP };
   }
 }

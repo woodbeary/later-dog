@@ -4,3 +4,5 @@ export const STOPPED_HELPERS_NOTE =
   "using the agent id from the result that started it or from check_helpers. " +
   "Resume one or two at a time so the account's usage is not spent all at once, and start a new helper only if that message is refused. " +
   "Without SendMessage, start the unfinished work again. Start again any command that is still needed.";
+
+export const tellsToResumeHelpers = (prompt: string): boolean => prompt.includes(STOPPED_HELPERS_NOTE);
