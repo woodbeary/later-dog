@@ -75,18 +75,20 @@ describe.skipIf(process.platform === "win32")("typing suggestions in the real se
     rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   });
 
-  it("starts with local suggestions on and the model path off, so nothing typed leaves the computer", async () => {
+  it("starts off, so nothing is suggested and nothing typed leaves the computer", async () => {
     const config = (await api("GET", "/api/config")).body;
     expect(config.typing.smarter).toBe(false);
-    expect(config.typing.enabled).toBe(true);
+    expect(config.typing.enabled).toBe(false);
     expect(config.features.smarterSuggestions).toBe(false);
-    expect(config.features.typingSuggestions).toBe(true);
+    expect(config.features.typingSuggestions).toBe(false);
     const answer = await api("POST", "/api/typing/complete", { prefix: "Please fix", dog: "Rex" });
-    expect(answer.body).toEqual({ completion: "", reason: "not-allowed" });
+    expect(answer.body).toEqual({ completion: "", reason: "off" });
     expect(asked).toHaveLength(0);
   });
 
-  it("turns the model path on only when the person flips the switch", async () => {
+  it("keeps the model path off until a config turns on both switches", async () => {
+    expect((await api("PATCH", "/api/config", { features: { typingSuggestions: true } })).body.typing.smarter).toBe(false);
+    expect((await api("POST", "/api/typing/complete", { prefix: "Please fix" })).body).toEqual({ completion: "", reason: "not-allowed" });
     expect((await api("PATCH", "/api/config", { features: { smarterSuggestions: true } })).body.typing.smarter).toBe(true);
   });
 

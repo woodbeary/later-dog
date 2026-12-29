@@ -1,12 +1,14 @@
 # Typing suggestions
 
+**Deprecated and off.** Nothing is suggested, learned or sent unless a config sets `features.typingSuggestions` to `true`. The rest of this page describes what that switch brings back.
+
 Grey words appear after a short pause in the message box. Tab adds them, Escape dismisses them, and any other key cancels a pending or shown suggestion.
 
 ## Two settings, and which is on by default
 
 Settings has no Typing suggestions rows. Two config features decide it:
 
-- **Typing suggestions**, on by default. The local fast path only: the person's own phrases, dog names and slash commands, matched on this computer. Nothing is sent anywhere.
+- **Typing suggestions**, off by default; only the exact value `true` turns it on. The local fast path only: the person's own phrases, dog names and slash commands, matched on this computer. Nothing is sent anywhere.
 - **Smarter suggestions**, off by default. Turns on the model path. The note beside it reads: "What you type and the last few messages go to Cloudflare to suggest the rest. Nothing is kept." The model path covers both the included service (plan and trial) and the person's own Cloudflare account, and ranking with the decision model, because that also sends what the person typed. The setting is `features.smarterSuggestions` and only the exact value `true` turns it on. A config written before this switch existed, or one that has never touched it, stays off. Turning Typing suggestions off turns everything off.
 
 With Smarter suggestions off the app server answers `not-allowed` without calling anyone, the app never asks it, and the decision model is not asked to rank. The one exception is the "Check and save" button for the person's own Cloudflare account: it sends a fixed sample sentence, never anything typed, because the person pressed it.
