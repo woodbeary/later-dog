@@ -703,6 +703,9 @@ const playTurn = async (prompt: JsonValue, late = false) => {
       out({ type: "assistant", message: { content: [{ type: "tool_use", id, name: "Bash", input: { command: "echo started" } }] } });
       out({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, is_error: false, content: [{ type: "text", text: "started" }] }] } });
     }
+    if (process.env.FAKE_CLAUDE_USAGE_LIMIT_WITH_HELPER === "1") {
+      out({ type: "system", subtype: "task_started", task_id: `helper-${process.pid}`, run_id: "01", tool_use_id: `tu-helper-${process.pid}`, task_type: "local_agent", is_backgrounded: true, spawn_depth: 1, description: "Check sources", session_id: sessionId });
+    }
     const resetsIn = Number(process.env.FAKE_CLAUDE_USAGE_RESETS_IN);
     const resetsAt = Number(process.env.FAKE_CLAUDE_USAGE_RESETS_AT) ||
       (resetsIn > 0 ? Math.ceil(Date.now() / 1000 + resetsIn) : Math.ceil(Date.now() / 3_600_000 + 1) * 3_600);
