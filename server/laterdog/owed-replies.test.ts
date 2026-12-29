@@ -1,14 +1,23 @@
 import { describe, expect, it } from "vitest";
 
-import { addressedTo, OwedReplies, replyAfter, teammateName } from "./owed-replies.ts";
+import { addressedTo, answersByName, OwedReplies, replyForTheRequest, teammateName } from "./owed-replies.ts";
 
-const said = (id: string, role: string, text: string, turnId = "turn-1", extra: { kind?: string; peerAsk?: boolean } = {}) => ({ id, role, text, turnId, kind: "text", ...extra });
+const owing = (...requests: [requestId: string, from: string][]) => owingAmong([], [], ...requests);
 
-const owing = (...requests: [requestId: string, from: string][]) => {
-  const replies = new OwedReplies();
-  const got: [string, string, boolean][] = [];
-  for (const [requestId, from] of requests) replies.add({ requestId, threadId: "thread", from, answer: (text, addressed) => got.push([requestId, text, addressed]) });
-  return { replies, got };
+const owingAmong = (dogs: string[], asking: string[], ...requests: [requestId: string, from: string][]) => {
+  const replies = new OwedReplies({ dogs: () => dogs, asking: () => asking, startedFor: () => asking[0] });
+  const got: [string, string][] = [];
+  const messages: { id: string; text: string }[] = [];
+  for (const [requestId, from] of requests) {
+    replies.add({ requestId, threadId: "thread", from, answer: (text) => got.push([requestId, text]) });
+  }
+  const said = (text: string, threadId = "thread") => {
+    const message = { id: `m${messages.length}`, text };
+    messages.push(message);
+    replies.said(threadId, message.id, text);
+  };
+  const forTheRequest = () => replyForTheRequest(messages, replies.turnEnded("thread"));
+  return { replies, got, said, forTheRequest };
 };
 
 describe("a message addressed to the dog that asked", () => {
@@ -40,117 +49,146 @@ describe("a message addressed to the dog that asked", () => {
   });
 });
 
-describe("what a dog said after reading a question", () => {
-  const messages = [said("m1", "bot", "Pulling the loans"), said("m2", "bot", "Here are the listings"), said("m3", "bot", "Ran a command", "turn-1", { kind: "activity" })];
-
-  it("is its last words of that turn", () => {
-    expect(replyAfter(messages, "m1", "turn-1")).toBe("Here are the listings");
+describe("one message that answers more than one dog", () => {
+  it("is cut where a paragraph starts with another asking dog's name, and each part goes to its dog", () => {
+    const { got, said } = owing(["q1", "biz"], ["q2", "ops"]);
+    said("@biz the room is free Thursday.\n\nThe key is at the desk.\n\n@ops there are 42 chairs.");
+    expect(got).toEqual([["q1", "the room is free Thursday.\n\nThe key is at the desk."], ["q2", "there are 42 chairs."]]);
   });
 
-  it("is nothing when it has said nothing since, or in another turn", () => {
-    expect(replyAfter(messages, "m2", "turn-1")).toBeUndefined();
-    expect(replyAfter(messages, "m1", "turn-2")).toBeUndefined();
-    expect(replyAfter(messages, "gone", "turn-1")).toBeUndefined();
+  it("is not cut at a name inside a paragraph, or at a dog that did not ask", () => {
+    expect(answersByName("@biz done, and\n@ops saw it.\n\n@Scout will file the rest.", ["biz", "ops"], ["Scout"]))
+      .toEqual([["biz", "done, and\n@ops saw it.\n\n@Scout will file the rest."]]);
   });
 
-  it("is not taken once the person has written, but a teammate writing is no bar", () => {
-    expect(replyAfter([...messages, said("m4", "user", "how far are you?"), said("m5", "bot", "Half way")], "m1", "turn-1")).toBeUndefined();
-    expect(replyAfter([...messages, said("m4", "user", "and the files?", "turn-1", { peerAsk: true })], "m1", "turn-1")).toBe("Here are the listings");
+  it("matches the longest dog name, so a longer name is never read as a shorter one", () => {
+    expect(answersByName("@Biz Ops the build passed", ["Biz"], ["Biz", "Biz Ops"])).toEqual([]);
+    expect(answersByName("@Biz here they are.\n\n@Biz Ops can file them.", ["Biz"], ["Biz Ops"]))
+      .toEqual([["biz", "here they are.\n\n@Biz Ops can file them."]]);
+    expect(answersByName("@Biz here they are.\n\n@Biz Ops the build passed.", ["Biz", "Biz Ops"]))
+      .toEqual([["biz", "here they are."], ["biz ops", "the build passed."]]);
+  });
+
+  it("cuts off the part for a dog whose question started the turn, though that dog is not waiting on a name", () => {
+    const { got, said } = owingAmong([], ["ops"], ["q1", "biz"]);
+    said("@biz here.\n\n@ops the build passed.");
+    expect(got).toEqual([["q1", "here."]]);
+  });
+
+  it("still finds an asking dog named after a message that opens by naming another dog", () => {
+    expect(answersByName("@Scout please file these.\n\n@biz they are on a branch.", ["biz"], ["Scout"]))
+      .toEqual([["biz", "they are on a branch."]]);
+  });
+
+  it("takes nothing from a message that does not open with a name", () => {
+    expect(answersByName("Done.\n\n@biz here", ["biz"])).toEqual([]);
+  });
+
+  it("takes a name alone on its paragraph as no answer", () => {
+    expect(answersByName("@biz\n\n@ops here", ["biz", "ops"])).toEqual([["ops", "here"]]);
   });
 });
 
 describe("owed replies", () => {
   it("delivers an addressed message once, to the dog it names", () => {
-    const { replies, got } = owing(["q1", "biz"], ["q2", "ops"]);
-    replies.said("thread", "Checking my own work");
-    replies.said("other", "@biz not this chat");
-    replies.said("thread", "@ops the build passed");
-    replies.said("thread", "@ops and again");
-    expect(got).toEqual([["q2", "the build passed", true]]);
+    const { got, said } = owing(["q1", "biz"], ["q2", "ops"]);
+    said("Checking my own work");
+    said("@biz not this chat", "other");
+    said("@ops the build passed");
+    said("@ops and again");
+    expect(got).toEqual([["q2", "the build passed"]]);
   });
 
   it("goes to the longer of two names that start alike", () => {
-    const { replies, got } = owing(["q1", "Biz"], ["q2", "Biz 2"]);
-    replies.said("thread", "@Biz 2 the export is ready");
-    expect(got).toEqual([["q2", "the export is ready", true]]);
+    const { got, said } = owing(["q1", "Biz"], ["q2", "Biz 2"]);
+    said("@Biz 2 the export is ready");
+    expect(got).toEqual([["q2", "the export is ready"]]);
   });
 
   it("answers the oldest of two questions from one dog first", () => {
-    const { replies, got } = owing(["q1", "biz"], ["q2", "biz"]);
-    replies.said("thread", "@biz first");
-    replies.said("thread", "@biz second");
+    const { got, said } = owing(["q1", "biz"], ["q2", "biz"]);
+    said("@biz first");
+    said("@biz second");
     expect(got.map(([id]) => id)).toEqual(["q1", "q2"]);
   });
 
-  it("takes nothing unaddressed until the question has been read", () => {
-    const { replies, got } = owing(["q1", "biz"]);
-    replies.replied("thread", undefined, () => "written before it was read");
+  it("gives nobody a message that names nobody", () => {
+    const { got, said } = owing(["q1", "biz"]);
+    said("Here they are");
+    said("Ops: the build passed");
     expect(got).toEqual([]);
-  });
-
-  it("takes the words after the read when the turn goes on", () => {
-    const { replies, got } = owing(["q1", "biz"]);
-    replies.read("q1", "m1", 100);
-    replies.read("q1", "m9", 900);
-    replies.replied("thread", 50, (after) => (after === "m1" ? "Here they are" : undefined));
-    replies.replied("thread", undefined, () => "something later");
-    expect(got).toEqual([["q1", "Here they are", false]]);
-  });
-
-  it("waits while a helper started since the read still has to report", () => {
-    const { replies, got } = owing(["q1", "biz"]);
-    replies.read("q1", "m1", 100);
-    replies.replied("thread", 101, () => "Started a helper for that");
-    expect(got).toEqual([]);
-    replies.replied("thread", undefined, () => "The helper found 40");
-    expect(got).toEqual([["q1", "The helper found 40", false]]);
-  });
-
-  it("counts a helper started in the same millisecond as the read as older than it", () => {
-    const { replies, got } = owing(["q1", "biz"]);
-    replies.read("q1", "m1", 100);
-    replies.replied("thread", 100, () => "Here they are");
-    expect(got).toEqual([["q1", "Here they are", false]]);
-  });
-
-  it("never hands one dog words addressed to another that asked, and does not reach back past them", () => {
-    const { replies, got } = owing(["q1", "biz"], ["q2", "ops"]);
-    replies.read("q1", "m1", 100);
-    replies.read("q2", "m1", 100);
-    replies.said("thread", "@biz here");
-    replies.replied("thread", undefined, () => "@biz here");
-    replies.turnEnded("thread");
-    replies.replied("thread", undefined, () => "@biz here");
-    expect(got).toEqual([["q1", "here", true]]);
-    replies.replied("thread", undefined, () => "The build passed");
-    expect(got).toEqual([["q1", "here", true], ["q2", "The build passed", false]]);
   });
 
   it("keeps words for an answered dog with a longer name away from a shorter one", () => {
-    const { replies, got } = owing(["q1", "Biz"], ["q2", "Biz 2"]);
-    replies.said("thread", "@Biz 2 the export is ready");
-    replies.said("thread", "@Biz 2 one more thing");
-    expect(got).toEqual([["q2", "the export is ready", true]]);
+    const { got, said } = owing(["q1", "Biz"], ["q2", "Biz 2"]);
+    said("@Biz 2 the export is ready");
+    said("@Biz 2 one more thing");
+    expect(got).toEqual([["q2", "the export is ready"]]);
+  });
+
+  it("stops cutting at a dog's name once the turn that answered it has ended", () => {
+    const { replies, got, said } = owing(["q1", "biz"], ["q2", "ops"]);
+    said("@ops done");
+    replies.turnEnded("thread");
+    said("@biz here.\n\n@ops can file them.");
+    expect(got).toEqual([["q2", "done"], ["q1", "here.\n\n@ops can file them."]]);
   });
 
   it("finds a dog whose name has since changed only in its capitals", () => {
-    const { replies, got } = owing(["q1", "biz"]);
+    const { replies, got, said } = owing(["q1", "biz"]);
     replies.drop("q1");
-    replies.add({ requestId: "q2", threadId: "thread", from: "Biz", answer: (text, addressed) => got.push(["q2", text, addressed]) });
-    replies.said("thread", "@Biz here");
-    expect(got).toEqual([["q2", "here", true]]);
+    replies.add({ requestId: "q2", threadId: "thread", from: "Biz", answer: (text) => got.push(["q2", text]) });
+    said("@Biz here");
+    expect(got).toEqual([["q2", "here"]]);
+  });
+});
+
+describe("the reply for the request a turn was working on", () => {
+  it("is not the answer another dog was just given", () => {
+    const { said, forTheRequest } = owingAmong([], ["scout"], ["q1", "biz"]);
+    said("The archive is sorted.");
+    said("@biz the room is free Thursday.");
+    expect(forTheRequest()).toBe("The archive is sorted.");
   });
 
-  it("does not guess between two waiting dogs, or right after an addressed answer", () => {
-    const { replies, got } = owing(["q1", "biz"], ["q2", "ops"]);
-    replies.read("q1", "m1", 100);
-    replies.read("q2", "m1", 100);
-    replies.replied("thread", undefined, () => "Done");
-    expect(got).toEqual([]);
-    replies.said("thread", "@biz here");
-    replies.replied("thread", undefined, () => "Sent biz the listings");
-    expect(got).toEqual([["q1", "here", true]]);
-    replies.replied("thread", undefined, () => "Ops: the build passed");
-    expect(got.map(([id]) => id)).toEqual(["q1", "q2"]);
+  it("is nothing at all when the turn only ever spoke to another dog", () => {
+    const { said, forTheRequest } = owingAmong([], ["scout"], ["q1", "biz"]);
+    said("@biz the room is free Thursday.");
+    expect(forTheRequest()).toBeUndefined();
+  });
+
+  it("keeps its own part of a message that answers both", () => {
+    const { got, said, forTheRequest } = owingAmong([], ["scout"], ["q1", "biz"]);
+    said("@biz there are 42 chairs.\n\n@scout the archive is sorted.");
+    expect(got).toEqual([["q1", "there are 42 chairs."]]);
+    expect(forTheRequest()).toBe("@scout the archive is sorted.");
+  });
+
+  it("leaves out a later line for a dog already answered", () => {
+    const { said, forTheRequest } = owingAmong([], ["scout"], ["q1", "biz"]);
+    said("The archive is sorted.");
+    said("@biz the room is free Thursday.");
+    said("@biz and the key is at the desk.");
+    expect(forTheRequest()).toBe("The archive is sorted.");
+  });
+
+  it("prefers the dog's own report over an answer to the same dog's second question", () => {
+    const { said, forTheRequest } = owingAmong([], ["biz"], ["q1", "biz"]);
+    said("The archive is sorted.");
+    said("@biz the room is free Thursday.");
+    expect(forTheRequest()).toBe("The archive is sorted.");
+  });
+
+  it("falls back to that answer when the same dog was told both in one message", () => {
+    const { said, forTheRequest } = owingAmong([], ["biz"], ["q1", "biz"]);
+    said("@biz both are done.");
+    expect(forTheRequest()).toBe("@biz both are done.");
+  });
+
+  it("keeps a report addressed to the same dog after its question was answered", () => {
+    const { said, forTheRequest } = owingAmong([], ["biz"], ["q1", "biz"]);
+    said("@biz the room is free Thursday.");
+    said("@biz the archive is sorted.");
+    expect(forTheRequest()).toBe("@biz the archive is sorted.");
   });
 });

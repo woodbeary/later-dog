@@ -11,6 +11,7 @@ import { turnResultsSchema } from "./laterdog/turn-results.ts";
 import { TURNLESS_MS, settledByHome } from "./laterdog/turnless-requests.ts";
 import { digestBatch } from "./laterdog/inbox-digest.ts";
 import { RESULT_MAX_WAIT_MS, RESULT_QUIET_MS, allResultsIn, giveResults, givenBeforeUpdate, partResultsDue, takeBackResults } from "./laterdog/handoff-results.ts";
+import { unansweredFailure } from "./laterdog/joined-requests.ts";
 
 const nodeSchema = z.object({
   id: z.string(), rootId: z.string(), parentId: z.string().optional(),
@@ -44,6 +45,9 @@ const nodeSchema = z.object({
   results: turnResultsSchema.optional(),
   letGo: z.boolean().optional(),
   joined: z.boolean().optional(),
+  unanswered: z.boolean().optional(),
+  prepaid: z.boolean().optional(),
+  ownTurn: z.boolean().optional(),
 });
 export type RoomHandoff = z.infer<typeof nodeSchema>;
 export type RoomAddress = Pick<RoomHandoff, "groupId" | "threadId" | "botId">;
@@ -426,6 +430,7 @@ export class RoomHandoffs {
     const node: RoomHandoff = { ...old, id: randomUUID(), text, createdAt: this.now(), orderAt: queueOrder(old), status: "queued",
       result: "", reported: false, executions: 0 };
     delete node.startedAt; delete node.lastProgressAt; delete node.replacedBy; delete node.retried; delete node.restarted;
+    delete node.unanswered; delete node.prepaid; delete node.ownTurn;
     const problem = this.hooks.validate(node, parent);
     if (problem) return problem;
     this.nodes.set(node.id, node);
@@ -647,7 +652,7 @@ export class RoomHandoffs {
       if (parent && terminal(parent) && n.status === "queued" && awaitsReply(n)) { this.cancelTree(n, endWords("origin", this.limits), "cancelled", "origin"); continue; }
       if (this.hooks.busy(n)) continue;
       const resumed = n.status === "resume";
-      const charged = n.restarted === false || (!resumed && !n.restarted);
+      const charged = !n.prepaid && (n.restarted === false || (!resumed && !n.restarted));
       if (charged && this.root(n).executions >= this.limits.executions) {
         if (n.restarted === false) this.cancelTree(n, endWords("restart", this.limits), "failed", "restart");
         else this.cancelTree(n, this.limitWords(), "failed", "team-limit");
@@ -661,6 +666,13 @@ export class RoomHandoffs {
   joinable(id: string): boolean {
     const n = this.nodes.get(id);
     return Boolean(n && this.mayJoin(n) && this.root(n).executions < this.limits.executions);
+  }
+
+  keepApart(id: string): void {
+    const n = this.nodes.get(id);
+    if (!n || n.ownTurn || n.status !== "queued") return;
+    n.ownTurn = true;
+    this.publish(n);
   }
 
   joinRunning(id: string, wait: (signal: AbortSignal) => Promise<HandoffRunResult>): boolean {
@@ -684,6 +696,7 @@ export class RoomHandoffs {
     if (how.charged) root.executions += 1;
     n.status = "running"; n.startedAt = Math.max(this.now(), (n.startedAt ?? -1) + 1); delete n.foldedInto;
     if (how.joined) n.joined = true; else delete n.joined;
+    delete n.prepaid;
     const startedAt = n.startedAt;
     for (const rider of riders) {
       const riderRoot = this.root(rider);
@@ -722,13 +735,16 @@ export class RoomHandoffs {
     const root = this.root(n);
     n.restarted = undefined;
     if (result.ok) delete n.retried;
-    n.result = result.text.slice(0, 12_000);
-    n.results = result.results;
+    const unanswered = n.joined === true && awaitsReply(n) && !result.addressed;
+    if (unanswered) { delete n.joined; n.unanswered = true; n.ownTurn = true; n.prepaid = true; }
+    n.result = unanswered ? "" : result.text.slice(0, 12_000);
+    n.results = unanswered ? undefined : result.results;
     if (!result.addressed && this.hooks.needsYou?.(n)) {
       n.status = "needs-you";
       const parent = n.parentId ? this.nodes.get(n.parentId) : undefined;
       if (parent) this.hooks.report(n, parent);
     }
+    else if (unanswered && result.ok) { n.status = "queued"; this.stampProgress(root); }
     else if (this.awaited(n.id).length > childCount) { this.takeBackFailed(n, resumed, result.ok, startedAt); n.status = "waiting"; }
     else if (!result.ok && result.timedOut && !n.retried) {
       n.retried = true; n.status = resumed ? "resume" : "queued"; this.stampProgress(root);
@@ -737,7 +753,7 @@ export class RoomHandoffs {
     else if (this.stillAwaiting(n)) { this.takeBackFailed(n, resumed, result.ok, startedAt); n.status = "waiting"; }
     else if (!result.ok && this.retryLastWake(n, resumed, startedAt)) this.stampProgress(root);
     else if (!result.ok && result.timedOut) { this.takeBackFailed(n, resumed, false, startedAt); this.cancelTree(n, timedOutAgain(n.result), "failed", "timeout"); }
-    else if (!result.ok) { this.takeBackFailed(n, resumed, false, startedAt); this.cancelTree(n, n.result || "Room agent failed", "failed", "problem"); }
+    else if (!result.ok) { this.takeBackFailed(n, resumed, false, startedAt); this.cancelTree(n, unanswered ? unansweredFailure(result.failure) : n.result || "Room agent failed", "failed", "problem"); }
     else { n.status = "completed"; this.stampProgress(root); }
     this.publish(n);
   }
