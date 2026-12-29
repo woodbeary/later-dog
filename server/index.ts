@@ -3525,7 +3525,7 @@ function provenRequestMessageId(threadId: string, turnId: string | undefined): s
 }
 type DirectTurnOutcome = HandoffRunResult;
 const directFollowupTurns = new ProviderTurnGenerationRegistry<DirectTurnOutcome>();
-const directFollowupSettlers = new Map<string, { threadId: string; sourceGenerations?: string[]; settle?: () => void }>();
+const directFollowupSettlers = new Map<string, { threadId: string; sourceGenerations?: string[]; settle?: (ran?: boolean) => void }>();
 const directCoordinationSettlers = new Map<string, (outcome: DirectTurnOutcome) => void>();
 const turnFailureWords = new TurnFailureWords();
 const joinedPeerSettlers = new Map<string, { threadId: string; settlers: Set<(outcome: DirectTurnOutcome) => void> }>();
@@ -3579,14 +3579,14 @@ function handOnJoinedPeers(threadId: string, generation: string, sameRequest: bo
   }
 }
 const droppedContinuations = { settle: (generation: string, outcome: DirectTurnOutcome) => settleDirectFollowup(generation, outcome), log: (line: string) => console.info(line) };
-function settleDirectFollowup(generation: string | undefined, outcome: DirectTurnOutcome = { ok: false, text: "The coordinated turn was interrupted" }): void {
+function settleDirectFollowup(generation: string | undefined, outcome: DirectTurnOutcome = { ok: false, text: "The coordinated turn was interrupted" }, ran = outcome.ok): void {
   if (!generation) return;
   settleDirectCoordination(generation, outcome);
   const pending = directFollowupSettlers.get(generation);
   if (!pending) return;
   directFollowupSettlers.delete(generation);
   for (const turnId of directFollowupTurns.deleteGeneration(pending.threadId, generation)) retireProviderTurn(turnId);
-  pending.settle?.();
+  pending.settle?.(ran);
 }
 const directTurnBots = new Map<string, BotRecord>();
 const turnPromptBytes = new Map<string, { stable: number; volatile: number }>();
@@ -6928,7 +6928,7 @@ bus.subscribe((event: RuntimeEvent) => {
       const owner = directFollowupTurns.complete(event.threadId, event.turnId, outcome);
       if (owner) {
         settleDirectCoordination(owner.generation, outcome);
-        settleDirectFollowup(owner.generation);
+        settleDirectFollowup(owner.generation, undefined, outcome.ok);
       }
     }
   } else if (event.type !== "session.exited") watchdog.touch(event.threadId);
@@ -9833,7 +9833,7 @@ const idleCompactions = new IdleCompactions({
     && (store.taskByThread(botId, threadId)?.activity ?? "idle") === "idle",
   compact: (botId, threadId) => new Promise<void>((resolve, reject) => {
     const unread = store.taskByThread(botId, threadId)?.unread === true;
-    startTurn(botId, "Summarize conversation context", { threadId, compactOnly: "idle", cardContinuation: true, onTurnSettled: resolve })
+    startTurn(botId, "Summarize conversation context", { threadId, compactOnly: "idle", cardContinuation: true, onTurnSettled: () => resolve() })
       .then(() => { if (unread) store.patchTask(botId, threadId, { unread: true }); }, reject);
   }),
   log: (line) => console.info(line),
@@ -9906,7 +9906,7 @@ function drainQueuedSends() {
     new Promise<void>((resolve, reject) => {
       queuedStarts.begin(botId, threadId);
       void startTurn(botId, prompt, {
-        threadId, userMessage, excludeMessageIds: excludeIds, unattended, onTurnSettled: resolve,
+        threadId, userMessage, excludeMessageIds: excludeIds, unattended, onTurnSettled: () => resolve(),
         trigger: queuedTurnTrigger(head),
       }).finally(() => queuedStarts.end(botId, threadId)).catch((err) => {
         store.appendMessage(threadId, {
@@ -10390,7 +10390,7 @@ async function startTurn(
     carryStartFailures?: number;
     continuationSourceGenerations?: string[];
     automaticRecoveryIndex?: number;
-    onTurnSettled?: () => void;
+    onTurnSettled?: (ran?: boolean) => void;
     coordination?: { id: string; resumed: boolean; named?: string[]; settle: (outcome: DirectTurnOutcome) => void; handoff?: { lender?: string; macLender?: string | null; messageId?: string } };
     lentBy?: string;
   },
@@ -11315,6 +11315,7 @@ async function startTurn(
       turnShape.begin(threadId, {
         questions: threadId === bot.threadId && Date.now() - (bot.createdAt ?? 0) < DOG_SETUP_QUESTIONS_MS,
         replyFirst: opensWithLine,
+        dogWrote,
         handOff: fromPerson && !dogWrote && !fromLocalTool && instance.adapter.capabilities.backgroundWork === true && instance.driverKind === "claudeAgent",
         swarm,
       });
@@ -11388,7 +11389,7 @@ async function startTurn(
         !directFollowupTurns.bind(threadId, dispatchClaimId, dispatch.value.turnId)) {
         const outcome = directFollowupTurns.takeEarlyCompletion(threadId, dispatch.value.turnId);
         if (outcome) settleDirectCoordination(dispatchClaimId, outcome);
-        settleDirectFollowup(dispatchClaimId);
+        settleDirectFollowup(dispatchClaimId, undefined, outcome?.ok);
       }
       clearDirectTurnDispatch(threadId, dispatchClaimId);
       if (rewound) {
@@ -15393,9 +15394,11 @@ INTERNAL_ROUTES.push(createPhoneToolRoute({
   active: (capability) => internalCapabilityIsActive(capability as InternalCapability),
   request: (job, capability, sender) => usePhone(job, capability as InternalCapability, sender),
 }));
-const accountWait = (threadId: string) => chatWaitsForAccount(threadId) || limitHold.waitsOnPerson(threadId) || threadId in limitHold.waiting() || limitHold.kept(threadId);
+const accountWait = (threadId: string) => Boolean(store.botByThread(threadId)) &&
+  (chatWaitsForAccount(threadId) || limitHold.waitsOnPerson(threadId) || threadId in limitHold.waiting() || limitHold.kept(threadId));
+const helpersAtWork = (threadId: string) => helpersWorkingIn(threadId) > 0;
 const stoppedByPerson = (threadId: string) => directRequestOwners.get(threadId)?.stopped === true;
-const taskReturns = installTaskReturns({ file: join(DATA_DIR, "task-returns.json"), messages: (threadId) => store.activePath(threadId), busy: threadBusy, waiting: accountWait, stopped: stoppedByPerson, dogExists: (botId) => Boolean(store.bot(botId)), note: (line) => notePlacement(DATA_DIR, line), held: safeMode.holds,
+const taskReturns = installTaskReturns({ file: join(DATA_DIR, "task-returns.json"), messages: (threadId) => store.activePath(threadId), busy: threadBusy, helping: helpersAtWork, exists: (botId, threadId) => Boolean(store.taskByThread(botId, threadId)), waiting: accountWait, stopped: stoppedByPerson, dogExists: (botId) => Boolean(store.bot(botId)), note: (line) => notePlacement(DATA_DIR, line), held: safeMode.holds,
   resume: (botId, parentThreadId, text, line, settled, failed) => {
     if (line) store.appendMessage(parentThreadId, { role: "bot", kind: "activity", tool: { name: line, ok: true } });
     return journaledWake({ source: "helper-report", botId, threadId: parentThreadId, trigger: "task", rule: "final-report" }, () => startTurn(botId, text, { threadId: parentThreadId, cardContinuation: true, onTurnSettled: settled, onDispatchError: failed })); } });
@@ -15414,7 +15417,7 @@ INTERNAL_ROUTES.push(createDogTaskRoute({
   }),
   returns: taskReturns,
 }));
-const swarms = installSwarm({ report: (botId, threadId, start) => journaledWake({ source: "helper-report", botId, threadId, trigger: "helpers", rule: "final-report" }, start), dataDir: DATA_DIR, store, machineSizes, threadStarters, accountBattery, batteryAccounts, openerFrom, startTurn, threadBusy, waiting: accountWait, stopped: stoppedByPerson, markInternalTurn, unattended: isUnattended, capabilityActive: (capability) => internalCapabilityIsActive(capability as InternalCapability), dogThreadLimit: () => maxConcurrentBotThreads(cfg), changed: announceHelpersChanged, held: safeMode.holds });
+const swarms = installSwarm({ report: (botId, threadId, start) => journaledWake({ source: "helper-report", botId, threadId, trigger: "helpers", rule: "final-report" }, start), dataDir: DATA_DIR, store, machineSizes, threadStarters, accountBattery, batteryAccounts, openerFrom, startTurn, threadBusy, helping: helpersAtWork, waiting: accountWait, stopped: stoppedByPerson, markInternalTurn, unattended: isUnattended, capabilityActive: (capability) => internalCapabilityIsActive(capability as InternalCapability), dogThreadLimit: () => maxConcurrentBotThreads(cfg), changed: announceHelpersChanged, held: safeMode.holds });
 const helpersOutsideSwarms = helpersWorkingIn;
 helpersWorkingIn = (threadId) => helpersOutsideSwarms(threadId) + swarms.runningFrom(threadId);
 const childStop: ChildStopHost = {
@@ -21511,6 +21514,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise
       contextBreakdowns.forget([m[2]]);
       revokeInternalCapabilitiesForThread(m[2]);
       handoffs.forget(m[2]);
+      cancelBatteryContinuation(m[2], "This conversation was deleted.");
       settleDirectFollowup(directTurnGenerationByThread.get(m[2]));
       rejectDeletedThreadSkillStages(stagedSkillCleanups);
       void cloudTabs.sweep();

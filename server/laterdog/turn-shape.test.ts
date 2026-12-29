@@ -102,6 +102,13 @@ describe("the shape of a turn the person started", () => {
     expect(shape.afterTool("t", started)).toBeNull();
   });
 
+  it("keeps a turn a dog wrote going once a helper has the work, so its opening line is not the whole answer", () => {
+    const shape = new TurnShape();
+    shape.begin("task", { replyFirst: false, handOff: false, questions: false, dogWrote: true });
+    shape.replied("task");
+    expect(shape.afterTool("task", post({ tool_name: "Agent", tool_input: { run_in_background: true } }))).toBeNull();
+  });
+
   it("leaves a turn that only carries a routine without the note", () => {
     const shape = new TurnShape();
     shape.begin("r", { replyFirst: false, handOff: false });

@@ -6,6 +6,7 @@ import { PART_STOPPED } from "./swarm.ts";
 
 export const NO_REPLY = "it stopped without a reply";
 export const TURN_FAILED = "its turn ended with an error";
+export const DELETED = "it was deleted";
 
 export interface ChildRow {
   role: string;

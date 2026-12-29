@@ -185,7 +185,7 @@ describe("SwarmBook", () => {
   });
 });
 
-type Turn = { botId: string; text: string; threadId: string; settle?: () => void; card?: boolean };
+type Turn = { botId: string; text: string; threadId: string; settle?: (ran?: boolean) => void; card?: boolean };
 
 function fakeHome(dataDir: string, swarm: { parallel: number; perSwarm: number }, dogLimit = 100, refuse: (threadId: string) => boolean = () => false, lazyBusy = false, held?: (startedAt: number) => boolean) {
   saveSwarmSetting(dataDir, { enabled: true, ...swarm });
@@ -193,6 +193,7 @@ function fakeHome(dataDir: string, swarm: { parallel: number; perSwarm: number }
   type Row = { role: string; kind: string; text?: string; at: number; turnTerminal?: boolean; turnSucceeded?: boolean; tool?: { name: string; ok: boolean } };
   const tasks = new Map<string, { busy: boolean; messages: Row[]; openedBy?: unknown }>();
   const waiting = new Set<string>();
+  const helping = new Set<string>();
   const refusals: Error[] = [];
   tasks.set("main", { busy: false, messages: [] });
   let next = 0;
@@ -221,6 +222,7 @@ function fakeHome(dataDir: string, swarm: { parallel: number; perSwarm: number }
     batteryAccounts: () => [account("a"), account("b")],
     openerFrom: () => undefined,
     waiting: (threadId) => waiting.has(threadId),
+    helping: (threadId) => helping.has(threadId),
     startTurn: async (botId, text, opts) => {
       const refusal = opts.threadId === "main" ? refusals.shift() : undefined;
       if (refusal) throw refusal;
@@ -241,7 +243,7 @@ function fakeHome(dataDir: string, swarm: { parallel: number; perSwarm: number }
     const task = tasks.get(turn.threadId)!;
     if (reply) task.messages.push({ role: "bot", kind: "text", text: reply, at: Date.now(), turnTerminal: true, turnSucceeded: true });
     task.busy = false;
-    turn.settle?.();
+    turn.settle?.(Boolean(reply));
   };
   const busyTurns = () => turns.filter((turn) => turn.threadId !== "main" && tasks.get(turn.threadId)?.busy);
   const note = (threadId: string, text: string) => { tasks.get(threadId)!.messages.push({ role: "bot", kind: "activity", text, at: Date.now() }); };
@@ -252,7 +254,7 @@ function fakeHome(dataDir: string, swarm: { parallel: number; perSwarm: number }
   };
   const gathers = () => turns.filter((turn) => turn.threadId === "main");
   const busy = (threadId: string, value: boolean) => { tasks.get(threadId)!.busy = value; };
-  return { wiring, turns, finish, fail, note, busyTurns, gathers, busy, waiting, refusals, dog, peak: () => peak, running, main: tasks.get("main")! };
+  return { wiring, turns, finish, fail, note, busyTurns, gathers, busy, waiting, helping, refusals, tasks, dog, peak: () => peak, running, main: tasks.get("main")! };
 }
 
 describe("SwarmBook.stopFrom", () => {
@@ -348,6 +350,7 @@ describe("installSwarm", () => {
     expect(gathers[0]!.text).toContain("60 of 60 parts done");
     expect(gathers[0]!.text).toContain("reply for PART-60");
     expect(home.main.messages.at(-1)?.kind).toBe("activity");
+    home.finish(gathers[0]!, "Every page is fine.");
     expect(home.wiring.book.list().find((entry) => entry.id === record.id)?.gatheredAt).toBeDefined();
     home.wiring.stop();
   });
@@ -470,17 +473,112 @@ describe("installSwarm", () => {
     home.waiting.add(paused.threadId);
     home.fail(paused, "Checking now.", "usage ran out");
     home.finish(home.turns[1]!, "Page 2 is fine.");
-    await vi.advanceTimersByTimeAsync(SWARM_DEADLINE_MS + 60 * 60_000);
+    await vi.advanceTimersByTimeAsync(SWARM_DEADLINE_MS - 60_000);
     expect(home.gathers()).toHaveLength(0);
-    expect(home.wiring.book.open()[0]!.parts[0]!.state).toBe("running");
     home.waiting.delete(paused.threadId);
     home.busy(paused.threadId, true);
-    await vi.advanceTimersByTimeAsync(2 * SWARM_WATCH_MS);
+    await vi.advanceTimersByTimeAsync(60 * 60_000);
     expect(home.gathers()).toHaveLength(0);
+    expect(home.wiring.book.open()[0]!.parts[0]!.state).toBe("running");
     home.finish(paused, "Page 1 is broken.");
     await vi.advanceTimersByTimeAsync(11_000);
     expect(home.gathers()).toHaveLength(1);
     expect(home.gathers()[0]!.text).toContain("2 of 2 parts done");
+    home.wiring.stop();
+  });
+
+  it("passes on what is in once after two hours when only waiting parts are left, then the rest when they finish", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: false });
+    const home = fakeHome(temp(), { parallel: 4, perSwarm: 4 });
+    home.wiring.book.create("dog", "main", input(2));
+    home.wiring.pump();
+    const paused = home.turns[0]!;
+    home.waiting.add(paused.threadId);
+    home.fail(paused, "Checking now.", "usage ran out");
+    home.finish(home.turns[1]!, "Page 2 is fine.");
+    await vi.advanceTimersByTimeAsync(SWARM_DEADLINE_MS + 2 * SWARM_WATCH_MS);
+    expect(home.gathers()).toHaveLength(1);
+    expect(home.gathers()[0]!.text).toContain("is not finished: 1 of 2 parts done, and 1 waiting for a usage reset or a sign-in");
+    expect(home.gathers()[0]!.text).toContain("Page 2 is fine.");
+    expect(home.gathers()[0]!.text).not.toContain("failed or did not finish");
+    expect(home.main.messages.at(-1)?.tool?.name).toBe("Swarm parts waiting: 1 of 2 done, passing on what is in");
+    home.finish(home.gathers()[0]!, "Page 2 is fine, page 1 is waiting.");
+    await vi.advanceTimersByTimeAsync(3 * SWARM_DEADLINE_MS);
+    expect(home.gathers()).toHaveLength(1);
+    expect(home.wiring.book.open()[0]!.parts[0]!.state).toBe("running");
+    home.waiting.delete(paused.threadId);
+    home.busy(paused.threadId, true);
+    home.finish(paused, "Page 1 is broken.");
+    await vi.advanceTimersByTimeAsync(11_000);
+    expect(home.gathers()).toHaveLength(2);
+    expect(home.gathers()[1]!.text).toContain("2 of 2 parts done");
+    expect(home.gathers()[1]!.text).toContain("Page 1 is broken.");
+    home.finish(home.gathers()[1]!, "Page 1 is broken.");
+    expect(home.wiring.book.open()).toHaveLength(0);
+    home.wiring.stop();
+  });
+
+  it("gives the slots of waiting parts to parts that have not started, within a swarm, the home and the dog's limit", async () => {
+    for (const [parallel, perSwarm, dogLimit] of [[24, 2, 100], [2, 24, 100], [24, 24, 4]] as const) {
+      vi.useFakeTimers({ shouldAdvanceTime: false });
+      const home = fakeHome(temp(), { parallel, perSwarm }, dogLimit);
+      home.wiring.book.create("dog", "main", input(4));
+      home.wiring.pump();
+      expect(home.turns).toHaveLength(2);
+      for (const turn of home.turns.slice()) { home.waiting.add(turn.threadId); home.fail(turn, "Checking now.", "usage ran out"); }
+      await vi.advanceTimersByTimeAsync(SWARM_WATCH_MS);
+      expect(home.turns).toHaveLength(4);
+      expect(home.gathers()).toHaveLength(0);
+      home.wiring.stop();
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not let swarms that only wait for an account stop the dog from starting another", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: false });
+    const home = fakeHome(temp(), { parallel: 24, perSwarm: 24 });
+    for (let index = 0; index < 3; index += 1) home.wiring.start(home.dog, "main", input(2));
+    expect(home.wiring.start(home.dog, "main", input(2))).toMatchObject({ ok: false });
+    for (const turn of home.turns.slice()) { home.waiting.add(turn.threadId); home.fail(turn, "Checking now.", "sign-in needed"); }
+    await vi.advanceTimersByTimeAsync(SWARM_DEADLINE_MS + 2 * SWARM_WATCH_MS);
+    home.finish(home.gathers()[0]!, "All waiting.");
+    expect(home.wiring.start(home.dog, "main", input(2))).toMatchObject({ ok: true });
+    home.wiring.stop();
+  });
+
+  it("fails a waiting part whose chat was deleted instead of waiting for it for ever", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: false });
+    const home = fakeHome(temp(), { parallel: 4, perSwarm: 4 });
+    home.wiring.book.create("dog", "main", input(2));
+    home.wiring.pump();
+    const paused = home.turns[0]!;
+    home.waiting.add(paused.threadId);
+    home.finish(home.turns[1]!, "Page 2 is fine.");
+    home.busy(paused.threadId, false);
+    await vi.advanceTimersByTimeAsync(SWARM_WATCH_MS);
+    home.tasks.delete(paused.threadId);
+    await vi.advanceTimersByTimeAsync(SWARM_WATCH_MS);
+    expect(home.gathers()).toHaveLength(1);
+    expect(home.gathers()[0]!.text).toContain("it was deleted");
+    home.wiring.stop();
+  });
+
+  it("does not count a part done while its background helper still works", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: false });
+    const home = fakeHome(temp(), { parallel: 4, perSwarm: 4 });
+    home.wiring.book.create("dog", "main", input(2));
+    home.wiring.pump();
+    const helped = home.turns[0]!;
+    home.helping.add(helped.threadId);
+    home.finish(helped, "On it.");
+    home.finish(home.turns[1]!, "Page 2 is fine.");
+    await vi.advanceTimersByTimeAsync(QUIET_PART_MS + 2 * SWARM_WATCH_MS);
+    expect(home.gathers()).toHaveLength(0);
+    home.tasks.get(helped.threadId)!.messages.push({ role: "bot", kind: "text", text: "Page 1 is broken.", at: Date.now(), turnTerminal: true, turnSucceeded: true });
+    home.helping.delete(helped.threadId);
+    await vi.advanceTimersByTimeAsync(SWARM_WATCH_MS);
+    expect(home.gathers()[0]!.text).toContain("Page 1 is broken.");
+    expect(home.gathers()[0]!.text).not.toContain("On it.");
     home.wiring.stop();
   });
 
@@ -498,11 +596,12 @@ describe("installSwarm", () => {
     home.waiting.delete("main");
     await vi.advanceTimersByTimeAsync(SWARM_WATCH_MS);
     expect(home.gathers()).toHaveLength(1);
+    home.finish(home.gathers()[0]!, "Both fine.");
     expect(home.wiring.book.open()).toHaveLength(0);
     home.wiring.stop();
   });
 
-  it("marks the results gathered only once the report turn starts, and tries again when starting it fails", async () => {
+  it("marks the results gathered only once the report turn runs, and tries again when it fails", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: false });
     const home = fakeHome(temp(), { parallel: 4, perSwarm: 4 });
     home.refusals.push(new Error("the engine is not ready"));
@@ -514,8 +613,34 @@ describe("installSwarm", () => {
     expect(home.wiring.book.open()).toHaveLength(1);
     await vi.advanceTimersByTimeAsync(3 * SWARM_WATCH_MS);
     expect(home.gathers()).toHaveLength(1);
-    expect(home.wiring.book.open()).toHaveLength(0);
+    expect(home.wiring.book.open()).toHaveLength(1);
+    home.finish(home.gathers()[0]!);
+    await vi.advanceTimersByTimeAsync(3 * SWARM_WATCH_MS);
+    expect(home.gathers()).toHaveLength(2);
+    expect(home.wiring.book.open()).toHaveLength(1);
     expect(home.main.messages).toHaveLength(1);
+    home.finish(home.gathers()[1]!, "Both fine.");
+    expect(home.wiring.book.open()).toHaveLength(0);
     home.wiring.stop();
+  });
+
+  it("sends a swarm's results again after a restart that cut the report turn before it answered", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: false });
+    for (const answered of [false, true]) {
+      const dataDir = temp();
+      const home = fakeHome(dataDir, { parallel: 4, perSwarm: 4 });
+      home.wiring.book.create("dog", "main", input(2));
+      home.wiring.pump();
+      for (const turn of home.busyTurns()) home.finish(turn, "fine");
+      await vi.advanceTimersByTimeAsync(SWARM_WATCH_MS);
+      expect(home.gathers()).toHaveLength(1);
+      home.wiring.stop();
+      const next = fakeHome(dataDir, { parallel: 4, perSwarm: 4 });
+      if (answered) next.main.messages.push({ role: "bot", kind: "text", text: "Both fine.", at: Date.now() });
+      await vi.advanceTimersByTimeAsync(SWARM_WATCH_MS);
+      expect(next.gathers()).toHaveLength(answered ? 0 : 1);
+      expect(next.wiring.book.open()).toHaveLength(answered ? 0 : 1);
+      next.wiring.stop();
+    }
   });
 });

@@ -5,7 +5,7 @@ import { afterEach, expect, it } from "vitest";
 import { startTasks, startTasksInput, type TaskStarter } from "./dog-tasks.ts";
 import { markedRead } from "./read-text.ts";
 import { installTaskReturns, TASK_QUIET_MS, TASK_RETURN_DEADLINE_MS, TASK_RETURN_SETTLE_MS, type ChatMessage } from "./task-returns.ts";
-import { REPORT_RETRY_MS } from "./report-delivery.ts";
+import { REPORT_RETRY_MS, REPORT_UNHEARD_MS } from "./report-delivery.ts";
 
 const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
@@ -18,8 +18,10 @@ function home(start = 1_000, held?: (startedAt: number) => boolean) {
   const busy = new Set<string>();
   const waiting = new Set<string>();
   const stopped = new Set<string>();
+  const helping = new Set<string>();
+  const deleted = new Set<string>();
   const refusals: Error[] = [];
-  const resumed: { botId: string; parentThreadId: string; text: string; line: string | undefined; settled: () => void; failed: (message: string) => void }[] = [];
+  const resumed: { botId: string; parentThreadId: string; text: string; line: string | undefined; settled: (ran?: boolean) => void; failed: (message: string) => void }[] = [];
   const later: Array<() => void> = [];
   const watchers: Array<() => void> = [];
   const deps = {
@@ -27,10 +29,12 @@ function home(start = 1_000, held?: (startedAt: number) => boolean) {
     messages: (threadId: string) => chats.get(threadId) ?? [],
     busy: (_botId: string, threadId: string) => busy.has(threadId),
     waiting: (threadId: string) => waiting.has(threadId),
+    helping: (threadId: string) => helping.has(threadId),
+    exists: (_botId: string, threadId: string) => !deleted.has(threadId),
     stopped: (threadId: string) => stopped.has(threadId),
     dogExists: (botId: string) => botId !== "gone",
     ...(held ? { held } : {}),
-    resume: async (botId: string, parentThreadId: string, text: string, line: string | undefined, settled: () => void, failed: (message: string) => void) => {
+    resume: async (botId: string, parentThreadId: string, text: string, line: string | undefined, settled: (ran?: boolean) => void, failed: (message: string) => void) => {
       resumed.push({ botId, parentThreadId, text, line, settled, failed });
       const refusal = refusals.shift();
       if (refusal) throw refusal;
@@ -63,7 +67,7 @@ function home(start = 1_000, held?: (startedAt: number) => boolean) {
     await end(threadId);
   };
   return {
-    returns, starter, finish, failTurn, say, end, resumed, busy, waiting, stopped, refusals, chats, deps, flush,
+    returns, starter, finish, failTurn, say, end, resumed, busy, waiting, stopped, helping, deleted, refusals, chats, deps, flush,
     tick: (ms: number) => { clock += ms; },
     watch: async () => { watchers.forEach((run) => run()); await flush(); },
     drain: async () => { for (const run of later.splice(0)) run(); await flush(); },
@@ -87,10 +91,12 @@ it("leaves tasks from before a safe-mode start as they were, still returns a new
   await startTasks(h.starter, dog, "lead", startTasksInput.parse({ tasks: [{ title: "flights", instruction: "Find flights." }] }), h.deps.now(), h.returns);
   await h.finish("task-flights", "Friday.");
   expect(h.resumed.map((turn) => turn.parentThreadId)).toEqual(["lead"]);
+  h.resumed[0]!.settled(true);
 
   const next = installTaskReturns({ ...h.deps, held: () => false, every: () => ({ stop: () => {} }) });
   next.watch();
   await h.flush();
+  h.resumed[1]!.settled(true);
   h.tick(TASK_QUIET_MS + 1);
   next.watch();
   await h.flush();
@@ -112,6 +118,7 @@ it("passes each task's result back into the chat that started it, as soon as tha
   const read = markedRead(h.resumed[0]!.text.slice(h.resumed[0]!.text.indexOf("<read_text")));
   expect(read?.source).toBe("your tasks");
   expect(JSON.parse(read!.body)).toEqual([{ title: "flights", state: "done", task: "task-flights", reply: "Two flights on Friday, both under $400." }]);
+  h.resumed[0]!.settled(true);
   await h.finish("task-hotel", "Hotel near Shibuya booked on hold.");
   expect(h.resumed).toHaveLength(2);
   expect(h.resumed[1]!.text).toContain("Hotel near Shibuya booked on hold.");
@@ -129,7 +136,7 @@ it("passes on tasks that finished while it was passing on an earlier one as soon
   await h.finish("task-c", "C is done.");
   expect(h.resumed).toHaveLength(1);
   h.busy.delete("lead");
-  h.resumed[0]!.settled();
+  h.resumed[0]!.settled(true);
   await h.drain();
   expect(h.resumed).toHaveLength(2);
   expect(h.resumed[1]!.line).toBe("2 of 2 tasks came back, passing them on");
@@ -248,6 +255,7 @@ it("holds results while the chat that started the task waits for usage, and hand
   h.waiting.delete("lead");
   await h.watch();
   expect(h.resumed).toHaveLength(1);
+  h.resumed[0]!.settled(true);
   expect(h.returns.list()[0]!.returnedAt).toBeDefined();
 });
 
@@ -264,13 +272,14 @@ it("marks results returned only once the report turn starts, and tries again whe
   await h.watch();
   expect(h.resumed).toHaveLength(2);
   expect(h.resumed.map((turn) => turn.line)).toEqual(["Task “flights” came back, passing it on", undefined]);
-  expect(h.returns.list()[0]!.returnedAt).toBeDefined();
+  expect(h.returns.list()[0]!.returnedAt).toBeUndefined();
 
   h.resumed[1]!.failed("the engine would not start");
   expect(h.returns.list()[0]!.returnedAt).toBeUndefined();
   h.tick(REPORT_RETRY_MS[1]!);
   await h.watch();
   expect(h.resumed).toHaveLength(3);
+  h.resumed[2]!.settled(true);
   expect(h.returns.list()[0]!.returnedAt).toBeDefined();
 });
 
@@ -287,4 +296,105 @@ it("tries a chat that was busy at the last moment again at once, and leaves alon
   await h.watch();
   expect(h.resumed).toHaveLength(2);
   expect(h.returns.list()[0]!.returnedAt).toBeDefined();
+});
+
+const afterRetry = async (h: ReturnType<typeof home>) => {
+  h.tick(REPORT_RETRY_MS.at(-1)!);
+  await h.watch();
+};
+
+const returned = (h: ReturnType<typeof home>) => h.returns.list()[0]!.returnedAt !== undefined;
+
+const sent = async () => {
+  const h = home();
+  await one(h);
+  h.chats.set("lead", []);
+  await h.finish("task-flights", "Friday.");
+  return h;
+};
+
+it("keeps the results until the report turn runs, and sends them again when the engine could not run it", async () => {
+  const h = await sent();
+  await h.watch();
+  expect(returned(h)).toBe(false);
+  h.resumed[0]!.settled(false);
+  await h.watch();
+  expect(h.resumed).toHaveLength(1);
+  await afterRetry(h);
+  expect(h.resumed).toHaveLength(2);
+  expect(h.resumed[1]!.text).toContain("Friday.");
+  h.resumed[1]!.settled(true);
+  expect(returned(h)).toBe(true);
+  await afterRetry(h);
+  expect(h.resumed).toHaveLength(2);
+});
+
+it("counts the results passed on once the dog answers, even when that turn then fails", async () => {
+  const h = await sent();
+  h.say("lead", { kind: "text", text: "Your flight is Friday." });
+  await h.watch();
+  expect(returned(h)).toBe(true);
+  h.resumed[0]!.settled(false);
+  await afterRetry(h);
+  expect(h.resumed).toHaveLength(1);
+});
+
+it("sends the results again after a restart that cut the report turn before it answered, and not after it answered", async () => {
+  for (const answered of [false, true]) {
+    const h = await sent();
+    if (answered) h.say("lead", { kind: "text", text: "Your flight is Friday." });
+    const next = installTaskReturns({ ...h.deps, every: () => ({ stop: () => {} }) });
+    next.watch();
+    await h.flush();
+    expect(h.resumed).toHaveLength(answered ? 1 : 2);
+    expect(next.list()[0]!.returnedAt !== undefined).toBe(answered);
+  }
+});
+
+it("sends the results again when the report turn never ran, such as when a new message replaced it", async () => {
+  const h = await sent();
+  h.chats.get("lead")!.push({ role: "user", kind: "text", text: "Something else first.", at: h.deps.now() + 1 });
+  h.say("lead", { kind: "text", text: "Sure, that first." });
+  await h.watch();
+  expect(returned(h)).toBe(false);
+  h.tick(REPORT_UNHEARD_MS);
+  await h.watch();
+  await afterRetry(h);
+  expect(h.resumed).toHaveLength(2);
+});
+
+it("counts a later rerun of a failed report turn that succeeds, so the results are not sent twice", async () => {
+  const h = await sent();
+  h.resumed[0]!.settled(false);
+  h.resumed[0]!.settled(true);
+  expect(returned(h)).toBe(true);
+  await afterRetry(h);
+  expect(h.resumed).toHaveLength(1);
+});
+
+it("fails a waiting task whose chat was deleted instead of waiting for it for ever", async () => {
+  const h = home();
+  await one(h);
+  h.waiting.add("task-flights");
+  await h.failTurn("task-flights", "Checking now.", "usage ran out");
+  await h.watch();
+  expect(h.states()).toEqual({ "task-flights": "running" });
+  h.deleted.add("task-flights");
+  await h.watch();
+  expect(h.states()).toEqual({ "task-flights": "failed" });
+  expect(bodies(h.resumed[0]!.text)).toMatchObject([{ state: "failed", reply: "it was deleted" }]);
+});
+
+it("does not count a task done while its background helper still works", async () => {
+  const h = home();
+  await one(h);
+  h.helping.add("task-flights");
+  await h.finish("task-flights", "On it.");
+  for (let pass = 0; pass < 3; pass += 1) { h.tick(TASK_QUIET_MS + 1); await h.watch(); }
+  expect(h.states()).toEqual({ "task-flights": "running" });
+  expect(h.resumed).toEqual([]);
+  h.say("task-flights", { kind: "text", text: "Two flights on Friday.", turnTerminal: true, turnSucceeded: true });
+  h.helping.delete("task-flights");
+  await h.watch();
+  expect(bodies(h.resumed[0]!.text)).toMatchObject([{ state: "done", reply: "Two flights on Friday." }]);
 });
