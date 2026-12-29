@@ -43,7 +43,7 @@ import { guidanceParts } from "../laterdog/dog-guidance.ts";
 import { buildSystemPrompt, userProfileSystemPrompt } from "../system-prompt.ts";
 import * as localInject from "./local-inject.ts";
 import { readJsonLines, parseJsonLines } from "../testing/json-lines.ts";
-import { helperStoppedAtLimitLine, helperWouldNotStopLine } from "../laterdog/helper-limit.ts";
+import { helperStoppedAtLimitLine, helperStoppedNote, helperWouldNotStopLine } from "../laterdog/helper-limit.ts";
 
 const FAKE_CLI = join(dirname(fileURLToPath(import.meta.url)), "..", "testing", "fake-claude-cli.ts");
 const dumpedPid = (dump: string): number => JSON.parse(readFileSync(dump, "utf8")).pid;
@@ -2654,6 +2654,10 @@ describe("ClaudeDriver turns (fake CLI)", () => {
       helperStoppedAtLimitLine("Draft and check", 1_000),
     ]);
     expect(recorder.events.flatMap(e => e.type === "runtime.error" ? [e.message] : [])).toEqual([]);
+    const heard = recorder.events.flatMap(e => e.type === "item.completed" && e.itemType === "assistant_text" ? [e.text] : []);
+    for (const label of ["Survey the notes", "Draft and check"]) {
+      expect(heard.some(text => text.includes(helperStoppedNote(label, 1_000)))).toBe(true);
+    }
   });
 
   it("carries a held turn on when the engine says nothing after a stop", async () => {

@@ -140,6 +140,10 @@ export class ClaudeTasks {
 
   continuationLimitReached(): boolean { return this.continuations >= 3 && [...this.helpers.values()].some(helper => helper.background && !helper.paused && !helper.ambient && helper.state !== "running" && !this.consumed.has(helper.id)); }
 
+  markTold(taskId: string): void {
+    for (const helper of this.helpers.values()) if ((helper.nativeId ?? helper.id) === taskId) this.consumed.add(helper.id);
+  }
+
   markReported(): void {
     for (const helper of this.helpers.values()) if (helper.background && helper.state !== "running") this.consumed.add(helper.id);
   }

@@ -234,8 +234,11 @@ export function createPuppies(host: PuppiesHost): Puppies {
     return true;
   };
   const prompted = (promptText: string) => {
+    const fromLaterdog = promptText.startsWith("A note from later.dog");
+    if (fromLaterdog) say(`Heard: ${promptText}`);
     if (stage === "idle") {
-      launch();
+      if (fromLaterdog) result();
+      else launch();
       return;
     }
     if (stage === "running") {

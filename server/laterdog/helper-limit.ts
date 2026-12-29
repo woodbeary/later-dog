@@ -7,8 +7,6 @@ export const HELPER_STOP_WAIT_MS = 30_000;
 export const HELPER_LIMIT_BACKSTOP_MS = 5 * 60_000;
 const LONGEST_TIMER_MS = 2_147_483_647;
 const LONGEST_NAME = 60;
-export const HELPER_LIMIT_FOLLOW_UP = "A background job reached the time limit for one job, so later.dog stopped it. Review the reported results and reply with where the request stands. Start that job again only if the request still needs it.";
-
 export interface LimitedHelper {
   id: string;
   label: string;
@@ -22,9 +20,8 @@ export interface HelperLimitHost {
   waitMs: number;
   helpers(): LimitedHelper[];
   askToStop(id: string): void;
-  stopped(label: string): void;
+  stopped(label: string, id: string): void;
   wouldNotStop(label: string): void;
-  unanswered(): void;
 }
 
 export function helperLimitMs(configured: string | undefined): number {
@@ -48,21 +45,17 @@ export function helperStoppedAtLimitLine(label: string, maxMs: number): string {
   return `Stopped “${named(label)}” after ${plainDuration(maxMs)}, the longest one side job may run. The rest of the work carries on.`;
 }
 
-export function helperWouldNotStopLine(label: string, maxMs: number): string {
-  return `“${named(label)}” ran past ${plainDuration(maxMs)}, the longest one side job may run, and would not stop, so the whole turn was stopped. Send a message to carry on.`;
+export function helperStoppedNote(label: string, maxMs: number): string {
+  return `A note from later.dog, not from the person: later.dog stopped the background job “${named(label)}” because it reached ${plainDuration(maxMs)}, the limit for one job. The person did not stop it or cancel the work, even where the engine says it was stopped by the user. If their request still needs that work, start a new background job now to finish it from where it got to, without waiting to be asked. Keep what is already done, and split what is left so that each job ends well inside that limit. The stopped job cannot be resumed. If the request no longer needs that work, tell them where it stands.`;
 }
 
-interface EngineFrame { type?: unknown; subtype?: unknown; parent_tool_use_id?: unknown }
-
-function engineSpoke({ type, subtype }: EngineFrame): boolean {
-  return type === "assistant" || type === "stream_event" || type === "result" || (type === "system" && subtype === "init");
+export function helperWouldNotStopLine(label: string, maxMs: number): string {
+  return `“${named(label)}” ran past ${plainDuration(maxMs)}, the longest one side job may run, and would not stop, so the whole turn was stopped. Send a message to carry on.`;
 }
 
 export class HelperLimit {
   private due: ReturnType<typeof setTimeout> | null = null;
   private dueFor: string | null = null;
-  private silence: ReturnType<typeof setTimeout> | null = null;
-  private betweenRounds = false;
   private over = false;
   private readonly asked = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly host: HelperLimitHost;
@@ -79,9 +72,7 @@ export class HelperLimit {
       if (helper?.running) continue;
       clearTimeout(wait);
       this.asked.delete(id);
-      if (!helper?.stopped) continue;
-      this.host.stopped(helper.label);
-      this.awaitEngine();
+      if (helper?.stopped) this.host.stopped(helper.label, helper.id);
     }
     const next = helpers
       .filter((helper) => helper.running && !this.asked.has(helper.id))
@@ -94,15 +85,7 @@ export class HelperLimit {
     this.due.unref?.();
   }
 
-  heard(value: unknown): void {
-    const frame = (value ?? {}) as EngineFrame;
-    if (!engineSpoke(frame)) return;
-    if (!frame.parent_tool_use_id) this.betweenRounds = frame.type === "result";
-    this.hush();
-  }
-
   close(): void {
-    this.hush();
     this.disarm();
     for (const wait of this.asked.values()) clearTimeout(wait);
     this.asked.clear();
@@ -129,20 +112,6 @@ export class HelperLimit {
       return;
     }
     this.check();
-  }
-
-  private awaitEngine(): void {
-    this.hush();
-    this.silence = setTimeout(() => {
-      this.silence = null;
-      if (this.betweenRounds) this.host.unanswered();
-    }, this.host.waitMs);
-    this.silence.unref?.();
-  }
-
-  private hush(): void {
-    if (this.silence) clearTimeout(this.silence);
-    this.silence = null;
   }
 
   private disarm(): void {

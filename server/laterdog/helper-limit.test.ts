@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { HelperLimit, helperStoppedAtLimitLine, helperWouldNotStopLine, stopHelperRequest, type LimitedHelper } from "./helper-limit.ts";
+import { HelperLimit, helperStoppedAtLimitLine, helperStoppedNote, helperWouldNotStopLine, stopHelperRequest, type LimitedHelper } from "./helper-limit.ts";
 
 const HOUR = 60 * 60_000;
 
@@ -9,7 +9,6 @@ function rig() {
   const asked: string[] = [];
   const stopped: string[] = [];
   const stuck: string[] = [];
-  const unanswered: number[] = [];
   const limit = new HelperLimit({
     maxMs: 4 * HOUR,
     waitMs: 30_000,
@@ -17,7 +16,6 @@ function rig() {
     askToStop: (id) => asked.push(id),
     stopped: (label) => stopped.push(label),
     wouldNotStop: (label) => stuck.push(label),
-    unanswered: () => unanswered.push(Date.now()),
   });
   const start = (id: string) => {
     helpers.set(id, { id, label: id, startedAt: Date.now(), running: true, stopped: false });
@@ -27,7 +25,7 @@ function rig() {
     helpers.set(id, { ...helpers.get(id)!, running: false, stopped: how === "stopped" });
     limit.check();
   };
-  return { limit, start, end, asked, stopped, stuck, unanswered, pass: (ms: number) => vi.advanceTimersByTime(ms) };
+  return { limit, start, end, asked, stopped, stuck, pass: (ms: number) => vi.advanceTimersByTime(ms) };
 }
 
 beforeEach(() => vi.useFakeTimers({ now: 0 }));
@@ -62,39 +60,6 @@ describe("how long one helper may run", () => {
     expect(dog.stuck).toEqual([]);
     dog.pass(HOUR - 30_000);
     expect(dog.asked).toEqual(["old", "young"]);
-  });
-
-  it("carries the turn on itself when the engine says nothing after a stop", () => {
-    const dog = rig();
-    dog.limit.heard({ type: "result" });
-    dog.start("command");
-    dog.pass(4 * HOUR);
-    dog.limit.heard({ type: "assistant", parent_tool_use_id: "tu-helper" });
-    dog.end("command", "stopped");
-    dog.limit.heard({ type: "system", subtype: "task_notification" });
-    dog.pass(30_000);
-    expect(dog.unanswered).toHaveLength(1);
-  });
-
-  it("never interrupts a dog that is in the middle of a round, however quiet", () => {
-    const dog = rig();
-    dog.limit.heard({ type: "result" });
-    dog.start("command");
-    dog.limit.heard({ type: "system", subtype: "init" });
-    dog.pass(4 * HOUR);
-    dog.end("command", "stopped");
-    dog.pass(HOUR);
-    expect(dog.unanswered).toEqual([]);
-  });
-
-  it("leaves the turn to the engine when it speaks after a stop", () => {
-    const dog = rig();
-    dog.start("agent");
-    dog.pass(4 * HOUR);
-    dog.end("agent", "stopped");
-    dog.limit.heard({ type: "system", subtype: "init" });
-    dog.pass(HOUR);
-    expect(dog.unanswered).toEqual([]);
   });
 
   it("gives up on a helper that keeps running after it was asked to stop", () => {
@@ -143,6 +108,14 @@ describe("what later.dog says and sends about it", () => {
   it("names the helper, how long, and what happens next in one line", () => {
     expect(helperStoppedAtLimitLine("Watch  the\ninbox", 4 * HOUR)).toBe("Stopped “Watch the inbox” after 4 hours, the longest one side job may run. The rest of the work carries on.");
     expect(helperWouldNotStopLine("x".repeat(200), 4 * HOUR)).toBe(`“${"x".repeat(59)}…” ran past 4 hours, the longest one side job may run, and would not stop, so the whole turn was stopped. Send a message to carry on.`);
+  });
+
+  it("tells the dog the time limit stopped it, not the person, and to finish the work without waiting", () => {
+    const note = helperStoppedNote("Redesign the dogs", 4 * HOUR);
+    expect(note).toContain("“Redesign the dogs”");
+    expect(note).toContain("not from the person");
+    expect(note).toContain("did not stop it or cancel the work");
+    expect(note).toContain("without waiting to be asked");
   });
 
   it("asks the engine to stop that one task", () => {
