@@ -5,8 +5,11 @@ export const DEFER_PROVEN_FAMILIES: ReadonlySet<ModelFamily> = new Set<ModelFami
   "fable-5-2",
   "fable-5-1",
   "fable-5",
+  "opus-5-6",
   "opus-5-5",
   "opus-5",
+  "sonnet-5-6",
+  "sonnet-5-5",
 ]);
 
 export type DeferSetting = "on" | "off" | "by-model";

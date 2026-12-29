@@ -10,12 +10,15 @@ describe("rare tools on demand, by model", () => {
   it("is on for every model in the proven table and off for every other model later.dog offers", () => {
     const offered = STATIC_CLAUDE_MODELS.options.map((option) => option.id);
     const on = offered.filter((model) => byModel(model));
-    expect(on.sort()).toEqual(["claude-fable-5", "claude-fable-5-1", "claude-fable-5-2", "claude-opus-5", "claude-opus-5-5"]);
+    expect(on.sort()).toEqual([
+      "claude-fable-5", "claude-fable-5-1", "claude-fable-5-2", "claude-opus-5", "claude-opus-5-5", "claude-opus-5-6",
+      "claude-sonnet-5-5", "claude-sonnet-5-6",
+    ]);
     for (const model of offered) expect([model, byModel(model)]).toEqual([model, DEFER_PROVEN_FAMILIES.has(modelFamily(model))]);
   });
 
   it("is off for the smallest model, a model outside the table, an unknown model and no model", () => {
-    for (const model of ["claude-haiku-5-5", "claude-haiku-4-5", "claude-sonnet-5-5", "claude-opus-4-1", "gpt-5.5", "glm-4.6", "some-new-model", "", null, undefined]) {
+    for (const model of ["claude-haiku-5-5", "claude-haiku-4-5", "claude-sonnet-5", "claude-sonnet-4-6", "claude-opus-4-1", "gpt-5.5", "glm-4.6", "some-new-model", "", null, undefined]) {
       expect([model, byModel(model)]).toEqual([model, false]);
     }
   });
