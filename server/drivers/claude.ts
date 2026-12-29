@@ -2129,10 +2129,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
               break;
             }
             if (text.trim()) {
-              if (!o.parent_tool_use_id) {
-                session.repliedSinceResult = true;
-                session.helpers.spoke();
-              }
+              if (!o.parent_tool_use_id) session.repliedSinceResult = true;
               const synthetic = o.is_api_error_message === true || typeof o.error === "string" ? { synthetic: true } : {};
               if (!session.turn?.sawStreamDelta) {
                 emit({ ...base(threadId, currentTurnId()), ...synthetic, type: "content.delta", streamKind: "assistant_text", delta: text });
