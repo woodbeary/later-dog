@@ -99,6 +99,10 @@ export interface SwarmRecord {
   parts: SwarmPart[];
   startedAt: number;
   deadline: number;
+  waitingSince?: number;
+  announced?: boolean;
+  sending?: { at: number; interim?: true };
+  interimAt?: number;
   gatheredAt?: number;
   stoppedAt?: number;
 }
@@ -123,11 +127,12 @@ export interface SpreadInput {
   resting: (account: BatteryAccount, model: string) => boolean;
   now: number;
   preferred?: readonly ModelSelection[];
+  pinned?: boolean;
 }
 
 export function partSelection(input: SpreadInput): ModelSelection {
   const own = input.accounts.find((account) => account.instanceId === input.parent.instanceId);
-  if (!own?.eligible) return input.parent;
+  if (input.pinned || !own?.eligible) return input.parent;
   const model = input.parent.model;
   const offers = (account: BatteryAccount) => !own.models.includes(model) || account.models.includes(model);
   const free = (account: BatteryAccount) => account.eligible && account.enabled && offers(account) && !input.resting(account, model) &&
@@ -145,14 +150,20 @@ export function partSelection(input: SpreadInput): ModelSelection {
   return selectionOnAccount(input.parent, account, input.accounts, input.preferred);
 }
 
-export interface Limits { home: number; perSwarm: number; room?: (botId: string) => number }
+export interface Limits {
+  home: number;
+  perSwarm: number;
+  room?: (botId: string) => number;
+  paused?: (record: SwarmRecord, part: SwarmPart) => boolean;
+}
 
 export function nextLaunches(records: readonly SwarmRecord[], limits: Limits): { record: SwarmRecord; index: number }[] {
   const open = records.filter((record) => record.gatheredAt === undefined);
-  let running = open.reduce((sum, record) => sum + record.parts.filter((part) => part.state === "running").length, 0);
+  const holding = (record: SwarmRecord) => record.parts.filter((part) => part.state === "running" && !limits.paused?.(record, part)).length;
+  let running = open.reduce((sum, record) => sum + holding(record), 0);
   const lanes = open.map((record) => ({
     record,
-    running: record.parts.filter((part) => part.state === "running").length,
+    running: holding(record),
     waiting: record.parts.flatMap((part, index) => (part.state === "waiting" ? [index] : [])),
   })).filter((lane) => lane.waiting.length).sort((a, b) => a.record.startedAt - b.record.startedAt);
   const picked: { record: SwarmRecord; index: number }[] = [];
@@ -183,32 +194,52 @@ export function partBudget(parts: number, swarms = 1): number {
 
 const FINISHED: Record<PartState, string> = { waiting: "not started", running: "still working", done: "done", failed: "failed", unstarted: "not started" };
 
-function oneSwarm(record: SwarmRecord, now: number, budget: number): string {
+export function interimDue(record: SwarmRecord, now: number, paused: (part: SwarmPart) => boolean): boolean {
+  if (record.interimAt !== undefined || now < record.startedAt + SWARM_DEADLINE_MS) return false;
+  const unfinished = record.parts.filter((part) => part.state === "running" || part.state === "waiting");
+  return unfinished.length > 0 && unfinished.every((part) => part.state === "running" && paused(part));
+}
+
+export function takesSwarmSlot(record: SwarmRecord): boolean {
+  return record.sending === undefined && record.interimAt === undefined;
+}
+
+const PAUSED = "waiting for a usage reset or a sign-in";
+
+function oneSwarm(record: SwarmRecord, now: number, budget: number, interim: boolean): string {
   const late = record.parts.filter((part) => part.state === "running" || part.state === "waiting" || part.state === "unstarted");
   const counts = (state: PartState) => record.parts.filter((part) => part.state === state).length;
   const parts = record.parts.map((part) => ({
-    title: part.title, state: FINISHED[part.state], ...(part.threadId ? { task: part.threadId } : {}),
-    reply: part.reply ? cut(part.reply, budget) : part.error ? cut(part.error, budget) : part.state === "running" ? "still working at the deadline" : part.state === "done" ? "" : "no reply",
+    title: part.title, state: interim && part.state === "running" ? PAUSED : FINISHED[part.state], ...(part.threadId ? { task: part.threadId } : {}),
+    reply: part.reply ? cut(part.reply, budget) : part.error ? cut(part.error, budget) : part.state === "running" ? (interim ? "not back yet" : "still working at the deadline") : part.state === "done" ? "" : "no reply",
   }));
-  const intro = late.length && now >= record.deadline
-    ? `Your swarm for "${record.goal}" reached its deadline: ${counts("done")} of ${record.parts.length} parts done, ${counts("failed")} failed, ${late.length} still working or never started.`
-    : `Your swarm for "${record.goal}" has ended: ${counts("done")} of ${record.parts.length} parts done${counts("failed") ? `, ${counts("failed")} failed` : ""}.`;
-  const ask = `Write the person one answer from these results, following your gather instructions: ${record.gather} Name any part that failed or did not finish. The parts' replies are your own tasks' work; a reply cut short ends with … and its task conversation holds the rest.`;
+  const failed = counts("failed") ? `, ${counts("failed")} failed` : "";
+  const intro = interim
+    ? `Your swarm for "${record.goal}" is not finished: ${counts("done")} of ${record.parts.length} parts done${failed}, and ${counts("running")} ${PAUSED}. Those are not failed or late, and their results come back here in a later message.`
+    : late.length && now >= record.deadline
+      ? `Your swarm for "${record.goal}" reached its deadline: ${counts("done")} of ${record.parts.length} parts done, ${counts("failed")} failed, ${late.length} still working or never started.`
+      : `Your swarm for "${record.goal}" has ended: ${counts("done")} of ${record.parts.length} parts done${failed}.`;
+  const wanted = interim
+    ? `Tell the person what is in so far, following your gather instructions: ${record.gather} Name the parts that are still waiting.`
+    : `${record.interimAt === undefined ? "" : "You passed on an earlier part of these results while some parts waited. "}Write the person one answer from these results, following your gather instructions: ${record.gather} Name any part that failed or did not finish.`;
+  const ask = `${wanted} The parts' replies are your own tasks' work; a reply cut short ends with … and its task conversation holds the rest.`;
   return `${intro} ${ask}\n${readText("your tasks", JSON.stringify(parts))}`;
 }
 
-export function gatherText(records: readonly SwarmRecord[], now: number): string {
+export function gatherText(records: readonly SwarmRecord[], now: number, interim = false): string {
   const total = records.reduce((sum, record) => sum + record.parts.length, 0);
   const budget = partBudget(total, records.length);
-  const body = records.map((record) => oneSwarm(record, now, budget)).join("\n\n");
-  const head = records.length > 1 ? `${records.length} of your swarms ended together; answer each one.\n\n` : "";
+  const body = records.map((record) => oneSwarm(record, now, budget, interim)).join("\n\n");
+  const head = records.length > 1 ? `${records.length} of your swarms ${interim ? "have parts waiting" : "ended together"}; answer each one.\n\n` : "";
   return `${head}${body}`;
 }
 
-export function gatherLine(records: readonly SwarmRecord[]): string {
+export const isGatherLine = (name: string | undefined): boolean => /^Swarm (?:results in|parts waiting): /.test(name ?? "");
+
+export function gatherLine(records: readonly SwarmRecord[], interim = false): string {
   const total = records.reduce((sum, record) => sum + record.parts.length, 0);
   const done = records.reduce((sum, record) => sum + record.parts.filter((part) => part.state === "done").length, 0);
-  return `Swarm results in: ${done} of ${total} parts done, writing the answer`;
+  return interim ? `Swarm parts waiting: ${done} of ${total} done, passing on what is in` : `Swarm results in: ${done} of ${total} parts done, writing the answer`;
 }
 
 export function startedSwarmWords(record: SwarmRecord, limits: Limits): string {
@@ -331,15 +362,68 @@ export class SwarmBook {
 
   due(): SwarmRecord[] {
     const now = this.now();
-    return this.open().filter((record) => record.parts.every((part) => part.state === "done" || part.state === "failed") || now >= record.deadline);
+    return this.open().filter((record) => record.parts.every((part) => part.state === "done" || part.state === "failed" || part.state === "unstarted") ||
+      (record.waitingSince === undefined && now >= record.deadline));
+  }
+
+  pause(id: string, waiting: boolean): void {
+    const record = this.load().find((entry) => entry.id === id);
+    if (!record || record.gatheredAt !== undefined || waiting === (record.waitingSince !== undefined)) return;
+    if (waiting) {
+      record.waitingSince = this.now();
+    } else {
+      record.deadline += this.now() - record.waitingSince!;
+      delete record.waitingSince;
+    }
+    this.save();
+  }
+
+  announced(id: string): void {
+    const record = this.load().find((entry) => entry.id === id);
+    if (!record) return;
+    record.announced = true;
+    this.save();
+  }
+
+  seal(id: string): void {
+    const record = this.load().find((entry) => entry.id === id);
+    if (!record) return;
+    for (const part of record.parts) {
+      if (part.state === "waiting") { part.state = "unstarted"; delete part.instruction; }
+    }
+    this.save();
   }
 
   gathered(id: string): void {
     const record = this.load().find((entry) => entry.id === id);
     if (!record || record.gatheredAt !== undefined) return;
     record.gatheredAt = this.now();
-    for (const part of record.parts) {
-      if (part.state === "waiting") { part.state = "unstarted"; delete part.instruction; }
+    delete record.sending;
+    this.seal(id);
+  }
+
+  sending(id: string, interim: boolean): void {
+    const record = this.load().find((entry) => entry.id === id);
+    if (!record) return;
+    record.sending = { at: this.now(), ...(interim ? { interim: true as const } : {}) };
+    this.save();
+  }
+
+  unsent(id: string): void {
+    const record = this.load().find((entry) => entry.id === id);
+    if (!record?.sending) return;
+    delete record.sending;
+    this.save();
+  }
+
+  delivered(id: string, interim: boolean): void {
+    if (!interim) return this.gathered(id);
+    const record = this.load().find((entry) => entry.id === id);
+    if (!record || record.gatheredAt !== undefined || record.interimAt !== undefined) return;
+    record.interimAt = this.now();
+    if (!record.sending || record.sending.interim) {
+      delete record.sending;
+      delete record.announced;
     }
     this.save();
   }

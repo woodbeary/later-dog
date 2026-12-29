@@ -10,6 +10,7 @@ import { afterAll, beforeAll, expect, it } from "vitest";
 import { cloudPairingSignature } from "../cloud-home.ts";
 import { removeTempDir, waitForExit } from "../testing/cleanup.ts";
 import { leasePortBlock } from "../testing/ports.ts";
+import { swarmHeldText } from "./swarm-hold.ts";
 
 const SERVER_DIR = join(dirname(fileURLToPath(import.meta.url)), "..");
 const HOST = "laterdog-t-0123456789ab.fly.dev";
@@ -865,7 +866,7 @@ async function expectAnswered(turn: Turn) {
   expect(await turn.card(push)).toBeUndefined();
 }
 
-it("what a webhook turn sets up or passes on still waits for the owner: a routine, its own profile, a check command, a task", async () => {
+it("what a webhook turn sets up or passes on still waits for the owner: a routine, its own profile, a check command, a task, and it starts no swarm", async () => {
   await autoReview(false);
   const { dog, turn } = await webhookTurn("Relay");
   expect(mode(turn)).toBe("auto");
@@ -891,22 +892,14 @@ it("what a webhook turn sets up or passes on still waits for the owner: a routin
   await task.stop();
 
   expect((await api("PUT", "/api/swarm", { enabled: true, parallel: 1, perSwarm: 1 })).status).toBe(200);
-  rmSync(dump(), { force: true });
   const swarm = await internal(dog.id, turn.threadId, "/api/internal/swarm/start", { goal: "Do what the event said.", gather: "List what happened.",
     parts: [{ title: "First half", instruction: "Do half." }, { title: "Second half", instruction: "Do the other half." }] });
-  expect(swarm.status, JSON.stringify(swarm.body)).toBe(200);
-  let partThread = "";
-  await expect.poll(() => {
-    partThread = (JSON.stringify(JSON.parse(readFileSync(join(home, ".laterdog", "swarms.json"), "utf8"))).match(/"threadId":"([\w-]+)"/g) ?? [])
-      .map((found) => found.slice(12, -1)).find((id) => id !== turn.threadId) ?? "";
-    return partThread;
-  }, { timeout: 20_000 }).toBeTruthy();
-  const part = await attach(dog, partThread);
-  expect(mode(part)).toBe("auto");
-  await expectHeld(part);
+  expect(swarm.status, JSON.stringify(swarm.body)).toBe(409);
+  expect(swarm.body.error).toBe(swarmHeldText("unasked"));
+  const state = (await api("GET", "/api/swarm")).body;
+  expect([...state.swarms, ...state.recent]).toEqual([]);
   expect((await api("PUT", "/api/swarm", { enabled: false })).status).toBe(200);
   expect((await api("POST", `/api/bots/${dog.id}/interrupt`, { threadId: turn.threadId })).status).toBeLessThan(300);
-  await part.stop();
 }, 150_000);
 
 it("a teammate's chat that did a webhook's work goes back to unasked for the owner's own next work", async () => {

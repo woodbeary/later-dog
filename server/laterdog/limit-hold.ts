@@ -142,6 +142,10 @@ export class LimitHold {
     return waiting;
   }
 
+  kept(threadId: string): boolean {
+    return this.saved.has(threadId);
+  }
+
   restored(threadId: string): boolean {
     return this.fromBefore.has(threadId);
   }

@@ -1,6 +1,6 @@
 import { fromHelper } from "./helper-hook.ts";
 
-export type TurnShapeStart = { replyFirst: boolean; handOff: boolean; questions?: boolean };
+export type TurnShapeStart = { replyFirst: boolean; handOff: boolean; questions?: boolean; dogWrote?: boolean; swarm?: boolean; resumesHelpers?: boolean };
 
 export type PreToolDenial = { hookEventName: "PreToolUse"; permissionDecision: "deny"; permissionDecisionReason: string };
 
@@ -21,6 +21,12 @@ export const HAND_OFF_NOW =
 export const HAND_OFF_NOW_AFTER_REPLY =
   "Not run: this would be your third round of tool calls in a turn the person started. Hand the rest to a background helper now (the Agent tool with run_in_background true) with a complete brief, then end your turn without another message: the person already knows what you are doing.";
 
+export const HAND_OFF_NOW_SWARM =
+  "Not run: this would be your third round of tool calls in a turn the person started. Hand the rest on now with complete instructions: to start_swarm when it splits into independent parts, otherwise to a background helper (the Agent tool with run_in_background true). Tell the person in one line that you started, and end your turn.";
+
+export const HAND_OFF_NOW_SWARM_AFTER_REPLY =
+  "Not run: this would be your third round of tool calls in a turn the person started. Hand the rest on now with complete instructions: to start_swarm when it splits into independent parts, otherwise to a background helper (the Agent tool with run_in_background true). Then end your turn without another message: the person already knows what you are doing.";
+
 export const HELPER_IN_BACKGROUND =
   "Not run: start the helper with run_in_background true, so you stay free to answer the person, then tell them in one line that you started and end your turn.";
 
@@ -38,6 +44,12 @@ export const DECIDE_YOURSELF =
 export const TURN_SHAPE_ROUNDS = 2;
 
 const QUESTION_TOOLS = /(?:^|__)(?:AskUserQuestion|request_user_input)$/;
+
+const STARTS_WORK = /^(?:mcp__agents__)?(?:start_swarm|start_tasks)$/;
+
+export function startsWork(name: string): boolean {
+  return STARTS_WORK.test(name);
+}
 
 const HELPER_TOOLS = new Set(["Agent", "Task"]);
 const HELPER_FOLLOW_UPS = new Set(["SendMessage"]);
@@ -57,6 +69,11 @@ function toolName(payload: Record<string, unknown>): string {
   return typeof payload.tool_name === "string" ? payload.tool_name : "";
 }
 
+function handOffRefusal(turn: Turn): string {
+  if (turn.swarm) return turn.replied ? HAND_OFF_NOW_SWARM_AFTER_REPLY : HAND_OFF_NOW_SWARM;
+  return turn.replied ? HAND_OFF_NOW_AFTER_REPLY : HAND_OFF_NOW;
+}
+
 function hold(turn: Turn, why: HoldReason, reason: string): TurnHold {
   turn.held += 1;
   return { why, output: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: reason } };
@@ -70,7 +87,8 @@ export class TurnShape {
       this.#turns.delete(threadId);
       return;
     }
-    this.#turns.set(threadId, { ...start, replied: false, rounds: 0, resultSince: false, handedOff: false, held: 0 });
+    const handOff = start.handOff && !start.resumesHelpers;
+    this.#turns.set(threadId, { ...start, handOff, replied: false, rounds: 0, resultSince: false, handedOff: false, held: 0 });
   }
 
   end(threadId: string): void {
@@ -103,10 +121,10 @@ export class TurnShape {
     const input = record(payload.tool_input);
     if (turn.questions === false && QUESTION_TOOLS.test(name)) return hold(turn, "question", DECIDE_YOURSELF);
     if (turn.replyFirst && !turn.replied && !OPENING_TOOLS.test(name)) return hold(turn, "reply-first", REPLY_FIRST_HELD);
-    if (HELPER_TOOLS.has(name)) {
-      if (turn.handOff && !turn.handedOff && input.run_in_background !== true) {
-        return hold(turn, "foreground-helper", turn.replied ? HELPER_IN_BACKGROUND_AFTER_REPLY : HELPER_IN_BACKGROUND);
-      }
+    if (HELPER_TOOLS.has(name) && turn.handOff && !turn.handedOff && input.run_in_background !== true) {
+      return hold(turn, "foreground-helper", turn.replied ? HELPER_IN_BACKGROUND_AFTER_REPLY : HELPER_IN_BACKGROUND);
+    }
+    if (HELPER_TOOLS.has(name) || HELPER_FOLLOW_UPS.has(name)) {
       turn.handedOff = true;
       return null;
     }
@@ -117,7 +135,7 @@ export class TurnShape {
       turn.resultSince = false;
     }
     if (turn.rounds <= TURN_SHAPE_ROUNDS) return null;
-    return hold(turn, "hand-off", turn.replied ? HAND_OFF_NOW_AFTER_REPLY : HAND_OFF_NOW);
+    return hold(turn, "hand-off", handOffRefusal(turn));
   }
 
   afterTool(threadId: string, body: unknown): PostToolStop | null {
@@ -128,8 +146,9 @@ export class TurnShape {
     turn.resultSince = true;
     const name = toolName(payload);
     if (REPLYING_TOOLS.test(name)) turn.replied = true;
+    if (startsWork(name)) turn.handedOff = true;
     const helperWorking = handsWorkToHelper(name, payload.tool_input);
-    if (!helperWorking || !turn.replied) return null;
+    if (!helperWorking || !turn.replied || turn.dogWrote || turn.resumesHelpers) return null;
     return { why: "helper-working", output: { hookEventName: "PostToolUse", additionalContext: HELPER_WORKING_AFTER_REPLY }, stopReason: HELPER_WORKING_STOP };
   }
 }

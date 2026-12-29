@@ -110,6 +110,18 @@ describe("the helper report a dog reads with check_helpers", () => {
     expect(readHelpers(access, "elsewhere", at(40))).toEqual([]);
   });
 
+  it("gives the id a message can resume a helper by, and none for a helper that cannot take one", () => {
+    const { access, projector } = fixture();
+    projector.observe(event(0, "turn-1", { type: "turn.started" }));
+    projector.observe(actor(1, "turn-1", { id: "claude-task-one", nativeId: "a0123456789abcdef", label: "Read the ledger", state: "stopped", endedAt: at(2) }));
+    projector.observe(actor(1, "turn-1", { id: "claude-workflow-agent-two", nativeId: "member-two", label: "Check a phase", state: "stopped", endedAt: at(2) }));
+    projector.observe(actor(1, "turn-1", { id: "codex:thread-three:0", nativeId: "thread-three", label: "Helper", state: "stopped", endedAt: at(2) }));
+    const helpers = readHelpers(access, "chat", at(3));
+    expect(Object.fromEntries(helpers.map((helper) => [helper.label, helper.agentId]))).toEqual({ "Read the ledger": "a0123456789abcdef", "Check a phase": undefined, Helper: undefined });
+    const text = helperReportText(helpers, at(3));
+    expect(text.match(/Agent id: .*/g)).toEqual(["Agent id: a0123456789abcdef"]);
+  });
+
   it("writes the report in plain lines with minutes, and says when nothing ran", () => {
     const access = helocChat();
     const text = helperReportText(readHelpers(access, "chat", at(40)), at(40));

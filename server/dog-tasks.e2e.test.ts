@@ -20,6 +20,7 @@ it("lets a dog start tasks that run on their own, each answering in its own conv
         ] } }],
         reply: "I started two tasks: flights and a hotel.",
         when: [
+          { includes: "PERSON-FOLLOW-UP", reply: "Direct flights only, noted." },
           { includes: "TASK-FLIGHTS", steps: [{ tool: "start_tasks", expectError: true, arguments: { tasks: [{ title: "More", instruction: "More work" }] } }], reply: "Three flights found." },
           { includes: "TASK-HOTEL", reply: "Two hotels found." },
           { includes: "Pass the result on to the person", reply: "PASSED-ON Your tasks are back." },
@@ -69,6 +70,15 @@ it("lets a dog start tasks that run on their own, each answering in its own conv
     const flights = turnIn(tasks.find((task: any) => task.title === "Flights").threadId);
     expect(offered(flights)).not.toContain("start_tasks");
     expect(startCall(flights).error ?? startCall(flights).result?.isError).toBeTruthy();
+
+    const replyFirst = /on-it line first|one line what you are doing first/;
+    expect(JSON.stringify(mainTurn.prompt)).toMatch(replyFirst);
+    expect(JSON.stringify(flights.prompt)).not.toMatch(replyFirst);
+    await cli("send", "--bot", olive.id, "--task", flights.threadId, "--text", "PERSON-FOLLOW-UP direct flights only.");
+    expect((await cli("wait", "--bot", olive.id, "--task", flights.threadId, "--timeout", "30")).status).toBe("settled");
+    const followUp = () => evidence().filter((turn: any) => turn.threadId === flights.threadId).at(-1);
+    await expect.poll(() => JSON.stringify(followUp()?.prompt), { timeout: 20_000 }).toContain("PERSON-FOLLOW-UP");
+    expect(JSON.stringify(followUp().prompt)).toMatch(replyFirst);
   } finally {
     await session.close();
   }

@@ -1,6 +1,7 @@
 import { z, type ZodError } from "zod";
 import { fromLocalTools } from "../request-auth.ts";
 import { TASK_IN_TASK } from "../laterdog/dog-tasks.ts";
+import { swarmHeldText, type SwarmHold } from "../laterdog/swarm-hold.ts";
 import { MAX_PARALLEL, START_SWARM_PATH, startSwarmInput, SWARM_SETTINGS_PATH, type StartSwarmInput, type SwarmRecord, type SwarmSetting } from "../laterdog/swarm.ts";
 import type { BotRecord } from "../store.ts";
 import type { InternalRouteHandler } from "./internal.ts";
@@ -12,6 +13,7 @@ export interface SwarmRouteDeps {
   active(capability: unknown): boolean;
   chosen(sender: BotRecord): boolean;
   insideTask(sender: BotRecord, threadId: string): boolean;
+  turnHold(threadId: string): SwarmHold | undefined;
   start(sender: BotRecord, threadId: string, input: StartSwarmInput): SwarmStart;
 }
 
@@ -29,6 +31,8 @@ export function createSwarmRoute(deps: SwarmRouteDeps): InternalRouteHandler {
     const parsed = startSwarmInput.safeParse(await readBody());
     if (!parsed.success) return json(res, 400, { error: problems(parsed.error) });
     if (deps.insideTask(sender, threadId)) return json(res, 409, { error: TASK_IN_TASK });
+    const hold = deps.turnHold(threadId);
+    if (hold) return json(res, 409, { error: swarmHeldText(hold) });
     const started = deps.start(sender, threadId, parsed.data);
     if (!started.ok) return json(res, started.status, { error: started.error });
     return json(res, 200, { swarm: started.record.id, parts: started.record.parts.length, text: started.text });
