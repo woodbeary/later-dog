@@ -102,31 +102,31 @@ const CORRECTION = new RegExp(
   "i",
 );
 
-const FILLER = "(?:(?:lol|haha|ok(?:ay)?|oh|wait|so|but|hm+)\\b[,.!]*\\s+)*";
-const NOTHING_MORE = "(?=\\s*(?:$|[.,!?…]|(?:what|why|how|at all|tbh|lol)\\b))";
+const FILLER = "(?:(?:lol|haha|ok(?:ay)?|oh|wait|so|but|hm+|um+|uh+|yeah|sorry)\\b[,.!…]*\\s+){0,4}";
+const ENDS = "(?=(?:[\\s,.…]+(?:lol|haha|tbh|though|tho|here|now|rn|either|at all)\\b){0,2}[\\s.,!?…😅🤔😕🙃😵🤨😬]*$)";
+const ABOUT_THE_WORK = "(?= what (?:our goal|we'?re doing|we are doing|you'?re saying|(?:you|u) mean)\\b)";
+const THAT_WAY = "(?:that way|this way|like (?:that|this))";
 
 const PUSHBACK = new RegExp(
   "^\\s*" + FILLER + "(?:" + [
     "wdym\\b",
-    "what do (?:you|u) mean\\b",
-    "i (?:still )?(?:don'?t|do not) (?:even )?(?:follow|get|understand)(?: (?:it|this|that|you|u))?" + NOTHING_MORE,
-    "(?:i'?m|i am) (?:still )?not (?:understanding|following|getting)(?: (?:it|this|that|you|u))?" + NOTHING_MORE,
-    "(?:i'?m|i am) (?:so |still )?confused\\b",
-    "(?:i'?m|i am) (?:so |still )?lost(?=\\s*(?:$|[.,!?…]|(?:here|now|lol)\\b))",
-    "(?:that|this|it) (?:still )?(?:doesn'?t|does not) (?:make sense|explain)\\b",
-    "maybe (?:you'?re|you are|u'?re|ur) (?:just )?(?:too|wrong|missing|misunderstanding|overthinking|focused|focusing|not (?:getting|understanding|following|seeing))\\b",
-    "why would (?:you|u)\\b",
-    "why did (?:you|u) (?:just |even )?(?:do|delete|remove|change|send|stop|skip|ignore)\\b",
+    "what do (?:you|u) mean(?: by (?:that|this))?" + ENDS,
+    "(?:i (?:(?:still|really|just) )?(?:don'?t|do not) (?:(?:even|really) )?(?:follow|get|understand)|(?:i'?m|i am) (?:(?:still|really) )?not (?:understanding|following|getting))(?: (?:it|this|that|you|u))?(?:" + ENDS + "|" + ABOUT_THE_WORK + ")",
+    "(?:(?:i'?m|i am) (?:(?:so|still|really|very) )?(?:confused|lost)|still (?:confused|lost))" + ENDS,
+    "(?:that|this|it) (?:makes no sense|(?:still )?(?:doesn'?t|does not) (?:really )?(?:make (?:any )?sense|explain(?: (?:anything|much|it))?))" + ENDS,
+    "maybe (?:you'?re|you are|u'?re|ur) (?:just )?(?:too (?:focused|narrow|fixated|literal|zoomed in)\\b|missing the point\\b|not (?:getting|understanding|following) (?:it|me|what)\\b|(?:wrong|overthinking (?:it|this)|misunderstanding(?: me)?)" + ENDS + ")",
+    "why would (?:you|u) do (?:it|that|this)(?: (?:from|without|instead|as opposed)\\b|(?: " + THAT_WAY + ")?" + ENDS + ")",
+    "why (?:did (?:you|u) (?:just |even )?(?:make|do|build|write) (?:it|that|this)|was (?:it|that|this) (?:done|made|built|written)) " + THAT_WAY + ENDS,
+    "why did (?:you|u) (?:just |even )?(?:do|delete|remove|change|send|skip|ignore) (?:it|that|this|those|them)" + ENDS,
   ].join("|") + ")",
-  "i",
+  "iu",
 );
 
 const NEGATIVE = ["👎", "❌", "🙅", "😡"];
 const POSITIVE = ["👍", "❤", "🎉", "✅", "🔥", "💯"];
 
 export function readsAsCorrection(text: string): boolean {
-  const plain = text.replaceAll("’", "'");
-  return CORRECTION.test(plain) || PUSHBACK.test(plain);
+  return CORRECTION.test(text) || PUSHBACK.test(text.replaceAll("’", "'"));
 }
 
 function clip(text: string, limit: number): string {
