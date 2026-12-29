@@ -16,6 +16,7 @@ export interface HandoffRunResult {
   text: string;
   timedOut?: boolean;
   results?: TurnResults;
+  addressed?: boolean;
 }
 
 export function ownersWork(owner: WorkOwner): boolean {
