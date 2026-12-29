@@ -773,6 +773,7 @@ import { cloudComputerStartBudgetMs, passingCloudFailure, remainingStartMs, star
 import { SCREEN_DID_NOT_START_TEXT, START_RAN_OUT, carryingOnRow, cloudDidNotStart, startRanOutOfTime } from "./laterdog/computer-start.ts";
 import { createIdleReload } from "./laterdog/idle-reload.ts";
 import { switchDrain } from "./laterdog/switch-drain.ts";
+import { saidAsUpdating } from "./laterdog/update-wait.ts";
 import { saveHeldFollowUps, takeHeldFollowUps } from "./laterdog/held-follow-ups.ts";
 import {
   PendingTurnCancellations,
@@ -5212,7 +5213,7 @@ const publicBot = (bot: NonNullable<ReturnType<typeof store.bot>>) => ({
   ...messagePage(bot.threadId, DEFAULT_PAGE),
   tasks: store.tasks(bot.id).map((task) => wireTask(task, bot.modelSelection)),
 });
-const publicBotQueuedMessages = () => queuedSteerSnapshot((botId, threadId) => Boolean(store.taskByThread(botId, threadId)));
+const publicBotQueuedMessages = () => saidAsUpdating(queuedSteerSnapshot((botId, threadId) => Boolean(store.taskByThread(botId, threadId))), switchDrain.holds());
 
 type GroupTurnOperation = {
   id: string;
@@ -15345,6 +15346,7 @@ const engineRoomShown = new Map<string, number>();
 const poolRoomShown = new Map<string, number>();
 const sayEngineRoom = (threadId: string, wait: EngineRoomWait) => store.appendMessage(threadId, { role: "bot", kind: "activity", tool: { name: engineRoomText(wait) } });
 onSteeredQueueChange(() => {
+  if (switchDrain.holds()) return;
   const waiting = waitingForRoom();
   if (!waiting.length && !engineRoomShown.size) return;
   announcePlaces(engineRoomShown, engineRoomLine(waiting, (botId) => store.tasks(botId).filter((task) => threadBusy(botId, task.threadId)).length, maxConcurrentBotThreads(cfg)), sayEngineRoom);

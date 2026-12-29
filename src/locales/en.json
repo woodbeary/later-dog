@@ -1381,6 +1381,7 @@
   "composer.queued.pictureMany": "{count} pictures",
   "composer.queued.capacity": "Queued — starts when this dog has a free thread slot.",
   "composer.queued.groupTurn": "Queued. It starts when the group chat is free.",
+  "composer.queued.updating": "Queued. later.dog is updating and starts this in a few minutes.",
   "composer.queued.deleteAria": "Delete queued message {index} of {count}",
   "composer.queued.deleteTitle": "Delete this queued message",
   "composer.queued.editAria": "Edit queued message {index} of {count}",
