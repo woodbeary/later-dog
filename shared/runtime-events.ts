@@ -89,7 +89,6 @@ export type RuntimeEvent = RuntimeEventBase &
         forkPoint?: EngineForkPoint;
         servedBy?: ServedBy;
       }
-    | { type: "turn.replied"; helpersSince?: number }
     | {
         type: "turn.wait_started";
         resource: string;

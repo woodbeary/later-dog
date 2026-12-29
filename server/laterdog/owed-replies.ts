@@ -2,17 +2,31 @@ export interface OwedReply {
   requestId: string;
   threadId: string;
   from: string;
-  read?: { after: string; at: number };
-  answer(text: string, addressed: boolean): void;
+  answer(text: string): void;
 }
 
-interface Said {
-  id: string;
-  role: string;
-  kind?: string;
-  text?: string;
-  turnId?: string;
-  peerAsk?: unknown;
+export interface AskRoster {
+  dogs(): readonly string[];
+  asking(threadId: string): readonly string[];
+  startedFor(threadId: string): string | undefined;
+}
+
+export interface SpokenFor {
+  left: string;
+  sameDog: boolean;
+}
+
+interface AddressedPart {
+  name: string;
+  at: number;
+  end: number;
+  answer: string;
+}
+
+interface TurnAsks {
+  askers: Set<string>;
+  answered: Set<string>;
+  spoken: Map<string, SpokenFor>;
 }
 
 export function teammateName(name: string): string {
@@ -30,66 +44,100 @@ export function addressedTo(text: string, name: string): string | undefined {
   return afterMention(text, name) || undefined;
 }
 
-export function replyAfter<T extends Said>(messages: readonly T[], after: string, turnId: string | undefined, counts: (message: T) => boolean = () => true): string | undefined {
-  const read = messages.findIndex((message) => message.id === after);
-  if (read < 0 || !turnId) return undefined;
-  const since = messages.slice(read + 1);
-  if (since.some((message) => message.role === "user" && !message.peerAsk)) return undefined;
-  return since.findLast((message) => message.role === "bot" && message.kind === "text" && message.turnId === turnId && counts(message))?.text?.trim() || undefined;
+const sameName = (one: string, other: string): boolean => one.toLowerCase() === other.toLowerCase();
+
+const longestNamed = (text: string, names: readonly string[]): string | undefined =>
+  names.filter((name) => afterMention(text, name) !== undefined).sort((a, b) => b.length - a.length)[0];
+
+function addressedParts(text: string, askers: readonly string[], dogs: readonly string[]): AddressedPart[] {
+  const names = [...askers, ...dogs];
+  if (longestNamed(text, names) === undefined) return [];
+  const paragraphs = [0, ...[...text.matchAll(/\n(?:[ \t\r]*\n)+/g)].map((gap) => gap.index + gap[0].length)];
+  const cuts = paragraphs.flatMap((at) => {
+    const named = longestNamed(text.slice(at), names);
+    const asker = named === undefined ? undefined : askers.find((name) => sameName(name, named));
+    return asker === undefined ? [] : [{ at, asker }];
+  });
+  return cuts.map(({ at, asker }, index) => {
+    const end = cuts[index + 1]?.at ?? text.length;
+    return { name: asker.toLowerCase(), at, end, answer: addressedTo(text.slice(at, end), asker) ?? "" };
+  });
 }
 
-const sameName = (one: string, other: string): boolean => one.toLowerCase() === other.toLowerCase();
+function answersIn(parts: readonly AddressedPart[]): [name: string, answer: string][] {
+  const answers = new Map<string, string[]>();
+  for (const { name, answer } of parts) if (answer) answers.set(name, [...(answers.get(name) ?? []), answer]);
+  return [...answers].map(([name, said]) => [name, said.join("\n\n")]);
+}
+
+function without(text: string, parts: readonly AddressedPart[]): string {
+  let left = "";
+  let from = 0;
+  for (const { at, end } of parts) {
+    left += text.slice(from, at);
+    from = end;
+  }
+  return (left + text.slice(from)).trim();
+}
+
+export function answersByName(text: string, askers: readonly string[], dogs: readonly string[] = []): [name: string, answer: string][] {
+  return answersIn(addressedParts(text, askers, dogs));
+}
+
+export function replyForTheRequest(said: readonly { id: string; text?: string }[], spoken: ReadonlyMap<string, SpokenFor>): string | undefined {
+  const own = said.findLast((message) => spoken.get(message.id)?.left !== "");
+  if (own) return spoken.get(own.id)?.left ?? own.text;
+  return said.findLast((message) => spoken.get(message.id)?.sameDog)?.text;
+}
 
 export class OwedReplies {
   private readonly owed = new Map<string, OwedReply>();
-  private readonly addressedThisRound = new Set<string>();
-  private readonly askers = new Map<string, Set<string>>();
+  private readonly turns = new Map<string, TurnAsks>();
+  private readonly roster: AskRoster;
+
+  constructor(roster: AskRoster = { dogs: () => [], asking: () => [], startedFor: () => undefined }) {
+    this.roster = roster;
+  }
 
   add(reply: OwedReply): void {
     this.owed.set(reply.requestId, reply);
-    this.askers.set(reply.threadId, (this.askers.get(reply.threadId) ?? new Set()).add(reply.from));
-  }
-
-  read(requestId: string, after: string, at: number): void {
-    const reply = this.owed.get(requestId);
-    if (reply) reply.read ??= { after, at };
+    this.turnOn(reply.threadId).askers.add(reply.from);
   }
 
   drop(requestId: string): void {
     this.owed.delete(requestId);
   }
 
-  said(threadId: string, text: string): void {
-    const named = this.addressee(threadId, text);
-    const reply = named === undefined ? undefined : this.on(threadId).find((waiting) => sameName(waiting.from, named));
-    const answer = reply && addressedTo(text, reply.from);
-    if (!reply || answer === undefined) return;
-    this.addressedThisRound.add(threadId);
-    this.settle(reply, answer, true);
+  turnEnded(threadId: string): ReadonlyMap<string, SpokenFor> {
+    const spoken = this.turns.get(threadId)?.spoken ?? new Map<string, SpokenFor>();
+    this.turns.delete(threadId);
+    return spoken;
   }
 
-  replied(threadId: string, helpersSince: number | undefined, said: (after: string) => string | undefined): void {
-    if (this.addressedThisRound.delete(threadId)) return;
-    const [only, ...others] = this.on(threadId).filter((reply) => reply.read);
-    if (!only?.read || others.length || (helpersSince !== undefined && helpersSince > only.read.at)) return;
-    const text = said(only.read.after);
-    if (text && sameName(this.addressee(threadId, text) ?? only.from, only.from)) this.settle(only, text, false);
+  said(threadId: string, messageId: string, text: string): void {
+    const waiting = [...this.owed.values()].filter((reply) => reply.threadId === threadId);
+    if (!waiting.length && !this.turns.has(threadId)) return;
+    const turn = this.turnOn(threadId);
+    const askers = [...turn.askers, ...waiting.map((reply) => reply.from), ...this.roster.asking(threadId).map(teammateName)];
+    const parts = addressedParts(text, askers, this.roster.dogs().map(teammateName));
+    const answeredNow = new Set<string>();
+    for (const [name, answer] of answersIn(parts)) {
+      const reply = waiting.find((one) => sameName(one.from, name));
+      if (!reply) continue;
+      this.owed.delete(reply.requestId);
+      answeredNow.add(name);
+      reply.answer(answer);
+    }
+    const startedFor = this.roster.startedFor(threadId);
+    const own = startedFor === undefined ? undefined : teammateName(startedFor).toLowerCase();
+    const taken = parts.filter((part) => answeredNow.has(part.name) || (turn.answered.has(part.name) && part.name !== own));
+    for (const name of answeredNow) turn.answered.add(name);
+    if (taken.length) turn.spoken.set(messageId, { left: without(text, taken), sameDog: taken.every((part) => part.name === own) });
   }
 
-  turnEnded(threadId: string): void {
-    this.addressedThisRound.delete(threadId);
-  }
-
-  private addressee(threadId: string, text: string): string | undefined {
-    return [...(this.askers.get(threadId) ?? [])].sort((a, b) => b.length - a.length).find((name) => afterMention(text, name) !== undefined);
-  }
-
-  private on(threadId: string): OwedReply[] {
-    return [...this.owed.values()].filter((reply) => reply.threadId === threadId);
-  }
-
-  private settle(reply: OwedReply, text: string, addressed: boolean): void {
-    this.owed.delete(reply.requestId);
-    reply.answer(text, addressed);
+  private turnOn(threadId: string): TurnAsks {
+    const turn = this.turns.get(threadId) ?? { askers: new Set<string>(), answered: new Set<string>(), spoken: new Map<string, SpokenFor>() };
+    this.turns.set(threadId, turn);
+    return turn;
   }
 }

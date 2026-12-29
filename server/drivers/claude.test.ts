@@ -10,7 +10,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DATA_DIR, ensureDirs, instanceConfigs, NATIVE_DIR } from "../config.ts";
 import type { ProviderInstance } from "../contracts.ts";
 import { recordEvents, type EventRecorder } from "../testing/events.ts";
-import { BACKGROUND_HELPER_CHECK_IN, BACKGROUND_HELPER_OPENING, BACKGROUND_HELPER_SETTLED } from "../testing/fake-claude-background-helper.ts";
 import {
   autoCompactWindow,
   brokerSocketCandidates,
@@ -580,16 +579,6 @@ describe("ClaudeDriver turns (fake CLI)", () => {
       delete process.env.FAKE_CLAUDE_ROUTER_PING;
       await new Promise((resolve) => router.close(resolve));
     }
-  });
-
-  it("reports a round that ends before a finished helper's result is handed back, with when that helper started", async () => {
-    await create("background-helper", { FAKE_CLAUDE_HELPER_SETTLES: "1" });
-    await instance.adapter.sendTurn({ threadId: "t-follow-up", text: "Pull every loan" });
-    await recorder.until((event) => event.type === "turn.completed");
-
-    const spoken = recorder.events.flatMap((event) => event.type === "turn.replied" ? ["round"] : event.type === "item.completed" && event.itemType === "assistant_text" ? [event.text] : event.type === "turn.completed" ? ["end"] : []);
-    expect(spoken).toEqual([BACKGROUND_HELPER_OPENING, BACKGROUND_HELPER_SETTLED, "round", BACKGROUND_HELPER_CHECK_IN, "end"]);
-    expect(recorder.events.find((event) => event.type === "turn.replied")).toMatchObject({ helpersSince: expect.any(Number) });
   });
 
   it("preserves the canonical event sequence alongside native observations", async () => {

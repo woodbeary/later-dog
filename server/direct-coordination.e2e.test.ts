@@ -383,11 +383,11 @@ it("sends every follow-up to the recipient's one conversation", () => fixture(as
 it.each<[string, NodeJS.ProcessEnv]>([
   ["a headless server", {}],
   ["the desktop app", { LATERDOG_TEST_DESKTOP_OWNER_TOKEN: randomBytes(32).toString("base64url") }],
-])("on %s, gives a follow-up sent while the teammate still works to the turn it is running, in the same thread", (_where, env) => fixture(async f => {
+])("on %s, reads a follow-up into the turn that works on the first request, and runs it again when that turn does not answer it by name", (_where, env) => fixture(async f => {
   expect((await f.api("/.well-known/laterdog/environment", undefined, "GET")).capabilities.selfUpdate)
     .toBe(env.LATERDOG_TEST_DESKTOP_OWNER_TOKEN ? "desktop-managed" : "operator");
   const gate = join(f.session.info.dataDir, "first-request.gate");
-  f.plan[f.lead.id] = { turns: [{ gateFile: gate, reply: "Export implemented with a header row" }] };
+  f.plan[f.lead.id] = { turns: [{ gateFile: gate, reply: "Export implemented" }, { reply: "Header row added" }] };
   f.plan[f.chief.id] = { turns: [
     { steps: [{ arguments: { bot_ids: [f.lead.id], message: "Implement the CSV export" } }], reply: "Assigned the build" },
     { steps: [{ arguments: { bot_ids: [f.lead.id], message: "Also add a header row to that export" } }], reply: "Sent the change" },
@@ -410,24 +410,26 @@ it.each<[string, NodeJS.ProcessEnv]>([
   expect(f.nodes().find((node: any) => node.id === followUp.id)).toMatchObject({ status: "running", joined: true });
   expect(f.nodes().find((node: any) => node.id === running.id)).toMatchObject({ status: "running" });
   expect(f.nodes().find((node: any) => node.id === running.id).joined).toBeUndefined();
-  const asked = (await f.messages(f.lead.activeTaskId)).filter((message: any) => message.roomRequest?.phase === "request");
-  expect(asked.map((message: any) => message.roomRequest.id)).toEqual([running.id, followUp.id]);
-  expect(asked[1].text).toContain("Also add a header row to that export");
+  const requestRows = async () => (await f.messages(f.lead.activeTaskId)).filter((message: any) => message.roomRequest?.phase === "request");
+  expect((await requestRows()).map((message: any) => message.roomRequest.id)).toEqual([running.id, followUp.id]);
   writeFileSync(gate, "go");
   expect((await f.wait()).status).toBe("settled");
   await expect.poll(() => f.nodes().filter((node: any) => node.parentId).every((node: any) => node.status === "completed"), { timeout: 15_000 }).toBe(true);
   expect(f.nodes().filter((node: any) => node.botId === f.lead.id).map((node: any) => node.result))
-    .toEqual(["Export implemented with a header row", "Export implemented with a header row"]);
+    .toEqual(["Export implemented", "Header row added"]);
+  const asked = await requestRows();
+  expect(asked.map((message: any) => message.roomRequest.id)).toEqual([running.id, followUp.id, followUp.id]);
+  expect(asked[1].text).toContain("Also add a header row to that export");
   const leadTurns = f.evidence().filter((turn: any) => turn.botId === f.lead.id);
-  expect(leadTurns.map((turn: any) => [turn.turnIndex, turn.threadId])).toEqual([[0, f.lead.activeTaskId]]);
+  expect(leadTurns.map((turn: any) => [turn.turnIndex, turn.threadId])).toEqual([[0, f.lead.activeTaskId], [1, f.lead.activeTaskId]]);
   expect((await f.api("/api/bots")).bots.find((bot: any) => bot.id === f.lead.id).tasks).toHaveLength(1);
   stream.close();
   expect(stream.frames.some(frame => frame.kind === "bot" && frame.bot?.id === f.lead.id && frame.bot.tasks?.some((task: any) => task.closedBy))).toBe(false);
 }, env), 60_000);
 
-it("gives a second assignment from the same turn to the teammate inside the turn it started for the first, in its one conversation", () => fixture(async f => {
+it("reads a second assignment from the same turn into the turn started for the first, and gives each its own answer", () => fixture(async f => {
   const gate = join(f.session.info.dataDir, "first-assignment.gate");
-  f.plan[f.lead.id] = { turns: [{ gateFile: gate, reply: "Export implemented and benchmarked" }] };
+  f.plan[f.lead.id] = { turns: [{ gateFile: gate, reply: "Export implemented" }, { reply: "Exporter benchmarked" }] };
   f.plan[f.chief.id] = { steps: [
     { arguments: { bot_ids: [f.lead.id], message: "Implement the CSV export" } },
     { arguments: { bot_ids: [f.lead.id], message: "Benchmark the exporter on the large fixture" } },
@@ -442,8 +444,10 @@ it("gives a second assignment from the same turn to the teammate inside the turn
   const main = f.lead.activeTaskId;
   expect(f.nodes().filter((node: any) => node.botId === f.lead.id).map((node: any) => [node.threadId, node.status]))
     .toEqual([[main, "completed"], [main, "completed"]]);
+  expect(f.nodes().filter((node: any) => node.botId === f.lead.id).map((node: any) => node.result))
+    .toEqual(["Export implemented", "Exporter benchmarked"]);
   expect(f.evidence().filter((turn: any) => turn.botId === f.lead.id).map((turn: any) => [turn.turnIndex, turn.threadId]))
-    .toEqual([[0, main]]);
+    .toEqual([[0, main], [1, main]]);
   expect(f.evidence().filter((turn: any) => turn.botId === f.chief.id).map((turn: any) => turn.resumed)).toEqual([false, true]);
   const transcript = (await f.messages(main)).map((message: any) => message.text).filter(Boolean).join("\n");
   expect(transcript).toContain("Implement the CSV export");
@@ -514,11 +518,12 @@ it.each<[string, Record<string, unknown>, string]>([
   expect((await f.messages(f.chief.activeTaskId)).some((message: any) => message.text === "The suite is green")).toBe(true);
 }), 60_000);
 
-it("gives teammate work to a recipient inside the turn it is already running and resumes the sender with its reply, without another message from the person", () => fixture(async f => {
+it("reads teammate work into the turn the recipient is already running, and when that turn ends without naming the sender runs it as a turn of its own", () => fixture(async f => {
   const ready = join(f.session.info.dataDir, "lead-ready");
   const gate = join(f.session.info.dataDir, "unrelated-work.gate");
-  const reply = "LEAD_FINAL the unrelated task and the CSV export are both done";
-  f.plan[f.lead.id] = { readyFile: ready, gateFile: gate, progress: "Unrelated work started", reply };
+  const own = "LEAD_OWN the unrelated task is done";
+  const reply = "LEAD_FINAL the CSV export is done";
+  f.plan[f.lead.id] = { turns: [{ readyFile: ready, gateFile: gate, progress: "Unrelated work started", reply: own }, { reply }] };
   f.save();
   await f.cli("send", "--bot", f.lead.id, "--task", f.lead.activeTaskId, "--text", "My unrelated task");
   try {
@@ -541,10 +546,16 @@ it("gives teammate work to a recipient inside the turn it is already running and
     await expect.poll(() => f.nodes().find((n: any) => n.parentId)?.status, { timeout: 20_000 }).toBe("completed");
     expect(f.nodes().find((n: any) => n.parentId).result).toBe(reply);
     expect((await f.wait()).status).toBe("settled");
-    expect(f.evidence().filter((turn: any) => turn.botId === f.lead.id)).toHaveLength(1);
-    expect((await f.messages(f.lead.activeTaskId)).find((m: any) => m.text === reply).roomRequest).toBeUndefined();
+    const leadTurns = f.evidence().filter((turn: any) => turn.botId === f.lead.id);
+    expect(leadTurns).toHaveLength(2);
+    expect(leadTurns[1].prompt.message.content).toContain("Clive asked this while you were busy with other work and has had no answer yet. Your final reply to this turn goes back to Clive.");
+    const after = await f.messages(f.lead.activeTaskId);
+    expect(after.filter((m: any) => m.roomRequest?.phase === "request").map((m: any) => [m.roomRequest.id, m.steered ?? false]))
+      .toEqual([[f.nodes().find((n: any) => n.parentId).id, true], [f.nodes().find((n: any) => n.parentId).id, false]]);
+    expect(after.find((m: any) => m.text === own).roomRequest).toBeUndefined();
     const chief = await f.messages(f.chief.activeTaskId);
-    expect(chief.find((m: any) => m.tool?.name === "Engineering lead replied")?.tool.output).toBe(reply);
+    expect(chief.filter((m: any) => m.tool?.name === "Engineering lead replied").map((m: any) => m.tool.output)).toEqual([reply]);
+    expect(JSON.stringify(chief)).not.toContain("LEAD_OWN");
     expect(chief.some((m: any) => m.text === "The requested CSV export is implemented and verified")).toBe(true);
     expect(f.evidence().filter((turn: any) => turn.botId === f.chief.id).map((turn: any) => turn.resumed)).toEqual([false, true]);
     expect(JSON.stringify(f.evidence().filter((turn: any) => turn.botId === f.chief.id)[1].prompt)).toContain("LEAD_FINAL");

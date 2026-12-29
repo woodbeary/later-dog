@@ -1,4 +1,4 @@
-export type PeerJoin = "join" | "starting" | "on-person" | "account-wait" | "busy" | "free";
+export type PeerJoin = "join" | "starting" | "on-person" | "account-wait" | "held" | "busy" | "free";
 
 export interface PeerJoinFacts {
   generation(threadId: string): string | undefined;
@@ -17,8 +17,8 @@ interface Wait {
   generation: string;
 }
 
-const waitsFromArrival: ReadonlySet<PeerJoin> = new Set(["starting", "on-person"]);
-const keepsWaiting: ReadonlySet<PeerJoin> = new Set(["starting", "on-person", "account-wait"]);
+const waitsFromArrival: ReadonlySet<PeerJoin> = new Set(["starting", "on-person", "held"]);
+const keepsWaiting: ReadonlySet<PeerJoin> = new Set(["starting", "on-person", "account-wait", "held"]);
 
 export class PeerJoinWaits {
   private readonly waits = new Map<string, Wait>();

@@ -842,7 +842,7 @@ it("returns a coordinated result exactly once after the specialist changes accou
 }, 90_000);
 
 
-it("finishes every request to a dog whose first request waits for a usage limit, the second joining the turn that waits", async () => {
+it("finishes every request to a dog whose first request waits for a usage limit, a second asker's joining that turn and then getting an answer of its own", async () => {
   await withBatteryFixture({ scripted: true, secondOutOfUsage: true, secondGated: true, resetsIn: 20, chiefHappy: true }, async (fixture) => {
     const { api, control, dataDir } = fixture;
     const { bot: chief } = await control("new-bot", "--name", "Waiting chief", "--section", "Leadership");
@@ -850,32 +850,40 @@ it("finishes every request to a dog whose first request waits for a usage limit,
     await api("PATCH", `/api/bots/${chief.id}`, { chiefOfStaff: true, managedSections: ["Engineering"], acknowledgePeerScope: true });
     await api("PATCH", `/api/bots/${chief.id}/tasks/${chief.activeTaskId}`, { modelSelection: { ...FIRST, instanceId: "chief-account" }, updateBotDefault: true });
     await api("PATCH", `/api/bots/${specialist.id}/tasks/${specialist.activeTaskId}`, { modelSelection: FIRST, updateBotDefault: true });
+    const { bot: helper } = await control("new-bot", "--name", "Waiting helper", "--section", "Engineering");
+    await api("PATCH", `/api/bots/${helper.id}/tasks/${helper.activeTaskId}`, { modelSelection: { ...FIRST, instanceId: "chief-account" }, updateBotDefault: true });
     const ask = (key: string, message: string) => ({ arguments: { bot_ids: [specialist.id], request_key: key, message } });
     writeFileSync(join(dataDir, "room-plan.json"), JSON.stringify({
       [chief.id]: { when: [
-        { includes: "Some of your downstream room requests have settled", reply: "Noted the first." },
-        { includes: "Your downstream room requests have settled", reply: "CHIEF_BOTH_DONE" },
-        { includes: "Ask Engineering twice", steps: [ask("first", "REST_FIRST_REQUEST"), ask("second", "REST_SECOND_REQUEST")], reply: "Assigned both" },
+        { includes: "Your downstream room requests have settled", reply: "CHIEF_DONE" },
+        { includes: "Ask Engineering once", steps: [ask("first", "REST_FIRST_REQUEST")], reply: "Assigned" },
+      ] },
+      [helper.id]: { when: [
+        { includes: "Your downstream room requests have settled", reply: "HELPER_DONE" },
+        { includes: "Ask the specialist too", steps: [ask("second", "REST_SECOND_REQUEST")], reply: "Asked" },
       ] },
       [specialist.id]: { when: [
+        { includes: "has had no answer yet", reply: "SECOND_DONE" },
         { includes: "REST_FIRST_REQUEST", reply: "FIRST_DONE" },
-        { includes: "REST_SECOND_REQUEST", reply: "SECOND_DONE" },
       ] },
     }));
     writeFileSync(fixture.gate, "limited");
-    await control("send", "--bot", chief.id, "--task", chief.activeTaskId, "--text", "Ask Engineering twice and report back.");
+    await control("send", "--bot", chief.id, "--task", chief.activeTaskId, "--text", "Ask Engineering once and report back.");
     const nodes = () => JSON.parse(readFileSync(join(dataDir, "room-handoffs.json"), "utf8")) as any[];
     const asked = () => nodes().filter((node) => node.botId === specialist.id);
+    await expect.poll(() => existsSync(join(dataDir, "room-handoffs.json")) && asked()[0]?.status,
+      { timeout: 30_000, interval: 250 }).toBe("running");
+    await control("send", "--bot", helper.id, "--task", helper.activeTaskId, "--text", "Ask the specialist too.");
     await expect.poll(() => existsSync(join(dataDir, "room-handoffs.json")) && asked().find((node) => node.text === "REST_SECOND_REQUEST")?.joined === true,
       { timeout: 30_000, interval: 250 }).toBe(true);
     writeFileSync(fixture.release, "finish");
     await expect.poll(async () => Boolean((await api("GET", "/api/config")).accountBattery.waiting[specialist.activeTaskId]), { timeout: 30_000 }).toBe(true);
     rmSync(fixture.gate);
     await expect.poll(() => asked().map((node) => [node.text, node.status, node.result, node.joined === true]), { timeout: 60_000, interval: 500 })
-      .toEqual([["REST_FIRST_REQUEST", "completed", "FIRST_DONE", false], ["REST_SECOND_REQUEST", "completed", "FIRST_DONE", true]]);
+      .toEqual([["REST_FIRST_REQUEST", "completed", "FIRST_DONE", false], ["REST_SECOND_REQUEST", "completed", "SECOND_DONE", false]]);
     const rows = async () => (await api("GET", `/api/threads/${chief.activeTaskId}/messages?limit=200`)).messages;
-    await expect.poll(async () => (await rows()).filter((row: any) => row.text === "CHIEF_BOTH_DONE").length, { timeout: 30_000 }).toBe(1);
-    expect(nodes().every((node) => ["completed", "failed", "cancelled"].includes(node.status))).toBe(true);
+    await expect.poll(async () => (await rows()).filter((row: any) => row.text === "CHIEF_DONE").length, { timeout: 30_000 }).toBe(1);
+    await expect.poll(() => nodes().every((node) => ["completed", "failed", "cancelled"].includes(node.status)), { timeout: 30_000 }).toBe(true);
   });
 }, 150_000);
 

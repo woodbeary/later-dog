@@ -194,7 +194,7 @@ afterAll(async () => {
 });
 
 describe("coordinate_bots on a teammate", () => {
-  it.each([1, 2])("gives three requests to the teammate's one conversation within capacity %i, the later two joining the turn the first started, and returns all results", async (capacity) => {
+  it.each([1, 2])("gives three requests from one dog to the teammate's one conversation within capacity %i, one turn each, so each gets its own result", async (capacity) => {
     expect((await api("PUT", "/api/config", { threads: { maxConcurrentPerBot: capacity } })).status).toBe(200);
     const pm = await createBot("Pam", "gated");
     const qa = await createBot("Quinn", "gated");
@@ -213,28 +213,28 @@ describe("coordinate_bots on a teammate", () => {
       await expect.poll(() => ids.map((id) => {
         const node = handoffs().find((n) => n.id === id);
         return [node?.status, node?.joined ?? false];
-      }), { timeout: 15_000 }).toEqual([["running", false], ["running", true], ["running", true]]);
+      }), { timeout: 15_000 }).toEqual([["running", false], ["running", true], ["queued", false]]);
       const before = await botState(qa.id);
       expect(before.threadId).toBe(thread);
       expect(before.tasks).toHaveLength(1);
       expect(dumpOf(gate(2))).toBeUndefined();
       expect(dumpOf(gate(3))).toBeUndefined();
       expect(dumpOf(gate(1))?.systemPrompt).toContain("coordinate_bots");
-      const asked = (await messages(thread)).filter((message) => message.roomRequest?.phase === "request");
-      expect(asked.map((message) => [message.roomRequest.id, message.from?.botId, message.steered ?? false]))
-        .toEqual([[ids[0], pm.id, false], [ids[1], pm.id, true], [ids[2], pm.id, true]]);
-      asked.forEach((message, index) => expect(message.text).toContain(`Test pull request ${index + 1}.`));
       const chips = (await messages(pm.threadId)).filter((message) => message.comm?.direction === "to");
       expect(chips.map((chip) => [chip.tool.name, chip.comm.withBotId, chip.threadRef])).toEqual(
         opened.map(() => ["Sent to Quinn", qa.id, undefined]),
       );
       release(pm.threadId);
-      release(gate(1));
-      await expect.poll(() => ids.map((id) => handoffs().find((n) => n.id === id)?.status), { timeout: 15_000 })
+      for (let index = 1; index <= 3; index++) release(gate(index));
+      await expect.poll(() => ids.map((id) => handoffs().find((n) => n.id === id)?.status), { timeout: 30_000 })
         .toEqual(["completed", "completed", "completed"]);
-      const results = handoffs().filter((n) => ids.includes(n.id)).map((n) => n.result);
-      expect(new Set(results).size).toBe(1);
-      for (let index = 1; index <= 3; index++) expect(results[0]).toContain(`Test pull request ${index}.`);
+      const results = ids.map((id) => handoffs().find((n) => n.id === id)?.result);
+      expect(new Set(results).size).toBe(3);
+      results.forEach((result, index) => expect(result).toContain(`Test pull request ${index + 1}.`));
+      const asked = (await messages(thread)).filter((message) => message.roomRequest?.phase === "request");
+      expect(asked.map((message) => [message.roomRequest.id, message.from?.botId, message.steered ?? false]))
+        .toEqual([[ids[0], pm.id, false], [ids[1], pm.id, true], [ids[1], pm.id, false], [ids[2], pm.id, false]]);
+      asked.forEach((message) => expect(message.text).toContain(`Test pull request ${ids.indexOf(message.roomRequest.id) + 1}.`));
       await expect.poll(async () => (await messages(pm.threadId)).filter(
         (message) => message.from?.botId === qa.id && message.roomRequest?.phase === "result",
       ).map((message) => message.roomRequest.id).sort(), { timeout: 20_000 }).toEqual([...ids].sort());
@@ -242,7 +242,7 @@ describe("coordinate_bots on a teammate", () => {
         const state = await botState(pm.id);
         return state?.busy === false && state.waitingForTeammates !== true;
       }, { timeout: 15_000 }).toBe(true);
-      expect(promptsOf(gate(1)).at(-1)?.message.content).toContain("Your downstream room requests have settled");
+      expect([1, 2, 3].flatMap((index) => promptsOf(gate(index))).some((prompt) => String(prompt.message.content).includes("Your downstream room requests have settled"))).toBe(true);
       expect(stream.frames.filter((frame) => frame.kind === "notify" && frame.notification?.botId === qa.id)).toEqual([]);
       expect((await botState(qa.id)).threadId).toBe(qa.threadId);
       expect((await botState(qa.id)).tasks).toHaveLength(1);

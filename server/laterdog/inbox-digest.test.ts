@@ -18,6 +18,12 @@ describe("lead inbox digest", () => {
     expect(digestBatch(node("s1"), sameTurn, () => false).map(n => n.id)).toEqual(["s3"]);
   });
 
+  it("neither leads nor joins a digest with a message that is due a turn of its own", () => {
+    const others = [node("n2", { ownTurn: true }), node("n3")];
+    expect(digestBatch(node("n1"), others, () => false).map(n => n.id)).toEqual(["n3"]);
+    expect(digestBatch(node("n1", { ownTurn: true }), others, () => false)).toEqual([]);
+  });
+
   it("writes one turn that lists every message with its sender and whether a reply is wanted", () => {
     const long = "x".repeat(DIGEST_LETTER_CHARS + 50);
     const text = digestTurnText([

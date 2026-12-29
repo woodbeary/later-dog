@@ -84,11 +84,6 @@ export class ClaudeTasks {
   running(): boolean { return [...this.helpers.values()].some(helper => helper.state === "running" && !helper.ambient); }
   backgroundRunning(): boolean { return [...this.helpers.values()].some(helper => helper.background && helper.state === "running" && !helper.ambient); }
 
-  unreportedSince(): number | undefined {
-    const started = [...this.helpers.values()].flatMap(helper => helper.background && !helper.ambient && !helper.paused && (helper.state === "running" || !this.consumed.has(helper.id)) && helper.startedAt !== undefined ? [helper.startedAt] : []);
-    return started.length ? Math.max(...started) : undefined;
-  }
-
   limited(): LimitedHelper[] {
     return [...this.helpers.values()].filter(helper => !helper.ambient)
       .map(helper => ({ id: helper.nativeId ?? helper.id, label: helper.label, startedAt: helper.startedAt, running: helper.state === "running", stopped: helper.state === "stopped" }));
