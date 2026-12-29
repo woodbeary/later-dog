@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { removeTempDir, waitForExit } from "../testing/cleanup.ts";
+import { readJsonLines } from "../testing/json-lines.ts";
 import { leasePortBlock } from "../testing/ports.ts";
 import { openSse } from "../testing/sse.ts";
 
@@ -212,7 +213,7 @@ async function startHome() {
   const dogs: Record<Who, any> = { atlas: await dog("Atlas", "atlas"), scout: await dog("Scout", "scout"), nova: await dog("Nova", "nova") };
   const lines = (who: Who, file: string): any[] => {
     const path = join(dirs[who], file);
-    return existsSync(path) ? readFileSync(path, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line)) : [];
+    return existsSync(path) ? readJsonLines(path) : [];
   };
   const requests = (): any[] => {
     const file = join(home, ".laterdog", "room-handoffs.json");
