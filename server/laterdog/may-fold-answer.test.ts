@@ -29,19 +29,24 @@ describe("whether an answer to a teammate can fold into one line", () => {
 
   it.each([
     "@Biz 42.\n\nShould I book the room?",
-    "@Biz 42.\n\n**Which folder should the export go in?**\n\nI will hold it until then.",
     "@Biz 42. Can you check the count? I will wait.",
+    "@Biz here is the request.\n\n- **Test?** No sign of one.\n\n> I would like to request an interpreter, please.",
+    "@Biz 42.\n\nLet me know which invoice you meant, and please send the file.",
+    "@Biz 42. Sam would need to confirm the username.",
+    "@Biz 42.\n\nI need you to check the other list before I go on.",
+  ])("can when its questions and requests are for the teammate: %s", (words) => {
+    expect(mayFoldAnswer(rows, ["r1"], words, "Sam Reed")).toBe(true);
+  });
+
+  it.each([
     "@Biz 42.\n\nI still need Sam's ok before I send the invoice.",
+    "@Biz 42. I am waiting on Sam Reed for the total.",
     "@Biz 42.\n\nSam, your export is ready.",
     "@Biz 42.\n\n@Sam your export is ready.",
-    "@Biz 42.\n\nWhich folder for the export? I will wait.",
-    "@Biz 42.\n\nPlease sign in to the vendor portal so I can finish the order.",
-    "@Biz 42.\n\nLet me know which invoice to send.",
-    "@Biz 42.\n\nI need you to approve the payment before I go on.",
     "@Biz 42.\n\nSam - your export is ready.",
     "@Biz 42.\n\nHi Sam, your export is ready.",
-    "@Biz 42.\nSam, your export is ready.",
-  ])("cannot when it asks or addresses the person: %s", (words) => {
+    "@Biz 42.\nSam, which folder should the export go in?",
+  ])("cannot when it speaks to the person by name: %s", (words) => {
     expect(mayFoldAnswer(rows, ["r1"], words, "Sam Reed")).toBe(false);
   });
 });

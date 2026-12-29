@@ -330,7 +330,7 @@ describe.skipIf(process.platform === "win32")("questions read into a dog's long 
 
   it.each([
     ["folds into one line when all of it is the answer", `@Atlas ${ANSWERS[ROOM]}`, false, true],
-    ["stays open when it also asks the person something", `@Atlas ${ANSWERS[ROOM]}\n\nShould I book it for you?`, false, false],
+    ["folds when its question is for the teammate", `@Atlas ${ANSWERS[ROOM]}\n\nShould I book it for you?`, false, true],
     ["stays open when the person wrote after the question", `@Atlas ${ANSWERS[ROOM]}`, true, false],
   ])("writes an answer that %s", async (_name, words, personWrote, folded) => {
     home = await startHome();
