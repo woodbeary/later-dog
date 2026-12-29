@@ -12,7 +12,7 @@ const pathModule = "node:path";
 const streamModule = "node:stream";
 const { execFileSync, spawn } = await import(childProcessModule);
 const { createHash, randomBytes } = await import(cryptoModule);
-const { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } = await import(fsModule);
+const { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, unlinkSync, writeFileSync } = await import(fsModule);
 const { tmpdir } = await import(osModule);
 const { join } = await import(pathModule);
 const { Readable } = await import(streamModule);
@@ -245,6 +245,56 @@ describe("the computers service packing a dog's home on the box", () => {
     expect(reason).toMatch(/^this dog's home could not be packed: tar exit 2: .*notes\.txt/);
     expect(asked.at(-1)).toBe(clearPackScript(places));
     expect(readdirSync(places.runs)).toEqual([]);
+  });
+
+  it.runIf(gnuTar)("keeps the copy when a file is deleted after the pack has listed it", async () => {
+    const places = place();
+    const home = join(places.profiles, "dog-a", "home");
+    for (const name of ["a-first.bin", "z-last.bin"]) writeFileSync(join(home, name), randomBytes(4_000_000));
+    expect(bash(beginPackScript("dog-a", places)).trim()).toBe("started");
+    const child = await realRun(["/bin/bash", packProgram("dog-a", places)]);
+    const reader = child.stdout!.getReader();
+    const chunks = [(await reader.read()).value!];
+    unlinkSync(join(home, "a-first.bin"));
+    unlinkSync(join(home, "z-last.bin"));
+    for (let next = await reader.read(); !next.done; next = await reader.read()) chunks.push(next.value);
+    await child.exitCode;
+    const whole = new Uint8Array(await new Response(new Blob(chunks)).arrayBuffer());
+    expect(readPack(bash(packStateScript("dog-a", places)))).toEqual({ state: "packed", sha256: sha(whole), changed: true });
+  });
+
+  const packWhileChanging = async (change: (home: string) => void) => {
+    const places = place();
+    const home = join(places.profiles, "dog-a", "home");
+    mkdirSync(join(home, "z-build"));
+    writeFileSync(join(home, "a-first.bin"), randomBytes(4_000_000));
+    writeFileSync(join(home, "z-build", "chunk.js"), randomBytes(1_000));
+    writeFileSync(join(home, "z-last.bin"), randomBytes(1_000));
+    expect(bash(beginPackScript("dog-a", places)).trim()).toBe("started");
+    const child = await realRun(["/bin/bash", packProgram("dog-a", places)]);
+    const reader = child.stdout!.getReader();
+    const chunks = [(await reader.read()).value!];
+    change(home);
+    for (let next = await reader.read(); !next.done; next = await reader.read()) chunks.push(next.value);
+    await child.exitCode;
+    const whole = new Uint8Array(await new Response(new Blob(chunks)).arrayBuffer());
+    return { end: readPack(bash(packStateScript("dog-a", places))), sha256: sha(whole) };
+  };
+
+  it.runIf(gnuTar)("keeps the copy when files are deleted after the pack has listed them", async () => {
+    const { end, sha256 } = await packWhileChanging((home) => {
+      rmSync(join(home, "z-build"), { recursive: true });
+      unlinkSync(join(home, "z-last.bin"));
+    });
+    expect(end).toEqual({ state: "packed", sha256, changed: true });
+  });
+
+  it.runIf(gnuTar)("still fails a copy in which a folder became a file, since such a copy may not restore", async () => {
+    const { end } = await packWhileChanging((home) => {
+      rmSync(join(home, "z-build"), { recursive: true });
+      writeFileSync(join(home, "z-build"), "now a file");
+    });
+    expect(end).toMatchObject({ state: "failed", reason: expect.stringMatching(/^tar exit 2/) });
   });
 
   it("gives the pack tool's last warning as the reason when the pack fails, and clears the box", async () => {
