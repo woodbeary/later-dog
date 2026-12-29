@@ -724,7 +724,7 @@ export class RoomHandoffs {
     if (result.ok) delete n.retried;
     n.result = result.text.slice(0, 12_000);
     n.results = result.results;
-    if (this.hooks.needsYou?.(n)) {
+    if (!result.addressed && this.hooks.needsYou?.(n)) {
       n.status = "needs-you";
       const parent = n.parentId ? this.nodes.get(n.parentId) : undefined;
       if (parent) this.hooks.report(n, parent);

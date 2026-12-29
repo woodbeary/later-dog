@@ -2129,7 +2129,10 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
               break;
             }
             if (text.trim()) {
-              if (!o.parent_tool_use_id) session.repliedSinceResult = true;
+              if (!o.parent_tool_use_id) {
+                session.repliedSinceResult = true;
+                session.helpers.spoke();
+              }
               const synthetic = o.is_api_error_message === true || typeof o.error === "string" ? { synthetic: true } : {};
               if (!session.turn?.sawStreamDelta) {
                 emit({ ...base(threadId, currentTurnId()), ...synthetic, type: "content.delta", streamKind: "assistant_text", delta: text });
@@ -2278,6 +2281,12 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
             if (native.usage && contextWindow && t?.contextTokens) {
               emit({ ...base(threadId, currentTurnId()), type: "thread.token-usage.updated", ...native.usage, contextTokens: t.contextTokens, contextWindow });
             }
+            const queuedTurns = typeof o.queued_turn_count === "number" ? o.queued_turn_count : 0;
+            const helpersSince = session.helpers.unreportedSince();
+            if (t && !t.settled && native.ok && !t.usageLimited && !t.authFailed && !t.updateRequired &&
+              (helpersSince !== undefined || queuedTurns > 0 || t.pendingSteers.size > 0)) {
+              emit({ ...base(threadId, t.turnId), type: "turn.replied", ...(helpersSince === undefined ? {} : { helpersSince }) });
+            }
             if (t && !t.settled && session.helpers.backgroundRunning() && native.ok && !t.usageLimited && !t.authFailed && !t.updateRequired) {
               t.deferred = sumNativeTurnResults(t.deferred, native);
               t.heldForHelpers = true;
@@ -2285,7 +2294,6 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
               t.continuationGrace = null;
               break;
             }
-            const queuedTurns = typeof o.queued_turn_count === "number" ? o.queued_turn_count : 0;
             if (t && !t.settled && (queuedTurns > 0 || t.pendingSteers.size > 0)) {
               if (!session.replaysUserMessages) {
                 const sent = [...t.pendingSteers.values()];

@@ -1,4 +1,5 @@
 import type { GuidanceEngine } from "./dog-guidance.ts";
+import { teammateName } from "./owed-replies.ts";
 import { STEER_TAPBACK_NOTE, TAPBACK_NOTE, TAPBACK_PROMPT } from "./tapback.ts";
 
 export const QUIET_WORK_PROMPT =
@@ -29,9 +30,11 @@ export function withSteerNote(text: string): string {
 }
 
 export function peerSteerNote(from: string, wantsReply: boolean): string {
-  const name = from.replace(/[[\]\s]+/g, " ").trim() || "A teammate";
-  const back = wantsReply ? ` and make your final reply cover it; that reply goes back to ${name}` : "";
-  return `[later.dog note, not typed by the person: ${name} sent this teammate message while you were working. Fold it into this turn${back}.]`;
+  const name = teammateName(from);
+  const next = wantsReply
+    ? ` and is waiting for the answer. Answer them before you go on with your other work: write a message that starts "@${name}", followed by the answer itself, not a note that you are on it. It reaches them as soon as you write it, and you carry on. Without one, your reply goes back to ${name}`
+    : ". Fold it into this turn";
+  return `[later.dog note, not typed by the person: ${name} sent this teammate message while you were working${next}.]`;
 }
 
 export function workUpdatesPrompt({ background = false, react = false }: { background?: boolean; react?: boolean; engine?: GuidanceEngine } = {}): string {

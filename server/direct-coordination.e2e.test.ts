@@ -553,6 +553,30 @@ it("gives teammate work to a recipient inside the turn it is already running and
   }
 }), 60_000);
 
+it("takes an answer a busy teammate addresses to the sender at once, while that teammate carries on", () => fixture(async f => {
+  const ready = join(f.session.info.dataDir, "lead-ready");
+  const gate = join(f.session.info.dataDir, "lead-read.gate");
+  const answer = "LEAD_ANSWER the export is already in place";
+  f.plan[f.lead.id] = { readyFile: ready, gateFile: gate, progressAfterGate: `@Clive ${answer}`, delayMs: 12_000, reply: "LEAD_OWN my own task is finished" };
+  f.save();
+  await f.cli("send", "--bot", f.lead.id, "--task", f.lead.activeTaskId, "--text", "My unrelated task");
+  try {
+    await expect.poll(() => existsSync(ready), { timeout: 15_000 }).toBe(true);
+    await f.start();
+    await expect.poll(() => f.nodes().find((n: any) => n.parentId)?.joined, { timeout: 15_000 }).toBe(true);
+    writeFileSync(gate, "go");
+    await expect.poll(() => f.nodes().find((n: any) => n.parentId)?.status, { timeout: 10_000 }).toBe("completed");
+    const busy = (await f.api("/api/bots?messages=0", undefined, "GET")).bots.find((b: any) => b.id === f.lead.id).busy;
+    expect(busy).toBe(true);
+    expect(f.nodes().find((n: any) => n.parentId).result).toBe(answer);
+    await expect.poll(async () => (await f.messages(f.chief.activeTaskId)).find((m: any) => m.tool?.name === "Engineering lead replied")?.tool.output, { timeout: 15_000 }).toBe(answer);
+    await expect.poll(async () => (await f.messages(f.lead.activeTaskId)).some((m: any) => m.text?.startsWith("LEAD_OWN")), { timeout: 20_000 }).toBe(true);
+    expect(f.nodes().filter((n: any) => n.parentId)).toHaveLength(1);
+  } finally {
+    writeFileSync(gate, "go");
+  }
+}), 60_000);
+
 it("ends a request given inside the recipient's running turn when the person stops the sender, and leaves that turn running", () => fixture(async f => {
   const ready = join(f.session.info.dataDir, "lead-ready");
   const gate = join(f.session.info.dataDir, "lead-gate");

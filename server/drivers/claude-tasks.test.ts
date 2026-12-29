@@ -5,6 +5,18 @@ import type { Helper } from "../../shared/helpers.ts";
 const start = { subtype: "task_started", task_id: "a", task_type: "local_agent", description: "Check the outline", is_backgrounded: true };
 
 describe("Claude helpers", () => {
+  it("stops counting a finished helper as unreported once the dog has spoken", () => {
+    let now = 100;
+    const tasks = new ClaudeTasks(() => {}, () => now);
+    tasks.receive(start);
+    now = 200;
+    tasks.receive({ ...start, task_id: "b" });
+    tasks.receive({ subtype: "task_updated", task_id: "b", patch: { status: "completed" } });
+    expect(tasks.unreportedSince()).toBe(200);
+    tasks.spoke();
+    expect(tasks.unreportedSince()).toBe(100);
+  });
+
   it("tells helpers and background commands apart when the turn stops them", () => {
     const tasks = new ClaudeTasks(() => {}, () => 0);
     tasks.receive(start);

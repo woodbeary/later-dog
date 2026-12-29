@@ -978,6 +978,7 @@ import { cloudVaultKey, testVaultKey, VaultStore } from "./laterdog/vault.ts";
 import { transcribeRoute } from "./laterdog/transcribe.ts";
 import { pickTranscriber, xaiVoice } from "./laterdog/transcribe-xai.ts";
 import { peerSteerNote, withOnItNote, withSteerNote, workUpdatesPrompt } from "./laterdog/work-updates.ts";
+import { OwedReplies, replyAfter, teammateName } from "./laterdog/owed-replies.ts";
 import { CompactionCarry } from "./laterdog/after-compaction.ts";
 import { QueuedStarts } from "./laterdog/queued-starts.ts";
 import { HandoffCompactions } from "./laterdog/handoff-compaction.ts";
@@ -3522,6 +3523,7 @@ const directFollowupSettlers = new Map<string, { threadId: string; sourceGenerat
 const directCoordinationSettlers = new Map<string, (outcome: DirectTurnOutcome) => void>();
 const turnFailureWords = new TurnFailureWords();
 const joinedPeerSettlers = new Map<string, { threadId: string; settlers: Set<(outcome: DirectTurnOutcome) => void> }>();
+const owedReplies = new OwedReplies();
 function settleDirectCoordination(generation: string | undefined, outcome: DirectTurnOutcome) {
   if (!generation) return;
   for (const source of [generation, ...(directFollowupSettlers.get(generation)?.sourceGenerations ?? [])]) {
@@ -5529,25 +5531,32 @@ async function joinPeerTurn(node: RoomHandoff): Promise<boolean> {
     waiting.clear();
   };
   joinPeerSettler(generation, node.threadId, settle);
+  let answered: (text: string, addressed: boolean) => void = () => {};
+  const reply = new Promise<HandoffRunResult>(resolve => { answered = (text, addressed) => resolve({ ok: true, text: text.slice(0, 12_000), addressed }); });
+  if (awaitsReply(node)) owedReplies.add({ requestId: node.id, threadId: node.threadId, from: teammateName(sender.name), answer: answered });
+  const leave = () => { dropPeerSettler(settle); owedReplies.drop(node.id); };
   try {
     const steering = steerNoteIntoTurn(node.botId, node.threadId,
-      `${coordinationTurnText(node, false).text}\n\n${peerSteerNote(sender.name, awaitsReply(node))}`, () => {});
+      `${coordinationTurnText(node, false).text}\n\n${peerSteerNote(sender.name, awaitsReply(node))}`,
+      () => owedReplies.read(node.id, store.messagesFor(node.threadId).at(-1)?.id ?? "", Date.now()));
     const steered = steering ? await steering : "refused";
-    if (steered === "refused" || (steered === "indeterminate" && ended)) { dropPeerSettler(settle); return false; }
+    if (steered === "refused" || (steered === "indeterminate" && ended)) { leave(); return false; }
     const row = postPeerRequest(node, bot, undefined, true);
     if (row) handoffs.steered(node.threadId, steerTarget, steeredOn, row);
     const joined = roomHandoffs.joinRunning(node.id, signal => new Promise<HandoffRunResult>(resolve => {
-      if (ended) { resolve(ended); return; }
-      const done = (outcome: DirectTurnOutcome) => { signal.removeEventListener("abort", stopped); resolve(outcome); };
-      const stopped = () => { waiting.delete(done); dropPeerSettler(settle); resolve({ ok: false, text: "Coordinated work was stopped" }); };
+      if (ended) { owedReplies.drop(node.id); resolve(ended); return; }
+      const finish = (outcome: HandoffRunResult) => { signal.removeEventListener("abort", stopped); waiting.delete(done); owedReplies.drop(node.id); resolve(outcome); };
+      const done = (outcome: DirectTurnOutcome) => finish(outcome);
+      const stopped = () => { dropPeerSettler(settle); finish({ ok: false, text: "Coordinated work was stopped" }); };
       waiting.add(done);
       signal.addEventListener("abort", stopped, { once: true });
       if (signal.aborted) stopped();
+      else void reply.then(outcome => { dropPeerSettler(settle); finish(outcome); });
     }));
-    if (!joined) dropPeerSettler(settle);
+    if (!joined) leave();
     return joined;
   } catch (error) {
-    dropPeerSettler(settle);
+    leave();
     console.error("joining a teammate request:", error);
     return false;
   } finally {
@@ -6884,9 +6893,12 @@ bus.subscribe((event: RuntimeEvent) => {
   watchdog.observeTool(event);
   if (event.type === "request.opened") { watchdog.setWaitingOnHuman(event.threadId, true); announceHelpersChanged(event.threadId); }
   else if (event.type === "request.resolved") { watchdog.setWaitingOnHuman(event.threadId, false); announceHelpersChanged(event.threadId); }
+  else if (event.type === "turn.replied") owedReplies.replied(event.threadId, event.helpersSince,
+    (after) => replyAfter(store.messagesFor(event.threadId), after, event.turnId, (message) => !postedOnlyFiles(message)));
   else if (event.type === "turn.wait_started") watchdog.setWaitingOnComputer(event.threadId, true);
   else if (event.type === "turn.wait_ended") watchdog.setWaitingOnComputer(event.threadId, false);
   else if (event.type === "turn.completed") {
+    owedReplies.turnEnded(event.threadId);
     watchdog.settle(event.threadId);
     revokeInternalCapabilityForProviderEvent(event);
     if (event.turnId && store.botByThread(event.threadId) && !automaticallyCarriesOn(event)) {
@@ -8810,7 +8822,7 @@ bus.subscribe(guardTurnEnd((event: RuntimeEvent) => {
         const text = event.text;
         if (event.turnId && reactedTurns.has(tapbackTurnKey(event.threadId, event.turnId)) && onlyTapbackText(text)) break;
         if (replyEmoji && reactFromReply(event.threadId, event.turnId, replyEmoji, bot?.id ?? speaker?.botId)) break;
-        pushMessage({ role: "bot", kind: "text", text, turnId: event.turnId });
+        owedReplies.said(event.threadId, pushMessage({ role: "bot", kind: "text", text, turnId: event.turnId }).text ?? "");
         turnTiming.shown(event.threadId);
         lastReply.set(event.threadId, text);
       } else if (event.itemType === "assistant_image") {
