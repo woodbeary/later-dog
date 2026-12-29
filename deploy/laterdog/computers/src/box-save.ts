@@ -14,6 +14,8 @@ export const PARTS_AT_ONCE = 3;
 const DOG_ID = /^[A-Za-z0-9_-]{1,64}$/;
 const SHA256 = /^[0-9a-f]{64}$/;
 const FILES_CHANGED_WHILE_READ = 1;
+const GONE_BEFORE_READ = ": (Warning: )?(Cannot (stat|open|savedir|readlink): No such file or directory|File removed before we read it)$";
+const NOT_A_FAILURE = ": (file changed as we read it|socket ignored|door ignored|Directory is new|Directory has been renamed( from .*)?|File shrank by [0-9]+ bytes?.*)$|Exiting with failure status due to previous errors$";
 const KEPT_REASON = 100;
 
 export interface PackPlaces { profiles: string; runs: string; lists: string }
@@ -70,6 +72,7 @@ export function beginPackScript(dog: string, places: PackPlaces = BOX_PLACES, ov
     `tar -cf - "\${listed[@]}" --use-compress-program='${PACK_COMPRESSION}' ${excludes} -C '${places.profiles}' '${dog}' 2> '${run}/err' | tee '${run}/pipe'`,
     "rc=${PIPESTATUS[0]}",
     "wait",
+    `if [ "$rc" = 2 ] && grep -qE '${GONE_BEFORE_READ}' '${run}/err' && ! grep -qvE '${GONE_BEFORE_READ}|${NOT_A_FAILURE}' '${run}/err'; then rc=${FILES_CHANGED_WHILE_READ}; fi`,
     `echo "$rc" > '${run}/rc'`,
     "LATERDOG_PACK",
     "echo started",
