@@ -1,4 +1,5 @@
 import type { Message } from "../store.ts";
+import { foldsAway } from "../../shared/folded-answer.ts";
 
 type Attachment = NonNullable<Message["attachments"]>[number];
 
@@ -20,7 +21,10 @@ export function turnOutput(messages: readonly Message[], turnId: string | undefi
   const said = turnId
     ? messages.filter((message) => message.role === "bot" && message.kind === "text" && message.turnId === turnId)
     : [];
-  const text = reply.trim() || said.findLast((message) => message.text?.trim())?.text?.trim() || "";
+  const last = said.findLast((message) => message.text?.trim());
+  const own = said.filter((message) => !foldsAway(message)).findLast((message) => message.text?.trim());
+  const quoted = last && foldsAway(last) ? "" : reply.trim();
+  const text = quoted || own?.text?.trim() || reply.trim() || last?.text?.trim() || "";
   if (text) return text;
   return sentFiles(said.flatMap((message) => message.attachments ?? []));
 }

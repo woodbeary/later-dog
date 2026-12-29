@@ -983,6 +983,7 @@ import { transcribeRoute } from "./laterdog/transcribe.ts";
 import { pickTranscriber, xaiVoice } from "./laterdog/transcribe-xai.ts";
 import { peerSteerNote, withOnItNote, withSteerNote, workUpdatesPrompt } from "./laterdog/work-updates.ts";
 import { OwedReplies, replyForTheRequest, teammateName } from "./laterdog/owed-replies.ts";
+import { mayFoldAnswer } from "./laterdog/may-fold-answer.ts";
 import { turnHoldsQuestionFrom, turnStartedForAsker, unansweredNote } from "./laterdog/joined-requests.ts";
 import { CompactionCarry } from "./laterdog/after-compaction.ts";
 import { QueuedStarts } from "./laterdog/queued-starts.ts";
@@ -8846,8 +8847,15 @@ bus.subscribe(guardTurnEnd((event: RuntimeEvent) => {
         const text = event.text;
         if (event.turnId && reactedTurns.has(tapbackTurnKey(event.threadId, event.turnId)) && onlyTapbackText(text)) break;
         if (replyEmoji && reactFromReply(event.threadId, event.turnId, replyEmoji, bot?.id ?? speaker?.botId)) break;
-        const row = pushMessage({ role: "bot", kind: "text", text, turnId: event.turnId });
-        owedReplies.said(event.threadId, row.id, row.text ?? "");
+        const words = redactSecretsInText(text);
+        owedReplies.said(event.threadId, words, (answering = []) => {
+          const asked = answering.map(({ requestId }) => {
+            const node = roomHandoffs.nodes.get(requestId);
+            return node ? roomHandoffs.sharedRequest(node).id : requestId;
+          });
+          const folds = mayFoldAnswer(store.messagesFor(event.threadId), asked, words, cfg.profile?.name);
+          return pushMessage({ role: "bot", kind: "text", text: words, turnId: event.turnId, ...(folds ? { answeringDogs: answering.map(({ from }) => from) } : {}) }).id;
+        });
         turnTiming.shown(event.threadId);
         lastReply.set(event.threadId, text);
       } else if (event.itemType === "assistant_image") {
@@ -9221,7 +9229,7 @@ bus.subscribe(guardTurnEnd((event: RuntimeEvent) => {
       break;
     case "turn.completed": {
       const execution = executionEvidence.complete(event);
-      if (execution && store.botByThread(event.threadId)) accountBattery.noteRan(event.threadId, execution.providerInstanceId, execution.reportedModel ?? execution.dispatched.model);
+      if (execution && store.botByThread(event.threadId)) accountBattery.noteRan(event.threadId, execution.providerInstanceId, execution.reportedModel ?? execution.dispatched.model, execution.selected);
       if (event.turnId) {
         const key = tapbackTurnKey(event.threadId, event.turnId);
         reactedTurns.delete(key);
@@ -9364,12 +9372,13 @@ bus.subscribe(guardTurnEnd((event: RuntimeEvent) => {
         };
         const tokens = event.usage ?? lastReported;
         const contextModel = store.taskByThread(bot.id, event.threadId)?.modelSelection?.model ?? bot.modelSelection.model;
+        const measuredEngine = registry.get(event.providerInstanceId ?? directTurnBots.get(event.threadId)?.modelSelection.instanceId ?? store.taskByThread(bot.id, event.threadId)?.modelSelection?.instanceId ?? bot.modelSelection.instanceId)?.driverKind;
         store.addTaskUsage(bot.id, event.threadId, {
           input: tokens?.input,
           output: tokens?.output,
           cachedInput: tokens?.cachedInput,
           costUsd: event.cost ?? null,
-          context: { tokens: lastContext?.tokens, window: lastContext?.window ?? modelContextWindow(contextModel), windowSource: lastContext?.window ? "provider" : "model" },
+          context: { tokens: lastContext?.tokens, window: lastContext?.window ?? modelContextWindow(contextModel), windowSource: lastContext?.window ? "provider" : "model", engine: measuredEngine },
         });
         const settledTask = store.taskByThread(bot.id, event.threadId);
         const selection = settledTask?.modelSelection ?? bot.modelSelection;
@@ -11302,7 +11311,7 @@ async function startTurn(
       const fromPerson = commsDepth === 0 && !coordinationNode && !opts?.automationSource && !opts?.unattended;
       const dogWrote = writtenByDog(task.openedBy, bot.id, store.messagesFor(threadId));
       const opensWithLine = fromPerson && !dogWrote && !fromLocalTool && !opts?.carryingOn;
-      executionEvidence.dispatch(threadId, (store.projectBotForTask(bot.id, threadId) ?? bot).modelSelection, { instanceId, model, effort, ...(fast ? { fast: true } : {}) });
+      executionEvidence.dispatch(threadId, (picked ?? bot).modelSelection, { instanceId, model, effort, ...(fast ? { fast: true } : {}) });
       runningTurnEngines.set(threadId, instance);
       const dispatchedConfig = sessionConfig(liveBot?.soul ?? bot.soul);
       if (strictResume && !(opts?.cardContinuation && continuingRoutine) && dispatchedConfig !== plannedConfig) dispatchContext = decideContext(dispatchedConfig);
@@ -19861,6 +19870,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise
       if (!bot) return json(res, 404, { error: "no such bot" });
       store.patchTask(bot.id, selected.threadId, { modelSelection: undefined,
         ...hostedModels?.resetTask(selected.modelSelection, checked.selection) });
+      configBroadcasts.soon("config");
       return json(res, 200, { bot: wireBot(bot) });
     }
     m = path.match(/^\/api\/bots\/([\w-]+)\/read$/);
@@ -20353,8 +20363,11 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise
       if (!bot) return json(res, 404, { error: "no such bot" });
       if (body.memoryUpkeep === false || body.memoryEnabled === false) memoryUpkeep.dropBot(bot.id);
       if (computerSpecified && requestedComputer !== undefined) store.clearAutoSurfacePins(m[1], requestedComputer);
-      if (normalizedSelection && selectedTask) store.patchTask(bot.id, selectedTask.threadId, { modelSelection: undefined,
-        ...hostedModels?.resetTask(selectedTask.modelSelection, normalizedSelection) });
+      if (normalizedSelection && selectedTask) {
+        store.patchTask(bot.id, selectedTask.threadId, { modelSelection: undefined,
+          ...hostedModels?.resetTask(selectedTask.modelSelection, normalizedSelection) });
+        configBroadcasts.soon("config");
+      }
       if (existingBot && (bot.browserProfile !== beforeBrowserProfile || bot.browser !== beforeBrowserEnabled)) {
         browserLive.closeForBot(bot.id);
         if (beforeBrowserProfile === "guest" && (bot.browserProfile !== "guest" || bot.browser === false)) {

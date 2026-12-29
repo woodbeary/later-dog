@@ -21,7 +21,7 @@ const descriptors = new Map<string, { driver: AnyProviderDriver; defaultCli: str
   ["grokAgent", { driver: GrokAgentDriver, defaultCli: "grok", profile: ".grok", sessions: "sessions" }],
   ["cursorAgent", { driver: CursorAgentDriver, defaultCli: "cursor-agent", profile: ".cursor", sessions: "chats" }],
   ["geminiAgent", { driver: GeminiAgentDriver, defaultCli: "gemini", profile: ".gemini", sessions: "tmp" }],
-  ["antigravityAgent", { driver: AntigravityDriver, defaultCli: "agy", profile: "antigravity-acp", sessions: "sessions" }],
+  ["antigravityAgent", { driver: AntigravityDriver, defaultCli: "agy", profile: "antigravity-acp", sessions: "conversations" }],
 ]);
 
 type PrivateProfile = { sessionPath: string; file?: string; grokPolicy?: ReturnType<typeof guestGrokPolicy>["policy"] };

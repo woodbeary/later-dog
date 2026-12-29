@@ -27,6 +27,16 @@ describe("a reply that only says what the dog will do next", () => {
     "Working on it.",
     "I'm working on the fix now and will report back.",
     "Let me go ahead and open a draft PR.",
+    "I'm running the tests now.",
+    "Running on it now.",
+    "Running the Claude driver tests now.",
+    "I'm running the Gemini suite now.",
+    "Running on staging now.",
+    "I'm running on the remaining files now.",
+    "Running on that now.",
+    "Running inside the container to reproduce it.",
+    "Running on your Mac. Opening the app now.",
+    "I'm running on Gemini. I'll check the logs now.",
   ])("nudges after %j", (text) => {
     expect(endsOnPromise(text)).toBe(true);
   });
@@ -61,6 +71,20 @@ describe("a reply that only says what the dog will do next", () => {
     ["it has too many parts", "Okay. Sure. Got it. I'll check the logs."],
     ["it is a thing word", "Everything is in place."],
     ["it says nothing changed", "Nothing changed."],
+    ["it names the model it runs on", "I'm running on Gemini Neon (High)."],
+    ["it says where it runs", "Running on your Mac."],
+    ["it names its model", "I am currently running Claude Opus 5.6."],
+    ["it says which account it uses", "I'm running as your free dog."],
+    ["it still runs on a model", "I'm still running on Gemini Neon."],
+    ["it now runs on a model", "Now I'm running on Gemini Neon."],
+    ["it also runs on the free model", "I'm also running on the free model."],
+    ["it runs with a model", "I'm running with Gemini Neon (High)."],
+    ["it runs in a computer", "I'm running in your cloud computer."],
+    ["it names a kind of model", "I'm running a Gemini model."],
+    ["it names the maker", "I'm running Google's Gemini."],
+    ["it names its effort", "I'm running at high effort."],
+    ["it names its mode", "Running in full access mode."],
+    ["it names its version", "I'm running version 0.3.49."],
   ])("leaves it alone when %s", (_why, text) => {
     expect(endsOnPromise(text)).toBe(false);
   });

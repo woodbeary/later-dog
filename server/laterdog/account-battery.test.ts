@@ -658,7 +658,7 @@ describe("AccountBattery", () => {
     const choice = (threadId: string) => (threadId === "unknown" ? undefined : SELECTION);
     expect(instance.status(ACCOUNTS, choice).routed).toEqual({});
     instance.markExhausted("claude", { resetsAt: at(HOUR) });
-    instance.noteRan("finished", "claude-b", "claude-sonnet-5");
+    instance.noteRan("finished", "claude-b", "claude-sonnet-5", SELECTION);
     const running: Array<[string, { on: string; model: string }]> = [["working", { on: "claude-c", model: "claude-sonnet-5" }], ["unknown", { on: "claude-b", model: "x" }]];
     instance.arrive("working", SELECTION, "claude-c", ACCOUNTS);
     const covering = instance.status(ACCOUNTS, choice, running);
@@ -674,7 +674,7 @@ describe("AccountBattery", () => {
     const back = instance.status(ACCOUNTS, choice, running);
     expect(back.routed).toEqual({ working: { from: "claude", on: "claude-c", model: "claude-sonnet-5" } });
     expect(back.fromNextMessage).toEqual({ finished: { from: "claude", on: "claude-b", model: "claude-sonnet-5" } });
-    instance.noteRan("finished", "claude", "claude-sonnet-5");
+    instance.noteRan("finished", "claude", "claude-sonnet-5", SELECTION);
     expect(instance.status(ACCOUNTS, choice).routed).toEqual({});
     expect(instance.status(ACCOUNTS, choice).fromNextMessage).toEqual({});
     instance.forget("claude");
@@ -683,9 +683,9 @@ describe("AccountBattery", () => {
 
   it("shows the model that really ran on the chat's own account when the engine swapped it in", () => {
     const instance = new AccountBattery({ config: () => ON, now: () => NOW });
-    instance.noteRan("swapped", "claude", "claude-opus-4-8");
-    instance.noteRan("same", "claude", "claude-sonnet-5[1m]");
-    const status = instance.status(ACCOUNTS, () => SELECTION, [["running", { on: "claude", model: "claude-opus-4-8" }]]);
+    instance.noteRan("swapped", "claude", "claude-opus-4-8", SELECTION);
+    instance.noteRan("same", "claude", "claude-sonnet-5[1m]", SELECTION);
+    const status = instance.status(ACCOUNTS, () => SELECTION, [["running", { on: "claude", model: "claude-opus-4-8", picked: SELECTION }]]);
     expect(status.ranModel).toEqual({ swapped: "claude-opus-4-8", running: "claude-opus-4-8" });
     expect(status.routed).toEqual({});
   });
@@ -696,8 +696,8 @@ describe("AccountBattery", () => {
     const instance = new AccountBattery({ config: () => ON, file, now: () => now });
     let picked = SELECTION;
     const choice = () => picked;
-    instance.noteRan("chat", "claude", "claude-sonnet-5");
-    instance.noteRan("other", "claude-b", "claude-sonnet-5");
+    instance.noteRan("chat", "claude", "claude-sonnet-5", SELECTION);
+    instance.noteRan("other", "claude-b", "claude-sonnet-5", SELECTION);
     now += 1_000;
     picked = { ...SELECTION, model: "claude-opus-4-8" };
     instance.pin("chat", "claude");
@@ -709,12 +709,61 @@ describe("AccountBattery", () => {
     expect(instance.status(ACCOUNTS, choice).routed).toEqual({});
     expect(instance.status(ACCOUNTS, choice, [["chat", { on: "claude", model: "claude-sonnet-5" }]]).fromNextMessage)
       .toEqual({ chat: { from: "claude-b", on: "claude", model: "claude-sonnet-5" } });
-    instance.noteRan("chat", "claude", "claude-sonnet-5");
+    instance.noteRan("chat", "claude", "claude-sonnet-5", picked);
     expect(instance.status(ACCOUNTS, choice).fromNextMessage).toEqual({});
     now += 1_000;
-    instance.noteRan("chat", "claude-b", "claude-opus-4-8");
+    instance.noteRan("chat", "claude-b", "claude-opus-4-8", picked);
     expect(instance.status(ACCOUNTS, choice).ranModel).toEqual({ chat: "claude-opus-4-8" });
     expect(new AccountBattery({ config: () => ON, file, now: () => now }).status(ACCOUNTS, choice).ranModel).toEqual({ chat: "claude-opus-4-8" });
+  });
+
+  it("names no model from before a pick, while that turn still runs and after it ends", () => {
+    let now = NOW;
+    const instance = new AccountBattery({ config: () => ON, now: () => now });
+    let picked = SELECTION;
+    const older = { picked: SELECTION };
+    const running: Array<[string, { on: string; model: string; picked: typeof SELECTION }]> = [["working", { on: "claude", model: "claude-sonnet-5", ...older }]];
+    now += 1_000;
+    picked = { ...SELECTION, model: "claude-opus-4-8" };
+    instance.pin("working", "claude");
+    const during = instance.status(ACCOUNTS, () => picked, running);
+    expect([during.ranModel, during.routed, during.fromNextMessage]).toEqual([{}, {}, {}]);
+    now += 1_000;
+    instance.noteRan("working", "claude", "claude-sonnet-5", SELECTION);
+    const after = instance.status(ACCOUNTS, () => picked);
+    expect([after.ranModel, after.routed, after.fromNextMessage]).toEqual([{}, {}, {}]);
+  });
+
+  it("names no old model in the dog's other chats once its model changes", () => {
+    const file = join(scratch(), "account-battery.json");
+    const instance = new AccountBattery({ config: () => ON, file, now: () => NOW });
+    instance.noteRan("elsewhere", "claude", "claude-sonnet-5", SELECTION);
+    instance.noteRan("covered", "claude-b", "claude-sonnet-5", SELECTION);
+    const changed = () => ({ ...SELECTION, model: "claude-opus-4-8" });
+    const status = instance.status(ACCOUNTS, changed);
+    expect(status.ranModel).toEqual({});
+    expect(status.fromNextMessage).toEqual({ covered: { from: "claude", on: "claude-b", model: "" } });
+    expect(new AccountBattery({ config: () => ON, file, now: () => NOW }).status(ACCOUNTS, changed).ranModel).toEqual({});
+  });
+
+  it("says nothing of a model saved before the pick was recorded with it", () => {
+    const file = join(scratch(), "account-battery.json");
+    writeFileSync(file, JSON.stringify({ version: 1, ran: { old: { on: "claude", model: "claude-opus-4-8", at: at(0) } } }));
+    expect(new AccountBattery({ config: () => ON, file, now: () => NOW }).status(ACCOUNTS, () => SELECTION).ranModel).toEqual({});
+  });
+
+  it("keeps a swapped model on screen when only the effort is changed while the turn runs", () => {
+    let now = NOW;
+    const instance = new AccountBattery({ config: () => ON, now: () => now });
+    now += 1_000;
+    instance.pin("working", "claude");
+    expect(instance.status(ACCOUNTS, () => SELECTION, [["working", { on: "claude", model: "claude-opus-4-8", picked: SELECTION }]]).ranModel).toEqual({ working: "claude-opus-4-8" });
+  });
+
+  it("still shows a model the engine swapped in under the pick the turn started with", () => {
+    const instance = new AccountBattery({ config: () => ON, now: () => NOW });
+    instance.noteRan("swapped", "claude", "claude-opus-4-8", SELECTION);
+    expect(instance.status(ACCOUNTS, () => SELECTION).ranModel).toEqual({ swapped: "claude-opus-4-8" });
   });
 
   it("says From the next message at once when the person picks another account while the dog works", () => {

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { AudioLines, Loader2, PhoneOff, X } from "lucide-react";
 
 import { visibleMessages, type Bot } from "@/state/store";
+import { foldsAway } from "../../shared/folded-answer";
 import { useStoreDispatch, dogIn, sameFields, useStoreSelector } from "@/state/store-selectors";
 import { cn } from "@/lib/cn";
 import { useMenuMotion } from "./MenuMotion";
@@ -191,7 +192,7 @@ function Call({ bot }: { bot: Bot }) {
     setNote("Push to talk couldn't start. Check Microphone and Speech Recognition access.");
   });
 
-  const messages = visibleMessages(bot);
+  const messages = visibleMessages(bot).filter((message) => !foldsAway(message));
   const approval = pendingApprovals(messages).find((pending) => !isSuggestion(pending));
   const question = messages.find(
     (message) =>

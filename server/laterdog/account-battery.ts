@@ -287,11 +287,19 @@ const stateSchema = z.object({
     why: z.enum(["limit", "signIn", "signedOut", "off"]).optional(),
   })).default({}),
   placed: z.record(z.string(), z.object({ on: z.string(), at: z.string(), from: z.string().optional(), picked: z.string().optional() })).default({}),
-  ran: z.record(z.string(), z.object({ on: z.string(), model: z.string(), at: z.string() })).default({}),
+  ran: z.record(z.string(), z.object({ on: z.string(), model: z.string(), at: z.string(), picked: z.object({ instanceId: z.string(), model: z.string() }).optional() })).default({}),
   chose: z.record(z.string(), z.string()).default({}),
   credited: z.record(z.string(), z.object({ on: z.string(), until: z.string() })).default({}),
 });
 type BatteryState = z.output<typeof stateSchema>;
+
+export interface PickedModel {
+  instanceId: string;
+  model: string;
+}
+
+const samePick = (a: PickedModel, b: PickedModel): boolean =>
+  a.instanceId === b.instanceId && sameModelId(a.model, b.model);
 
 const emptyState = (): BatteryState => ({ version: 1, resting: {}, away: {}, placed: {}, ran: {}, chose: {}, credited: {} });
 
@@ -1041,7 +1049,7 @@ export class AccountBattery {
     return choiceReadyAt(this.choiceInput(selection, accounts, threadId));
   }
 
-  status(accounts: readonly BatteryAccount[], selectionOf?: (threadId: string) => ModelSelection | undefined, running: Iterable<readonly [string, Ran]> = []): BatteryStatus {
+  status(accounts: readonly BatteryAccount[], selectionOf?: (threadId: string) => ModelSelection | undefined, running: Iterable<readonly [string, Ran & { picked?: PickedModel }]> = []): BatteryStatus {
     const config = this.options.config();
     const resting: BatteryStatus["resting"] = {};
     const modelResting: BatteryStatus["modelResting"] = {};
@@ -1057,17 +1065,19 @@ export class AccountBattery {
     const fromNextMessage: BatteryStatus["fromNextMessage"] = {};
     const ranModel: BatteryStatus["ranModel"] = {};
     if (selectionOf) {
-      const ran = new Map<string, Ran>(Object.entries(this.state.ran)
+      const ran = new Map<string, Ran & { picked?: PickedModel }>(Object.entries(this.state.ran)
         .filter(([threadId, last]) => !this.pickedSince(threadId, last.at))
-        .map(([threadId, last]) => [threadId, { on: last.on, model: last.model }]));
+        .map(([threadId, last]) => [threadId, { on: last.on, model: last.model, picked: last.picked }]));
       for (const [threadId, now] of running) ran.set(threadId, now);
       for (const [threadId, last] of ran) {
         const chosen = selectionOf(threadId);
-        if (chosen && last.on === chosen.instanceId && !sameModelId(last.model, chosen.model)) ranModel[threadId] = last.model;
-        const shown = chosen ? shownRoute(this.decide(chosen, accounts, threadId), chosen, last) : undefined;
+        if (!chosen) continue;
+        const stale = !last.picked || !samePick(last.picked, chosen);
+        if (!stale && last.on === chosen.instanceId && !sameModelId(last.model, chosen.model)) ranModel[threadId] = last.model;
+        const shown = shownRoute(this.decide(chosen, accounts, threadId), chosen, last);
         if (!shown) continue;
         const { next, ...route } = shown;
-        (next ? fromNextMessage : routed)[threadId] = route;
+        (next ? fromNextMessage : routed)[threadId] = stale && !sameModelId(route.model, chosen.model) ? { ...route, model: "" } : route;
       }
     }
     const order = effectiveOrder({ config, accounts, resting: this.resting(accounts), now: this.now(), usage: this.options.usage });
@@ -1283,10 +1293,10 @@ export class AccountBattery {
     this.persist();
   }
 
-  noteRan(threadId: string, on: string, model: string): void {
+  noteRan(threadId: string, on: string, model: string, picked: PickedModel): void {
     const last = this.state.ran[threadId];
-    if (last?.on === on && last.model === model && !this.pickedSince(threadId, last.at)) return;
-    this.state.ran[threadId] = { on, model, at: new Date(this.now()).toISOString() };
+    if (last?.on === on && last.model === model && last.picked && samePick(last.picked, picked) && !this.pickedSince(threadId, last.at)) return;
+    this.state.ran[threadId] = { on, model, at: new Date(this.now()).toISOString(), picked: { instanceId: picked.instanceId, model: picked.model } };
     const all = Object.entries(this.state.ran);
     if (all.length > MAX_RAN) {
       all.sort((a, b) => a[1].at.localeCompare(b[1].at));

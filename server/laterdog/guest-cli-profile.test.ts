@@ -2,13 +2,14 @@ import { mkdtemp, mkdir, readFile, readdir, rm, symlink, writeFile } from "node:
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { currentGrokLogin } from "./guest-grok-login.ts";
 import { guestCliCredentials } from "./guest-cli-credentials.ts";
 import { guestCliSessions } from "./guest-cli-sessions.ts";
 import { guestCliBinary, guestCliPreparation } from "./guest-cli-runtime.ts";
 import { guestCliDriver, guestCliProfile } from "./guest-cli-profile.ts";
+import { antigravityProfileDirectory } from "../drivers/antigravity-acp.ts";
 
 let home: string;
 beforeEach(async () => { home = await mkdtemp(join(tmpdir(), "guest-cli-profile-")); });
@@ -161,4 +162,28 @@ it("streams only the selected private native chat directory for each dog, accoun
     guestCliProfile("cursorAgent", input, { ...chat, threadId: "other" }, data),
   ]);
   expect(new Set([root, ...other.map(p => p!.roots![0].path)])).toHaveLength(4);
+});
+
+it.skipIf(process.platform !== "linux")("keeps the conversations a Google engine saves, so the next message can reload them", async () => {
+  const saved = join(home, "data", "guest-cli-sessions", "a".repeat(64));
+  await mkdir(saved, { recursive: true });
+  const privateData = `/dev/shm/laterdog-acp-${randomUUID()}`;
+  const previous = process.env.LATERDOG_HOME;
+  process.env.LATERDOG_HOME = privateData;
+  try {
+    const native = await guestCliDriver("antigravityAgent")!.create({
+      instanceId: "google", displayName: undefined, enabled: true, config: { cli: "agy", fullAuto: false },
+      environment: { LATERDOG_GUEST_CLI_PROFILE: JSON.stringify({ sessionPath: saved }) },
+    });
+    try {
+      await writeFile(join(antigravityProfileDirectory("google", privateData), "antigravity-acp", "conversations", "one.db"), "kept");
+    } finally {
+      await native.dispose();
+    }
+    await expect(readdir(privateData)).rejects.toMatchObject({ code: "ENOENT" });
+    expect(await readFile(join(saved, "one.db"), "utf8")).toBe("kept");
+  } finally {
+    if (previous === undefined) delete process.env.LATERDOG_HOME;
+    else process.env.LATERDOG_HOME = previous;
+  }
 });

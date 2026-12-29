@@ -56,6 +56,16 @@ const FORWARD = [
 
 const ACK = /^(?:ok(?:ay)?|alright|all right|got it|sure(?: thing)?|right|great|good|perfect|understood|will do|sounds good|on it|thanks|thank you|cool|yes|yep|yeah|absolutely|of course|no problem|happy to help|makes sense|(?:good|great) (?:idea|call|catch|point|question))\b[^.!]{0,30}$/;
 
+const MODEL = "(?:claude|opus|sonnet|haiku|fable|gemini|gpt|grok|composer|deepseek|qwen|glm|kimi|llama)";
+const ABOUT_ITSELF = [
+  String.raw`(?:(?:on|as|with|in|under|at)\s+)?(?:(?:a|an|the|your|my|google's|anthropic's|openai's)\s+)?(?:free\s+)?${MODEL}(?:[\s-]*(?:${MODEL}|neon|flash|pro|mini|max|code|high|medium|low|model|effort|\d[\d.]*|\([^)]*\)))*`,
+  String.raw`(?:on|in|inside|under)\s+(?:your|my|its own|the|a)\s+(?:mac|(?:cloud\s+)?computer)`,
+  String.raw`(?:as|on)\s+(?:your|the|a)\s+free\s+(?:dog|model|account|plan)`,
+  String.raw`(?:in|with|at)\s+(?:full access(?:\s+mode)?|(?:high|medium|low)\s+effort)`,
+  String.raw`version\s+\d[\d.]*`,
+];
+const STATE = new RegExp(String.raw`^${LEAD_IN}(?:(?:i'm|i am)\s+)?${ADVERB}running\s+(?:${ABOUT_ITSELF.join("|")})(?:\s+(?:now|right now|at the moment|today))?$`);
+
 const DONE = /\b(?:done|finished|complete|completed|all set|fixed|merged|shipped|deployed|pass|passed|passes|passing|works|resolved|succeeded|ready|booked|sent|saved|scheduled|posted|published|here's|here is|here are|that's it|that's all|nothing (?:else|more|to do)|no (?:changes|issues|problems))\b/;
 export const BLOCKED = /\b(?:blocked|stuck|can't|cannot|can not|couldn't|could not|unable|won't|will not|not able|need (?:you|your)|needs (?:you|your)|wait(?:ing)? (?:for|on) (?:you|your)|let me know|your call|up to you|if you|when you|once you|after you|you'll need|you will need|you need|you can|you could|you should|you might|you may|please|approve|approval|permission|go-ahead|your go ahead|sign in|log in|password)\b/;
 const DEFERRED = /\b(?:stop here|stop there|pause here|pause there|leave it|leave that|hold off|for now|later|tomorrow|tonight|next (?:week|month|time|session)|this (?:evening|afternoon|weekend)|in the morning|from now on|going forward|in (?:the )?future|remember|keep (?:that |this |it )?in mind|make a note|noted|be here|be around|if needed|when needed|whenever)\b/;
@@ -78,6 +88,7 @@ function stripAck(clause: string): string {
 
 function forward(clause: string): boolean {
   const bare = stripAck(clause);
+  if (STATE.test(bare)) return false;
   return FORWARD.some((pattern) => pattern.test(bare));
 }
 
@@ -89,7 +100,7 @@ export function endsOnPromise(text: string | undefined | null): boolean {
   const parts = clauses(flat);
   if (!parts.length || parts.length > PROMISE_MAX_CLAUSES) return false;
   if (!forward(parts.at(-1)!)) return false;
-  return parts.slice(0, -1).every((part) => forward(part) || ACK.test(part));
+  return parts.slice(0, -1).every((part) => forward(part) || ACK.test(part) || STATE.test(stripAck(part)));
 }
 
 const WAITS_ON_OTHERS = /(?:delegate|cloud_job|cloud_task|schedule|wake|remind|routine|coordinate_bots|request_credential|request_takeover|request_secure_form|propose_)/i;
