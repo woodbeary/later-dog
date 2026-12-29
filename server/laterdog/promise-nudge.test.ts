@@ -27,6 +27,8 @@ describe("a reply that only says what the dog will do next", () => {
     "Working on it.",
     "I'm working on the fix now and will report back.",
     "Let me go ahead and open a draft PR.",
+    "I'm running the tests now.",
+    "Running on it now.",
   ])("nudges after %j", (text) => {
     expect(endsOnPromise(text)).toBe(true);
   });
@@ -61,6 +63,10 @@ describe("a reply that only says what the dog will do next", () => {
     ["it has too many parts", "Okay. Sure. Got it. I'll check the logs."],
     ["it is a thing word", "Everything is in place."],
     ["it says nothing changed", "Nothing changed."],
+    ["it names the model it runs on", "I'm running on Gemini Neon (High)."],
+    ["it says where it runs", "Running on your Mac."],
+    ["it names its model", "I am currently running Claude Opus 5.6."],
+    ["it says which account it uses", "I'm running as your free dog."],
   ])("leaves it alone when %s", (_why, text) => {
     expect(endsOnPromise(text)).toBe(false);
   });
