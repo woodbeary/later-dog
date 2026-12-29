@@ -9,6 +9,7 @@ import { markedRead } from "./read-text.ts";
 import {
   GATHER_MAX, gatherText, nextLaunches, PART_STOPPED, partSelection, saveSwarmSetting, startSwarmInput, SwarmBook, swarmChosen, swarmSetting,
   QUIET_PART_MS,
+  SWARM_DEADLINE_MS,
   SWARM_WATCH_MS,
   type StartSwarmInput, type SwarmRecord,
 } from "./swarm.ts";
@@ -95,6 +96,12 @@ describe("partSelection", () => {
     expect(counts.b! / 600).toBeGreaterThan(0.2);
   });
 
+  it("keeps a pinned dog's own account for every part", () => {
+    for (let index = 0; index < 60; index += 1) {
+      expect(partSelection({ parent, key: `pinned:${index}`, accounts, usage, resting: () => false, now: Date.now(), pinned: true })).toEqual(parent);
+    }
+  });
+
   it("stays on the dog's account when it is the only free one, and on unmeasured accounts spreads evenly", () => {
     expect(partSelection({ parent, key: "k", accounts: [account("a")], resting: () => false, now: Date.now() }).instanceId).toBe("a");
     const seen = new Set<string>();
@@ -148,8 +155,11 @@ type Turn = { botId: string; text: string; threadId: string; settle?: () => void
 
 function fakeHome(dataDir: string, swarm: { parallel: number; perSwarm: number }, dogLimit = 100, refuse: (threadId: string) => boolean = () => false, lazyBusy = false, held?: (startedAt: number) => boolean) {
   saveSwarmSetting(dataDir, { enabled: true, ...swarm });
-  const dog = { id: "dog", name: "Olive", threadId: "main", modelSelection: { instanceId: "a", model: "claude-haiku-5-5" } };
-  const tasks = new Map<string, { busy: boolean; messages: { role: string; kind: string; text?: string; at: number }[]; openedBy?: unknown }>();
+  const dog = { id: "dog", name: "Olive", threadId: "main", modelSelection: { instanceId: "a", model: "claude-haiku-5-5" }, accountPinned: false };
+  type Row = { role: string; kind: string; text?: string; at: number; turnTerminal?: boolean; turnSucceeded?: boolean; tool?: { name: string; ok: boolean } };
+  const tasks = new Map<string, { busy: boolean; messages: Row[]; openedBy?: unknown }>();
+  const waiting = new Set<string>();
+  const refusals: Error[] = [];
   tasks.set("main", { busy: false, messages: [] });
   let next = 0;
   const turns: Turn[] = [];
@@ -176,7 +186,10 @@ function fakeHome(dataDir: string, swarm: { parallel: number; perSwarm: number }
     accountBattery: { route: (selection: ModelSelection) => selection, preferredFor: () => undefined, restOf: () => undefined } as never,
     batteryAccounts: () => [account("a"), account("b")],
     openerFrom: () => undefined,
+    waiting: (threadId) => waiting.has(threadId),
     startTurn: async (botId, text, opts) => {
+      const refusal = opts.threadId === "main" ? refusals.shift() : undefined;
+      if (refusal) throw refusal;
       if (refuse(opts.threadId)) throw Object.assign(new Error("this dog has reached its limit of parallel threads"), { status: 409 });
       const task = tasks.get(opts.threadId)!;
       if (lazyBusy) await Promise.resolve();
@@ -192,13 +205,20 @@ function fakeHome(dataDir: string, swarm: { parallel: number; perSwarm: number }
   });
   const finish = (turn: Turn, reply?: string) => {
     const task = tasks.get(turn.threadId)!;
-    if (reply) task.messages.push({ role: "bot", kind: "text", text: reply, at: Date.now() });
+    if (reply) task.messages.push({ role: "bot", kind: "text", text: reply, at: Date.now(), turnTerminal: true, turnSucceeded: true });
     task.busy = false;
     turn.settle?.();
   };
   const busyTurns = () => turns.filter((turn) => turn.threadId !== "main" && tasks.get(turn.threadId)?.busy);
   const note = (threadId: string, text: string) => { tasks.get(threadId)!.messages.push({ role: "bot", kind: "activity", text, at: Date.now() }); };
-  return { wiring, turns, finish, note, busyTurns, peak: () => peak, running, main: tasks.get("main")! };
+  const fail = (turn: Turn, opening: string, why: string) => {
+    tasks.get(turn.threadId)!.messages.push({ role: "bot", kind: "text", text: opening, at: Date.now(), turnTerminal: true, turnSucceeded: false },
+      { role: "bot", kind: "activity", at: Date.now(), tool: { name: `error: ${why}`, ok: false } });
+    finish(turn);
+  };
+  const gathers = () => turns.filter((turn) => turn.threadId === "main");
+  const busy = (threadId: string, value: boolean) => { tasks.get(threadId)!.busy = value; };
+  return { wiring, turns, finish, fail, note, busyTurns, gathers, busy, waiting, refusals, dog, peak: () => peak, running, main: tasks.get("main")! };
 }
 
 describe("SwarmBook.stopFrom", () => {
@@ -377,6 +397,91 @@ describe("installSwarm", () => {
       await vi.advanceTimersByTimeAsync(60_000);
     }
     expect(home.wiring.book.open()[0]!.parts[0]!.state).toBe("running");
+    home.wiring.stop();
+  });
+
+  it("starts every part of a pinned dog on its own account", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: false });
+    const home = fakeHome(temp(), { parallel: 24, perSwarm: 20 });
+    home.dog.accountPinned = true;
+    home.wiring.book.create("dog", "main", input(20));
+    home.wiring.pump();
+    expect(new Set(home.wiring.book.open()[0]!.parts.map((part) => part.instanceId))).toEqual(new Set(["a"]));
+    home.wiring.stop();
+  });
+
+  it("does not take the opening line of a failed part as its result, and fails it with the turn's reason", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: false });
+    const home = fakeHome(temp(), { parallel: 4, perSwarm: 4 });
+    home.wiring.book.create("dog", "main", input(2));
+    home.wiring.pump();
+    home.fail(home.turns[0]!, "Checking now.", "the engine lost its connection");
+    home.finish(home.turns[1]!, "Page 2 is fine.");
+    await vi.advanceTimersByTimeAsync(11_000);
+    expect(home.wiring.book.open()[0]!.parts.map((part) => part.state)).toEqual(["running", "done"]);
+    await vi.advanceTimersByTimeAsync(QUIET_PART_MS + 2 * SWARM_WATCH_MS);
+    expect(home.gathers()).toHaveLength(1);
+    expect(home.gathers()[0]!.text).toContain("1 of 2 parts done, 1 failed");
+    expect(home.gathers()[0]!.text).toContain("the engine lost its connection");
+    expect(home.gathers()[0]!.text).not.toContain("Checking now.");
+    home.wiring.stop();
+  });
+
+  it("leaves a part that waits for a usage reset or a sign-in running, and moves the deadline past the wait", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: false });
+    const home = fakeHome(temp(), { parallel: 4, perSwarm: 4 });
+    home.wiring.book.create("dog", "main", input(2));
+    home.wiring.pump();
+    const paused = home.turns[0]!;
+    home.waiting.add(paused.threadId);
+    home.fail(paused, "Checking now.", "usage ran out");
+    home.finish(home.turns[1]!, "Page 2 is fine.");
+    await vi.advanceTimersByTimeAsync(SWARM_DEADLINE_MS + 60 * 60_000);
+    expect(home.gathers()).toHaveLength(0);
+    expect(home.wiring.book.open()[0]!.parts[0]!.state).toBe("running");
+    home.waiting.delete(paused.threadId);
+    home.busy(paused.threadId, true);
+    await vi.advanceTimersByTimeAsync(2 * SWARM_WATCH_MS);
+    expect(home.gathers()).toHaveLength(0);
+    home.finish(paused, "Page 1 is broken.");
+    await vi.advanceTimersByTimeAsync(11_000);
+    expect(home.gathers()).toHaveLength(1);
+    expect(home.gathers()[0]!.text).toContain("2 of 2 parts done");
+    home.wiring.stop();
+  });
+
+  it("holds the results while the chat that started the swarm waits for usage", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: false });
+    const home = fakeHome(temp(), { parallel: 4, perSwarm: 4 });
+    home.waiting.add("main");
+    home.wiring.book.create("dog", "main", input(2));
+    home.wiring.pump();
+    for (const turn of home.busyTurns()) home.finish(turn, "fine");
+    await vi.advanceTimersByTimeAsync(3 * SWARM_WATCH_MS);
+    expect(home.gathers()).toHaveLength(0);
+    expect(home.main.messages).toEqual([]);
+    expect(home.wiring.book.open()).toHaveLength(1);
+    home.waiting.delete("main");
+    await vi.advanceTimersByTimeAsync(SWARM_WATCH_MS);
+    expect(home.gathers()).toHaveLength(1);
+    expect(home.wiring.book.open()).toHaveLength(0);
+    home.wiring.stop();
+  });
+
+  it("marks the results gathered only once the report turn starts, and tries again when starting it fails", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: false });
+    const home = fakeHome(temp(), { parallel: 4, perSwarm: 4 });
+    home.refusals.push(new Error("the engine is not ready"));
+    home.wiring.book.create("dog", "main", input(2));
+    home.wiring.pump();
+    for (const turn of home.busyTurns()) home.finish(turn, "fine");
+    await vi.advanceTimersByTimeAsync(11_000);
+    expect(home.gathers()).toHaveLength(0);
+    expect(home.wiring.book.open()).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(3 * SWARM_WATCH_MS);
+    expect(home.gathers()).toHaveLength(1);
+    expect(home.wiring.book.open()).toHaveLength(0);
+    expect(home.main.messages).toHaveLength(1);
     home.wiring.stop();
   });
 });

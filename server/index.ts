@@ -147,6 +147,7 @@ import { PhonePerformance } from "./laterdog/phone-perf.ts";
 import { createPhonePerformanceRoutes } from "./routes/phone-perf.ts";
 import { createDogTaskRoute } from "./routes/dog-tasks.ts";
 import { installTaskReturns } from "./laterdog/task-returns.ts";
+import { personWroteIn, writtenByDog } from "./laterdog/child-work.ts";
 import { installSwarm, swarmOn } from "./laterdog/swarm-wiring.ts";
 import { briefStep, pageViewOf, SHOWN_PAGE_ROW_CAP, shownPageReached, shownPageStart, type PageView } from "./message-pages.ts";
 import { requestedPageSize, snapshotPageSize } from "./laterdog/snapshot-page.ts";
@@ -11295,7 +11296,8 @@ async function startTurn(
       compactionCarry.remember(bot.id, threadId, prompt.volatileSections);
       if (deskPrompts && threadId === bot.threadId && INCLUDED_AI_INSTANCES.includes(instanceId)) deskPrompts.remember(threadId, { instanceId, model, system: prompt.stable || prompt.text });
       const fromPerson = commsDepth === 0 && !coordinationNode && !opts?.automationSource && !opts?.unattended;
-      const opensWithLine = fromPerson && !fromLocalTool && !opts?.carryingOn;
+      const dogWrote = writtenByDog(task.openedBy, bot.id, store.messagesFor(threadId));
+      const opensWithLine = fromPerson && !dogWrote && !fromLocalTool && !opts?.carryingOn;
       executionEvidence.dispatch(threadId, (store.projectBotForTask(bot.id, threadId) ?? bot).modelSelection, { instanceId, model, effort, ...(fast ? { fast: true } : {}) });
       runningTurnEngines.set(threadId, instance);
       const dispatchedConfig = sessionConfig(liveBot?.soul ?? bot.soul);
@@ -11312,7 +11314,7 @@ async function startTurn(
       turnShape.begin(threadId, {
         questions: threadId === bot.threadId && Date.now() - (bot.createdAt ?? 0) < DOG_SETUP_QUESTIONS_MS,
         replyFirst: opensWithLine,
-        handOff: fromPerson && !fromLocalTool && instance.adapter.capabilities.backgroundWork === true && instance.driverKind === "claudeAgent",
+        handOff: fromPerson && !dogWrote && !fromLocalTool && instance.adapter.capabilities.backgroundWork === true && instance.driverKind === "claudeAgent",
       });
       handoffs.dispatching(threadId, dispatchClaimId, dispatchContext.handoff);
       if (dispatchContext.rebuilt) noteShortened("rebuild", { botId: bot.id, threadId },
@@ -15389,9 +15391,12 @@ INTERNAL_ROUTES.push(createPhoneToolRoute({
   active: (capability) => internalCapabilityIsActive(capability as InternalCapability),
   request: (job, capability, sender) => usePhone(job, capability as InternalCapability, sender),
 }));
-const taskReturns = installTaskReturns({ file: join(DATA_DIR, "task-returns.json"), messages: (threadId) => store.activePath(threadId), busy: threadBusy, dogExists: (botId) => Boolean(store.bot(botId)), note: (line) => notePlacement(DATA_DIR, line), held: safeMode.holds,
-  resume: (botId, parentThreadId, text, line, settled) => { store.appendMessage(parentThreadId, { role: "bot", kind: "activity", tool: { name: line, ok: true } });
-    return journaledWake({ source: "helper-report", botId, threadId: parentThreadId, trigger: "task", rule: "final-report" }, () => startTurn(botId, text, { threadId: parentThreadId, cardContinuation: true, onTurnSettled: settled })); } });
+const accountWait = (threadId: string) => chatWaitsForAccount(threadId) || limitHold.waitsOnPerson(threadId) || threadId in limitHold.waiting() || limitHold.kept(threadId);
+const stoppedByPerson = (threadId: string) => directRequestOwners.get(threadId)?.stopped === true;
+const taskReturns = installTaskReturns({ file: join(DATA_DIR, "task-returns.json"), messages: (threadId) => store.activePath(threadId), busy: threadBusy, waiting: accountWait, stopped: stoppedByPerson, dogExists: (botId) => Boolean(store.bot(botId)), note: (line) => notePlacement(DATA_DIR, line), held: safeMode.holds,
+  resume: (botId, parentThreadId, text, line, settled, failed) => {
+    if (line) store.appendMessage(parentThreadId, { role: "bot", kind: "activity", tool: { name: line, ok: true } });
+    return journaledWake({ source: "helper-report", botId, threadId: parentThreadId, trigger: "task", rule: "final-report" }, () => startTurn(botId, text, { threadId: parentThreadId, cardContinuation: true, onTurnSettled: settled, onDispatchError: failed })); } });
 INTERNAL_ROUTES.push(createDogTaskRoute({
   active: (capability) => internalCapabilityIsActive(capability as InternalCapability),
   insideTask: (sender, threadId) => startedFromTask(store.taskByThread(sender.id, threadId)?.openedBy, sender.id),
@@ -15407,15 +15412,15 @@ INTERNAL_ROUTES.push(createDogTaskRoute({
   }),
   returns: taskReturns,
 }));
-const swarms = installSwarm({ report: (botId, threadId, start) => journaledWake({ source: "helper-report", botId, threadId, trigger: "helpers", rule: "final-report" }, start), dataDir: DATA_DIR, store, machineSizes, threadStarters, accountBattery, batteryAccounts, openerFrom, startTurn, threadBusy, markInternalTurn, unattended: isUnattended, capabilityActive: (capability) => internalCapabilityIsActive(capability as InternalCapability), dogThreadLimit: () => maxConcurrentBotThreads(cfg), changed: announceHelpersChanged, held: safeMode.holds });
+const swarms = installSwarm({ report: (botId, threadId, start) => journaledWake({ source: "helper-report", botId, threadId, trigger: "helpers", rule: "final-report" }, start), dataDir: DATA_DIR, store, machineSizes, threadStarters, accountBattery, batteryAccounts, openerFrom, startTurn, threadBusy, waiting: accountWait, stopped: stoppedByPerson, markInternalTurn, unattended: isUnattended, capabilityActive: (capability) => internalCapabilityIsActive(capability as InternalCapability), dogThreadLimit: () => maxConcurrentBotThreads(cfg), changed: announceHelpersChanged, held: safeMode.holds });
 const helpersOutsideSwarms = helpersWorkingIn;
 helpersWorkingIn = (threadId) => helpersOutsideSwarms(threadId) + swarms.runningFrom(threadId);
 const childStop: ChildStopHost = {
   stopSwarms: (botId, threadId) => { taskReturns.stopFrom(botId, threadId); return swarms.stopFrom(botId, threadId); },
   childTasks: (botId, threadId) => store.tasks(botId)
     .filter((task) => !task.archivedAt && task.openedBy?.kind === "work" && task.openedBy.botId === botId && task.openedBy.threadId === threadId)
-    .map((task) => ({ threadId: task.threadId, title: task.title, busy: threadBusy(botId, task.threadId), personWrote: store.messagesTail(task.threadId, 200).messages.filter((message) => message.role === "user").length > 1 })),
-  stopTurn: (botId, threadId) => stopThreadTurn(botId, threadId, "person"),
+    .map((task) => ({ threadId: task.threadId, title: task.title, busy: threadBusy(botId, task.threadId), waiting: accountWait(task.threadId), personWrote: personWroteIn(store.messagesTail(task.threadId, 200).messages) })),
+  stopTurn: (botId, threadId) => stopThreadTurn(botId, threadId, "person").finally(() => limitHold.release(threadId)),
   stopJobs,
   stopTeammates: (threadId, byName) => roomHandoffs.outstandingDirect(threadId).map((node) => {
     const running = node.status !== "queued";

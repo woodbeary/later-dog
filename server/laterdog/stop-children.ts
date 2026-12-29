@@ -8,6 +8,7 @@ export interface ChildTask {
   threadId: string;
   title: string;
   busy: boolean;
+  waiting?: boolean;
   personWrote: boolean;
 }
 
@@ -56,8 +57,9 @@ export async function stopChildren(host: ChildStopHost, dog: { id: string; name:
   const swarms = host.stopSwarms(dog.id, threadId);
   const partThreads = new Set(swarms.flatMap((swarm) => swarm.threads));
   const children = host.childTasks(dog.id, threadId).filter((task) => task.threadId !== threadId);
-  const stopping = children.filter((task) => !partThreads.has(task.threadId) && task.busy && !task.personWrote);
-  const kept = children.filter((task) => !partThreads.has(task.threadId) && task.busy && task.personWrote).map((task) => task.title);
+  const unfinished = children.filter((task) => !partThreads.has(task.threadId) && (task.busy || task.waiting === true));
+  const stopping = unfinished.filter((task) => !task.personWrote);
+  const kept = unfinished.filter((task) => task.personWrote).map((task) => task.title);
   const targets = [...partThreads, ...stopping.map((task) => task.threadId)];
   const unreachable: string[] = [];
   const titleOf = (id: string) => children.find((task) => task.threadId === id)?.title ?? "a swarm part";

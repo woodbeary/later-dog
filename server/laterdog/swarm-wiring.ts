@@ -7,9 +7,11 @@ import { ROUTES } from "../routes/table.ts";
 import type { Store } from "../store.ts";
 import type { ThreadStarters } from "../thread-starters.ts";
 import type { AccountBattery, BatteryAccount } from "./account-battery.ts";
+import { childOutcome, NO_REPLY } from "./child-work.ts";
 import { startedFromTask } from "./dog-tasks.ts";
 import type { MachineSizeBook } from "./machine-size.ts";
 import { notePlacement } from "./engine-placement.ts";
+import { reportSender } from "./report-delivery.ts";
 import {
   gatherLine, gatherText, KEPT_FOR_PERSON, nextLaunches, OPEN_SWARMS_PER_DOG, partSelection, QUIET_PART_MS, saveSwarmSetting, startedSwarmWords, SwarmBook,
   swarmChosen, swarmSetting, SWARM_SETTLE_RETRIES_MS, SWARM_TOO_MANY, SWARM_WATCH_MS, type Limits, type SwarmRecord,
@@ -27,9 +29,11 @@ export interface SwarmWiring {
   accountBattery: AccountBattery;
   batteryAccounts: () => BatteryAccount[];
   openerFrom: (threadId: string) => string | undefined;
-  startTurn: (botId: string, text: string, opts: { threadId: string; onTurnSettled?: () => void; cardContinuation?: boolean; unattended?: boolean }) => Promise<unknown>;
+  startTurn: (botId: string, text: string, opts: { threadId: string; onTurnSettled?: () => void; onDispatchError?: (message: string) => void; cardContinuation?: boolean; unattended?: boolean }) => Promise<unknown>;
   unattended?: (threadId: string) => boolean;
   threadBusy: (botId: string, threadId: string) => boolean;
+  waiting?: (threadId: string) => boolean;
+  stopped?: (threadId: string) => boolean;
   report?: (botId: string, threadId: string, start: () => Promise<unknown>) => Promise<unknown>;
   markInternalTurn: (threadId: string) => void;
   capabilityActive: (capability: unknown) => boolean;
@@ -46,6 +50,12 @@ export function installSwarm(deps: SwarmWiring) {
   const note = (text: string) => notePlacement(dataDir, `[swarm] ${text}`);
   let lineCap: { at: number; cap: number } | undefined;
   let capReading = false;
+  const reports = reportSender({
+    now,
+    stopped: deps.stopped,
+    answered: (threadId, since) => store.activePath(threadId).some((message) => message.role === "bot" && message.kind === "text" && message.at > since),
+    note,
+  });
 
   const held = (record: SwarmRecord) => deps.held?.(record.startedAt) === true;
   const liveOpen = () => book.open().filter((record) => !held(record));
@@ -91,7 +101,7 @@ export function installSwarm(deps: SwarmWiring) {
     const accounts = deps.batteryAccounts();
     const routed = deps.accountBattery.route(parent, accounts, record.parentThreadId);
     const preferred = deps.accountBattery.preferredFor(record.parentThreadId);
-    return partSelection({ parent: routed, key: `${record.id}:${index}`, accounts, usage: latestPlanRow, resting: resting(accounts), now: now(), ...(preferred ? { preferred } : {}) });
+    return partSelection({ parent: routed, key: `${record.id}:${index}`, accounts, usage: latestPlanRow, resting: resting(accounts), now: now(), pinned: sender.accountPinned === true, ...(preferred ? { preferred } : {}) });
   };
 
   const launch = (record: SwarmRecord, index: number) => {
@@ -149,17 +159,16 @@ export function installSwarm(deps: SwarmWiring) {
     const record = book.partOf(threadId);
     const part = record?.parts.find((entry) => entry.threadId === threadId);
     if (!record || !part || part.state !== "running" || record.gatheredAt !== undefined || held(record)) return false;
-    const busy = deps.threadBusy(record.botId, threadId);
-    if (busy) { book.quiet(threadId, false); return false; }
+    if (deps.threadBusy(record.botId, threadId) || deps.waiting?.(threadId) === true) { book.quiet(threadId, false); return false; }
     const path = store.activePath(threadId);
     const since = part.launchedAt ?? record.startedAt;
-    const reply = path.findLast((message) => message.role === "bot" && message.kind === "text" && Boolean(message.text) && (message.at ?? 0) >= since)?.text;
-    if (reply) return ended(record, book.ended(threadId, "done", reply));
+    const outcome = childOutcome(path, since);
+    if (outcome.state === "done") return ended(record, book.ended(threadId, "done", outcome.reply));
     if (!quietCheck) return false;
     const lastAt = path.at(-1)?.at ?? since;
     const quietFor = Math.min(book.quiet(threadId, true) ?? 0, now() - lastAt);
     if (quietFor < QUIET_PART_MS) return false;
-    return ended(record, book.ended(threadId, "failed", undefined, "it stopped without a reply"));
+    return ended(record, book.ended(threadId, "failed", undefined, outcome.state === "failed" ? outcome.why : NO_REPLY));
   };
 
   const ended = (record: SwarmRecord, result: SwarmRecord | undefined): boolean => {
@@ -176,7 +185,11 @@ export function installSwarm(deps: SwarmWiring) {
     return stopped;
   };
 
+  const waitsForAccount = (record: SwarmRecord) => record.parts.some((part) =>
+    part.state === "running" && part.threadId !== undefined && !deps.threadBusy(record.botId, part.threadId) && deps.waiting?.(part.threadId) === true);
+
   const gather = () => {
+    for (const record of liveOpen()) book.pause(record.id, waitsForAccount(record));
     const due = book.due().filter((record) => !held(record));
     const byParent = new Map<string, SwarmRecord[]>();
     for (const record of due) {
@@ -184,17 +197,23 @@ export function installSwarm(deps: SwarmWiring) {
       const key = `${record.botId}\0${record.parentThreadId}`;
       byParent.set(key, [...(byParent.get(key) ?? []), record]);
     }
-    for (const records of byParent.values()) {
+    for (const [parent, records] of byParent) {
       const { botId, parentThreadId } = records[0]!;
-      if (deps.threadBusy(botId, parentThreadId)) continue;
+      const batch = `${parent}\0${records.map((record) => record.id).join(",")}`;
+      if (!reports.ready(parent, batch) || deps.threadBusy(botId, parentThreadId) || deps.waiting?.(parentThreadId)) continue;
       const text = gatherText(records, now());
-      for (const record of records) book.gathered(record.id);
-      store.appendMessage(parentThreadId, { role: "bot", kind: "activity", tool: { name: gatherLine(records), ok: true } });
+      for (const record of records) book.seal(record.id);
+      if (records.some((record) => !record.announced)) {
+        store.appendMessage(parentThreadId, { role: "bot", kind: "activity", tool: { name: gatherLine(records), ok: true } });
+        for (const record of records) book.announced(record.id);
+      }
       deps.markInternalTurn(parentThreadId);
       note(`gathering ${records.map((record) => record.id.slice(0, 8)).join(",")} into ${parentThreadId.slice(0, 8)} (${text.length} chars)`);
-      const report = () => deps.startTurn(botId, text, { threadId: parentThreadId, cardContinuation: true });
-      void (deps.report ? deps.report(botId, parentThreadId, report) : report())
-        .catch((error: Error) => note(`gather turn for ${parentThreadId.slice(0, 8)} failed: ${error.message}`));
+      const gathered = () => { for (const record of records) book.gathered(record.id); };
+      reports.send(parent, batch, parentThreadId, (failed) => {
+        const report = () => deps.startTurn(botId, text, { threadId: parentThreadId, cardContinuation: true, onDispatchError: failed });
+        return deps.report ? deps.report(botId, parentThreadId, report) : report();
+      }, { started: gathered, notStarted: () => { for (const record of records) book.reopen(record.id); }, abandon: gathered });
     }
   };
 

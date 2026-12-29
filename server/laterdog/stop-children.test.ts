@@ -58,6 +58,14 @@ describe("stopChildren", () => {
     expect(h.stoppedTurns).toEqual(["p1"]);
   });
 
+  it("also stops the tasks that wait for a usage reset, and leaves the ones the person wrote in", async () => {
+    const h = host({ tasks: [{ ...task("t1", "Draft the email", false), waiting: true }, { ...task("t2", "Mine now", false, true), waiting: true }] });
+    const report = await stopChildren(h.value, dog, "lead", "dog");
+    expect(h.stoppedTurns).toEqual(["t1"]);
+    expect(report.tasks).toEqual(["Draft the email"]);
+    expect(report.kept).toEqual(["Mine now"]);
+  });
+
   it("does nothing and writes nothing when the chat started nothing that still runs", async () => {
     const h = host({ tasks: [task("t1", "Done already", false)] });
     const report = await stopChildren(h.value, dog, "lead", "person");

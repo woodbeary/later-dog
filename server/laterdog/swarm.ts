@@ -99,6 +99,8 @@ export interface SwarmRecord {
   parts: SwarmPart[];
   startedAt: number;
   deadline: number;
+  waitingSince?: number;
+  announced?: boolean;
   gatheredAt?: number;
   stoppedAt?: number;
 }
@@ -123,11 +125,12 @@ export interface SpreadInput {
   resting: (account: BatteryAccount, model: string) => boolean;
   now: number;
   preferred?: readonly ModelSelection[];
+  pinned?: boolean;
 }
 
 export function partSelection(input: SpreadInput): ModelSelection {
   const own = input.accounts.find((account) => account.instanceId === input.parent.instanceId);
-  if (!own?.eligible) return input.parent;
+  if (input.pinned || !own?.eligible) return input.parent;
   const model = input.parent.model;
   const offers = (account: BatteryAccount) => !own.models.includes(model) || account.models.includes(model);
   const free = (account: BatteryAccount) => account.eligible && account.enabled && offers(account) && !input.resting(account, model) &&
@@ -331,16 +334,49 @@ export class SwarmBook {
 
   due(): SwarmRecord[] {
     const now = this.now();
-    return this.open().filter((record) => record.parts.every((part) => part.state === "done" || part.state === "failed") || now >= record.deadline);
+    return this.open().filter((record) => record.parts.every((part) => part.state === "done" || part.state === "failed" || part.state === "unstarted") ||
+      (record.waitingSince === undefined && now >= record.deadline));
+  }
+
+  pause(id: string, waiting: boolean): void {
+    const record = this.load().find((entry) => entry.id === id);
+    if (!record || record.gatheredAt !== undefined || waiting === (record.waitingSince !== undefined)) return;
+    if (waiting) {
+      record.waitingSince = this.now();
+    } else {
+      record.deadline += this.now() - record.waitingSince!;
+      delete record.waitingSince;
+    }
+    this.save();
+  }
+
+  announced(id: string): void {
+    const record = this.load().find((entry) => entry.id === id);
+    if (!record) return;
+    record.announced = true;
+    this.save();
+  }
+
+  seal(id: string): void {
+    const record = this.load().find((entry) => entry.id === id);
+    if (!record) return;
+    for (const part of record.parts) {
+      if (part.state === "waiting") { part.state = "unstarted"; delete part.instruction; }
+    }
+    this.save();
   }
 
   gathered(id: string): void {
     const record = this.load().find((entry) => entry.id === id);
     if (!record || record.gatheredAt !== undefined) return;
     record.gatheredAt = this.now();
-    for (const part of record.parts) {
-      if (part.state === "waiting") { part.state = "unstarted"; delete part.instruction; }
-    }
+    this.seal(id);
+  }
+
+  reopen(id: string): void {
+    const record = this.load().find((entry) => entry.id === id);
+    if (!record || record.gatheredAt === undefined || record.stoppedAt !== undefined) return;
+    delete record.gatheredAt;
     this.save();
   }
 
