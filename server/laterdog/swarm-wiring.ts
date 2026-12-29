@@ -262,6 +262,7 @@ export function installSwarm(deps: SwarmWiring) {
   return { book, pump, watch, stopFrom, runningFrom: (parentThreadId: string) => liveRunning().filter(({ record }) => record.parentThreadId === parentThreadId).length, stop: () => clearInterval(timer) };
 }
 
-export function swarmOn(dataDir: string, botId: string, insideTask: boolean): boolean {
-  return !insideTask && swarmChosen(swarmSetting(dataDir), botId);
+export function swarmOn(dataDir: string, store: Pick<Store, "taskByThread" | "groupByThread">, botId: string, threadId: string): boolean {
+  return swarmChosen(swarmSetting(dataDir), botId) && !store.groupByThread(threadId) &&
+    !startedFromTask(store.taskByThread(botId, threadId)?.openedBy, botId);
 }

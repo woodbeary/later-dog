@@ -2,7 +2,8 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { ModelSelection } from "../../shared/wire.ts";
+import type { ModelSelection, TaskOpenedBy } from "../../shared/wire.ts";
+import { availableTools } from "../drivers/agents-catalog.ts";
 import type { PlanProviderRow } from "../plan-usage.ts";
 import type { BatteryAccount } from "./account-battery.ts";
 import { markedRead } from "./read-text.ts";
@@ -13,7 +14,7 @@ import {
   SWARM_WATCH_MS,
   type StartSwarmInput, type SwarmRecord,
 } from "./swarm.ts";
-import { installSwarm } from "./swarm-wiring.ts";
+import { installSwarm, swarmOn } from "./swarm-wiring.ts";
 
 const dirs: string[] = [];
 const temp = () => { const dir = mkdtempSync(join(tmpdir(), "swarm-")); dirs.push(dir); return dir; };
@@ -40,6 +41,39 @@ describe("swarm input", () => {
     expect(startSwarmInput.safeParse(input(60)).success).toBe(true);
     expect(startSwarmInput.safeParse(input(100)).success).toBe(true);
     expect(startSwarmInput.safeParse(input(101)).success).toBe(false);
+  });
+});
+
+describe("the swarm tool a dog is given", () => {
+  const tool = availableTools({ skillAuthoring: false, sharedComputers: false, voiceNotes: false, cloudHome: false, botId: "dog", swarm: true })
+    .find((entry) => entry.name === "start_swarm")!;
+
+  it("says to use it without being asked for work that splits, that a part sees only its instruction and that results come back together", () => {
+    expect(tool.description).toMatch(/^Use without being asked for work that splits into two or more independent parts \(research, checks, reviews, bulk items, separate pieces of a build\);/);
+    expect(tool.description).toContain("prefer it to start_tasks unless the person wants to follow each piece separately.");
+    expect(tool.description).toContain("A part sees only its instruction.");
+    expect(tool.description).toContain("All results come back here in one message; then answer.");
+    expect(tool.description).not.toMatch(/only when the person asks/i);
+    expect(Buffer.byteLength(tool.description)).toBeLessThan(450);
+  });
+});
+
+describe("where a dog has swarm", () => {
+  it("is its own chats, not a group chat or a task or part it started, and only once swarm is on for it", () => {
+    const dir = temp();
+    const openers: Record<string, TaskOpenedBy | undefined> = {
+      main: undefined,
+      part: { botId: "dog", name: "Olive", kind: "work", threadId: "main", at: 0 },
+      asked: { botId: "other", name: "Basil", at: 0 },
+    };
+    const store = {
+      taskByThread: (_botId: string, threadId: string) => (threadId in openers ? { openedBy: openers[threadId] } : undefined),
+      groupByThread: (threadId: string) => (threadId === "room" ? {} : undefined),
+    } as unknown as Parameters<typeof swarmOn>[1];
+    const on = (threadId: string, botId = "dog") => swarmOn(dir, store, botId, threadId);
+    expect(on("main")).toBe(false);
+    saveSwarmSetting(dir, { enabled: true, bots: ["dog"], parallel: 4, perSwarm: 2 });
+    expect([on("main"), on("asked"), on("part"), on("room"), on("main", "another")]).toEqual([true, true, false, false, false]);
   });
 });
 

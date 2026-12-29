@@ -51,6 +51,14 @@ describe("tool loading", () => {
     });
   });
 
+  it("loads the swarm tool up front for a dog that has it, and mounts none for a dog that does not", () => {
+    const env = { [AGENTS_DEFER_RARE_ENV]: "1" };
+    const swarm = withToolLoading(availableTools(everything), env).find((tool) => tool.name === "start_swarm");
+    expect(swarm).toBeDefined();
+    expect(swarm).not.toHaveProperty("_meta");
+    expect(withToolLoading(availableTools({ ...everything, swarm: false }), env).map((tool) => tool.name)).not.toContain("start_swarm");
+  });
+
   it("keeps the rule against opening Google's consent page in what every dog always sees, with the setting on or off", () => {
     const rule = "never open that page in your own browser";
     expect(GOOGLE_PROMPT).toContain(rule);

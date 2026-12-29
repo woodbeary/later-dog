@@ -21,6 +21,8 @@ import {
   guidanceParts,
   HAND_OFF,
   HAND_OFF_HELD,
+  HAND_OFF_HELD_SWARM,
+  SPLIT_TO_SWARM,
   KEEP_SERVING,
   STATUS_CHECK,
   THEIRS_TO_DO,
@@ -496,6 +498,26 @@ describe("the guidance every dog gets", () => {
     expect(KEEP_SERVING).toContain("If the person says a link stopped working, check its run, the computer and the address first, tell them why it stopped from what you found");
     expect(computerPrompt("box")).toContain(KEEP_SERVING);
     expect(computerPrompt("local")).not.toContain(KEEP_SERVING);
+  });
+
+  it("sends work that splits to a swarm only for a dog that has one, and tells the rest nothing new", () => {
+    for (const engine of ["claude", "codex", "other"] as const) {
+      for (const background of [true, false]) {
+        const input = { engine, agents: true, background, model: "x" };
+        const plain = dogGuidance(input);
+        const swarm = dogGuidance({ ...input, swarm: true });
+        expect(plain).not.toContain("start_swarm");
+        expect(dogGuidance({ ...input, swarm: false })).toBe(plain);
+        expect(dogGuidance({ ...input, agents: false, swarm: true })).toBe(dogGuidance({ ...input, agents: false }));
+        expect(swarm.slice(swarm.indexOf("<turn>"), swarm.indexOf("</turn>"))).toContain(SPLIT_TO_SWARM);
+        expect(Buffer.byteLength(swarm) - Buffer.byteLength(plain)).toBeLessThan(220);
+      }
+    }
+    expect(SPLIT_TO_SWARM).toBe("Give work that splits into independent parts to start_swarm rather than your own helpers; those are for a few quick lookups, a single long job, or work that needs the files or browser you already have open.");
+    const held = dogGuidance({ engine: "claude", agents: true, background: true, swarm: true, model: "x" });
+    expect(held).toContain(`${HAND_OFF}${HAND_OFF_HELD_SWARM}\n${SPLIT_TO_SWARM}`);
+    expect(held).not.toContain(HAND_OFF_HELD);
+    expect(dogGuidance({ engine: "codex", agents: true, background: true, swarm: true, model: "gpt-5.6" })).not.toContain(HAND_OFF_HELD_SWARM);
   });
 
   it("stays small", () => {

@@ -3425,7 +3425,7 @@ function agentsIntegration(
       LATERDOG_PHONE: phoneToolsEnabled() ? "1" : "0",
       LATERDOG_ROUTINE_CHECKS: routineChecksEnabled(cfg) ? "1" : "0",
       LATERDOG_IN_TASK: startedFromTask(store.taskByThread(botId, threadId)?.openedBy, botId) ? "1" : "0",
-      LATERDOG_SWARM: swarmOn(DATA_DIR, botId, startedFromTask(store.taskByThread(botId, threadId)?.openedBy, botId)) ? "1" : "0",
+      LATERDOG_SWARM: swarmOn(DATA_DIR, store, botId, threadId) ? "1" : "0",
       LATERDOG_VOICE_NOTES: (() => {
         const speaking = botForThread(botId, threadId) ?? store.bot(botId);
         return tts.voiceReady(cfg, speaking?.voice) && speaking?.voiceNotes !== false ? "1" : "0";
@@ -4973,7 +4973,7 @@ function previewSystemPrompt(bot: BotRecord, skillsText: string) {
   });
   const privateWorkspace = instance && supportsWorkspaceFiles(instance.driverKind);
   const built = buildSystemPrompt(persona, bot.soul ?? "", [
-    ...guidanceParts({ engine: guidanceEngine(instance?.driverKind), replaysTranscript: instance?.adapter.capabilities.replaysTranscript === true, agents: agentsMounted, model: bot.modelSelection.model, modelName: shownModelName(instance?.instanceId, bot.modelSelection.model), role: { main: bot.id === store.mainBotId(), title: bot.title }, kit: homeKit({
+    ...guidanceParts({ engine: guidanceEngine(instance?.driverKind), replaysTranscript: instance?.adapter.capabilities.replaysTranscript === true, agents: agentsMounted, swarm: swarmOn(DATA_DIR, store, bot.id, bot.threadId), model: bot.modelSelection.model, modelName: shownModelName(instance?.instanceId, bot.modelSelection.model), role: { main: bot.id === store.mainBotId(), title: bot.title }, kit: homeKit({
       cloudHome: Boolean(CLOUD_HOME), agents: agentsMounted, vault: vaultStore.available, macsOnline: sharedComputers.list(CLOUD_HOME_LENDER).length,
     }) }),
     ...profileParts(cfg.profile),
@@ -11257,8 +11257,9 @@ async function startTurn(
       const recentText = recentWorkPrompt(recentWork(recentWorkSources(bot), bot, { userName: cfg.profile?.name?.trim() || "User", currentThreadId: threadId, ...recentWorkFilter() }));
       const conversation = conversationText(threadId, providerText);
       turnPhases.mark(threadId, "recent work");
+      const swarm = Boolean(integrations.agents) && swarmOn(DATA_DIR, store, bot.id, threadId);
       const prompt = buildSystemPrompt(persona, liveBot?.soul ?? bot.soul ?? "", [
-        ...guidanceParts({ engine: guidanceEngine(instance.driverKind), replaysTranscript: instance.adapter.capabilities.replaysTranscript === true, agents: Boolean(integrations.agents), model, modelName: shownModelName(instance.instanceId, model), role: { main: bot.id === store.mainBotId(), title: bot.title },
+        ...guidanceParts({ engine: guidanceEngine(instance.driverKind), replaysTranscript: instance.adapter.capabilities.replaysTranscript === true, agents: Boolean(integrations.agents), swarm, model, modelName: shownModelName(instance.instanceId, model), role: { main: bot.id === store.mainBotId(), title: bot.title },
           background: instance.adapter.capabilities.backgroundWork === true, conversation, kit: homeKit({
           cloudHome: Boolean(CLOUD_HOME), agents: Boolean(integrations.agents), vault: vaultStore.available, macsOnline: sharedComputers.list(CLOUD_HOME_LENDER).length,
           google: credentialPrompt.includes("gmail_search"),
@@ -11315,6 +11316,7 @@ async function startTurn(
         questions: threadId === bot.threadId && Date.now() - (bot.createdAt ?? 0) < DOG_SETUP_QUESTIONS_MS,
         replyFirst: opensWithLine,
         handOff: fromPerson && !dogWrote && !fromLocalTool && instance.adapter.capabilities.backgroundWork === true && instance.driverKind === "claudeAgent",
+        swarm,
       });
       handoffs.dispatching(threadId, dispatchClaimId, dispatchContext.handoff);
       if (dispatchContext.rebuilt) noteShortened("rebuild", { botId: bot.id, threadId },

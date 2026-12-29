@@ -390,7 +390,7 @@ const TOOL_DEFINITIONS = [
   },
   {
     name: "start_swarm",
-    description: "Only when the person asks for a swarm or for one job split many ways: fan it out into 2-100 parts, each a task on its own machine, spread across the person's accounts; a bounded number run at once and the rest start as earlier ones finish. Each part sees only its instruction. Every part's result comes back here in one message; then answer.",
+    description: "Use without being asked for work that splits into two or more independent parts (research, checks, reviews, bulk items, separate pieces of a build); prefer it to start_tasks unless the person wants to follow each piece separately. Up to 100 parts, each a fresh task on its own machine, spread across the person's accounts; a bounded number run at once. A part sees only its instruction. All results come back here in one message; then answer.",
     inputSchema: { type: "object", additionalProperties: false, properties: {
       goal: { type: "string", minLength: 1, maxLength: 400 },
       parts: { type: "array", minItems: 2, maxItems: 100, items: { type: "object", additionalProperties: false, properties: {
