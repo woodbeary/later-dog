@@ -47,10 +47,11 @@ export function restartPickupPrompt(text: string, cause: PickupCause = "restart"
 
 export const CUT_HELPERS_NAMED = 8;
 
-export function restartHelpersPrompt(text: string, helpers: readonly string[], cause: PickupCause = "restart"): string {
+export function restartHelpersPrompt(text: string, helpers: readonly string[], wrote: boolean, cause: PickupCause = "restart"): string {
   const named = helpers.slice(0, CUT_HELPERS_NAMED).map((label) => `"${label.replace(/\s+/g, " ").trim().slice(0, 80)}"`).join(", ");
   const more = helpers.length > CUT_HELPERS_NAMED ? ` and ${helpers.length - CUT_HELPERS_NAMED} more` : "";
-  return `[${STOPPED_BY[cause]} and stopped helpers that were still working on the person's message below. You had already written to them about it, so do not send that again. ` +
+  const said = wrote ? "You had already written to them about it, so do not send that again." : "You had not replied to them yet.";
+  return `[${STOPPED_BY[cause]} and stopped helpers that were still working on the person's message below. ${said} ` +
     `This note is from later.dog, not typed by the person. Stopped: ${named}${more}. ` +
     `${STOPPED_HELPERS_NOTE} Finish anything of your own that was still open, and speak up when there is news.]\n\n` + text;
 }
@@ -145,7 +146,13 @@ export function arrivedFromADog(message: Message): boolean {
 const saidByThisDog = (message: Message): boolean =>
   message.role === "bot" && message.kind === "text" && Boolean(message.text?.trim()) && !arrivedFromADog(message);
 
+export function answeredBeforeADog(after: readonly Message[], carriesOnAfterLimit = false): boolean {
+  const from = after.findIndex(arrivedFromADog);
+  return from > 0 && answeredSince(after.slice(0, from), carriesOnAfterLimit);
+}
+
 export function answeredSince(after: readonly Message[], carriesOnAfterLimit = false): boolean {
+  if (answeredBeforeADog(after, carriesOnAfterLimit)) return true;
   const lastTurnId = after.findLast((message) => message.turnId && !message.tool?.statusLine)?.turnId;
   return after.some((message) => !arrivedFromADog(message) && (message.role === "bot" && message.kind === "text"
     ? finalWords(message, lastTurnId)
@@ -155,7 +162,7 @@ export function answeredSince(after: readonly Message[], carriesOnAfterLimit = f
 export type PickupPlan =
   | { kind: "none"; why: "no-message" | "from-a-dog" | "stopped" | "queued" | "busy" | "routine" | "answered" }
   | { kind: "resume"; source: Message }
-  | { kind: "helpers"; source: Message; helpers: readonly string[] }
+  | { kind: "helpers"; source: Message; helpers: readonly string[]; wrote: boolean }
   | { kind: "explain"; source: Message; line: string };
 
 export interface PickupInput {
@@ -182,16 +189,16 @@ export function planPickup(input: PickupInput): PickupPlan {
   if (input.busy) return { kind: "none", why: "busy" };
   if (input.routine(source.at)) return { kind: "none", why: "routine" };
   const after = path.slice(at + 1);
-  const answered = answeredSince(after, input.carriesOnAfterLimit);
+  if (answeredBeforeADog(after, input.carriesOnAfterLimit)) return { kind: "none", why: "answered" };
   const helpers = input.owner ? input.cutHelpers ?? [] : [];
-  if (answered && !helpers.length) return { kind: "none", why: "answered" };
-  const replied = answered || (helpers.length > 0 && after.some(saidByThisDog));
+  const carrying = helpers.length > 0;
+  if (!carrying && answeredSince(after, input.carriesOnAfterLimit)) return { kind: "none", why: "answered" };
   const tries = after.filter((message) => message.tool?.pickup === "restart").length;
-  if (tries >= (input.planned ? PLANNED_PICKUP_TRIES : 1)) return { kind: "explain", source, line: replied ? helpersStoppedLine(name) : restartedAgainLine(name) };
+  if (tries >= (input.planned ? PLANNED_PICKUP_TRIES : 1)) return { kind: "explain", source, line: carrying ? helpersStoppedLine(name) : restartedAgainLine(name) };
   if (!input.owner) return { kind: "explain", source, line: notOwnerLine(name) };
   const lastSeen = Math.max(source.at, ...after.map((message) => message.at));
-  if (input.now - lastSeen > PICKUP_MAX_AGE_MS) return { kind: "explain", source, line: replied ? helpersStoppedLine(name) : tooOldLine(name) };
-  return replied ? { kind: "helpers", source, helpers } : { kind: "resume", source };
+  if (input.now - lastSeen > PICKUP_MAX_AGE_MS) return { kind: "explain", source, line: carrying ? helpersStoppedLine(name) : tooOldLine(name) };
+  return carrying ? { kind: "helpers", source, helpers, wrote: after.some(saidByThisDog) } : { kind: "resume", source };
 }
 
 function isInflightTurn(value: unknown): value is InflightTurn {
@@ -326,9 +333,10 @@ export async function pickUpAfterRestart(host: RestartPickupHost, turns: readonl
   };
 
   type Attempt = { kind: "resumed" } | { kind: "waiting" } | { kind: "failed"; line: string };
-  const attempt = async (dog: { botId: string; name: string }, threadId: string, source: Message, noticeId: string, until: number, helpers?: readonly string[]): Promise<Attempt> => {
+  type Cut = Extract<PickupPlan, { kind: "helpers" }>;
+  const attempt = async (dog: { botId: string; name: string }, threadId: string, source: Message, noticeId: string, until: number, cut?: Cut): Promise<Attempt> => {
     try {
-      const prompt = helpers ? restartHelpersPrompt(source.text ?? "", helpers, cause) : restartPickupPrompt(source.text ?? "", cause);
+      const prompt = cut ? restartHelpersPrompt(source.text ?? "", cut.helpers, cut.wrote, cause) : restartPickupPrompt(source.text ?? "", cause);
       await host.start(dog.botId, threadId, prompt, source.id);
       log(`restart pickup: ${threadId} picked up again`);
       return { kind: "resumed" };
@@ -339,14 +347,14 @@ export async function pickUpAfterRestart(host: RestartPickupHost, turns: readonl
             host.patch(threadId, noticeId, { tool: { name: `recovery: ${stoppedPickupLine(dog.name)}`, ok: true, pickup: "restart" } });
             return;
           }
-          if (!stillWaiting(threadId, source.id, noticeId, Boolean(helpers)) || host.queued(dog.botId, threadId)) return;
-          void attempt(dog, threadId, source, noticeId, until, helpers);
+          if (!stillWaiting(threadId, source.id, noticeId, Boolean(cut)) || host.queued(dog.botId, threadId)) return;
+          void attempt(dog, threadId, source, noticeId, until, cut);
         }, retryMs);
         log(`restart pickup: ${threadId} waits for a free slot`);
         return { kind: "waiting" };
       }
       const reason = host.blocked(error) ? `${dog.name} stayed busy with other work` : reasonOf(error);
-      const line = helpers ? helpersCouldNotLine(dog.name, reason) : couldNotLine(dog.name, reason);
+      const line = cut ? helpersCouldNotLine(dog.name, reason) : couldNotLine(dog.name, reason);
       host.patch(threadId, noticeId, { tool: { ...failedTurnTool(line, { written: true }), pickup: "restart" } });
       log(`restart pickup: ${threadId} could not start: ${reason}`);
       return { kind: "failed", line };
@@ -390,7 +398,7 @@ export async function pickUpAfterRestart(host: RestartPickupHost, turns: readonl
       const notice = host.append(turn.threadId, {
         role: "bot", kind: "activity", tool: { name: `recovery: ${plan.kind === "helpers" ? carryingHelpersNotice(dog.name, cause) : pickingUpNotice(dog.name, cause)}`, ok: true, pickup: "restart" },
       });
-      const result = await attempt(dog, turn.threadId, plan.source, notice.id, now() + retryFor, plan.kind === "helpers" ? plan.helpers : undefined);
+      const result = await attempt(dog, turn.threadId, plan.source, notice.id, now() + retryFor, plan.kind === "helpers" ? plan : undefined);
       outcomes.push(result.kind === "failed"
         ? { threadId: turn.threadId, kind: "explained", line: result.line }
         : { threadId: turn.threadId, kind: result.kind, sourceId: plan.source.id });

@@ -25,6 +25,7 @@ import {
   type RestartPickupHost,
   carryingHelpersNotice,
   helpersStoppedLine,
+  restartHelpersPrompt,
 } from "./restart-pickup.ts";
 import { tellsToResumeHelpers } from "./resume-helpers.ts";
 
@@ -318,9 +319,21 @@ describe("helpers a restart cut off after the reply was sent", () => {
     expect(plan([ask(), midTurn("Two helpers are on it."), note, letter], { cutHelpers: helpers })).toMatchObject({ kind: "helpers" });
   });
 
-  it("tells a dog that had already written not to repeat it, and one that had not to carry on", () => {
-    expect(plan([ask(), midTurn("Two helpers are on it.")], { cutHelpers: helpers })).toMatchObject({ kind: "helpers" });
-    expect(plan([ask(), step()], { cutHelpers: helpers })).toMatchObject({ kind: "resume" });
+  it("tells a dog not to repeat itself only when it had written to the person", () => {
+    const done = message({ role: "bot", kind: "activity", from: { botId: "rex", name: "Rex", color: "blue" }, tool: { name: "Rex is done", ok: true }, comm: { groupId: "g", withBotId: "rex", withName: "Rex", withColor: "blue", direction: "from" } });
+    expect(plan([ask(), midTurn("Two helpers are on it.")], { cutHelpers: helpers })).toMatchObject({ kind: "helpers", wrote: true });
+    expect(plan([ask(), step()], { cutHelpers: helpers })).toMatchObject({ kind: "helpers", wrote: false });
+    expect(plan([ask(), done], { cutHelpers: helpers })).toMatchObject({ kind: "helpers", wrote: false });
+    expect(restartHelpersPrompt("x", helpers, true)).toContain("do not send that again");
+    expect(restartHelpersPrompt("x", helpers, false)).not.toContain("do not send that again");
+  });
+
+  it("leaves an answered message alone when the work the restart cut was another dog's", () => {
+    const note = message({ role: "bot", kind: "activity", tool: { name: "Message from Rex", ok: true }, comm: { groupId: "g", withBotId: "rex", withName: "Rex", withColor: "blue", direction: "from" } });
+    const letter = message({ role: "bot", kind: "text", text: "@Scout read the sheet.", from: { botId: "rex", name: "Rex", color: "blue" }, roomRequest: { id: "r2", phase: "request" } });
+    const path = [ask(), say("Sent it."), note, letter, message({ role: "bot", kind: "activity", turnId: "turn-2", tool: { name: "Read", itemId: "i9" } })];
+    expect(plan(path)).toEqual({ kind: "none", why: "answered" });
+    expect(plan(path, { cutHelpers: helpers })).toEqual({ kind: "none", why: "answered" });
   });
 
   it("leaves helpers alone once the message is old, and says what to do", () => {
