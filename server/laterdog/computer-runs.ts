@@ -613,7 +613,7 @@ export class ComputerRuns {
       const cut = await this.liveness(box, record).catch((): RunLiveness => "unsure") === "cut";
       return { id: record.id, state: "failed", exitCode: null, output: state.output, broughtBack: [], skipped: [], ...sent,
         note: cut
-          ? "Your cloud computer restarted while this was running, so it did not finish. Check what it left before running it again."
+          ? "Your cloud computer restarted while this was running, so it may not have finished. Check what it left, and what it may already have sent or changed, before running it again."
           : "It stopped before finishing and left no exit code. Run it again if you still need its result." };
     }
     if (!state.done) {

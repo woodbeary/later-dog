@@ -256,7 +256,7 @@ export class ComputerJobs implements ComputerJobLedger {
             continue;
           }
           const state = await liveness;
-          if (state === "dead" || state === "cut") sighting = before === "dead" ? "dead" : state;
+          if (state === "dead" || state === "cut") sighting = state;
           if ((state === "alive" || state === "exited") && !job.computerId && computer.box.computerId) {
             job.computerId = computer.box.computerId;
             this.#save();

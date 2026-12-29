@@ -47,7 +47,7 @@ function endedPhrase(name: string, jobs: readonly EndedComputerJob[]): string {
   const cut = jobs.filter(restarted).length;
   if (cut) {
     const commands = jobs.length > 1 ? `${jobs.length} commands` : "command";
-    return `${name}'s ${RESTARTED_WORDS} ${cut === jobs.length ? `before its ${commands} finished` : `and its ${commands} ended`}`;
+    return `${name}'s ${RESTARTED_WORDS} ${cut === jobs.length ? `during its ${commands}` : `and its ${commands} ended`}`;
   }
   if (jobs.length > 1) return `${name}'s ${jobs.length} commands ended`;
   const how = jobs[0]!.end.how;
@@ -82,12 +82,12 @@ function endedHow(job: EndedComputerJob): string {
   return `${how === "finished" ? "finished" : "failed"} with exit code ${exitCode}`;
 }
 
-const CUT_OFF = "A command cut off by the restart is not running any more. Files written after the computer's last save may be gone (notes in ~/unsent-work/ say if it stopped without saving), so check what is there before starting anything again. If the command may itself have stopped the computer, for example by filling its memory or disk, do not run it the same way again.";
+const CUT_OFF = "A command cut off by the restart is not running any more. Files written after the computer's last save may be gone (notes in ~/unsent-work/ say if it stopped without saving), so check what is there, and what it may already have sent or changed outside the computer, before starting anything again. If the command may itself have stopped the computer, for example by filling its memory or disk, do not run it the same way again.";
 
 function endedNote(job: EndedComputerJob): string {
   const command = `- \`${job.command.slice(0, 200)}\``;
   return restarted(job)
-    ? `${command} did not finish: your cloud computer restarted while it was running, so it left no result (run_id "${job.id}").`
+    ? `${command} had not reported finishing when your cloud computer restarted, so it may have run partly or fully (run_id "${job.id}").`
     : `${command} ${endedHow(job)}. Read its result with run_on_computer and run_id "${job.id}".`;
 }
 
@@ -171,15 +171,15 @@ export function createJobWake(jobs: ComputerJobs, host: JobWakeHost) {
     log(`job wake: ${threadId} not woken (${why}) for ${ended.map((job) => job.id).join(", ")}`);
   };
 
-  const holdUnwoken = (threadId: string, name: string, cut: readonly EndedComputerJob[]) => {
+  const holdUnwoken = (threadId: string, name: string, cut: readonly EndedComputerJob[], why: NotWoken) => {
     const unsaid = cut.filter((job) => !keptFor.has(job.id));
     if (!unsaid.length) return;
     for (const job of unsaid) keptFor.add(job.id);
-    host.append(threadId, { role: "bot", kind: "activity", tool: notWokenTool(name, unsaid, "bound") });
-    log(`job wake: ${threadId} not woken (bound); keeps ${unsaid.map((job) => job.id).join(", ")} for its next turn`);
+    host.append(threadId, { role: "bot", kind: "activity", tool: notWokenTool(name, unsaid, why) });
+    log(`job wake: ${threadId} not woken (${why}); keeps ${unsaid.map((job) => job.id).join(", ")} for its next turn`);
   };
 
-  const steerIntoTurn = (threadId: string, botId: string, kept: readonly EndedComputerJob[]): boolean => {
+  const steerIntoTurn = (threadId: string, botId: string, name: string, kept: readonly EndedComputerJob[]): boolean => {
     const turn = host.turn?.(threadId);
     if (!turn || !host.steer) return false;
     if (steering.has(threadId)) return true;
@@ -189,6 +189,8 @@ export function createJobWake(jobs: ComputerJobs, host: JobWakeHost) {
     const read = () => {
       for (const id of ids) { steeredIn.delete(id); keptFor.delete(id); }
       jobs.announced(ids);
+      const cut = fresh.filter(restarted);
+      if (cut.length) host.append(threadId, { role: "bot", kind: "activity", tool: { name: `notice: ${endedPhrase(name, cut)}.`, ok: true, pickup: "computer" } });
       log(`job wake: ${threadId} read ${ids.join(", ")} in its running turn`);
     };
     const sent = host.steer(botId, threadId, jobSteerPrompt(fresh), read);
@@ -224,8 +226,13 @@ export function createJobWake(jobs: ComputerJobs, host: JobWakeHost) {
         }
         const kept = all.filter((job) => whyNotWoken(job) === null);
         if (!kept.length) continue;
-        if (host.handoffDone(threadId)) { notWoken(threadId, dog.name, kept, "handoff"); continue; }
-        if (steerIntoTurn(threadId, dog.botId, kept)) continue;
+        const notWokenButKept = (why: NotWoken) => {
+          const others = kept.filter((job) => !restarted(job));
+          if (others.length) notWoken(threadId, dog.name, others, why);
+          holdUnwoken(threadId, dog.name, kept.filter(restarted), why);
+        };
+        if (host.handoffDone(threadId)) { notWokenButKept("handoff"); continue; }
+        if (steerIntoTurn(threadId, dog.botId, dog.name, kept)) continue;
         if (!host.free(dog.botId, threadId)) continue;
         const path = host.path(threadId);
         if (kept.every((job) => stale(job, at)) && !kept.some((job) => personWroteSince(path, job.end.at))) {
@@ -235,12 +242,7 @@ export function createJobWake(jobs: ComputerJobs, host: JobWakeHost) {
           continue;
         }
         const restartedAgain = kept.every(restarted) && wakesSincePerson(path, RESTARTED_WORDS) > 0;
-        if (restartedAgain || wakesSincePerson(path) >= WAKES_PER_MESSAGE) {
-          const others = kept.filter((job) => !restarted(job));
-          if (others.length) notWoken(threadId, dog.name, others, "bound");
-          holdUnwoken(threadId, dog.name, kept.filter(restarted));
-          continue;
-        }
+        if (restartedAgain || wakesSincePerson(path) >= WAKES_PER_MESSAGE) { notWokenButKept("bound"); continue; }
         const request = host.request(threadId);
         starting.add(threadId);
         woken.push(threadId);

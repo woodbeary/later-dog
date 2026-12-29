@@ -343,7 +343,7 @@ it("says in a line both apps show that a job ended without a result, and does no
   expect(ledger()).toEqual([]);
 }, 120_000);
 
-it("a computer that restarts under a job wakes the dog once, which is told the command did not finish", async () => {
+it("a computer that restarts under a job wakes the dog once, which is told the command may not have finished", async () => {
   const bot = await newDog("Rex restart");
   const after = await jobThatOutlivesItsTurn(bot, 0, "ninth", sleeper("restart"));
   expect(after.work).toMatchObject({ kind: "running", computerJobs: 1 });
@@ -361,11 +361,11 @@ it("a computer that restarts under a job wakes the dog once, which is told the c
   } finally {
     machine.state = "running";
   }
-  const line = "recovery: Rex restart's computer restarted before its command finished, so it is carrying on.";
+  const line = "recovery: Rex restart's computer restarted during its command, so it is carrying on.";
   await until(() => wakeLines(bot.threadId), (found) => found.length > 0, "the wake line", 45_000);
   const read = await until(async () => (await messages(bot.threadId)).filter((row) => row.tool?.name === "mcp__agents__run_on_computer" && row.tool.input.includes(id)),
     (found) => typeof found[0]?.tool.output === "string", "the woken dog to read the run", 45_000);
-  expect(read[0]!.tool.output).toContain("Your cloud computer restarted while this was running, so it did not finish.");
+  expect(read[0]!.tool.output).toContain("Your cloud computer restarted while this was running, so it may not have finished.");
   await until(() => botNow(bot.id), (state) => state.work?.kind === "idle" && !state.busy, "the chat to settle", 45_000);
   await settle(3_000);
   expect((await wakeLines(bot.threadId)).map((row) => row.tool.name)).toEqual([line]);

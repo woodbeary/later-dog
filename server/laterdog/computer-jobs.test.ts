@@ -213,7 +213,7 @@ describe("jobs a dog left running on its computer", () => {
     expect(whyNotWoken(done)).toBeNull();
   });
 
-  it("starts the count of a restart again after a reading that says otherwise, and keeps a command seen dead before the restart an ordinary loss", async () => {
+  it("starts the count of a restart again after a reading that says otherwise, and calls a command seen dead just before the restart cut off too", async () => {
     const jobs = new ComputerJobs(null, { now: () => 2_000 });
     jobs.started(job());
     const cut = probe({ liveness: async () => "cut" });
@@ -222,10 +222,11 @@ describe("jobs a dog left running on its computer", () => {
       expect(await jobs.check(between)).toEqual([]);
     }
     expect(await jobs.check(probe({ liveness: async () => "dead" }))).toEqual([]);
+    expect(await jobs.check(cut)).toEqual([]);
     expect(await jobs.check(cut)).toEqual(["abcd1234"]);
     const [done] = jobs.unannounced();
-    expect(done.end).toEqual({ how: "lost", at: 2_000 });
-    expect(whyNotWoken(done)).toBe("lost");
+    expect(done.end).toEqual({ how: "lost", restarted: true, at: 2_000 });
+    expect(whyNotWoken(done)).toBeNull();
   });
 
   it("never stops or calls overdue a job past the longest a run may take once the computer has restarted under it", async () => {

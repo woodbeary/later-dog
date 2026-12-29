@@ -612,7 +612,7 @@ describe("a heavy command on the dog's own computer", () => {
     rewrite(state, record, { boot: ANOTHER_BOOT });
     expect(await runs.liveness(box, record)).toBe("cut");
     expect(await runs.gone(box, record)).toBe(true);
-    expect(await runs.finish(box, record)).toMatchObject({ id: record.id, state: "failed", exitCode: null, note: "Your cloud computer restarted while this was running, so it did not finish. Check what it left before running it again." });
+    expect(await runs.finish(box, record)).toMatchObject({ id: record.id, state: "failed", exitCode: null, note: "Your cloud computer restarted while this was running, so it may not have finished. Check what it left, and what it may already have sent or changed, before running it again." });
 
     rewrite(state, record, { boot: undefined });
     expect(await runs.liveness(box, record)).toBe("dead");

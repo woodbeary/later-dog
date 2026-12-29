@@ -114,10 +114,12 @@ no reply wanted; and the older fields below agree with the handoff record in eve
 
 ## Waking the dog when its job ends
 
-A job the computer restarted under is told, not only shown: the line reads "Scout's computer restarted before
-its command finished, so it is carrying on." and the note says the command did not finish, that files written
-after the computer's last save may be gone, and not to run it the same way again if it may have stopped the
-computer. A running turn gets the same facts and is asked to correct what it told the person. A restart wakes
+A job the computer restarted under is told, not only shown: the line reads "Scout's computer restarted during
+its command, so it is carrying on." and the note says the command had not reported finishing and may have run
+partly or fully, that files written after the computer's last save may be gone, to check what it already sent
+or changed before starting it again, and not to run it the same way again if it may have stopped the computer.
+A running turn gets the same facts, is asked to correct what it told the person, and leaves a line saying the
+computer restarted. In a chat whose teammate request is over, the ending is kept for the next one. A restart wakes
 the dog at most once per message from the person, and counts among the two wake-ups below. When either bound
 stops that wake-up the ending is kept, the chat says once that the dog was not woken, and the dog's next turn
 gets the note. A command that ended on its own while a wake-up is left still wakes the dog, and that turn
@@ -243,7 +245,7 @@ With these agreeing, the phone can read `work` alone and drop its rebuild from t
   ends it. A job whose processes are killed with no exit record ends with "notice: … ended without a
   result." and no wake-up. A job killed while its computer reports an error, with the boot id in its run
   record changed to stand in for a restart, wakes the dog once, and the dog reads by its `run_id` that the
-  command did not finish. The commands are short sleepers tagged with a marker unique to the run, and
+  command may not have finished. The commands are short sleepers tagged with a marker unique to the run, and
   every test ends that marker's processes afterwards.
 - `server/laterdog/computer-runs.test.ts`, real shells: a launch keeps the boot id; a run read from another
   boot is cut off unless it left an exit record, and Stop leaves alone a process that has taken its group id.

@@ -288,21 +288,21 @@ describe("waking a dog when a job on its computer ends", () => {
   };
   const person = (path: WireMessage[], id: string) => path.push({ id, role: "user", kind: "text", text: "How is it going?", at: NOW } as unknown as WireMessage);
 
-  it("wakes the dog once for commands a restart cut off, telling it they did not finish", async () => {
+  it("wakes the dog once for commands a restart cut off, telling it they may not have finished", async () => {
     const { jobs, lines, turns, wake } = setup();
     cutOff(jobs, "aaaa0001");
     cutOff(jobs, "aaaa0002");
     expect(wake.deliver()).toEqual(["t1"]);
     await flush();
     expect(turns).toHaveLength(1);
-    expect(turns[0]!.prompt).toContain('`pnpm test` did not finish: your cloud computer restarted while it was running, so it left no result (run_id "aaaa0001").');
+    expect(turns[0]!.prompt).toContain('`pnpm test` had not reported finishing when your cloud computer restarted, so it may have run partly or fully (run_id "aaaa0001").');
     expect(turns[0]!.prompt).toContain('(run_id "aaaa0002")');
     expect(turns[0]!.prompt).toContain("tell them plainly that it was cut off");
-    expect(turns[0]!.prompt).toContain("check what is there before starting anything again");
+    expect(turns[0]!.prompt).toContain("and what it may already have sent or changed outside the computer, before starting anything again");
     expect(turns[0]!.prompt).toContain("do not run it the same way again");
     expect(turns[0]!.prompt).not.toContain("Read its result");
     expect(turns[0]!.prompt).not.toContain("Read the result");
-    expect(lines()).toEqual(["recovery: Scout's computer restarted before its 2 commands finished, so it is carrying on."]);
+    expect(lines()).toEqual(["recovery: Scout's computer restarted during its 2 commands, so it is carrying on."]);
     expect(jobs.unannounced()).toEqual([]);
   });
 
@@ -314,8 +314,8 @@ describe("waking a dog when a job on its computer ends", () => {
     for (let check = 0; check < 3; check += 1) { wake.deliver(); await flush(); }
     expect(turns).toHaveLength(1);
     expect(lines()).toEqual([
-      "recovery: Scout's computer restarted before its command finished, so it is carrying on.",
-      "notice: Scout's computer restarted before its command finished. Scout was not woken for it.",
+      "recovery: Scout's computer restarted during its command, so it is carrying on.",
+      "notice: Scout's computer restarted during its command. Scout was not woken for it.",
     ]);
     expect(jobs.unannounced().map((ending) => ending.id)).toEqual(["c0000002"]);
     person(path, "user-2");
@@ -335,9 +335,27 @@ describe("waking a dog when a job on its computer ends", () => {
     expect(turns).toHaveLength(2);
     expect(lines().slice(2)).toEqual([
       "notice: Scout's command finished. Scout was not woken for it.",
-      "notice: Scout's computer restarted before its command finished. Scout was not woken for it.",
+      "notice: Scout's computer restarted during its command. Scout was not woken for it.",
     ]);
     expect(jobs.unannounced().map((ending) => ending.id)).toEqual(["c0000004"]);
+  });
+
+  it("keeps a cut-off ending while the teammate request is over, and hands it over at the next one", async () => {
+    const { jobs, lines, turns, wake, handoff } = setup();
+    handoff(true);
+    ended(jobs, "c0000001");
+    cutOff(jobs, "c0000002");
+    for (let check = 0; check < 3; check += 1) { wake.deliver(); await flush(); }
+    expect(turns).toHaveLength(0);
+    expect(lines()).toEqual([
+      "notice: Scout's command finished. Scout was not woken for it.",
+      "notice: Scout's computer restarted during its command. Scout was not woken for it.",
+    ]);
+    expect(jobs.unannounced().map((ending) => ending.id)).toEqual(["c0000002"]);
+    handoff(false);
+    expect(wake.deliver()).toEqual(["t1"]);
+    await flush();
+    expect(turns[0]!.prompt).toContain('(run_id "c0000002")');
   });
 
   it("still wakes for a command that finished after a restart wake, and tells the dog about a cut-off one in the same turn", async () => {
@@ -448,12 +466,12 @@ describe("handing a job's ending into the dog's running turn", () => {
     jobs.started({ ...job("aaaa0001"), durable: true });
     jobs.finished("aaaa0001", { how: "lost", restarted: true, at: NOW - 1_000 });
     wake.deliver(); await flush();
-    expect(steers[0]!.prompt).toContain('did not finish: your cloud computer restarted while it was running, so it left no result (run_id "aaaa0001")');
+    expect(steers[0]!.prompt).toContain('had not reported finishing when your cloud computer restarted, so it may have run partly or fully (run_id "aaaa0001")');
     expect(steers[0]!.prompt).toContain("If you told the person it was still running, correct that");
     expect(steers[0]!.prompt).not.toContain("Read its result");
     steers[0]!.onRead();
     expect(jobs.unannounced()).toEqual([]);
-    expect(lines()).toEqual([]);
+    expect(lines()).toEqual(["notice: Scout's computer restarted during its command."]);
   });
 
   it("waits as before when the running turn cannot take a note", async () => {
