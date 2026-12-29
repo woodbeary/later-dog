@@ -73,23 +73,18 @@ export class ClaudeTasks {
   private helpers = new Map<string, ClaudeHelper>();
   private published = new Map<string, { at: number; helper: Helper }>();
   private consumed = new Set<string>();
-  private spokenAfter = new Set<string>();
   private continuations = 0;
   private readonly emit: (helper: Helper) => void;
   private readonly now: () => number;
   constructor(emit: (helper: Helper) => void, now: () => number = Date.now) { this.emit = emit; this.now = now; }
 
-  beginTurn(): void { this.helpers.clear(); this.published.clear(); this.consumed.clear(); this.spokenAfter.clear(); this.continuations = 0; }
+  beginTurn(): void { this.helpers.clear(); this.published.clear(); this.consumed.clear(); this.continuations = 0; }
 
   running(): boolean { return [...this.helpers.values()].some(helper => helper.state === "running" && !helper.ambient); }
   backgroundRunning(): boolean { return [...this.helpers.values()].some(helper => helper.background && helper.state === "running" && !helper.ambient); }
 
-  spoke(): void {
-    for (const helper of this.helpers.values()) if (helper.background && helper.state !== "running") this.spokenAfter.add(helper.id);
-  }
-
   unreportedSince(): number | undefined {
-    const started = [...this.helpers.values()].flatMap(helper => helper.background && !helper.ambient && !helper.paused && (helper.state === "running" || (!this.consumed.has(helper.id) && !this.spokenAfter.has(helper.id))) && helper.startedAt !== undefined ? [helper.startedAt] : []);
+    const started = [...this.helpers.values()].flatMap(helper => helper.background && !helper.ambient && !helper.paused && (helper.state === "running" || !this.consumed.has(helper.id)) && helper.startedAt !== undefined ? [helper.startedAt] : []);
     return started.length ? Math.max(...started) : undefined;
   }
 
