@@ -114,25 +114,32 @@ export class OwedReplies {
     return spoken;
   }
 
-  said(threadId: string, messageId: string, text: string): void {
+  said(threadId: string, text: string, post: (answering?: readonly OwedReply[]) => string): void {
     const waiting = [...this.owed.values()].filter((reply) => reply.threadId === threadId);
-    if (!waiting.length && !this.turns.has(threadId)) return;
+    if (!waiting.length && !this.turns.has(threadId)) {
+      post();
+      return;
+    }
     const turn = this.turnOn(threadId);
     const askers = [...turn.askers, ...waiting.map((reply) => reply.from), ...this.roster.asking(threadId).map(teammateName)];
     const parts = addressedParts(text, askers, this.roster.dogs().map(teammateName));
-    const answeredNow = new Set<string>();
-    for (const [name, answer] of answersIn(parts)) {
+    const answers = answersIn(parts).flatMap(([name, answer]) => {
       const reply = waiting.find((one) => sameName(one.from, name));
-      if (!reply) continue;
-      this.owed.delete(reply.requestId);
-      answeredNow.add(name);
-      reply.answer(answer);
-    }
+      return reply ? [{ name, reply, answer }] : [];
+    });
+    const answeredNow = new Set(answers.map((one) => one.name));
     const startedFor = this.roster.startedFor(threadId);
     const own = startedFor === undefined ? undefined : teammateName(startedFor).toLowerCase();
     const taken = parts.filter((part) => answeredNow.has(part.name) || (turn.answered.has(part.name) && part.name !== own));
-    for (const name of answeredNow) turn.answered.add(name);
-    if (taken.length) turn.spoken.set(messageId, { left: without(text, taken), sameDog: taken.every((part) => part.name === own) });
+    const left = without(text, taken);
+    const onlyAnswers = answers.length > 0 && !left && taken.every((part) => answeredNow.has(part.name));
+    const messageId = post(onlyAnswers ? answers.map((one) => one.reply) : undefined);
+    for (const { name, reply, answer } of answers) {
+      this.owed.delete(reply.requestId);
+      turn.answered.add(name);
+      reply.answer(answer);
+    }
+    if (taken.length) turn.spoken.set(messageId, { left, sameDog: taken.every((part) => part.name === own) });
   }
 
   private turnOn(threadId: string): TurnAsks {

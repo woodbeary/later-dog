@@ -1,0 +1,47 @@
+import { describe, expect, it } from "vitest";
+
+import { mayFoldAnswer } from "./may-fold-answer.ts";
+
+const wrote = { role: "user" as const, kind: "text" as const, text: "Sort the archive." };
+const started = { role: "bot" as const, kind: "text" as const, text: "Starting now." };
+const asked = { role: "bot" as const, kind: "text" as const, text: "How many chairs?", roomRequest: { id: "r1", phase: "request" as const } };
+const rows = [wrote, started, asked];
+
+describe("whether an answer to a teammate can fold into one line", () => {
+  it("can when it is news for the teammate", () => {
+    expect(mayFoldAnswer(rows, ["r1"], "@Biz there are 42 chairs.\n\nThey are in the store room.", "Sam Reed")).toBe(true);
+    expect(mayFoldAnswer(rows, ["r1"], "@Biz 42.\n\nSamples are in the drawer.", "Sam")).toBe(true);
+    expect(mayFoldAnswer([wrote, asked], ["r1"], "@Biz 42.", undefined)).toBe(true);
+  });
+
+  it("cannot once the person has written since the question, or when nothing was asked", () => {
+    expect(mayFoldAnswer([...rows, wrote], ["r1"], "@Biz there are 42 chairs.", "Sam")).toBe(false);
+    expect(mayFoldAnswer(rows, [], "@Biz there are 42 chairs.", "Sam")).toBe(false);
+  });
+
+  it("cannot until a turn has ended on a reply to the person's question", () => {
+    const question = { ...wrote, text: "How far are you?" };
+    expect(mayFoldAnswer([question, asked], ["r1"], "@Biz 42.\n\nAbout half done.", "Sam")).toBe(false);
+    expect(mayFoldAnswer([question, started, asked], ["r1"], "@Biz 42.\n\nAbout half done.", "Sam")).toBe(false);
+    expect(mayFoldAnswer([question, { ...started, turnTerminal: true }, asked], ["r1"], "@Biz 42.", "Sam")).toBe(true);
+    expect(mayFoldAnswer([{ ...wrote, text: "Can you sort the archive?" }, asked], ["r1"], "@Biz 42.", "Sam")).toBe(true);
+  });
+
+  it.each([
+    "@Biz 42.\n\nShould I book the room?",
+    "@Biz 42.\n\n**Which folder should the export go in?**\n\nI will hold it until then.",
+    "@Biz 42. Can you check the count? I will wait.",
+    "@Biz 42.\n\nI still need Sam's ok before I send the invoice.",
+    "@Biz 42.\n\nSam, your export is ready.",
+    "@Biz 42.\n\n@Sam your export is ready.",
+    "@Biz 42.\n\nWhich folder for the export? I will wait.",
+    "@Biz 42.\n\nPlease sign in to the vendor portal so I can finish the order.",
+    "@Biz 42.\n\nLet me know which invoice to send.",
+    "@Biz 42.\n\nI need you to approve the payment before I go on.",
+    "@Biz 42.\n\nSam - your export is ready.",
+    "@Biz 42.\n\nHi Sam, your export is ready.",
+    "@Biz 42.\nSam, your export is ready.",
+  ])("cannot when it asks or addresses the person: %s", (words) => {
+    expect(mayFoldAnswer(rows, ["r1"], words, "Sam Reed")).toBe(false);
+  });
+});

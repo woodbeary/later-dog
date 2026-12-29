@@ -35,8 +35,8 @@ export function peerSteerNote(from: string, wantsReply: boolean, worksForThem = 
     ? "It answers this message only; your final reply still answers their earlier request. If this turn ends without it"
     : `Nothing else you write here goes to ${name}: if this turn ends without that message`;
   const next = wantsReply
-    ? ` and is waiting for the answer. Answer them before you go on with your other work: write a message that starts "@${name}", followed by the answer itself, not a note that you are on it. It reaches them as soon as you write it, and you carry on. ${otherWords}, you get this again as a turn of its own, and your reply there goes back to ${name}`
-    : ". Fold it into this turn";
+    ? ` and is waiting for the answer. Answer them before you go on with your other work: write a message that starts "@${name}", followed by the answer itself, not a note that you are on it. It reaches them as soon as you write it, and you carry on. ${otherWords}, you get this again as a turn of its own, and your reply there goes back to ${name}. Put nothing else in that message: it folds into one line in the person's chat, so anything for the person goes in a message of its own, and do not copy ${name}'s message or your answer into it`
+    : ". Fold it into this turn. They are not waiting for a reply, so write them none";
   return `[later.dog note, not typed by the person: ${name} sent this teammate message while you were working${next}.]`;
 }
 

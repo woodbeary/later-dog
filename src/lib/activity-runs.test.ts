@@ -137,6 +137,15 @@ describe("groupActivityRuns", () => {
   });
 });
 
+describe("notes from another dog", () => {
+  it("are each drawn, never folded away as tool steps", () => {
+    const note = (body: string): Message => ({ ...tool("FYI"), from: { botId: "b1", name: "Biz", color: "yellow" }, fyi: { text: body } });
+    const first = note("The store room is locked.");
+    const second = note("It opens Friday.");
+    expect(groupTranscript([first, second]).map((item) => (item.kind === "message" ? item.message.id : item.kind))).toEqual([first.id, second.id]);
+  });
+});
+
 describe("describeRun", () => {
   it("counts repeats and names the tools in order of first use", () => {
     expect(describeRun([tool("Edit"), tool("Bash"), tool("Edit"), tool("Edit")])).toBe("4 steps · Edited a file ×3, Ran a command");

@@ -43,6 +43,8 @@ import { useHeldMenuMotion } from "./MenuMotion";
 import { HomeUpdatePill } from "./HomeUpdatePill";
 import { UpdatePill } from "./UpdateButton";
 import { lastShownRow } from "@/lib/room-activity";
+import { foldsAway } from "../../shared/folded-answer";
+import { shownToPerson } from "@/lib/quiet-lines";
 import { showToolCallsEnabled } from "@/lib/feature-flags";
 import { activityPreview, botEngine } from "@/lib/failed-turn";
 import { activeLocale, t } from "@/lib/i18n";
@@ -133,7 +135,7 @@ function preview(bot: Bot, visible: Message[], instances: InstanceInfo[], showTo
 }
 
 function latestLine(bot: Bot, visible: Message[], instances: InstanceInfo[], showToolCalls: boolean): string {
-  const last = lastShownRow(visible, showToolCalls);
+  const last = lastShownRow(visible.filter((message) => shownToPerson(message) && !foldsAway(message)), showToolCalls);
   if (!last) return "";
   if (last.kind === "options" && last.card) {
     return (last.card.requestId && last.card.tool && !last.card.questionRequest && approvalCardOutcome(last.card)) || last.card.title;

@@ -328,6 +328,37 @@ describe.skipIf(process.platform === "win32")("questions read into a dog's long 
     expect(home.lines("nova", "read.jsonl").filter((read) => String(read.text).includes(UNANSWERED))).toEqual([]);
   }, 180_000);
 
+  it.each([
+    ["folds into one line when all of it is the answer", `@Atlas ${ANSWERS[ROOM]}`, false, true],
+    ["stays open when it also asks the person something", `@Atlas ${ANSWERS[ROOM]}\n\nShould I book it for you?`, false, false],
+    ["stays open when the person wrote after the question", `@Atlas ${ANSWERS[ROOM]}`, true, false],
+  ])("writes an answer that %s", async (_name, words, personWrote, folded) => {
+    home = await startHome();
+    const stream = await home.events();
+    try {
+      await home.startLongTurn();
+      await home.askIntoTheTurn("atlas", ROOM);
+      if (personWrote) {
+        await home.tell("nova", PERSON_ASIDE);
+        await expect.poll(async () => (await home!.rows(home!.dogs.nova.threadId)).some((row) => row.role === "user" && row.text === PERSON_ASIDE), { timeout: 20_000, interval: 100 }).toBe(true);
+      }
+      await home.command({ op: "say", text: words });
+      await expect.poll(() => home!.request(ROOM).status, { timeout: 40_000, interval: 100 }).toBe("completed");
+      await home.command({ op: "finish", text: REPORT });
+      await home.resultsGiven("atlas", ANSWERS[ROOM]);
+      await home.idle("nova");
+      const rows = await home.rows(home.dogs.nova.threadId);
+      const written = rows.find((row) => row.role === "bot" && row.kind === "text" && row.text === words);
+      expect(written).toBeDefined();
+      expect(written.answeringDogs).toEqual(folded ? ["Atlas"] : undefined);
+      expect(written.roomRequest).toBeUndefined();
+      expect(rows.find((row) => row.text === REPORT)?.answeringDogs).toBeUndefined();
+      expect((await home.fromNova("atlas")).join()).toContain(ANSWERS[ROOM]);
+    } finally {
+      stream.close();
+    }
+  }, 180_000);
+
   it("are still answered to the teammate when the person wrote in the chat after a question was read", async () => {
     home = await startHome();
     const stream = await home.events();

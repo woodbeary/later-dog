@@ -14,7 +14,7 @@ const owingAmong = (dogs: string[], asking: string[], ...requests: [requestId: s
   const said = (text: string, threadId = "thread") => {
     const message = { id: `m${messages.length}`, text };
     messages.push(message);
-    replies.said(threadId, message.id, text);
+    replies.said(threadId, text, () => message.id);
   };
   const forTheRequest = () => replyForTheRequest(messages, replies.turnEnded("thread"));
   return { replies, got, said, forTheRequest };
@@ -190,5 +190,44 @@ describe("the reply for the request a turn was working on", () => {
     said("@biz the room is free Thursday.");
     said("@biz the archive is sorted.");
     expect(forTheRequest()).toBe("@biz the archive is sorted.");
+  });
+});
+
+describe("which messages are only answers", () => {
+  const talk = () => {
+    const replies = new OwedReplies({ dogs: () => ["Scout"], asking: () => [], startedFor: () => undefined });
+    const got: string[] = [];
+    const posted: (readonly string[] | undefined)[] = [];
+    for (const [requestId, from] of [["r1", "Biz"], ["r2", "Ops"]] as const) {
+      replies.add({ requestId, threadId: "thread", from, answer: () => got.push(requestId) });
+    }
+    const say = (text: string) => replies.said("thread", text, (answering) => {
+      posted.push(answering?.map((reply) => reply.requestId));
+      return `m${posted.length}`;
+    });
+    return { say, got, posted };
+  };
+
+  it("names the requests a message answers when nothing else is in it, and posts it before delivering", () => {
+    const { say, got, posted } = talk();
+    say("Sorting now.");
+    say("Sorted.\n\n@Biz here it is");
+    expect(got).toEqual([]);
+    say("@Biz here it is.\n\n@Ops there are 42 chairs.");
+    expect(posted).toEqual([undefined, undefined, ["r1", "r2"]]);
+    expect(got).toEqual(["r1", "r2"]);
+  });
+
+  it("names none for a follow-up to a dog already answered", () => {
+    const { say, posted } = talk();
+    say("@Biz here it is");
+    say("@Biz one more thing, and your export is ready");
+    expect(posted).toEqual([["r1"], undefined]);
+  });
+
+  it("names none when the message also speaks to someone who did not ask", () => {
+    const { say, posted } = talk();
+    say("@Scout the archive is sorted.\n\n@Biz here it is");
+    expect(posted).toEqual([undefined]);
   });
 });

@@ -48,7 +48,8 @@ import { failedTurnCause } from "@/lib/failed-turn";
 import { FailedTurnRow } from "./FailedTurnRow";
 import { isOpenTakeover } from "../../shared/takeover";
 import { BotAvatar } from "./Avatar";
-import { ExchangeLine, ExchangeThreadContext, PlainNoteLine } from "./QuietLines";
+import { AnswerLine, ExchangeLine, ExchangeThreadContext, FyiLine, PlainNoteLine } from "./QuietLines";
+import { foldsAway } from "../../shared/folded-answer";
 import { FailedSendLine, TeamBlock } from "./TeamBlock";
 import { TalkLine } from "./TalkLine";
 import { foldTeams } from "@/lib/team-block";
@@ -643,18 +644,7 @@ const ActivityChip = memo(function ActivityChip({ message }: { message: Message 
   if (message.cloudTask) return <CloudTaskCard message={message} />;
   if (message.threadRef) return <PlainNoteLine message={message} />;
   if (message.fyi?.home) return <HomeNoteLine title={tool.name} />;
-  if (message.fyi && message.from) {
-    const withBot = bots.find((b) => b.id === message.from?.botId);
-    const name = message.fyi.to ?? message.from.name;
-    return (
-      <div className="flex justify-start" data-fyi-row="">
-        <div className="flex max-w-[min(42rem,78%)] items-start gap-2 rounded-xl border border-hairline/40 bg-panel px-3 py-1.5 text-[13px] text-ink-secondary">
-          <BotAvatar bot={withBot ?? { name: message.from.name, color: message.from.color }} state="idle" size={16} animated={false} />
-          <span className="min-w-0 break-words">{t(message.fyi.to ? "chat.fyi.to" : "chat.fyi.from", { name })}: {message.fyi.text}</span>
-        </div>
-      </div>
-    );
-  }
+  if (message.fyi && message.from) return <FyiLine message={message} />;
   const comm = message.comm;
   if (comm) {
     const withBot = bots.find((b) => b.id === comm.withBotId);
@@ -907,7 +897,7 @@ const MessagesList = memo(function MessagesList({
               return null;
             default:
               if (cloudWakeupOf(m)) return <CloudTaskUpdateRow message={m} />;
-              return (
+              const bubble = (
                 <Bubble
                   message={m}
                   emerging={m.id === emergingId}
@@ -925,6 +915,7 @@ const MessagesList = memo(function MessagesList({
                   joinBelow={bubbleSide(items[i + 1]) === bubbleSide(item)}
                 />
               );
+              return foldsAway(m) ? <AnswerLine message={m} forceOpen={m.id === focusedId}>{bubble}</AnswerLine> : bubble;
           }
         })();
         if (!row) return null;
@@ -949,7 +940,7 @@ const MessagesList = memo(function MessagesList({
 function bubbleSide(item: ReturnType<typeof foldTalk>[number] | undefined): string | undefined {
   if (item?.kind !== "message") return undefined;
   const message = item.message;
-  if (message.kind !== "text" || cloudWakeupOf(message)) return undefined;
+  if (message.kind !== "text" || cloudWakeupOf(message) || foldsAway(message)) return undefined;
   if (peerLine(message)) return `peer:${message.from?.botId ?? ""}`;
   return message.role;
 }
