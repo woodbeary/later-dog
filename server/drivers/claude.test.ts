@@ -2554,6 +2554,48 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     expect(claudeReportedContextWindow({ "claude-fable-5-2": { contextWindow: -1 } }, "claude-fable-5-2")).toBeUndefined();
   });
 
+  it.each(["another account", "the same account"])("starts the next turn on %s while the engine that hit its limit with a helper running is still closing", async (next) => {
+    const cli = join(scratch, "limit-with-helper.cjs");
+    const starts = join(scratch, "limit-with-helper-starts.txt");
+    writeFileSync(cli, [
+      "#!/usr/bin/env node",
+      "if (process.argv.includes('--version')) { console.log('2.1.293 (Claude Code)'); process.exit(0); }",
+      "if (process.argv.includes('--help')) { console.log('Usage: claude --autocompact <tokens>'); process.exit(0); }",
+      "if (process.argv[2] === 'auth') { console.log(JSON.stringify({ loggedIn: true, authMethod: 'claude.ai', apiProvider: 'firstParty' })); process.exit(0); }",
+      "const fs = require('node:fs');",
+      `fs.appendFileSync(${JSON.stringify(starts)}, process.pid + '\\n');`,
+      `const first = fs.readFileSync(${JSON.stringify(starts)}, 'utf8').trim().split('\\n').length === 1;`,
+      "const emit = (event) => console.log(JSON.stringify({ session_id: 'native-session', ...event }));",
+      "process.on('SIGTERM', () => setTimeout(() => process.exit(0), 1500));",
+      "setInterval(() => {}, 1000);",
+      "process.stdin.setEncoding('utf8');",
+      "process.stdin.on('data', () => {",
+      "emit({ type: 'system', subtype: 'init', model: 'test' });",
+      "if (!first) return emit({ type: 'result', subtype: 'success', result: 'Carried on', usage: { input_tokens: 1, output_tokens: 1 } });",
+      "emit({ type: 'system', subtype: 'task_started', task_id: 'child', run_id: '01', tool_use_id: 'spawn', task_type: 'local_agent', is_backgrounded: true, spawn_depth: 1, description: 'Check sources' });",
+      "const info = { status: 'rejected', rateLimitType: 'five_hour', resetsAt: Math.ceil(Date.now() / 1000) + 3600 };",
+      "emit({ type: 'rate_limit_event', rate_limit_info: info });",
+      "emit({ type: 'assistant', message: { model: '<synthetic>', content: [{ type: 'text', text: \"You've hit your session limit\" }] }, error: 'rate_limit', is_api_error_message: true, api_error: 'usage_limit_reached', api_error_params: { rate_limit_info: info } });",
+      "emit({ type: 'result', is_error: true, stop_reason: 'stop_sequence', terminal_reason: 'api_error', result: \"You've hit your session limit\" });",
+      "});",
+    ].join("\n"), { mode: 0o755 });
+    await create(undefined, {}, { cli });
+    await instance.adapter.sendTurn({ threadId: "t-limit-handover", text: "Work through the night" });
+    expect(await recorder.until(e => e.type === "turn.completed")).toMatchObject({ ok: false, stopReason: "usage_limit" });
+    const other = next === "another account" ? await ClaudeDriver.create({
+      instanceId: "claude-other", displayName: "Claude Other", environment: {}, enabled: true, config: { cli, permissionMode: "acceptEdits" },
+    }) : null;
+    const running = other ?? instance;
+    const events = other ? recordEvents(other.adapter) : recorder;
+    try {
+      const carried = await running.adapter.sendTurn({ threadId: "t-limit-handover", text: "Carry on" });
+      expect(await events.until(e => e.type === "turn.completed" && e.turnId === carried.turnId)).toMatchObject({ ok: true });
+      expect(readFileSync(starts, "utf8").trim().split("\n")).toHaveLength(2);
+    } finally {
+      await other?.dispose();
+    }
+  }, 30_000);
+
   it("keeps native child content and usage out of the parent while preserving its activity", async () => {
     const cli = join(scratch, "native-activity.mjs");
     writeFileSync(cli, [

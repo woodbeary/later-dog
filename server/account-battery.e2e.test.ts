@@ -8,6 +8,7 @@ import { waitForExit } from "./testing/cleanup.ts";
 import { readUsage } from "./usage-ledger.ts";
 import { readJsonLines } from "./testing/json-lines.ts";
 import { restingSignedIn } from "./testing/battery-rests.ts";
+import { openSse } from "./testing/sse.ts";
 
 const MODEL = "claude-sonnet-5";
 const FIRST = { instanceId: "claude", model: MODEL };
@@ -28,11 +29,12 @@ interface BatteryFixture {
   codexCalls: () => Array<{ method: string; params: any }>;
   bookedTo: (threadId: string) => string[];
   evidence: unknown[];
+  url: string;
   restart: (beforeStart?: () => void) => Promise<void>;
 }
 
 async function withBatteryFixture(
-  options: { enabled?: boolean; secondOutOfUsage?: boolean; secondGated?: boolean; afterTool?: boolean; resetsIn?: number; gated?: boolean; scripted?: boolean; delegateBeforeLimit?: boolean; crossProvider?: boolean; signedOut?: boolean; defaultEnabled?: boolean; synthetic?: "grokAgent"; signInEnds?: boolean; slowFirst?: boolean; chiefHappy?: boolean; sessions?: boolean; firstRateLimit?: unknown },
+  options: { enabled?: boolean; secondOutOfUsage?: boolean; secondGated?: boolean; afterTool?: boolean; resetsIn?: number; gated?: boolean; scripted?: boolean; delegateBeforeLimit?: boolean; crossProvider?: boolean; signedOut?: boolean; defaultEnabled?: boolean; synthetic?: "grokAgent"; signInEnds?: boolean; slowFirst?: boolean; chiefHappy?: boolean; sessions?: boolean; firstRateLimit?: unknown; helperAtLimit?: boolean; retryScale?: number },
   check: (fixture: BatteryFixture) => Promise<void>,
 ) {
   const fixture = await launchVerificationServer({});
@@ -81,6 +83,7 @@ async function withBatteryFixture(
         FAKE_CLAUDE_PROMPTS: firstFile, FAKE_CLAUDE_TOOL_CALLS: "[]",
         ...(options.signedOut ? { FAKE_CLAUDE_AUTH: "out" } : {}),
         ...(options.afterTool ? { FAKE_CLAUDE_USAGE_LIMIT_AFTER_TOOL: "1" } : {}),
+        ...(options.helperAtLimit ? { FAKE_CLAUDE_USAGE_LIMIT_WITH_HELPER: "1", FAKE_CLAUDE_STAYS_AFTER_INPUT: "1", FAKE_CLAUDE_EXIT_DELAY_MS: "1500" } : {}),
       },
     };
     config.instances["claude-two"] = {
@@ -119,7 +122,7 @@ async function withBatteryFixture(
       const log = openSync(logPath, "a", 0o600);
       server = spawn(process.execPath, ["--experimental-strip-types", fileURLToPath(new URL("./index.ts", import.meta.url))], {
         cwd: fileURLToPath(new URL("..", import.meta.url)),
-        env: verificationServerEnvironment({}, dataDir, Number(new URL(url).port)), stdio: ["ignore", log, log],
+        env: { ...verificationServerEnvironment({}, dataDir, Number(new URL(url).port)), LATERDOG_CARRY_START_RETRY_SCALE: String(options.retryScale ?? 1) }, stdio: ["ignore", log, log],
       });
       closeSync(log);
       await expect.poll(async () => {
@@ -130,7 +133,7 @@ async function withBatteryFixture(
     const bookedTo = (threadId: string) => readUsage(dataDir, { from: new Date(Date.now() - 86_400_000), to: new Date(Date.now() + 86_400_000) })
       .filter((row) => row.threadId === threadId).map((row) => row.instanceId);
     const codexCalls = () => jsonLines(codexLog);
-    await check({ api, control, release, slowGate, dataDir, thirdPrompts: () => jsonLines(thirdFile), codexCalls, firstPrompts: () => jsonLines(firstFile), secondPrompts: () => jsonLines(secondFile), gate, bookedTo, evidence, restart });
+    await check({ url, api, control, release, slowGate, dataDir, thirdPrompts: () => jsonLines(thirdFile), codexCalls, firstPrompts: () => jsonLines(firstFile), secondPrompts: () => jsonLines(secondFile), gate, bookedTo, evidence, restart });
   } finally {
     evidence.push({ firstPrompts: jsonLines(firstFile), secondPrompts: jsonLines(secondFile) });
     const evidencePath = `${logPath}.account-battery.json`;
@@ -170,6 +173,75 @@ const lastReply = (rows: any[]) => rows.findLast((row) => row.role === "bot" && 
 const heldForOff = { kind: "needs-you", what: "Turn Claude account 1 back on", hold: { account: "Claude account 1", accountId: "claude", why: "off" } };
 const repliesAfter = (rows: any[], text: string) =>
   rows.slice(rows.findIndex((row) => row.role === "user" && row.text === text)).filter((row) => row.role === "bot" && row.kind === "text");
+
+it("carries on with account 2 when account 1 hits its limit while a helper is still running", async () => {
+  await withBatteryFixture({ helperAtLimit: true }, async (fixture) => {
+    const chat = await batteryBot(fixture, "Battery helper");
+    writeFileSync(fixture.gate, "out of usage");
+    await chat.send("WORK_THROUGH_THE_NIGHT_5K");
+    await chat.settled((rows) => lastReply(rows)?.text === "hello from account 2");
+    const rows = await chat.messages();
+    fixture.evidence.push({ afterSwitch: rows });
+    expect(switches(rows)).toHaveLength(1);
+    expect(rows.filter((row) => /still working|Trying again/.test(row.tool?.name ?? ""))).toEqual([]);
+    expect(fixture.secondPrompts()).toHaveLength(1);
+  });
+}, 90_000);
+
+const waitingRows = (rows: any[]) => rows.filter((row) => row.tool?.name?.startsWith("recovery: Couldn't carry on just yet."));
+
+async function unstartable(fixture: BatteryFixture, name: string) {
+  const chat = await batteryBot(fixture, name);
+  writeFileSync(fixture.gate, "out of usage");
+  await chat.send("CARRY_THIS_ON_2M");
+  await expect.poll(() => fixture.firstPrompts().length, { timeout: 30_000 }).toBe(1);
+  await fixture.api("PATCH", `/api/bots/${chat.bot.id}`, { computer: "cloud" });
+  writeFileSync(fixture.release, "go");
+  return chat;
+}
+
+it("carries on after all when a continuation that could not start can start again", async () => {
+  await withBatteryFixture({ gated: true, retryScale: 0.4 }, async (fixture) => {
+    const chat = await unstartable(fixture, "Battery retry");
+    await expect.poll(async () => waitingRows(await chat.messages()).length, { timeout: 30_000, interval: 100 }).toBe(1);
+    await fixture.api("PATCH", `/api/bots/${chat.bot.id}`, { computer: "off" });
+    await chat.settled((rows) => lastReply(rows)?.text === "hello from account 2");
+    const rows = await chat.messages();
+    fixture.evidence.push({ afterRetry: rows });
+    expect(rows.filter((row) => row.turnSucceeded === false)).toEqual([]);
+    expect(rows.filter((row) => row.role === "user" && row.text === "CARRY_THIS_ON_2M")).toHaveLength(1);
+  });
+}, 90_000);
+
+it("carries on after a restart that came while it was waiting to try again", async () => {
+  await withBatteryFixture({ gated: true, retryScale: 4 }, async (fixture) => {
+    const chat = await unstartable(fixture, "Battery restart");
+    await expect.poll(async () => waitingRows(await chat.messages()).length, { timeout: 30_000, interval: 100 }).toBe(1);
+    await fixture.api("PATCH", `/api/bots/${chat.bot.id}`, { computer: "off" });
+    await fixture.restart();
+    await chat.settled((rows) => lastReply(rows)?.text === "hello from account 2");
+    const rows = await chat.messages();
+    fixture.evidence.push({ afterRestart: rows });
+    expect(rows.filter((row) => row.turnSucceeded === false)).toEqual([]);
+    expect(rows.filter((row) => row.role === "user" && row.text === "CARRY_THIS_ON_2M")).toHaveLength(1);
+  });
+}, 90_000);
+
+it("tries a continuation that cannot start three more times before it says so", async () => {
+  await withBatteryFixture({ gated: true, retryScale: 0.02 }, async (fixture) => {
+    const stream = await openSse(`${fixture.url}/api/events`);
+    const buzzes = () => stream.frames.filter((frame) => frame.kind === "notify" && frame.notification?.kind === "turn-failed");
+    const chat = await unstartable(fixture, "Battery give up");
+    await chat.settled((rows) => rows.some((row) => row.turnSucceeded === false));
+    await stream.until((frame) => frame.kind === "notify" && frame.notification?.kind === "turn-failed");
+    expect(buzzes()).toEqual([expect.objectContaining({ notification: expect.objectContaining({ botId: chat.bot.id, threadId: chat.threadId }) })]);
+    stream.close();
+    const rows = await chat.messages();
+    fixture.evidence.push({ afterRetries: rows });
+    expect(waitingRows(rows)).toHaveLength(3);
+    expect(rows.filter((row) => row.turnSucceeded === false)).toHaveLength(1);
+  });
+}, 90_000);
 
 it("continues on account 2 with the conversation carried over, switches once, and stays there after account 1's reset until the person picks it", async () => {
   await withBatteryFixture({ resetsIn: 15 }, async (fixture) => {

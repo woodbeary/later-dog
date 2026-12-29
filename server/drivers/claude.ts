@@ -1192,8 +1192,9 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       }
     };
     const ownershipKey = (threadId: string) => JSON.stringify([DATA_DIR, "claude", threadId]);
+    const leaving = (session: Session) => session.closing === true && !session.turn;
     const drainSession = async (threadId: string, session: Session) => {
-      if (sessions.get(threadId) !== session || session.turn || session.helpers.running()) throw new Error("The previous engine is no longer idle.");
+      if (sessions.get(threadId) !== session || session.turn || (!session.closing && session.helpers.running())) throw new Error("The previous engine is no longer idle.");
       closeSession(threadId, "engine handoff");
       if (!await killCliTree(session.child, 2_000)) throw new Error("The previous engine stop was not confirmed.");
       let timer: ReturnType<typeof setTimeout> | undefined;
@@ -1639,7 +1640,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
         }
         if (live) {
           const changed = Object.keys(argsParts).filter((key) => live.argsParts[key] !== argsParts[key]);
-          if (live.turn || live.idleCompaction || live.helpers.running()) throw new Error("The previous engine is still working.");
+          if (!leaving(live) && (live.turn || live.idleCompaction || live.helpers.running())) throw new Error("The previous engine is still working.");
           appendNative(threadId, { dir: "out", source: "claude.session", msg: turn.sessionReset ? { close: "context reset" } : { changed } });
           const servers = changed.includes("mcpServers") ? toolServerChanges(live.argsParts.mcpServers, argsParts.mcpServers) : "";
           const groups = changed.includes("system") ? promptChanges(live.argsParts.system, argsParts.system) : "";
@@ -1838,7 +1839,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       if (!ahead) rememberTurn(threadId, turn, session.sessionId);
       warmEngines.own(ownershipKey(threadId), session, {
         adapter: adapterOwner,
-        idle: () => !session.turn && !session.idleCompaction && !session.helpers.running(),
+        idle: () => leaving(session) || (!session.turn && !session.idleCompaction && !session.helpers.running()),
         drain: () => drainSession(threadId, session),
         abandon: () => {
           notePlacement(DATA_DIR, `[engine] ${threadId.slice(0, 8)} starts a new engine: the old one's stop was not confirmed twice`);
