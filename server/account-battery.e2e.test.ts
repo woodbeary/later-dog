@@ -26,6 +26,8 @@ interface BatteryFixture {
   slowGate: string;
   dataDir: string;
   thirdPrompts: () => any[];
+  secondHookAnswers: () => any[];
+  secondDenials: () => any[];
   codexCalls: () => Array<{ method: string; params: any }>;
   bookedTo: (threadId: string) => string[];
   evidence: unknown[];
@@ -34,7 +36,7 @@ interface BatteryFixture {
 }
 
 async function withBatteryFixture(
-  options: { enabled?: boolean; secondOutOfUsage?: boolean; secondGated?: boolean; afterTool?: boolean; resetsIn?: number; gated?: boolean; scripted?: boolean; delegateBeforeLimit?: boolean; crossProvider?: boolean; signedOut?: boolean; defaultEnabled?: boolean; synthetic?: "grokAgent"; signInEnds?: boolean; slowFirst?: boolean; chiefHappy?: boolean; sessions?: boolean; firstRateLimit?: unknown; helperAtLimit?: boolean; retryScale?: number },
+  options: { enabled?: boolean; secondOutOfUsage?: boolean; secondGated?: boolean; afterTool?: boolean; resetsIn?: number; gated?: boolean; scripted?: boolean; delegateBeforeLimit?: boolean; crossProvider?: boolean; signedOut?: boolean; defaultEnabled?: boolean; synthetic?: "grokAgent"; signInEnds?: boolean; slowFirst?: boolean; chiefHappy?: boolean; sessions?: boolean; firstRateLimit?: unknown; helperAtLimit?: boolean; retryScale?: number; secondCalls?: unknown[] },
   check: (fixture: BatteryFixture) => Promise<void>,
 ) {
   const fixture = await launchVerificationServer({});
@@ -96,6 +98,10 @@ async function withBatteryFixture(
         ...(options.secondGated ? { FAKE_CLAUDE_USAGE_LIMIT_RELEASE: release } : {}),
         ...(options.signedOut ? { FAKE_CLAUDE_AUTH: "out" } : {}),
         FAKE_CLAUDE_REPLIES: JSON.stringify(["hello from account 2"]),
+        ...(options.secondCalls ? {
+          FAKE_CLAUDE_HOOKS: "1", FAKE_CLAUDE_ASK_BEFORE_TOOLS: "1", FAKE_CLAUDE_TOOL_CALLS: JSON.stringify(options.secondCalls),
+          FAKE_CLAUDE_POST_TOOL_OUTPUT: join(dataDir, "account-2-post-tool.jsonl"), FAKE_CLAUDE_DENIALS: join(dataDir, "account-2-denied.jsonl"),
+        } : {}),
       },
     };
     if (options.scripted) config.instances["chief-account"] = {
@@ -133,7 +139,8 @@ async function withBatteryFixture(
     const bookedTo = (threadId: string) => readUsage(dataDir, { from: new Date(Date.now() - 86_400_000), to: new Date(Date.now() + 86_400_000) })
       .filter((row) => row.threadId === threadId).map((row) => row.instanceId);
     const codexCalls = () => jsonLines(codexLog);
-    await check({ url, api, control, release, slowGate, dataDir, thirdPrompts: () => jsonLines(thirdFile), codexCalls, firstPrompts: () => jsonLines(firstFile), secondPrompts: () => jsonLines(secondFile), gate, bookedTo, evidence, restart });
+    await check({ url, api, control, release, slowGate, dataDir, thirdPrompts: () => jsonLines(thirdFile), codexCalls, firstPrompts: () => jsonLines(firstFile), secondPrompts: () => jsonLines(secondFile), gate, bookedTo, evidence, restart,
+      secondHookAnswers: () => jsonLines(join(dataDir, "account-2-post-tool.jsonl")), secondDenials: () => jsonLines(join(dataDir, "account-2-denied.jsonl")) });
   } finally {
     evidence.push({ firstPrompts: jsonLines(firstFile), secondPrompts: jsonLines(secondFile) });
     const evidencePath = `${logPath}.account-battery.json`;
@@ -185,6 +192,28 @@ it("carries on with account 2 when account 1 hits its limit while a helper is st
     expect(switches(rows)).toHaveLength(1);
     expect(rows.filter((row) => /still working|Trying again/.test(row.tool?.name ?? ""))).toEqual([]);
     expect(fixture.secondPrompts()).toHaveLength(1);
+  });
+}, 90_000);
+
+it("lets account 2 check the work and message both helpers that stopped with account 1, with no hold and no early end", async () => {
+  const resume = (to: string) => ({ name: "SendMessage", input: { to, message: "Carry on where you stopped." }, ok: true, output: "resumed" });
+  const secondCalls = [
+    { name: "Read", input: { file_path: "notes.txt" }, ok: true, output: "two helpers were reading ledgers" },
+    { name: "Grep", input: { pattern: "ledger" }, ok: true, output: "notes.txt" },
+    { name: "Bash", input: { command: "echo checked" }, ok: true, output: "checked" },
+    resume("a0000000000000001"),
+    resume("a0000000000000002"),
+  ];
+  await withBatteryFixture({ helperAtLimit: true, afterTool: true, secondCalls }, async (fixture) => {
+    const chat = await batteryBot(fixture, "Battery resumer");
+    writeFileSync(fixture.gate, "out of usage");
+    await chat.send("READ_BOTH_LEDGERS_7Q");
+    await chat.settled((rows) => lastReply(rows)?.text === "hello from account 2");
+    expect(fixture.secondPrompts()).toHaveLength(1);
+    expect(promptText(fixture.secondPrompts()[0])).toContain("do not start a stopped helper over");
+    expect(fixture.secondDenials()).toEqual([]);
+    expect(fixture.secondHookAnswers().map((answer) => answer.tool)).toEqual(secondCalls.map((call) => call.name));
+    expect(fixture.secondHookAnswers().filter((answer) => answer.hook.includes('"continue":false'))).toEqual([]);
   });
 }, 90_000);
 

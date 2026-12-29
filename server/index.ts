@@ -11313,6 +11313,7 @@ async function startTurn(
         questions: threadId === bot.threadId && Date.now() - (bot.createdAt ?? 0) < DOG_SETUP_QUESTIONS_MS,
         replyFirst: opensWithLine,
         handOff: fromPerson && !fromLocalTool && instance.adapter.capabilities.backgroundWork === true && instance.driverKind === "claudeAgent",
+        carriesOnWork: opts?.carriesOnWork === true,
       });
       handoffs.dispatching(threadId, dispatchClaimId, dispatchContext.handoff);
       if (dispatchContext.rebuilt) noteShortened("rebuild", { botId: bot.id, threadId },

@@ -23,6 +23,10 @@ export function claudeTaskState(value: unknown): NativeActorState | undefined {
   return undefined;
 }
 
+export function claudeAgentId(actor: NativeActor): string | undefined {
+  return actor.kind === "subagent" && /^claude-(?:task|unattributed)-/.test(actor.id) ? actor.nativeId : undefined;
+}
+
 export function claudeChildMessage(value: unknown): boolean {
   const event = fields(value);
   return Boolean(string(event.parent_tool_use_id) || string(event.agent_id));

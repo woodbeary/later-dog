@@ -61,6 +61,28 @@ describe("the shape of a turn the person started", () => {
     expect(shape.facts("t")).toMatchObject({ handedOff: true, rounds: 3 });
   });
 
+  it("never holds a message to a helper as a third round of its own, and counts it as the work being handed on", () => {
+    const shape = new TurnShape();
+    shape.begin("t", { replyFirst: true, handOff: true });
+    shape.replied("t");
+    for (const tool of ["Read", "Grep"]) {
+      expect(shape.beforeTool("t", pre(tool))).toBeNull();
+      shape.afterTool("t", post());
+    }
+    expect(shape.beforeTool("t", pre("SendMessage", { to: "helper-1", message: "carry on" }))).toBeNull();
+    expect(shape.facts("t")).toMatchObject({ handedOff: true, rounds: 2, held: 0 });
+    expect(shape.beforeTool("t", pre("SendMessage", { to: "helper-2", message: "carry on" }))).toBeNull();
+    expect(shape.beforeTool("t", pre("Edit"))).toBeNull();
+  });
+
+  it("still asks for the first reply before a message to a helper", () => {
+    const shape = new TurnShape();
+    shape.begin("t", { replyFirst: true, handOff: true, carriesOnWork: true });
+    expect(reason(shape.beforeTool("t", pre("SendMessage", { to: "helper-1" })))).toBe(REPLY_FIRST_HELD);
+    shape.replied("t");
+    expect(shape.beforeTool("t", pre("SendMessage", { to: "helper-1" }))).toBeNull();
+  });
+
   it("asks for a line about the hand-off only while the person has not heard from the dog in this turn", () => {
     const quiet = new TurnShape();
     quiet.begin("t", { replyFirst: false, handOff: true });
@@ -98,6 +120,24 @@ describe("the shape of a turn the person started", () => {
     expect(HELPER_WORKING_AFTER_REPLY).toMatch(/end your turn now without another message/i);
     shape.end("t");
     expect(shape.afterTool("t", started)).toBeNull();
+  });
+
+  it("lets a turn that carries on stopped work resume every helper without a hand-off hold or an early end", () => {
+    const shape = new TurnShape();
+    shape.begin("t", { replyFirst: true, handOff: true, questions: false, carriesOnWork: true });
+    shape.replied("t");
+    for (const tool of ["Read", "Grep", "Bash", "Edit"]) {
+      expect(shape.beforeTool("t", pre(tool))).toBeNull();
+      expect(shape.afterTool("t", post({ tool_name: tool }))).toBeNull();
+    }
+    for (const to of ["helper-1", "helper-2"]) {
+      expect(shape.beforeTool("t", pre("SendMessage", { to }))).toBeNull();
+      expect(shape.afterTool("t", post({ tool_name: "SendMessage", tool_input: { to, message: "carry on" } }))).toBeNull();
+    }
+    expect(shape.beforeTool("t", pre("Agent", { prompt: "finish it", run_in_background: true }))).toBeNull();
+    expect(shape.afterTool("t", post({ tool_name: "Agent", tool_input: { prompt: "finish it", run_in_background: true } }))).toBeNull();
+    expect(shape.beforeTool("t", pre("Agent", { prompt: "check it" }))).toBeNull();
+    expect(shape.facts("t")).toMatchObject({ held: 0, rounds: 0 });
   });
 
   it("leaves a turn that only carries a routine without the note", () => {

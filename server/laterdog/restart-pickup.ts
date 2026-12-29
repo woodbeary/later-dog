@@ -3,6 +3,7 @@ import type { WireMessage } from "../../shared/wire.ts";
 import { isRepeatedCallLine } from "../repeat-detector.ts";
 import { fileListLedger } from "./list-ledger.ts";
 import { endsOnPromise } from "./promise-nudge.ts";
+import { STOPPED_HELPERS_NOTE } from "./resume-helpers.ts";
 
 type Message = WireMessage;
 type NewMessage = Omit<Message, "id" | "at">;
@@ -40,7 +41,8 @@ const STOPPED_BY: Record<PickupCause, string> = {
 export function restartPickupPrompt(text: string, cause: PickupCause = "restart"): string {
   return `[${STOPPED_BY[cause]} while you were working on the person's message below, so your turn stopped partway. ` +
     "This note is from later.dog, not typed by the person. Anything it already did (files written, commands run) is still in place, but its tool results may not be in this session. " +
-    "Check the current state before you repeat anything, then carry on and finish with one clear answer.]\n\n" + text;
+    "Check the current state before you repeat anything, then carry on and finish with one clear answer. " +
+    `${STOPPED_HELPERS_NOTE}]\n\n` + text;
 }
 
 export function pickingUpNotice(name: string, cause: PickupCause = "restart"): string {
