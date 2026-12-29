@@ -8520,6 +8520,7 @@ function runningTurnInstance(bot: BotRecord | null | undefined, threadId: string
 
 function followAccountPick(threadId: string, after: ModelSelection): void {
   accountBattery.pin(threadId, after.instanceId);
+  configBroadcasts.soon("config");
 }
 
 function providerTransitionForTurn(
@@ -9219,7 +9220,7 @@ bus.subscribe(guardTurnEnd((event: RuntimeEvent) => {
       break;
     case "turn.completed": {
       const execution = executionEvidence.complete(event);
-      if (execution && store.botByThread(event.threadId)) accountBattery.noteRan(event.threadId, execution.providerInstanceId, execution.reportedModel ?? execution.dispatched.model);
+      if (execution && store.botByThread(event.threadId)) accountBattery.noteRan(event.threadId, execution.providerInstanceId, execution.reportedModel ?? execution.dispatched.model, { picked: execution.selected });
       if (event.turnId) {
         const key = tapbackTurnKey(event.threadId, event.turnId);
         reactedTurns.delete(key);
@@ -19838,6 +19839,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise
       if (!bot) return json(res, 404, { error: "no such bot" });
       store.patchTask(bot.id, selected.threadId, { modelSelection: undefined,
         ...hostedModels?.resetTask(selected.modelSelection, checked.selection) });
+      configBroadcasts.soon("config");
       return json(res, 200, { bot: wireBot(bot) });
     }
     m = path.match(/^\/api\/bots\/([\w-]+)\/read$/);
@@ -20330,8 +20332,11 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise
       if (!bot) return json(res, 404, { error: "no such bot" });
       if (body.memoryUpkeep === false || body.memoryEnabled === false) memoryUpkeep.dropBot(bot.id);
       if (computerSpecified && requestedComputer !== undefined) store.clearAutoSurfacePins(m[1], requestedComputer);
-      if (normalizedSelection && selectedTask) store.patchTask(bot.id, selectedTask.threadId, { modelSelection: undefined,
-        ...hostedModels?.resetTask(selectedTask.modelSelection, normalizedSelection) });
+      if (normalizedSelection && selectedTask) {
+        store.patchTask(bot.id, selectedTask.threadId, { modelSelection: undefined,
+          ...hostedModels?.resetTask(selectedTask.modelSelection, normalizedSelection) });
+        configBroadcasts.soon("config");
+      }
       if (existingBot && (bot.browserProfile !== beforeBrowserProfile || bot.browser !== beforeBrowserEnabled)) {
         browserLive.closeForBot(bot.id);
         if (beforeBrowserProfile === "guest" && (bot.browserProfile !== "guest" || bot.browser === false)) {
