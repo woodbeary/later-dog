@@ -6797,7 +6797,7 @@ const screenChecks = createScreenChecks(({ botId, ...fields }) => noteDiagnostic
 const watchesInputs = (botId: string) => settledInputsEnabled(cfg) && (computersSelected() || screenOnBox(botId));
 const helperBoard = new HelperBoard();
 const nativeRunStore = new NativeRunStore(nativeRunDatabase);
-nativeRunStore.recoverInterrupted();
+const helpersCutByRestart = nativeRunStore.recoverInterrupted();
 const nativeRunPublisher = new NativeRunPublisher(run => broadcast({ kind: "native.run.updated", threadId: run.threadId, run }));
 const nativeRuns = new NativeRunProjector(nativeRunStore, run => nativeRunPublisher.publish(run), threadId => {
   const bot = store.botByThread(threadId);
@@ -7034,6 +7034,11 @@ const restartPickupHost: RestartPickupHost = {
   busy: (botId, threadId) => threadBusy(botId, threadId),
   routine: (threadId, at) => Boolean(routines?.runDuring(threadId, at)),
   carriesOnAfterLimit: () => accountBattery.enabled,
+  cutHelpers: (threadId) => {
+    const helpers = helpersCutByRestart.get(threadId) ?? [];
+    helpersCutByRestart.delete(threadId);
+    return helpers;
+  },
   append: (threadId, message) => store.appendMessage(threadId, message),
   patch: (threadId, messageId, patch) => store.patchMessage(threadId, messageId, patch),
   start: async (botId, threadId, prompt, requestMessageId) => {
@@ -23911,6 +23916,7 @@ server.listen(PORT, "127.0.0.1", async () => {
   }).finally(() => {
     pickingUpAfterRestart = false;
     awaitingPickup.clear();
+    helpersCutByRestart.clear();
     drainHeldWork();
     finishRestartPickup();
   });

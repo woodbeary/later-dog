@@ -23,7 +23,10 @@ import {
   tooOldLine,
   type InflightTurn,
   type RestartPickupHost,
+  carryingHelpersNotice,
+  helpersStoppedLine,
 } from "./restart-pickup.ts";
+import { tellsToResumeHelpers } from "./resume-helpers.ts";
 
 const NOW = 10_000_000;
 let nextId = 0;
@@ -295,6 +298,77 @@ function pickupHost(paths: Record<string, WireMessage[]>, overrides: Partial<Res
 }
 
 const turn = (threadId: string): InflightTurn => ({ threadId, botId: "bot-1", since: NOW - 120_000 });
+
+describe("helpers a restart cut off after the reply was sent", () => {
+  const helpers = ["Build the parser", "Write the tests"];
+  const replied = () => [ask(), say("Two helpers are on it.")];
+
+  it("carries them on, and only for the owner's own dog", () => {
+    expect(plan(replied(), { cutHelpers: helpers })).toMatchObject({ kind: "helpers", helpers });
+    expect(plan(replied())).toEqual({ kind: "none", why: "answered" });
+    expect(plan(replied(), { cutHelpers: helpers, owner: false })).toEqual({ kind: "none", why: "answered" });
+  });
+
+  it("does not call a note from another dog a reply, so the cut-off turn is picked up", () => {
+    const note = message({ role: "bot", kind: "activity", tool: { name: "Message from Rex", ok: true }, comm: { groupId: "g", withBotId: "rex", withName: "Rex", withColor: "blue", direction: "from" } });
+    const letter = message({ role: "bot", kind: "text", text: "@Scout the sheet is ready.", from: { botId: "rex", name: "Rex", color: "blue" }, roomRequest: { id: "r1", phase: "request" } });
+    expect(answeredSince([note, letter])).toBe(false);
+    expect(plan([ask(), note, letter])).toMatchObject({ kind: "resume" });
+    expect(plan([ask(), midTurn("Looking."), note, letter])).toMatchObject({ kind: "resume" });
+    expect(plan([ask(), midTurn("Two helpers are on it."), note, letter], { cutHelpers: helpers })).toMatchObject({ kind: "helpers" });
+  });
+
+  it("tells a dog that had already written not to repeat it, and one that had not to carry on", () => {
+    expect(plan([ask(), midTurn("Two helpers are on it.")], { cutHelpers: helpers })).toMatchObject({ kind: "helpers" });
+    expect(plan([ask(), step()], { cutHelpers: helpers })).toMatchObject({ kind: "resume" });
+  });
+
+  it("leaves helpers alone once the message is old, and says what to do", () => {
+    expect(plan(replied(), { cutHelpers: helpers, now: NOW + 3 * 24 * 60 * 60_000 })).toMatchObject({ kind: "explain", line: helpersStoppedLine("Scout") });
+  });
+
+  it("drops a waiting retry once the dog has spoken again", async () => {
+    const paths = { t1: replied() };
+    let starts = 0;
+    const { host, timers } = pickupHost(paths, {
+      cutHelpers: () => helpers,
+      start: async () => { starts += 1; throw Object.assign(new Error("busy"), { code: "thread_limit" }); },
+    });
+    await pickUpAfterRestart(host, [turn("t1")]);
+    paths.t1.push(say("Both are going again.", "turn-2"));
+    timers.shift()!();
+    await Promise.resolve();
+    expect(starts).toBe(1);
+  });
+
+  it("stops carrying them on after enough restarts and says what to do", () => {
+    const tried = () => message({ role: "bot", kind: "activity", tool: { name: "recovery: carried on", ok: true, pickup: "restart" } });
+    expect(plan([...replied(), tried(), tried()], { cutHelpers: helpers, planned: true })).toMatchObject({ kind: "helpers" });
+    expect(plan([...replied(), tried(), tried(), tried()], { cutHelpers: helpers, planned: true })).toMatchObject({ kind: "explain", line: helpersStoppedLine("Scout") });
+    expect(plan([...replied(), tried()], { cutHelpers: helpers })).toMatchObject({ kind: "explain" });
+  });
+
+  it("starts a turn that names them and tells the dog to resume them, even once it waited for a free slot", async () => {
+    const paths = { t1: replied() };
+    let free = false;
+    const prompts: string[] = [];
+    const { host, timers } = pickupHost(paths, {
+      cutHelpers: () => helpers,
+      start: async (_botId, _threadId, prompt) => {
+        if (!free) throw Object.assign(new Error("busy"), { code: "thread_limit" });
+        prompts.push(prompt);
+      },
+    });
+    expect(await pickUpAfterRestart(host, [turn("t1")])).toEqual([{ threadId: "t1", kind: "waiting", sourceId: paths.t1[0]!.id }]);
+    expect(paths.t1.at(-1)!.tool?.name).toBe(`recovery: ${carryingHelpersNotice("Scout")}`);
+    free = true;
+    timers.shift()!();
+    await Promise.resolve();
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0]).toContain('"Build the parser", "Write the tests"');
+    expect(tellsToResumeHelpers(prompts[0]!)).toBe(true);
+  });
+});
 
 describe("picking messages up after a restart", () => {
   it("starts the cut-off turn again on the same message and says so in one line", async () => {

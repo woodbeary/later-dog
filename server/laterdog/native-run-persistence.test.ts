@@ -72,6 +72,21 @@ describe("native run persistence across process restart and backup", () => {
     expect(recovered.actors.find(actor => actor.id === "child")).toMatchObject({ state: "stopped", endedAt: expect.any(Number) });
   });
 
+  it("names the background helpers a restart closed, for the chat they belonged to", () => {
+    const directory = mkdtempSync(join(tmpdir(), "laterdog-native-persist-"));
+    directories.push(directory);
+    const path = join(directory, "messages.db");
+    const first = new NativeRunProjector(connect(path), () => {});
+    const actor = (id: string, label: string, state: "running" | "done", background: boolean) =>
+      first.observe(observed("chat", "turn-helpers", { kind: "actor", actor: { id, parentId: "parent", kind: "subagent", label, state, background, startedAt: 1000 } }));
+    actor("one", "Build the parser", "running", true);
+    actor("two", "Read the docs", "done", true);
+    actor("three", "Quick look", "running", false);
+    open.splice(0).forEach(database => database.close());
+    expect(connect(path).recoverInterrupted()).toEqual(new Map([["chat", ["Build the parser"]]]));
+    expect(connect(path).recoverInterrupted()).toEqual(new Map());
+  });
+
   it("closes, when the home starts, runs an interrupted turn left showing as running", () => {
     const directory = mkdtempSync(join(tmpdir(), "laterdog-native-persist-"));
     directories.push(directory);
