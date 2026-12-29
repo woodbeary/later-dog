@@ -293,12 +293,12 @@ const stateSchema = z.object({
 });
 type BatteryState = z.output<typeof stateSchema>;
 
-export interface TurnRun {
-  since?: string;
-  picked?: { instanceId: string; model: string };
+export interface PickedModel {
+  instanceId: string;
+  model: string;
 }
 
-const samePick = (a: { instanceId: string; model: string }, b: { instanceId: string; model: string }): boolean =>
+const samePick = (a: PickedModel, b: PickedModel): boolean =>
   a.instanceId === b.instanceId && sameModelId(a.model, b.model);
 
 const emptyState = (): BatteryState => ({ version: 1, resting: {}, away: {}, placed: {}, ran: {}, chose: {}, credited: {} });
@@ -1049,7 +1049,7 @@ export class AccountBattery {
     return choiceReadyAt(this.choiceInput(selection, accounts, threadId));
   }
 
-  status(accounts: readonly BatteryAccount[], selectionOf?: (threadId: string) => ModelSelection | undefined, running: Iterable<readonly [string, Ran & TurnRun]> = []): BatteryStatus {
+  status(accounts: readonly BatteryAccount[], selectionOf?: (threadId: string) => ModelSelection | undefined, running: Iterable<readonly [string, Ran & { picked?: PickedModel }]> = []): BatteryStatus {
     const config = this.options.config();
     const resting: BatteryStatus["resting"] = {};
     const modelResting: BatteryStatus["modelResting"] = {};
@@ -1065,14 +1065,14 @@ export class AccountBattery {
     const fromNextMessage: BatteryStatus["fromNextMessage"] = {};
     const ranModel: BatteryStatus["ranModel"] = {};
     if (selectionOf) {
-      const ran = new Map<string, TurnRun & Ran>(Object.entries(this.state.ran)
+      const ran = new Map<string, Ran & { picked?: PickedModel }>(Object.entries(this.state.ran)
         .filter(([threadId, last]) => !this.pickedSince(threadId, last.at))
         .map(([threadId, last]) => [threadId, { on: last.on, model: last.model, picked: last.picked }]));
       for (const [threadId, now] of running) ran.set(threadId, now);
       for (const [threadId, last] of ran) {
         const chosen = selectionOf(threadId);
         if (!chosen) continue;
-        const stale = Boolean(last.picked && !samePick(last.picked, chosen)) || (last.since !== undefined && this.pickedSince(threadId, last.since));
+        const stale = !last.picked || !samePick(last.picked, chosen);
         if (!stale && last.on === chosen.instanceId && !sameModelId(last.model, chosen.model)) ranModel[threadId] = last.model;
         const shown = shownRoute(this.decide(chosen, accounts, threadId), chosen, last);
         if (!shown) continue;
@@ -1293,11 +1293,10 @@ export class AccountBattery {
     this.persist();
   }
 
-  noteRan(threadId: string, on: string, model: string, run: Pick<TurnRun, "picked"> = {}): void {
+  noteRan(threadId: string, on: string, model: string, picked: PickedModel): void {
     const last = this.state.ran[threadId];
-    const picked = run.picked && { instanceId: run.picked.instanceId, model: run.picked.model };
-    if (last?.on === on && last.model === model && !this.pickedSince(threadId, last.at) && (!picked || (last.picked && samePick(last.picked, picked)))) return;
-    this.state.ran[threadId] = { on, model, at: new Date(this.now()).toISOString(), ...(picked ? { picked } : {}) };
+    if (last?.on === on && last.model === model && last.picked && samePick(last.picked, picked) && !this.pickedSince(threadId, last.at)) return;
+    this.state.ran[threadId] = { on, model, at: new Date(this.now()).toISOString(), picked: { instanceId: picked.instanceId, model: picked.model } };
     const all = Object.entries(this.state.ran);
     if (all.length > MAX_RAN) {
       all.sort((a, b) => a[1].at.localeCompare(b[1].at));

@@ -22,9 +22,9 @@ describe("execution evidence", () => {
   it("tells where each running turn is going, by the account and model the provider reported over the dispatch", () => {
     const tracker = new ExecutionEvidenceTracker();
     tracker.dispatch("thread", selected, dispatched);
-    expect(tracker.running()).toEqual([["thread", { on: "codex", model: "actual", since: expect.any(String), picked: { instanceId: "claude", model: "selected" } }]]);
+    expect(tracker.running()).toEqual([["thread", { on: "codex", model: "actual", picked: { instanceId: "claude", model: "selected" } }]]);
     tracker.observe(event({ type: "session.started", turnId: "turn", model: "provider-model", providerInstanceId: "codex-two" }));
-    expect(tracker.running()).toEqual([["thread", { on: "codex-two", model: "provider-model", since: expect.any(String), picked: { instanceId: "claude", model: "selected" } }]]);
+    expect(tracker.running()).toEqual([["thread", { on: "codex-two", model: "provider-model", picked: { instanceId: "claude", model: "selected" } }]]);
     tracker.complete(event({ type: "turn.completed", turnId: "turn", ok: true }) as Extract<RuntimeEvent, { type: "turn.completed" }>);
     expect(tracker.running()).toEqual([]);
   });

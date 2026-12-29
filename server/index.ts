@@ -8520,7 +8520,6 @@ function runningTurnInstance(bot: BotRecord | null | undefined, threadId: string
 
 function followAccountPick(threadId: string, after: ModelSelection): void {
   accountBattery.pin(threadId, after.instanceId);
-  configBroadcasts.soon("config");
 }
 
 function providerTransitionForTurn(
@@ -9220,7 +9219,7 @@ bus.subscribe(guardTurnEnd((event: RuntimeEvent) => {
       break;
     case "turn.completed": {
       const execution = executionEvidence.complete(event);
-      if (execution && store.botByThread(event.threadId)) accountBattery.noteRan(event.threadId, execution.providerInstanceId, execution.reportedModel ?? execution.dispatched.model, { picked: execution.selected });
+      if (execution && store.botByThread(event.threadId)) accountBattery.noteRan(event.threadId, execution.providerInstanceId, execution.reportedModel ?? execution.dispatched.model, execution.selected);
       if (event.turnId) {
         const key = tapbackTurnKey(event.threadId, event.turnId);
         reactedTurns.delete(key);
@@ -11297,7 +11296,7 @@ async function startTurn(
       if (deskPrompts && threadId === bot.threadId && INCLUDED_AI_INSTANCES.includes(instanceId)) deskPrompts.remember(threadId, { instanceId, model, system: prompt.stable || prompt.text });
       const fromPerson = commsDepth === 0 && !coordinationNode && !opts?.automationSource && !opts?.unattended;
       const opensWithLine = fromPerson && !fromLocalTool && !opts?.carryingOn;
-      executionEvidence.dispatch(threadId, (store.projectBotForTask(bot.id, threadId) ?? bot).modelSelection, { instanceId, model, effort, ...(fast ? { fast: true } : {}) });
+      executionEvidence.dispatch(threadId, (picked ?? bot).modelSelection, { instanceId, model, effort, ...(fast ? { fast: true } : {}) });
       runningTurnEngines.set(threadId, instance);
       const dispatchedConfig = sessionConfig(liveBot?.soul ?? bot.soul);
       if (strictResume && !(opts?.cardContinuation && continuingRoutine) && dispatchedConfig !== plannedConfig) dispatchContext = decideContext(dispatchedConfig);
