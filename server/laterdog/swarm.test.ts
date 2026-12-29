@@ -185,9 +185,9 @@ describe("SwarmBook", () => {
   });
 });
 
-type Turn = { botId: string; text: string; threadId: string; settle?: (ran?: boolean) => void; card?: boolean };
+type Turn = { botId: string; text: string; threadId: string; settle?: (ran?: boolean) => void; card?: boolean; unattended?: boolean };
 
-function fakeHome(dataDir: string, swarm: { parallel: number; perSwarm: number }, dogLimit = 100, refuse: (threadId: string) => boolean = () => false, lazyBusy = false, held?: (startedAt: number) => boolean) {
+function fakeHome(dataDir: string, swarm: { parallel: number; perSwarm: number }, dogLimit = 100, refuse: (threadId: string) => boolean = () => false, lazyBusy = false, held?: (startedAt: number) => boolean, unattended?: (threadId: string) => boolean) {
   saveSwarmSetting(dataDir, { enabled: true, ...swarm });
   const dog = { id: "dog", name: "Olive", threadId: "main", modelSelection: { instanceId: "a", model: "claude-haiku-5-5" }, accountPinned: false };
   type Row = { role: string; kind: string; text?: string; at: number; turnTerminal?: boolean; turnSucceeded?: boolean; tool?: { name: string; ok: boolean } };
@@ -231,13 +231,14 @@ function fakeHome(dataDir: string, swarm: { parallel: number; perSwarm: number }
       if (lazyBusy) await Promise.resolve();
       task.busy = true;
       peak = Math.max(peak, running());
-      turns.push({ botId, text, threadId: opts.threadId, ...(opts.onTurnSettled ? { settle: opts.onTurnSettled } : {}), ...(opts.cardContinuation ? { card: true } : {}) });
+      turns.push({ botId, text, threadId: opts.threadId, ...(opts.onTurnSettled ? { settle: opts.onTurnSettled } : {}), ...(opts.cardContinuation ? { card: true } : {}), ...(opts.unattended ? { unattended: true } : {}) });
     },
     threadBusy: (_bot, threadId) => tasks.get(threadId)?.busy === true,
     markInternalTurn: () => undefined,
     capabilityActive: () => true,
     dogThreadLimit: () => dogLimit,
     ...(held ? { held } : {}),
+    ...(unattended ? { unattended } : {}),
   });
   const finish = (turn: Turn, reply?: string) => {
     const task = tasks.get(turn.threadId)!;
@@ -434,6 +435,19 @@ describe("installSwarm", () => {
       await vi.advanceTimersByTimeAsync(60_000);
     }
     expect(home.wiring.book.open()[0]!.parts[0]!.state).toBe("running");
+    home.wiring.stop();
+  });
+
+  it("starts a part as unattended once its chat is, so what it does still waits for the owner", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: false });
+    const marked = new Set<string>();
+    const home = fakeHome(temp(), { parallel: 1, perSwarm: 1 }, 100, () => false, false, undefined, (threadId) => marked.has(threadId));
+    home.wiring.book.create("dog", "main", input(2));
+    home.wiring.pump();
+    marked.add("main");
+    home.finish(home.turns[0]!, "fine");
+    await vi.advanceTimersByTimeAsync(11_000);
+    expect(home.turns.slice(0, 2).map((turn) => turn.unattended === true)).toEqual([false, true]);
     home.wiring.stop();
   });
 

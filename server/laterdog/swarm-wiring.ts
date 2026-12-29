@@ -12,6 +12,7 @@ import { startedFromTask } from "./dog-tasks.ts";
 import type { MachineSizeBook } from "./machine-size.ts";
 import { notePlacement } from "./engine-placement.ts";
 import { reportAnswered, reportSender } from "./report-delivery.ts";
+import type { SwarmHold } from "./swarm-hold.ts";
 import {
   gatherLine, gatherText, interimDue, KEPT_FOR_PERSON, nextLaunches, OPEN_SWARMS_PER_DOG, partSelection, QUIET_PART_MS, saveSwarmSetting, startedSwarmWords, SwarmBook,
   swarmChosen, swarmSetting, SWARM_SETTLE_RETRIES_MS, SWARM_TOO_MANY, SWARM_WATCH_MS, takesSwarmSlot, type Limits, type SwarmPart, type SwarmRecord,
@@ -41,6 +42,7 @@ export interface SwarmWiring {
   dogThreadLimit: () => number;
   changed?: (parentThreadId: string) => void;
   held?: (startedAt: number) => boolean;
+  turnHold?: (threadId: string) => SwarmHold | undefined;
   now?: () => number;
 }
 
@@ -265,6 +267,7 @@ export function installSwarm(deps: SwarmWiring) {
     active: deps.capabilityActive,
     chosen: (sender) => swarmChosen(swarmSetting(dataDir), sender.id),
     insideTask: (sender, threadId) => startedFromTask(store.taskByThread(sender.id, threadId)?.openedBy, sender.id),
+    turnHold: (threadId) => deps.turnHold?.(threadId),
     start,
   }));
   ROUTES.push(createSwarmSettingRoutes({

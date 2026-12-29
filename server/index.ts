@@ -148,6 +148,7 @@ import { createPhonePerformanceRoutes } from "./routes/phone-perf.ts";
 import { createDogTaskRoute } from "./routes/dog-tasks.ts";
 import { installTaskReturns } from "./laterdog/task-returns.ts";
 import { personWroteIn, writtenByDog } from "./laterdog/child-work.ts";
+import { swarmHeldText, swarmHold } from "./laterdog/swarm-hold.ts";
 import { installSwarm, swarmOn } from "./laterdog/swarm-wiring.ts";
 import { briefStep, pageViewOf, SHOWN_PAGE_ROW_CAP, shownPageReached, shownPageStart, type PageView } from "./message-pages.ts";
 import { requestedPageSize, snapshotPageSize } from "./laterdog/snapshot-page.ts";
@@ -11258,6 +11259,7 @@ async function startTurn(
       const conversation = conversationText(threadId, providerText);
       turnPhases.mark(threadId, "recent work");
       const swarm = Boolean(integrations.agents) && swarmOn(DATA_DIR, store, bot.id, threadId);
+      const swarmHeld = swarm ? swarmTurnHold(threadId) : undefined;
       const prompt = buildSystemPrompt(persona, liveBot?.soul ?? bot.soul ?? "", [
         ...guidanceParts({ engine: guidanceEngine(instance.driverKind), replaysTranscript: instance.adapter.capabilities.replaysTranscript === true, agents: Boolean(integrations.agents), swarm, model, modelName: shownModelName(instance.instanceId, model), role: { main: bot.id === store.mainBotId(), title: bot.title },
           background: instance.adapter.capabilities.backgroundWork === true, conversation, kit: homeKit({
@@ -11289,6 +11291,7 @@ async function startTurn(
         { id: "skills", label: "Skills index", text: skillsText },
         { id: "skill-instructions", label: "Skill instructions", text: skillInstructions },
         { id: "webhook", label: "Webhook provenance", text: opts?.automationSource === "webhook" ? WEBHOOK_PROMPT : "" },
+        { id: "swarm-held", label: "Swarm", text: swarmHeld ? `\n\n${swarmHeldText(swarmHeld)}` : "" },
         { id: "mentions", label: "Mentions", text: mentionPrompt(tagged) },
       ], cfg.profile?.name);
       turnPhases.mark(threadId, "prompt");
@@ -11317,7 +11320,7 @@ async function startTurn(
         replyFirst: opensWithLine,
         dogWrote,
         handOff: fromPerson && !dogWrote && !fromLocalTool && instance.adapter.capabilities.backgroundWork === true && instance.driverKind === "claudeAgent",
-        swarm,
+        swarm: swarm && !swarmHeld,
       });
       handoffs.dispatching(threadId, dispatchClaimId, dispatchContext.handoff);
       if (dispatchContext.rebuilt) noteShortened("rebuild", { botId: bot.id, threadId },
@@ -11646,6 +11649,16 @@ function routineTargetState(botId: string, run?: Pick<RoutineRun, "webhookId">):
 
 function routineTurn(threadId: string): boolean {
   return Boolean(routineRunForTurn(threadId) || directRequestOwners.get(threadId)?.automation);
+}
+
+function swarmTurnHold(threadId: string) {
+  return swarmHold({
+    requests: () => roomHandoffs.nodes.values(),
+    rootOf: (request) => roomHandoffs.root(request),
+    joining: (requestId) => joiningPeers.has(requestId),
+    unasked: (id) => routineTurn(id) || isUnattended(id),
+    path: (id) => store.activePath(id),
+  }, threadId);
 }
 
 function routineSourceThread(run: RoutineRun): string | null {
@@ -15417,7 +15430,7 @@ INTERNAL_ROUTES.push(createDogTaskRoute({
   }),
   returns: taskReturns,
 }));
-const swarms = installSwarm({ report: (botId, threadId, start) => journaledWake({ source: "helper-report", botId, threadId, trigger: "helpers", rule: "final-report" }, start), dataDir: DATA_DIR, store, machineSizes, threadStarters, accountBattery, batteryAccounts, openerFrom, startTurn, threadBusy, helping: helpersAtWork, waiting: accountWait, stopped: stoppedByPerson, markInternalTurn, unattended: isUnattended, capabilityActive: (capability) => internalCapabilityIsActive(capability as InternalCapability), dogThreadLimit: () => maxConcurrentBotThreads(cfg), changed: announceHelpersChanged, held: safeMode.holds });
+const swarms = installSwarm({ turnHold: swarmTurnHold, report: (botId, threadId, start) => journaledWake({ source: "helper-report", botId, threadId, trigger: "helpers", rule: "final-report" }, start), dataDir: DATA_DIR, store, machineSizes, threadStarters, accountBattery, batteryAccounts, openerFrom, startTurn, threadBusy, helping: helpersAtWork, waiting: accountWait, stopped: stoppedByPerson, markInternalTurn, unattended: isUnattended, capabilityActive: (capability) => internalCapabilityIsActive(capability as InternalCapability), dogThreadLimit: () => maxConcurrentBotThreads(cfg), changed: announceHelpersChanged, held: safeMode.holds });
 const helpersOutsideSwarms = helpersWorkingIn;
 helpersWorkingIn = (threadId) => helpersOutsideSwarms(threadId) + swarms.runningFrom(threadId);
 const childStop: ChildStopHost = {

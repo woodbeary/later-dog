@@ -33,7 +33,7 @@ export function askFirstSystemPrompt(rules: unknown): string {
     : "";
 }
 
-const VOLATILE_SECTIONS = new Set(["memory", "niche", "mentions", "outstanding", "recent", "availability", "today", "connected", "user-profile", "assignment", "plan", "routine-execution", "webhook"]);
+const VOLATILE_SECTIONS = new Set(["memory", "niche", "mentions", "outstanding", "recent", "availability", "today", "connected", "user-profile", "assignment", "plan", "routine-execution", "webhook", "swarm-held"]);
 
 export const VOICE_PROMPT = `\n\n${REPLY_STYLE}`;
 

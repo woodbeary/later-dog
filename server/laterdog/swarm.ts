@@ -234,6 +234,8 @@ export function gatherText(records: readonly SwarmRecord[], now: number, interim
   return `${head}${body}`;
 }
 
+export const isGatherLine = (name: string | undefined): boolean => /^Swarm (?:results in|parts waiting): /.test(name ?? "");
+
 export function gatherLine(records: readonly SwarmRecord[], interim = false): string {
   const total = records.reduce((sum, record) => sum + record.parts.length, 0);
   const done = records.reduce((sum, record) => sum + record.parts.filter((part) => part.state === "done").length, 0);
