@@ -201,6 +201,46 @@ describe("jobs a dog left running on its computer", () => {
     expect(jobs.unannounced().map((j) => j.end.how)).toEqual(["lost"]);
   });
 
+  it("ends a job the computer restarted under as cut off, on two readings in a row, and leaves it for the dog to be told", async () => {
+    const file = join(dir, "cut.json");
+    const jobs = new ComputerJobs(file, { now: () => 2_000 });
+    jobs.started(job({ durable: true }));
+    const cut = probe({ liveness: async () => "cut" });
+    expect(await jobs.check(cut)).toEqual([]);
+    expect(await jobs.check(cut)).toEqual(["abcd1234"]);
+    const [done] = new ComputerJobs(file).unannounced();
+    expect(done.end).toEqual({ how: "lost", restarted: true, at: 2_000 });
+    expect(whyNotWoken(done)).toBeNull();
+  });
+
+  it("starts the count of a restart again after a reading that says otherwise, and keeps a command seen dead before the restart an ordinary loss", async () => {
+    const jobs = new ComputerJobs(null, { now: () => 2_000 });
+    jobs.started(job());
+    const cut = probe({ liveness: async () => "cut" });
+    for (const between of [probe(), probe({ liveness: async () => "unsure" }), probe({ computer: async () => ({ state: "unsure" }) })]) {
+      expect(await jobs.check(cut)).toEqual([]);
+      expect(await jobs.check(between)).toEqual([]);
+    }
+    expect(await jobs.check(probe({ liveness: async () => "dead" }))).toEqual([]);
+    expect(await jobs.check(cut)).toEqual(["abcd1234"]);
+    const [done] = jobs.unannounced();
+    expect(done.end).toEqual({ how: "lost", at: 2_000 });
+    expect(whyNotWoken(done)).toBe("lost");
+  });
+
+  it("never stops or calls overdue a job past the longest a run may take once the computer has restarted under it", async () => {
+    let now = 1_000;
+    const jobs = new ComputerJobs(null, { now: () => now });
+    jobs.started(job());
+    let stops = 0;
+    const cut = probe({ liveness: async () => "cut", stop: async () => { stops += 1; return "gone"; } });
+    now = 1_000 + MAX_RUN_MS;
+    expect(await jobs.check(cut)).toEqual([]);
+    expect(await jobs.check(cut)).toEqual(["abcd1234"]);
+    expect(stops).toBe(0);
+    expect(jobs.unannounced().map((j) => [j.end.how, j.end.restarted])).toEqual([["lost", true]]);
+  });
+
   it("stops a job once it has run for the longest a run may take, and ends it as stopped after that time", async () => {
     let now = 1_000;
     const jobs = new ComputerJobs(null, { now: () => now });

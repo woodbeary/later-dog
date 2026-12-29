@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, renameSync, rmdirSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -585,6 +585,58 @@ describe("a heavy command on the dog's own computer", () => {
     clock += JOB_CHECK_MS;
     expect(await jobs.check(probe)).toEqual([record.id]);
   });
+
+  const rewrite = (state: string, record: RunRecord, change: Partial<RunRecord>) => writeFileSync(join(state, "dog", `run-${record.id}.json`), JSON.stringify({ ...record, ...change }));
+  const ANOTHER_BOOT = "00000000-1111-4222-8333-444444444444";
+
+  async function killedRun(command: string) {
+    const { folder, computer, state } = project();
+    mkdirSync(computer);
+    const { box } = localBox(computer);
+    const runs = new ComputerRuns(state, fast);
+    const started = await runs.start(box, { botId: "dog", folder, command });
+    const groupFile = join(computer, "runs/.logs", `${started.id}.pgid`);
+    await expect.poll(() => existsSync(groupFile) && readFileSync(groupFile, "utf8").trim() !== "" && existsSync(join(computer, "runs/.logs", `${started.id}.start`))).toBe(true);
+    const record = runs.record("dog", started.id)!;
+    spawnSync("bash", ["-c", `kill -KILL -- -${readFileSync(groupFile, "utf8").trim()}`]);
+    await expect.poll(() => runs.liveness(box, record)).toBe("dead");
+    return { box, runs, state, computer, record, groupFile };
+  }
+
+  it("keeps the boot a command started on, and reads it from another boot as cut off unless it left an exit record", async () => {
+    const { box, runs, state, computer, record } = await killedRun("sleep 37.1");
+    expect(record.boot).toMatch(/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i);
+    expect(await runs.gone(box, record)).toBe(true);
+    expect((await runs.finish(box, record)).note).toBe("It stopped before finishing and left no exit code. Run it again if you still need its result.");
+
+    rewrite(state, record, { boot: ANOTHER_BOOT });
+    expect(await runs.liveness(box, record)).toBe("cut");
+    expect(await runs.gone(box, record)).toBe(true);
+    expect(await runs.finish(box, record)).toMatchObject({ id: record.id, state: "failed", exitCode: null, note: "Your cloud computer restarted while this was running, so it did not finish. Check what it left before running it again." });
+
+    rewrite(state, record, { boot: undefined });
+    expect(await runs.liveness(box, record)).toBe("dead");
+
+    rewrite(state, record, { boot: ANOTHER_BOOT });
+    writeFileSync(join(computer, "runs/.logs", `${record.id}.exit`), "0\n");
+    expect(await runs.liveness(box, record)).toBe("exited");
+  }, 30_000);
+
+  it("never signals the process that took a cut-off run's group id", async () => {
+    const { box, runs, state, record, groupFile } = await killedRun("sleep 37.2");
+    const other = spawn("sleep", ["37.3"], { detached: true, stdio: "ignore" });
+    try {
+      writeFileSync(groupFile, String(other.pid));
+      expect(await runs.liveness(box, record)).toBe("alive");
+      rewrite(state, record, { boot: ANOTHER_BOOT });
+      expect(await runs.liveness(box, record)).toBe("cut");
+      expect(await runs.stop(box, record)).toBe("gone");
+      await new Promise((done) => setTimeout(done, 300));
+      expect([other.exitCode, other.signalCode]).toEqual([null, null]);
+    } finally {
+      other.kill("SIGKILL");
+    }
+  }, 30_000);
 
   it("never reads a run as gone when its liveness is unsure, alive or cannot be read", async () => {
     const { state } = project();

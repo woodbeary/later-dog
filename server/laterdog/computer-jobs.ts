@@ -5,7 +5,7 @@ import { writeFileAtomic } from "../atomic.ts";
 import { MAX_RUN_MS, type RunBox, type RunLiveness, type RunOutcome, type RunStop } from "./computer-runs.ts";
 import { noteJobFinished, noteJobStarted } from "./job-diagnostics.ts";
 
-const endSchema = z.object({ how: z.enum(["finished", "failed", "asleep", "gone", "stopped", "lost", "overdue"]), exitCode: z.number().int().optional(), stop: z.enum(["gone", "partial", "alive"]).optional(), at: z.number() });
+const endSchema = z.object({ how: z.enum(["finished", "failed", "asleep", "gone", "stopped", "lost", "overdue"]), exitCode: z.number().int().optional(), stop: z.enum(["gone", "partial", "alive"]).optional(), restarted: z.boolean().optional(), at: z.number() });
 const jobSchema = z.object({
   id: z.string(), botId: z.string(), threadId: z.string(), command: z.string(), startedAt: z.number(),
   end: endSchema.optional(),
@@ -45,7 +45,9 @@ export interface ComputerJobProbe {
   stop(box: RunBox, job: ComputerJob): Promise<RunStop>;
 }
 
-type Sighting = "asleep" | "gone" | "dead";
+type Sighting = "asleep" | "gone" | "dead" | "cut";
+
+const ENDED_ITSELF: ReadonlySet<RunLiveness> = new Set(["dead", "cut"]);
 
 export interface ComputerJobLedger {
   started(job: ComputerJob): void;
@@ -247,14 +249,14 @@ export class ComputerJobs implements ComputerJobLedger {
             continue;
           }
           const liveness = probe.liveness(computer.box, job);
-          if (!durable && this.#now() - job.startedAt >= MAX_RUN_MS && await liveness.catch((): RunLiveness => "unsure") !== "dead") {
+          if (!durable && this.#now() - job.startedAt >= MAX_RUN_MS && !ENDED_ITSELF.has(await liveness.catch((): RunLiveness => "unsure"))) {
             this.#unreadableSince.delete(job.id);
             const stop = await probe.stop(computer.box, job).catch((): RunStop => "alive");
             ends.set(job.id, { how: "overdue", stop, at: this.#now() });
             continue;
           }
           const state = await liveness;
-          if (state === "dead") sighting = "dead";
+          if (state === "dead" || state === "cut") sighting = before === "dead" ? "dead" : state;
           if ((state === "alive" || state === "exited") && !job.computerId && computer.box.computerId) {
             job.computerId = computer.box.computerId;
             this.#save();
@@ -274,7 +276,7 @@ export class ComputerJobs implements ComputerJobLedger {
       }
       if (!sighting) continue;
       if (before !== sighting) { this.#seen.set(job.id, sighting); continue; }
-      ends.set(job.id, { how: sighting === "dead" ? "lost" : sighting, at: this.#now() });
+      ends.set(job.id, sighting === "cut" ? { how: "lost", restarted: true, at: this.#now() } : { how: sighting === "dead" ? "lost" : sighting, at: this.#now() });
     }
     for (const [id, end] of ends) if (!this.#held.has(id)) this.finished(id, end);
     for (const id of this.#unverifiedLegacy) if (!this.#jobs.has(id) || this.#jobs.get(id)?.end) this.#unverifiedLegacy.delete(id);

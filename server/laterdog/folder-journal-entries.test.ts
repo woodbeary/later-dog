@@ -107,6 +107,13 @@ describe("computer job entries in the diagnostics journal", () => {
     ]);
   });
 
+  it("notes that a job ended because its computer restarted under it", async () => {
+    const jobs = new ComputerJobs(null);
+    jobs.started(job);
+    jobs.finished("abcd1234", { how: "lost", restarted: true, at: startedAt + 7_000 });
+    expect((await entries("job.finished")).map((entry) => entry.fields)).toEqual([{ id: "abcd1234", program: "node", how: "lost", exitCode: null, ms: 7_000, restarted: true }]);
+  });
+
   it("notes a job's start once, even when a call waits on it again while it still runs", async () => {
     const jobs = new ComputerJobs(null);
     jobs.started(job);

@@ -39,7 +39,14 @@ const SKIPPED_NAMES: ReadonlySet<string> = new Set([...BUILD_OUTPUT_DIRS, ...NEV
 export const RUN_MARKER = "LATERDOG_RUN_ID";
 
 export type RunStop = "gone" | "partial" | "alive";
-export type RunLiveness = "exited" | "alive" | "dead" | "unsure";
+export type RunLiveness = "exited" | "alive" | "dead" | "cut" | "unsure";
+
+const BOOT_ID = "cat /proc/sys/kernel/random/boot_id 2>/dev/null || sysctl -n kern.bootsessionuuid 2>/dev/null";
+const BOOT_LINE = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
+function onAnotherBoot(boot: string | undefined, say: "cut" | "gone"): string {
+  return boot && BOOT_LINE.test(boot) ? `now=$(${BOOT_ID}); if [ -n "$now" ] && [ "$now" != '${boot}' ]; then echo ${say}; exit 0; fi; ` : "";
+}
 
 function groupOf(id: string): string {
   return `pg=$(cat runs/.logs/${id}.pgid 2>/dev/null | tr -cd 0-9); if [ -n "$pg" ] && { [ "$pg" -le 1 ] || [ "$pg" = "$(ps -o pgid= -p $$ | tr -cd 0-9)" ]; }; then pg=; fi;`;
@@ -97,6 +104,7 @@ export interface RunRecord {
   sent: FolderStamps;
   reusedSetup?: boolean;
   marked?: boolean;
+  boot?: string;
   unconfirmed?: boolean;
   outputs?: "remote";
   receipt?: RemoteRunReceipt;
@@ -425,7 +433,7 @@ export class ComputerRuns {
       ? `${hand.stdin} | ${lead}nohup bash -lc ${quote(script)} > /dev/null 2>&1 &`
       : `${lead}nohup bash -lc ${quote(script)} > /dev/null 2>&1 < /dev/null &`;
     if (hand && !this.#mask) throw new Error("vault items need a mask for the command's output");
-    const launch = `exec 9> "$HOME/runs/.logs/${id}.lock" || exit 1; printf '%s\\n' ${quote(input.command)} > "$HOME/runs/.logs/${id}.command" || exit 1; ${handed}if command -v setsid > /dev/null; then ${detached("setsid ")} else set -m; ${detached("")} fi; ${UNSENT_NOTICE_SCRIPT}; echo started`;
+    const launch = `exec 9> "$HOME/runs/.logs/${id}.lock" || exit 1; printf '%s\\n' ${quote(input.command)} > "$HOME/runs/.logs/${id}.command" || exit 1; ${handed}if command -v setsid > /dev/null; then ${detached("setsid ")} else set -m; ${detached("")} fi; ${UNSENT_NOTICE_SCRIPT}; ${BOOT_ID}; echo started`;
     const record: RunRecord = { ...(input.managedFolder ? { managedFolder: input.managedFolder } : {}), id, botId: input.botId, key, folder: input.folder, subdir, command: input.command, startedAt: this.#now(), sent: now, marked: true, ...(box.computerId ? { computerId: box.computerId } : {}), ...(box.durableJobs ? { durable: true } : {}), ...(reusedSetup ? { reusedSetup: true } : {}), ...(input.outputs ? { outputs: input.outputs } : {}), ...(input.vault?.names.length ? { vault: input.vault.names } : {}) };
     this.#writeJson(this.#runPath(input.botId, id), { ...record, unconfirmed: true });
     const { unconfirmed, unsent } = await this.#launch(box, record, launch);
@@ -438,7 +446,8 @@ export class ComputerRuns {
     const path = this.#runPath(record.botId, record.id);
     const answer = await box.exec(launch, 30_000).catch((error: unknown) => neverConnected(error) ? { exitCode: null, stdout: "", stderr: "the computer could not be reached", refused: true } : null);
     if (answer?.exitCode === 0) {
-      try { this.#writeJson(path, record, true); } catch {}
+      const boot = stripVTControlCharacters(answer.stdout).split("\n").map((line) => line.trim()).findLast((line) => BOOT_LINE.test(line));
+      try { this.#writeJson(path, boot ? { ...record, boot } : record, true); } catch {}
       return answer.stderr.includes(UNSENT_NOTICE) ? { unsent: true } : {};
     }
     if (answer && (neverRan(answer) || (answer.exitCode !== null && answer.exitCode > 0 && answer.exitCode < 124))) {
@@ -473,7 +482,8 @@ export class ComputerRuns {
   }
 
   async gone(box: RunBox, record: RunRecord): Promise<boolean> {
-    if ((await this.liveness(box, record).catch(() => "unsure")) !== "dead") return false;
+    const seen = await this.liveness(box, record).catch((): RunLiveness => "unsure");
+    if (seen !== "dead" && seen !== "cut") return false;
     return !(await this.poll(box, record)).done;
   }
 
@@ -510,10 +520,10 @@ export class ComputerRuns {
     return { exitCode: state.exitCode, ...(at !== undefined ? { at } : {}) };
   }
 
-  async stop(box: RunBox, record: Pick<RunRecord, "id" | "computerId">): Promise<RunStop> {
+  async stop(box: RunBox, record: Pick<RunRecord, "id" | "botId" | "computerId">): Promise<RunStop> {
     if (record.computerId && record.computerId !== box.computerId) return "gone";
     if (!/^[0-9a-f]{8}$/.test(record.id)) return "alive";
-    const script = `${groupOf(record.id)} S() { ${survivorsOf(record.id)}; }; `
+    const script = `${onAnotherBoot(this.record(record.botId, record.id)?.boot, "gone")}${groupOf(record.id)} S() { ${survivorsOf(record.id)}; }; `
       + `if [ -n "$pg" ]; then kill -TERM -- -$pg 2>/dev/null; for i in 1 2 3 4 5; do kill -0 -- -$pg 2>/dev/null || break; sleep 1; done; kill -KILL -- -$pg 2>/dev/null; sleep 0.5; fi; `
       + `left=$(S); if [ "$left" = "unsure" ]; then if [ -n "$pg" ] && ! kill -0 -- -$pg 2>/dev/null; then echo partial; else echo alive; fi; exit 0; fi; `
       + `for round in 1 2 3; do [ -z "$left" ] && break; kill -TERM $left 2>/dev/null; sleep 1; left=$(S); [ -n "$left" ] && kill -KILL $left 2>/dev/null; sleep 0.5; left=$(S); done; `
@@ -527,7 +537,8 @@ export class ComputerRuns {
     if (!/^[0-9a-f]{8}$/.test(record.id)) return "unsure";
     if (!(record.marked ?? this.record(record.botId, record.id)?.marked)) return "unsure";
     const logs = `runs/.logs/${record.id}`;
-    const script = `if [ -f ${logs}.exit ]; then echo exited; exit 0; fi; ${groupOf(record.id)} `
+    const boot = this.record(record.botId, record.id)?.boot;
+    const script = `if [ -f ${logs}.exit ]; then echo exited; exit 0; fi; ${onAnotherBoot(boot, "cut")}${groupOf(record.id)} `
       + `if [ -n "$pg" ] && kill -0 -- -$pg 2>/dev/null; then echo alive; exit 0; fi; left=$(${survivorsOf(record.id)}); `
       + `if [ "$left" = "unsure" ]; then [ -n "$pg" ] && echo dead || echo unsure; elif [ -n "$left" ]; then echo alive; else echo dead; fi`;
     const said = stripVTControlCharacters((await box.exec(script, 30_000)).stdout).trim();
@@ -537,7 +548,7 @@ export class ComputerRuns {
       if (!record.computerId) this.#bindConfirmedRun(box, record);
       return said;
     }
-    if (said !== "dead") return "unsure";
+    if (said !== "dead") return said === "cut" ? "cut" : "unsure";
     return stored?.unconfirmed && this.#now() - stored.startedAt < UNCONFIRMED_START_MS ? "unsure" : "dead";
   }
 
@@ -598,8 +609,13 @@ export class ComputerRuns {
     if (record.computerId && record.computerId !== box.computerId) return { id: record.id, state: "failed", exitCode: null, output: "", broughtBack: [], skipped: [], ...sent,
       note: "The computer that started this command is no longer assigned to this dog." };
     const state = await this.wait(box, record, left);
-    if (state.lost) return { id: record.id, state: "failed", exitCode: null, output: state.output, broughtBack: [], skipped: [], ...sent,
-      note: "It stopped before finishing and left no exit code. Run it again if you still need its result." };
+    if (state.lost) {
+      const cut = await this.liveness(box, record).catch((): RunLiveness => "unsure") === "cut";
+      return { id: record.id, state: "failed", exitCode: null, output: state.output, broughtBack: [], skipped: [], ...sent,
+        note: cut
+          ? "Your cloud computer restarted while this was running, so it did not finish. Check what it left before running it again."
+          : "It stopped before finishing and left no exit code. Run it again if you still need its result." };
+    }
     if (!state.done) {
       const overdue = !box.durableJobs && this.#now() - record.startedAt >= MAX_RUN_MS;
       if (overdue) await this.stop(box, record).catch(() => "alive");
