@@ -4,7 +4,7 @@ import { z } from "zod";
 import { writeFileAtomic } from "./atomic.ts";
 import type { RoutineRunTrigger } from "./routines.ts";
 
-type Card = { requestId?: string; answered?: string; answeredText?: string; dismissed?: boolean; answeredBy?: { kind: string; person?: string } };
+type Card = { requestId?: string; answered?: string; answeredText?: string; dismissed?: boolean; autoApplied?: boolean; answeredBy?: { kind: string; person?: string } };
 type Line = { id: string; role: string; peerAsk?: unknown; sender?: { id?: string }; card?: Card; ownersRoutine?: boolean };
 
 export interface CloudLendingTurn {
@@ -75,7 +75,7 @@ export function ownerOnlyConversation(
 }
 
 function answeredByPerson(card: Card | undefined): boolean {
-  if (!card) return false;
+  if (!card || (card.autoApplied && !card.answeredBy)) return false;
   return (Boolean(card.answered) && card.answered !== "unavailable" && card.dismissed !== true) || Boolean(card.answeredText);
 }
 

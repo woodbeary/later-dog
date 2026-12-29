@@ -85,6 +85,12 @@ describe("who may use a Mac lent to a Cloud home (review: guests, webhooks)", ()
     expect(mayLend(turn({ thread: [said("m1", OWNER), card(undefined, { answered: "unavailable", answeredText: undefined, dismissed: true })] }))).toBe(true);
     expect(mayLend(turn({ thread: [card({ kind: "session", name: "Guest", person: GUEST }), said("m1", OWNER)] }))).toBe(false);
   });
+  it("a card later.dog answered itself when it applied a change is nobody's answer, so it leaves the conversation the owner's", () => {
+    const applied = (extra: Record<string, unknown> = {}) => ({ id: "c2", role: "bot", card: { requestId: "q2", answered: "allow", autoApplied: true, ...extra } });
+    expect(mayLend(turn({ thread: [said("m1", OWNER), applied()] }))).toBe(true);
+    expect(ownerOnlyConversation([said("m1", OWNER), applied()], ownerPerson, cardAnswerer)).toBe(true);
+    expect(mayLend(turn({ thread: [said("m1", OWNER), applied({ answeredBy: { kind: "session", name: "Guest", person: GUEST } })] }))).toBe(false);
+  });
   it("a conversation someone else opened, or one that holds a report of someone else's routine, is not the owner's (review: titles, reports)", () => {
     expect(cloudHomeLendingRefusal(turn({ starters: [GUEST] }))).toBe("someone-else");
     expect(cloudHomeLendingRefusal(turn({ starters: [OWNER, GUEST] }))).toBe("someone-else");

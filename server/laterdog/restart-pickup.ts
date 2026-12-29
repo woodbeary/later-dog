@@ -189,7 +189,6 @@ export function planPickup(input: PickupInput): PickupPlan {
   if (input.busy) return { kind: "none", why: "busy" };
   if (input.routine(source.at)) return { kind: "none", why: "routine" };
   const after = path.slice(at + 1);
-  if (answeredBeforeADog(after, input.carriesOnAfterLimit)) return { kind: "none", why: "answered" };
   const helpers = input.owner ? input.cutHelpers ?? [] : [];
   const carrying = helpers.length > 0;
   if (!carrying && answeredSince(after, input.carriesOnAfterLimit)) return { kind: "none", why: "answered" };

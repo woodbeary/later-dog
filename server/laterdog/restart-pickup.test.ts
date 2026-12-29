@@ -328,12 +328,12 @@ describe("helpers a restart cut off after the reply was sent", () => {
     expect(restartHelpersPrompt("x", helpers, false)).not.toContain("do not send that again");
   });
 
-  it("leaves an answered message alone when the work the restart cut was another dog's", () => {
+  it("leaves an answered message alone when a restart cut another dog's work, and still carries on cut helpers", () => {
     const note = message({ role: "bot", kind: "activity", tool: { name: "Message from Rex", ok: true }, comm: { groupId: "g", withBotId: "rex", withName: "Rex", withColor: "blue", direction: "from" } });
     const letter = message({ role: "bot", kind: "text", text: "@Scout read the sheet.", from: { botId: "rex", name: "Rex", color: "blue" }, roomRequest: { id: "r2", phase: "request" } });
     const path = [ask(), say("Sent it."), note, letter, message({ role: "bot", kind: "activity", turnId: "turn-2", tool: { name: "Read", itemId: "i9" } })];
     expect(plan(path)).toEqual({ kind: "none", why: "answered" });
-    expect(plan(path, { cutHelpers: helpers })).toEqual({ kind: "none", why: "answered" });
+    expect(plan(path, { cutHelpers: helpers })).toMatchObject({ kind: "helpers", helpers, wrote: true });
   });
 
   it("leaves helpers alone once the message is old, and says what to do", () => {
