@@ -396,11 +396,12 @@ describe("free trials, end to end", () => {
     container.reply = (cmd) => cmd.includes(DETACHED_JOB_PROBE) ? { stdout: running ? "running" : "" } : undefined;
     await w.advance(9 * HOUR);
     expect(await inspect(w, OWNER_KEY, id)).toMatchObject({ state: "running", durableJobs: true });
-    expect(container.snapshots).toBe(0);
+    expect(container.sleepSaves).toHaveLength(0);
+    expect(container.snapshots).toBeGreaterThan(0);
     running = false;
     await w.advance(MINUTE);
     expect(await inspect(w, OWNER_KEY, id)).toMatchObject({ state: "sleeping" });
-    expect(container.snapshots).toBe(1);
+    expect(container.sleepSaves).toHaveLength(1);
   });
 
   it("lets a background job that waits on nothing stop holding its computer once it has been near idle for two hours with no request", async () => {
@@ -418,7 +419,7 @@ describe("free trials, end to end", () => {
     expect(await inspect(w, OWNER_KEY, id)).toMatchObject({ state: "running" });
     await w.advance(20 * MINUTE);
     expect(await inspect(w, OWNER_KEY, id)).toMatchObject({ state: "sleeping" });
-    expect(container.snapshots).toBe(1);
+    expect(container.sleepSaves).toHaveLength(1);
     expect(w.logs).toHaveBeenCalledWith(`laterdog computers: ${id} sleeps with a background job still running: the computer did almost nothing for 2 h and nobody asked it anything`);
   });
 
