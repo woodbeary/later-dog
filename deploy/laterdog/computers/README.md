@@ -7,7 +7,8 @@ nothing but its snapshot. Waking it restores the files.
 
 The host can stop a container at any time, so a computer in use also saves its disk every 10 minutes and a couple of
 minutes after it goes quiet. One that stops on its own wakes from that save, and a note in `~/unsent-work` tells the dog
-what was lost.
+what was lost. That save sits beside the one made at sleep: Reset still goes back to the last sleep, and a save that
+fails to start twice gives way to it.
 
 ## Live deployment
 
