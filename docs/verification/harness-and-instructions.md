@@ -22,8 +22,8 @@ proven about them.
    (`RARE_AGENT_TOOLS` in `server/laterdog/tool-loading.ts`) are loaded only
    when a Claude dog searches for them, on the models where that has been
    proven: the families in `DEFER_PROVEN_FAMILIES`
-   (`server/laterdog/defer-by-model.ts`), today Fable 5, 5.1 and 5.2 and
-   Opus 5 and 5.5. A model is read by whole version parts (`modelFamily`
+   (`server/laterdog/defer-by-model.ts`), today Fable 5, 5.1 and 5.2, Opus
+   5, 5.5 and 5.6, and Sonnet 5.5 and 5.6. A model is read by whole version parts (`modelFamily`
    in `server/laterdog/dog-guidance.ts`): a dated id, a `[1m]` suffix or a
    provider prefix of a proven model is on; `claude-opus-50` or
    `claude-opus-5-50` is an unknown model and off; the bare aliases `opus`
