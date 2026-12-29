@@ -3206,6 +3206,7 @@ type InternalCapability = {
   roomHandoffId?: string;
   roomCoordination?: boolean;
   attachedFiles?: number;
+  attachedSince?: string;
 };
 const MAX_ATTACHED_FILES_PER_TURN = 10;
 const INTERNAL_CAPABILITY_ORPHAN_MS = 30 * 24 * 60 * 60_000;
@@ -16754,9 +16755,9 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise
               });
             },
             discard: (saved) => deleteAttachment(saved.attachment.path),
-          });
+          }, store.messagesFor(threadId).findLast(fromPerson)?.id);
           if (outcome.status === "limit") {
-            return json(res, 429, { error: `You already attached ${MAX_ATTACHED_FILES_PER_TURN} files this turn. Put the rest in one document or archive summary instead.` });
+            return json(res, 429, { error: `You already attached ${MAX_ATTACHED_FILES_PER_TURN} files since the person last wrote. Put the rest in one document or archive, or attach them after their next message.` });
           }
           if (outcome.status === "ended") {
             return json(res, 409, { error: "This turn ended before the file could be attached, so nothing was posted." });

@@ -80,7 +80,7 @@ export type AttachForTurnOutcome<S> =
   | { status: "ended" };
 
 export async function attachForTurn<S>(
-  turn: { attachedFiles?: number },
+  turn: { attachedFiles?: number; attachedSince?: string },
   max: number,
   hooks: {
     save: () => Promise<S>;
@@ -88,7 +88,12 @@ export async function attachForTurn<S>(
     publish: (saved: S) => void;
     discard: (saved: S) => void;
   },
+  personWrote?: string,
 ): Promise<AttachForTurnOutcome<S>> {
+  if (turn.attachedSince !== personWrote) {
+    turn.attachedSince = personWrote;
+    turn.attachedFiles = 0;
+  }
   const used = turn.attachedFiles ?? 0;
   if (used >= max) return { status: "limit" };
   turn.attachedFiles = used + 1;
@@ -102,7 +107,7 @@ export async function attachForTurn<S>(
     return { status: "attached", saved };
   } finally {
     if (!published) {
-      turn.attachedFiles = Math.max(0, (turn.attachedFiles ?? 1) - 1);
+      if (turn.attachedSince === personWrote) turn.attachedFiles = Math.max(0, (turn.attachedFiles ?? 1) - 1);
       if (saved !== undefined) hooks.discard(saved);
     }
   }
