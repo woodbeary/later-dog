@@ -19,11 +19,15 @@ export function teammateName(name: string): string {
   return name.replace(/[[\]\s]+/g, " ").trim() || "A teammate";
 }
 
-export function addressedTo(text: string, name: string): string | undefined {
+function afterMention(text: string, name: string): string | undefined {
   const literal = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const separator = "(?:[ \\t]*[:,\\u2014]|[ \\t]+-(?=[ \\t]))?";
   const mention = new RegExp(`^\\s*(?:\\*\\*)?@${literal}(?![\\p{L}\\p{N}_-])(?:[ \\t]*[:,\\u2014])?(?:\\*\\*)?${separator}\\s*`, "iu").exec(text);
-  return mention ? text.slice(mention[0].length).trim() || undefined : undefined;
+  return mention ? text.slice(mention[0].length).trim() : undefined;
+}
+
+export function addressedTo(text: string, name: string): string | undefined {
+  return afterMention(text, name) || undefined;
 }
 
 export function replyAfter<T extends Said>(messages: readonly T[], after: string, turnId: string | undefined, counts: (message: T) => boolean = () => true): string | undefined {
@@ -34,12 +38,16 @@ export function replyAfter<T extends Said>(messages: readonly T[], after: string
   return since.findLast((message) => message.role === "bot" && message.kind === "text" && message.turnId === turnId && counts(message))?.text?.trim() || undefined;
 }
 
+const sameName = (one: string, other: string): boolean => one.toLowerCase() === other.toLowerCase();
+
 export class OwedReplies {
   private readonly owed = new Map<string, OwedReply>();
   private readonly addressedThisRound = new Set<string>();
+  private readonly askers = new Map<string, Set<string>>();
 
   add(reply: OwedReply): void {
     this.owed.set(reply.requestId, reply);
+    this.askers.set(reply.threadId, (this.askers.get(reply.threadId) ?? new Set()).add(reply.from));
   }
 
   read(requestId: string, after: string, at: number): void {
@@ -52,25 +60,28 @@ export class OwedReplies {
   }
 
   said(threadId: string, text: string): void {
-    for (const reply of this.on(threadId).sort((a, b) => b.from.length - a.from.length)) {
-      const answer = addressedTo(text, reply.from);
-      if (answer === undefined) continue;
-      this.addressedThisRound.add(threadId);
-      this.settle(reply, answer, true);
-      return;
-    }
+    const named = this.addressee(threadId, text);
+    const reply = named === undefined ? undefined : this.on(threadId).find((waiting) => sameName(waiting.from, named));
+    const answer = reply && addressedTo(text, reply.from);
+    if (!reply || answer === undefined) return;
+    this.addressedThisRound.add(threadId);
+    this.settle(reply, answer, true);
   }
 
   replied(threadId: string, helpersSince: number | undefined, said: (after: string) => string | undefined): void {
     if (this.addressedThisRound.delete(threadId)) return;
     const [only, ...others] = this.on(threadId).filter((reply) => reply.read);
-    if (!only?.read || others.length || (helpersSince !== undefined && helpersSince >= only.read.at)) return;
+    if (!only?.read || others.length || (helpersSince !== undefined && helpersSince > only.read.at)) return;
     const text = said(only.read.after);
-    if (text) this.settle(only, text, false);
+    if (text && sameName(this.addressee(threadId, text) ?? only.from, only.from)) this.settle(only, text, false);
   }
 
   turnEnded(threadId: string): void {
     this.addressedThisRound.delete(threadId);
+  }
+
+  private addressee(threadId: string, text: string): string | undefined {
+    return [...(this.askers.get(threadId) ?? [])].sort((a, b) => b.length - a.length).find((name) => afterMention(text, name) !== undefined);
   }
 
   private on(threadId: string): OwedReply[] {
