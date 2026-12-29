@@ -171,4 +171,38 @@ describe("the save made while awake, beside the save made at sleep", () => {
     expect(notes(w, id)).toHaveLength(1);
     expect(notes(w, id)[0]).toContain("made when it last slept");
   });
+
+  it("is never given up when there is no sleep save to fall back to", async () => {
+    const w = await world();
+    const id = await started(w);
+    const container = w.containers.get(id)!;
+    await command(w, id);
+    await w.advance(6 * MINUTE);
+    container.running = false;
+    await read(w, id);
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      await wake(w, id);
+      expect(startedFrom(w, id)).toMatchObject({ containerSnapshot: { id: "snapshot-1" } });
+      container.running = false;
+      w.clock.now += MINUTE;
+      await w.advance(0);
+    }
+  });
+
+  it("is tried again when the sleep save would not start either", async () => {
+    const w = await world();
+    const id = await sleptThenWorked(w);
+    const container = w.containers.get(id)!;
+    container.running = false;
+    await read(w, id);
+    const used: string[] = [];
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      await wake(w, id);
+      used.push((startedFrom(w, id) as { containerSnapshot: { id: string } }).containerSnapshot.id);
+      container.running = false;
+      w.clock.now += MINUTE;
+      await w.advance(0);
+    }
+    expect(used).toEqual(["snapshot-2", "snapshot-2", "snapshot-1", "snapshot-2"]);
+  });
 });
