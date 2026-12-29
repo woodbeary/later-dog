@@ -183,10 +183,10 @@ describe("smarter suggestions are opt-in", () => {
 });
 
 describe("default", () => {
-  it("finishes a sentence you sent before without any switch turned on", async () => {
+  it("suggests nothing unless a config turns it on", async () => {
     await render(base({ config: { features: {} } }));
     await wait(FAST_PAUSE_MS + 50);
-    expect(suggestion.ghost).toBe("x the failing tests");
+    expect(suggestion.ghost).toBe("");
   });
 
   it("stays quiet once you turn it off", async () => {
