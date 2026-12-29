@@ -2656,8 +2656,17 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     expect(recorder.events.flatMap(e => e.type === "runtime.error" ? [e.message] : [])).toEqual([]);
     const heard = recorder.events.flatMap(e => e.type === "item.completed" && e.itemType === "assistant_text" ? [e.text] : []);
     for (const label of ["Survey the notes", "Draft and check"]) {
-      expect(heard.some(text => text.includes(helperStoppedNote(label, 1_000)))).toBe(true);
+      expect(heard.some(text => text.includes(helperStoppedNote(label, 1_000, label === "Survey the notes" ? 1 : 2)))).toBe(true);
     }
+  });
+
+  it("ends the turn when a dog keeps restarting jobs that run into the limit", async () => {
+    await create("puppies", { FAKE_CLAUDE_PUPPIES_GATE: join(scratch, "never"), FAKE_CLAUDE_PUPPIES_RESTARTS: "1", LATERDOG_HELPERS_MAX_MS: "1000" });
+    await instance.adapter.sendTurn({ threadId: "t-limit-restarts", text: "Check these notes" });
+    expect(await recorder.until(e => e.type === "turn.completed", 20_000)).toMatchObject({ ok: true });
+    const heard = recorder.events.flatMap(e => e.type === "item.completed" && e.itemType === "assistant_text" ? [e.text] : []);
+    expect(heard.filter(text => text.startsWith("Heard: ") && text.includes("do not start this work again")).length).toBeGreaterThan(0);
+    expect(recorder.events.filter(e => e.type === "runtime.notice").length).toBeLessThanOrEqual(6);
   });
 
   it("carries a held turn on when the engine says nothing after a stop", async () => {

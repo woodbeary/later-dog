@@ -1817,9 +1817,9 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
           helpers: () => session.helpers.limited(),
           askToStop: (taskId) => { void writeEngineLine(child.stdin, stopHelperRequest(taskId)); },
           stopped: (label, taskId) => {
-            session.helpers.markTold(taskId);
+            const stops = session.helpers.noteLimitStop(taskId);
             emit({ ...base(threadId, currentTurnId()), type: "runtime.notice", message: helperStoppedAtLimitLine(label, helperMaxMs) });
-            if (sessions.get(threadId) === session) void steer(threadId, helperStoppedNote(label, helperMaxMs));
+            if (sessions.get(threadId) === session) void steer(threadId, helperStoppedNote(label, helperMaxMs, stops));
           },
           wouldNotStop: (label) => {
             session.helperLimitReached = true;

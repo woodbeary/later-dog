@@ -111,11 +111,19 @@ describe("what later.dog says and sends about it", () => {
   });
 
   it("tells the dog the time limit stopped it, not the person, and to finish the work without waiting", () => {
-    const note = helperStoppedNote("Redesign the dogs", 4 * HOUR);
+    const note = helperStoppedNote("Redesign the dogs", 4 * HOUR, 1);
     expect(note).toContain("“Redesign the dogs”");
     expect(note).toContain("not from the person");
     expect(note).toContain("did not stop it or cancel the work");
     expect(note).toContain("without waiting to be asked");
+  });
+
+  it("stops asking for a restart once jobs have run into the limit again and again", () => {
+    expect(helperStoppedNote("Watch the inbox", 4 * HOUR, 2)).toContain("start a new background job now");
+    const last = helperStoppedNote("Watch the inbox", 4 * HOUR, 3);
+    expect(last).toContain("3 times, so do not start this work again");
+    expect(last).not.toContain("start a new background job now");
+    expect(last).toContain("not from the person");
   });
 
   it("asks the engine to stop that one task", () => {
