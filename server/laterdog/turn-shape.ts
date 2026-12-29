@@ -1,6 +1,6 @@
 import { fromHelper } from "./helper-hook.ts";
 
-export type TurnShapeStart = { replyFirst: boolean; handOff: boolean; questions?: boolean; dogWrote?: boolean; swarm?: boolean };
+export type TurnShapeStart = { replyFirst: boolean; handOff: boolean; questions?: boolean; dogWrote?: boolean; swarm?: boolean; resumesHelpers?: boolean };
 
 export type PreToolDenial = { hookEventName: "PreToolUse"; permissionDecision: "deny"; permissionDecisionReason: string };
 
@@ -87,7 +87,8 @@ export class TurnShape {
       this.#turns.delete(threadId);
       return;
     }
-    this.#turns.set(threadId, { ...start, replied: false, rounds: 0, resultSince: false, handedOff: false, held: 0 });
+    const handOff = start.handOff && !start.resumesHelpers;
+    this.#turns.set(threadId, { ...start, handOff, replied: false, rounds: 0, resultSince: false, handedOff: false, held: 0 });
   }
 
   end(threadId: string): void {
@@ -120,10 +121,10 @@ export class TurnShape {
     const input = record(payload.tool_input);
     if (turn.questions === false && QUESTION_TOOLS.test(name)) return hold(turn, "question", DECIDE_YOURSELF);
     if (turn.replyFirst && !turn.replied && !OPENING_TOOLS.test(name)) return hold(turn, "reply-first", REPLY_FIRST_HELD);
-    if (HELPER_TOOLS.has(name)) {
-      if (turn.handOff && !turn.handedOff && input.run_in_background !== true) {
-        return hold(turn, "foreground-helper", turn.replied ? HELPER_IN_BACKGROUND_AFTER_REPLY : HELPER_IN_BACKGROUND);
-      }
+    if (HELPER_TOOLS.has(name) && turn.handOff && !turn.handedOff && input.run_in_background !== true) {
+      return hold(turn, "foreground-helper", turn.replied ? HELPER_IN_BACKGROUND_AFTER_REPLY : HELPER_IN_BACKGROUND);
+    }
+    if (HELPER_TOOLS.has(name) || HELPER_FOLLOW_UPS.has(name)) {
       turn.handedOff = true;
       return null;
     }
@@ -147,7 +148,7 @@ export class TurnShape {
     if (REPLYING_TOOLS.test(name)) turn.replied = true;
     if (startsWork(name)) turn.handedOff = true;
     const helperWorking = handsWorkToHelper(name, payload.tool_input);
-    if (!helperWorking || !turn.replied || turn.dogWrote) return null;
+    if (!helperWorking || !turn.replied || turn.dogWrote || turn.resumesHelpers) return null;
     return { why: "helper-working", output: { hookEventName: "PostToolUse", additionalContext: HELPER_WORKING_AFTER_REPLY }, stopReason: HELPER_WORKING_STOP };
   }
 }
