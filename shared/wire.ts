@@ -502,7 +502,7 @@ export interface WireGroup {
 }
 
 
-export type SteerQueueReason = "capacity" | "group-turn";
+export type SteerQueueReason = "capacity" | "group-turn" | "updating";
 
 export type BotQueuedMessages = Record<string, Array<{ queueId: string; text: string; sendId?: string; reason?: SteerQueueReason }>>;
 

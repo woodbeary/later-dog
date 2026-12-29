@@ -68,7 +68,7 @@ export class SendRefusedError extends Error {
   }
 }
 
-const QUEUE_REASONS = new Set(["capacity", "group-turn"]);
+const QUEUE_REASONS = new Set(["capacity", "group-turn", "updating"]);
 
 const admittedAtEdge = (body: unknown): boolean => (body as { admitted?: unknown } | null)?.admitted === "edge";
 
