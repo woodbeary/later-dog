@@ -82,7 +82,12 @@ no reply wanted; and the older fields below agree with the handoff record in eve
   the disk and destroys the computer's container (`deploy/laterdog/computers/src/computer.ts`), but a
   failed destroy still records the computer as sleeping, so one reading is not taken as proof. A job whose
   processes died without an exit record ends quietly with the line "Scout's command on its computer ended
-  without a result." and no wake-up. A bounded job still running at two hours (`MAX_RUN_MS` in
+  without a result." and no wake-up, unless the computer restarted under it. The launch reads the computer's
+  boot id and the home keeps it in the run's record; the same check that finds no exit record and reads
+  another boot id ends the job as having no result and marks it `restarted`, on two checks in a row like a
+  death. A job seen dead just before the restart is read as restarted too, a job launched without a boot id
+  is read as before, and Stop on a job from another boot signals nothing, because its process ids may belong
+  to something else by then. A bounded job still running at two hours (`MAX_RUN_MS` in
   `server/laterdog/computer-runs.ts`) is stopped by the first check after that which can read its computer:
   the watch stops its process group and ends it as `overdue`, keeping whether the stop left nothing running
   (`gone`), left part of it running (`partial`) or failed (`alive`). The dog is not woken for it, and the chat
@@ -108,6 +113,17 @@ no reply wanted; and the older fields below agree with the handoff record in eve
   restart pickup, which writes its own line.
 
 ## Waking the dog when its job ends
+
+A job the computer restarted under is told, not only shown: the line reads "Scout's computer restarted during
+its command, so it is carrying on." and the note says the command had not reported finishing and may have run
+partly or fully, that files written after the computer's last save may be gone, to check what it already sent
+or changed before starting it again, and not to run it the same way again if it may have stopped the computer.
+A running turn gets the same facts, is asked to correct what it told the person, and leaves a line saying the
+computer restarted. In a chat whose teammate request is over, the ending is kept for the next one. A restart wakes
+the dog at most once per message from the person, and counts among the two wake-ups below. When either bound
+stops that wake-up the ending is kept, the chat says once that the dog was not woken, and the dog's next turn
+gets the note. A command that ended on its own while a wake-up is left still wakes the dog, and that turn
+carries the restarted ones too.
 
 When the watch sees a kept job end, the ledger keeps how it ended (finished, failed with its exit code,
 its computer asleep or removed before the result could be read, or no result) until the dog is told. An
@@ -144,7 +160,8 @@ Bounds, each in `server/laterdog/job-wake.ts` unless named:
 
 Whenever a bound stops a wake-up, the chat gets one line ("notice: Scout's command finished. Scout was not
 woken for it.", or "notice: Scout's command on its computer ended without a result.") so nothing is
-silent. `notice:` lines are not counted as wake-ups.
+silent. `notice:` lines are not counted as wake-ups. A restarted ending a bound stops is the one kept for
+the next turn; the others are marked told.
 
 ## Stopping a job
 
@@ -226,8 +243,12 @@ With these agreeing, the phone can read `work` alone and drop its rebuild from t
   Stop on a computer that reports an error ends the job with no "still running" line. When the stand-in
   refuses the stop, the chat gets "error: … could not be stopped …" and keeps running, and a second Stop
   ends it. A job whose processes are killed with no exit record ends with "notice: … ended without a
-  result." and no wake-up. The commands are short sleepers tagged with a marker unique to the run, and
+  result." and no wake-up. A job killed while its computer reports an error, with the boot id in its run
+  record changed to stand in for a restart, wakes the dog once, and the dog reads by its `run_id` that the
+  command may not have finished. The commands are short sleepers tagged with a marker unique to the run, and
   every test ends that marker's processes afterwards.
+- `server/laterdog/computer-runs.test.ts`, real shells: a launch keeps the boot id; a run read from another
+  boot is cut off unless it left an exit record, and Stop leaves alone a process that has taken its group id.
 - `server/laterdog/work-state-model-rest.e2e.test.ts`: on one account with only Fable resting, the Fable
   dog's chat is held and the Sonnet dog's chat is idle and its turn runs on that account.
 - `server/laterdog/stop-computer-jobs.test.ts`: the same three shapes stopped by their process group on
@@ -256,3 +277,11 @@ With these agreeing, the phone can read `work` alone and drop its rebuild from t
 - Group chats: a job started from a group chat is not shown there, cannot be stopped from the room, and
   does not wake the dog.
 - The unreadable time is kept in memory, so a home restart starts it again.
+- Which not-woken lines were written is kept in memory, so a home restart within half an hour of a kept
+  restarted ending can write its line again.
+- A real computer restarting under a running command, end to end. On a test computer on 2026-12-28 two calls
+  on one boot read the same boot id and a call after a sleep and wake read another; a restart after a crash
+  was not tried.
+- A computer that stays in an error state: nothing here starts it, so the dog is not told until something does.
+- A bounded job on a computer unreadable for ten minutes still ends without a result and no wake-up, since its
+  boot id cannot be read by then.

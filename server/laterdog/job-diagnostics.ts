@@ -43,6 +43,7 @@ export function noteJobFinished(job: ComputerJob, end: ComputerJobEnd): void {
       exitCode: end.exitCode ?? null,
       ms: Math.max(0, Math.round(end.at - job.startedAt)),
       ...(end.stop ? { stop: end.stop } : {}),
+      ...(end.restarted ? { restarted: true } : {}),
     },
   });
 }

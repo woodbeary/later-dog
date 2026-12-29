@@ -343,6 +343,35 @@ it("says in a line both apps show that a job ended without a result, and does no
   expect(ledger()).toEqual([]);
 }, 120_000);
 
+it("a computer that restarts under a job wakes the dog once, which is told the command may not have finished", async () => {
+  const bot = await newDog("Rex restart");
+  const after = await jobThatOutlivesItsTurn(bot, 0, "ninth", sleeper("restart"));
+  expect(after.work).toMatchObject({ kind: "running", computerJobs: 1 });
+  expect(await until(async () => alive(`${RUN_MARK}-restart`), Boolean, "the command to start", 10_000)).toBe(true);
+  const id = ledger()[0]!.id;
+  const recordFile = join(dataDir, "computer-runs", bot.id, `run-${id}.json`);
+  const record = JSON.parse(readFileSync(recordFile, "utf8")) as { boot?: string };
+  expect(record.boot).toEqual(expect.any(String));
+  const machine = [...machines.values()].at(-1)!;
+  machine.state = "error";
+  try {
+    await settle(2_500);
+    loseJob("restart");
+    writeFileSync(recordFile, JSON.stringify({ ...record, boot: "00000000-1111-4222-8333-444444444444" }));
+  } finally {
+    machine.state = "running";
+  }
+  const line = "recovery: Rex restart's computer restarted during its command, so it is carrying on.";
+  await until(() => wakeLines(bot.threadId), (found) => found.length > 0, "the wake line", 45_000);
+  const read = await until(async () => (await messages(bot.threadId)).filter((row) => row.tool?.name === "mcp__agents__run_on_computer" && row.tool.input.includes(id)),
+    (found) => typeof found[0]?.tool.output === "string", "the woken dog to read the run", 45_000);
+  expect(read[0]!.tool.output).toContain("Your cloud computer restarted while this was running, so it may not have finished.");
+  await until(() => botNow(bot.id), (state) => state.work?.kind === "idle" && !state.busy, "the chat to settle", 45_000);
+  await settle(3_000);
+  expect((await wakeLines(bot.threadId)).map((row) => row.tool.name)).toEqual([line]);
+  expect(ledger()).toEqual([]);
+}, 120_000);
+
 it("a Stop sent without the chat's id ends the job in the dog's own chat too", async () => {
   const bot = await newDog("Rex no id");
   const after = await jobThatOutlivesItsTurn(bot, 0, "eighth", sleeper("noid"));
