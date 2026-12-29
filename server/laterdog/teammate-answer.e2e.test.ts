@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { removeTempDir, waitForExit } from "../testing/cleanup.ts";
-import { BACKGROUND_HELPER_CHECK_IN, BACKGROUND_HELPER_OPENING } from "../testing/fake-claude-background-helper.ts";
+import { BACKGROUND_HELPER_CHECK_IN, BACKGROUND_HELPER_LABEL, BACKGROUND_HELPER_OPENING } from "../testing/fake-claude-background-helper.ts";
 import { leasePortBlock } from "../testing/ports.ts";
 
 const SERVER_DIR = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -75,13 +75,14 @@ posixOnly("a question for a dog whose helper is still working", () => {
     }));
 
     await api("POST", `/api/bots/${proxy.id}/messages`, { text: "Pull every loan in the background", sendId: "send-proxy-000001" });
-    await expect.poll(async () => (await rows(proxy.threadId)).some((row) => row.text === BACKGROUND_HELPER_OPENING), { timeout: 20_000, interval: 200 }).toBe(true);
+    await expect.poll(async () => (await api("GET", `/api/threads/${proxy.threadId}/runs`))?.runs.flatMap((run: any) => run.actors).find((actor: any) => actor.label === BACKGROUND_HELPER_LABEL)?.state, { timeout: 20_000, interval: 200 }).toBe("running");
     await api("POST", `/api/bots/${biz.id}/messages`, { text: "Ask Proxy for the business listings", sendId: "send-biz-00000001" });
 
+    await expect.poll(() => requests().find((node) => node.parentId)?.joined, { timeout: 40_000, interval: 200 }).toBe(true);
     await expect.poll(() => requests().find((node) => node.parentId)?.status, { timeout: 30_000, interval: 200 }).toBe("completed");
-    const request = requests().find((node) => node.parentId);
-    expect(request).toMatchObject({ joined: true, result: BACKGROUND_HELPER_CHECK_IN });
+    expect(requests().find((node) => node.parentId)).toMatchObject({ result: BACKGROUND_HELPER_CHECK_IN });
+    expect((await rows(proxy.threadId)).filter((row) => row.text === BACKGROUND_HELPER_OPENING)).toHaveLength(1);
     await expect.poll(async () => (await rows(biz.threadId)).some((row) => row.text === "Proxy answered"), { timeout: 30_000, interval: 200 }).toBe(true);
     expect((await api("GET", "/api/bots?messages=0")).bots.find((bot: any) => bot.id === proxy.id).busy).toBe(true);
-  }, 90_000);
+  }, 120_000);
 });

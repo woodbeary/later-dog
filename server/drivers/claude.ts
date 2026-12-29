@@ -2283,10 +2283,10 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
             }
             const queuedTurns = typeof o.queued_turn_count === "number" ? o.queued_turn_count : 0;
             const helpersSince = session.helpers.unreportedSince();
-            if (t && !t.settled && native.ok && !t.usageLimited && !t.authFailed && !t.updateRequired &&
-              (helpersSince !== undefined || queuedTurns > 0 || t.pendingSteers.size > 0)) {
-              emit({ ...base(threadId, t.turnId), type: "turn.replied", ...(helpersSince === undefined ? {} : { helpersSince }) });
-            }
+            const roundReplied = () => emit({ ...base(threadId, currentTurnId()), type: "turn.replied", ...(helpersSince === undefined ? {} : { helpersSince }) });
+            const saidWhileHeld = Boolean(t && !t.settled && native.ok && !t.usageLimited && !t.authFailed && !t.updateRequired &&
+              (helpersSince !== undefined || queuedTurns > 0 || t.pendingSteers.size > 0));
+            if (saidWhileHeld) roundReplied();
             if (t && !t.settled && session.helpers.backgroundRunning() && native.ok && !t.usageLimited && !t.authFailed && !t.updateRequired) {
               t.deferred = sumNativeTurnResults(t.deferred, native);
               t.heldForHelpers = true;
@@ -2318,7 +2318,10 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
             if (t && native.ok && !t.usageLimited && !t.authFailed && !t.updateRequired) {
               const earlier = t.deferred;
               t.deferred = sumNativeTurnResults(earlier, native);
-              if (continueAfterHelpers()) break;
+              if (continueAfterHelpers()) {
+                if (!saidWhileHeld && !t.settled) roundReplied();
+                break;
+              }
               t.deferred = earlier;
             }
             settleResult(sumNativeTurnResults(t?.deferred ?? null, native));

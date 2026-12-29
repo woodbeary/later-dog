@@ -7,6 +7,7 @@ interface BackgroundHelperHost {
 
 export const BACKGROUND_HELPER_LABEL = "Pull every LF IQ result";
 export const BACKGROUND_HELPER_OPENING = "On it, pulling every loan now.";
+export const BACKGROUND_HELPER_SETTLED = "The helper is already back.";
 export const BACKGROUND_HELPER_CHECK_IN = "Checked the helper and its log: 20,550 loans so far and still going.";
 
 export function createBackgroundHelper(host: BackgroundHelperHost): (prompt: string) => Promise<void> {
@@ -31,6 +32,9 @@ export function createBackgroundHelper(host: BackgroundHelperHost): (prompt: str
     emit({ type: "assistant", parent_tool_use_id: null, message: { id: "background-helper-agent-call", role: "assistant", model: host.model, content: [{ type: "tool_use", id: invocation, name: "Agent", input: { description: BACKGROUND_HELPER_LABEL, prompt, run_in_background: true } }] } });
     emit({ type: "system", subtype: "task_started", task_id: "background-helper-task", run_id: "background-helper-run", tool_use_id: invocation, task_type: "local_agent", description: BACKGROUND_HELPER_LABEL, prompt, is_backgrounded: true });
     emit({ type: "user", parent_tool_use_id: null, message: { content: [{ type: "tool_result", tool_use_id: invocation, content: "Async agent launched successfully." }] } });
-    finish(BACKGROUND_HELPER_OPENING);
+    if (process.env.FAKE_CLAUDE_HELPER_SETTLES !== "1") return finish(BACKGROUND_HELPER_OPENING);
+    emit({ type: "system", subtype: "task_updated", task_id: "background-helper-task", patch: { status: "completed" } });
+    say(BACKGROUND_HELPER_SETTLED);
+    finish(BACKGROUND_HELPER_SETTLED);
   };
 }
