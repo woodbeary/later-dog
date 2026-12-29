@@ -5,6 +5,10 @@ and `xdotool` for mouse and keyboard. The person opens a signed link to watch th
 A computer nobody uses goes to sleep by itself: its disk is snapshotted and the container stops. An idle computer costs
 nothing but its snapshot. Waking it restores the files.
 
+The host can stop a container at any time, so a computer in use also saves its disk every 10 minutes and a couple of
+minutes after it goes quiet. One that stops on its own wakes from that save, and a note in `~/unsent-work` tells the dog
+what was lost.
+
 ## Live deployment
 
 - API: `https://cloud.later.dog/v1`, the Worker's custom domain. `wrangler.jsonc` turns its `workers.dev` address and

@@ -41,6 +41,7 @@ import {
 import { type Collected, STOPPED_MIDWAY, collect, json, outputText, within } from "./http";
 import { withoutFolderProgress } from "./folder-progress";
 import { type IdlePolicy, MINUTE, QUIET_LIMIT_MS, type SleepReason, decideIdle, idlePolicy, inactivityTimeoutMs } from "./idle";
+import { KEEP_LIMIT_MS, STOP_NOTE_SCRIPT, keepAt, stopNote, stopNoteName } from "./keep";
 import { type ExecInput, FILE_MAX_BYTES, SIZES, type Size, type SizeInstance, commandEnv, containerInstance, describeInstance, redact, sameInstance } from "./inputs";
 import { route } from "./routes";
 import { engineRelayPath, serveProcessStream } from "./process-stream";
@@ -124,6 +125,9 @@ interface ComputerRecord {
   awakeSince?: number;
   snapshot?: { id: string; size: number; name?: string };
   snapshotAt?: number;
+  kept?: { id: string; size: number; name?: string; generation: number; at: number };
+  keptTriedAt?: number;
+  stoppedAt?: number;
   image?: string;
   carry?: Carry;
   error?: string;
@@ -497,6 +501,7 @@ export class DogComputer extends DurableObject<Env> {
   async wake(input: { fullAllowance?: boolean; repository?: string; patientBoot?: boolean } = {}): Promise<Result<ComputerView>> {
     return this.serially(async () => {
       await this.recoverStart();
+      await this.reconcile();
       const found = this.load();
       if (!found || found.builder) return notFound();
       const record = this.withAllowance(found, input);
@@ -584,6 +589,7 @@ export class DogComputer extends DurableObject<Env> {
       return retired.ok ? ok({ ...view(found), state: "sleeping" }) : retired;
     }
     return this.serially(async () => {
+      await this.reconcile();
       const record = this.load();
       if (!record) return notFound();
       if (record.state === "sleeping") return ok(view(record));
@@ -914,6 +920,7 @@ export class DogComputer extends DurableObject<Env> {
       }
       if (container.running && (await answersRfb(container.getTcpPort(DESKTOP_PORT)))) {
         if (record.carry && !(await this.unpackHome(record))) return;
+        await this.noteStop(record);
         const now = Date.now();
         const ready = this.update((r) => {
           if (r.generation === generation && r.state === "starting") {
@@ -1157,12 +1164,15 @@ export class DogComputer extends DurableObject<Env> {
     }
     const decision = this.idleDecision(record);
     if (!decision.sleep) {
-      await this.ctx.storage.setAlarm(decision.checkAt);
+      await this.keepDisk(false);
+      const next = this.nextKeepAt(false);
+      await this.ctx.storage.setAlarm(next === undefined ? decision.checkAt : Math.min(decision.checkAt, Math.max(next, Date.now() + MINUTE)));
       return;
     }
     const budgetEndsAt = record.budgetEndsAt ?? Infinity;
     if (decision.reason !== "budget" && hasDurableJobs(record) && Date.now() < budgetEndsAt && await this.hasDetachedJob()) {
       if (!(await this.detachedJobWaitsOnNothing(record))) {
+        await this.keepDisk(true);
         await this.ctx.storage.setAlarm(Math.min(Date.now() + MINUTE, budgetEndsAt));
         return;
       }
@@ -1174,6 +1184,49 @@ export class DogComputer extends DurableObject<Env> {
     const overdue = decision.reason === "budget" && Date.now() - (record.budgetEndsAt ?? Date.now()) >= BUDGET_GRACE_MS;
     if (overdue) await this.stopUnsaved(timeWords(Boolean(record.fullAllowance)).unsaved);
     else await this.ctx.storage.setAlarm(Date.now() + 5 * MINUTE);
+  }
+
+  private nextKeepAt(job: boolean): number | undefined {
+    const record = this.load();
+    if (!record || record.state !== "running" || record.carry || record.builder || record.kind === TASK_KIND) return undefined;
+    const since = Math.max(record.readyAt ?? record.awakeSince ?? record.createdAt, record.snapshotAt ?? 0, record.keptTriedAt ?? 0);
+    return keepAt({ lastActiveAt: record.lastActiveAt, since, inFlight: this.inFlight + this.engineStreams, job });
+  }
+
+  private async keepDisk(job: boolean): Promise<void> {
+    await this.serially(async () => {
+      const at = this.nextKeepAt(job);
+      const container = this.ctx.container;
+      if (at === undefined || at > Date.now() || !container?.running) return;
+      const started = Date.now();
+      const record = this.update((r) => {
+        r.keptTriedAt = started;
+      })!;
+      try {
+        await this.run(["sync"], { timeoutMs: 30_000, cap: 1024 }).catch(() => undefined);
+        const snapshot = await within(container.snapshotContainer({ name: `${record.id}-g${record.generation}-awake` }), KEEP_LIMIT_MS);
+        if (!snapshot) throw new Error("it ran past its time limit");
+        this.update((r) => {
+          r.kept = { id: snapshot.id, size: snapshot.size, ...(snapshot.name ? { name: snapshot.name } : {}), generation: record.generation, at: started };
+        });
+        console.log(`laterdog computers: ${record.id} saved its disk while awake: snapshot ${snapshot.id} of ${snapshot.size} bytes took ${Date.now() - started} ms`);
+      } catch (error) {
+        console.warn(`laterdog computers: ${record.id} could not save its disk while awake: ${describeError(error)}`);
+      }
+    });
+  }
+
+  private async noteStop(record: ComputerRecord): Promise<void> {
+    if (record.stoppedAt === undefined || record.builder) return;
+    const savedAt = record.snapshot ? record.snapshotAt : undefined;
+    const written = await this.run(["bash", "-c", STOP_NOTE_SCRIPT, "laterdog-stopped", stopNoteName(record.stoppedAt), stopNote(record.stoppedAt, savedAt)], { timeoutMs: 15_000, cap: 1024, user: DOG, cwd: DOG_HOME }).then(
+      (result) => (result.exitCode === 0 ? undefined : `exit ${result.exitCode}`),
+      (error: unknown) => describeError(error),
+    );
+    if (written !== undefined) console.warn(`laterdog computers: ${record.id} could not leave the note about its stop: ${written}`);
+    else this.update((r) => {
+      delete r.stoppedAt;
+    });
   }
 
   private async detachedJobWaitsOnNothing(record: ComputerRecord): Promise<boolean> {
@@ -1242,7 +1295,13 @@ export class DogComputer extends DurableObject<Env> {
     if (!record || this.deleting || record.state !== "running" || this.ctx.container?.running) return false;
     this.update((r) => {
       r.state = "error";
-      r.error = "The computer stopped unexpectedly, so changes since it last went to sleep are gone.";
+      r.stoppedAt = Date.now();
+      const kept = r.kept?.generation === r.generation ? r.kept : undefined;
+      if (kept) {
+        r.snapshot = { id: kept.id, size: kept.size, ...(kept.name ? { name: kept.name } : {}) };
+        r.snapshotAt = kept.at;
+        r.error = "The computer stopped unexpectedly. It comes back from its last save; changes after that are gone.";
+      } else r.error = "The computer stopped unexpectedly, so changes since it last went to sleep are gone.";
     });
     this.closeViewers(4003, "The computer stopped.");
     console.error(`laterdog computers: ${record.id} stopped unexpectedly`);

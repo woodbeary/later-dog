@@ -72,6 +72,7 @@ export class FakeContainer {
   running = false;
   failSnapshot = false;
   snapshots = 0;
+  readonly sleepSaves: string[] = [];
   readonly starts: unknown[] = [];
   readonly images = fakeImages;
 
@@ -96,6 +97,7 @@ export class FakeContainer {
   async snapshotContainer(options: { name: string }): Promise<{ id: string; size: number; name: string }> {
     if (this.failSnapshot) throw new Error("The snapshot service is busy.");
     this.snapshots += 1;
+    if (!options.name.endsWith("-awake")) this.sleepSaves.push(options.name);
     return { id: `snapshot-${this.snapshots}`, size: 4096, name: options.name };
   }
 
