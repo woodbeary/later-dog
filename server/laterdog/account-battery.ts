@@ -38,12 +38,14 @@ export const CONTINUE_AFTER_SWITCH =
   "[later.dog note, not typed by the person: this conversation moved to another account partway through your last turn. " +
   "Anything that turn already did (files written, commands run) is still in place, but its tool results are not in this session. " +
   "First check the current state, then continue the person's last request from where it stopped without redoing finished work. " +
+  "Helpers and background commands that turn was running have stopped: check what each one finished and start again whatever still needs doing. " +
   "There is no need to mention the move.]";
 
 export const CONTINUE_AFTER_RESET =
   "[later.dog note, not typed by the person: your last turn was paused partway and carries on now. " +
   "Anything that turn already did (files written, commands run) is still in place, though its tool results may not be in this session. " +
   "First check the current state, then continue the person's last request from where it stopped without redoing finished work. " +
+  "Helpers and background commands that turn was running have stopped: check what each one finished and start again whatever still needs doing. " +
   "There is no need to mention the pause.]";
 
 export interface AccountBatteryConfig {

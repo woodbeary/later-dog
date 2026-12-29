@@ -936,7 +936,8 @@ import {
   AccountBattery, BATTERY_DRIVERS, SETUP_STOP, earlierTrouble, foldedTroubleTool, troubleKind, percentLeft, CONTINUE_AFTER_SWITCH, CONTINUE_AFTER_RESET, carryOnNotice, checkBatteryConfig, crossEngineNotice, googleKeyUse, limitRowToReplace, planResetAt, recharges, selectionOnAccount, switchNotice, withoutAccount,
   type BatteryAccount, type BatteryRerun, type BatteryTurn,
 } from "./laterdog/account-battery.ts";
-import { carriesOn, carryOnAfterReset, type CarryOnInput } from "./laterdog/carry-on.ts";
+import { carriesOn, carryOnAfterReset, type CarryOnInput, type CarryOnRows } from "./laterdog/carry-on.ts";
+import { carryStartRetryName, CarryStarts, untouchedSinceWait, type SavedCarry } from "./laterdog/carry-start.ts";
 import { accountNeedsYou, switchedOff, waitsOnPerson } from "./laterdog/account-needs-you.ts";
 import { personWaitStays, settlePickup, shownWaiting, usageHeld, type PickupOutcome } from "./laterdog/person-wait.ts";
 import { guestBattery } from "./laterdog/battery-view.ts";
@@ -1336,7 +1337,7 @@ const homeUpdate = createHomeUpdate({
 });
 const homeActivityRoute = CLOUD_HOME ? createHomeActivityRoute(createHomeActivity({
   secret: CLOUD_HOME.bootstrapSecret,
-  activity: () => homeUpdate.answer(withWaitingRuns(homeActivityFrom(routines?.wakeHold(HOME_ACTIVITY_HORIZON_MS) ?? { hold: false }, { turns: pickingUpAfterRestart || store.bots.some((bot) => botHasActiveTurn(bot.id)), computerJobs: computerJobs.hasActiveWork(), jobsARestartCuts: computerJobs.hasWorkARestartCuts() }), limitHold.nextAt())),
+  activity: () => homeUpdate.answer(withWaitingRuns(homeActivityFrom(routines?.wakeHold(HOME_ACTIVITY_HORIZON_MS) ?? { hold: false }, { turns: pickingUpAfterRestart || carryStarts.waiting || store.bots.some((bot) => botHasActiveTurn(bot.id)), computerJobs: computerJobs.hasActiveWork(), jobsARestartCuts: computerJobs.hasWorkARestartCuts() }), limitHold.nextAt())),
   present: () => !homeUpdate.restarting() && personAround.around(),
   asked: () => homeUpdate.activityAsked(),
 })) : null;
@@ -1881,6 +1882,7 @@ const limitHold = new LimitHold({
   },
   file: join(DATA_DIR, "limit-hold.json"),
 });
+const carryStarts = new CarryStarts({ file: join(DATA_DIR, "carry-starts.json"), scale: Number(process.env.LATERDOG_CARRY_START_RETRY_SCALE ?? 1) });
 
 let announcedHeld = new Set<string>();
 function announceHeldThreads(): void {
@@ -6972,7 +6974,7 @@ store.onChange((change) => {
   else if (change.type === "bot.deleted") inflightTurns.forget(change.botId);
 });
 const startContinuation = (botId: string, threadId: string, prompt: string, requestMessageId: string) =>
-  startTurn(botId, prompt, { threadId, cardContinuation: true, carryingOn: true, requestMessageId });
+  startTurn(botId, prompt, { threadId, cardContinuation: true, carryingOn: true, requestMessageId, carriesOnWork: true });
 const carryOnHost: PromiseNudgeHost = {
   path: (threadId) => store.activePath(threadId),
   request: (threadId) => {
@@ -8425,12 +8427,25 @@ function continueOnNextAccount(threadId: string, turnId: string | undefined, gen
     console.info(`token battery: ${threadId} carrying on from ${next.from.instanceId} to ${next.to.instanceId}`);
     void turn.rerun(toolRan || newerWords ? CONTINUE_AFTER_SWITCH : null).catch((error) => {
       settleDirectFollowup(generation, { ok: false, text: String(error) });
-      if (!store.botByThread(threadId)) return;
-      store.appendMessage(threadId, { role: "bot", kind: "activity",
-        tool: failedTurnTool(`Could not continue on ${name(next.to)}: ${error instanceof Error ? error.message : String(error)}`) });
+      tellCarryFailed(owner.id, threadId, `Could not continue on ${name(next.to)}: ${error instanceof Error ? error.message : String(error)}`);
     });
   }).catch((error) => dropContinuation(droppedContinuations, threadId, generation, "failed", error instanceof Error ? error.message : String(error)));
 }
+
+function tellCarryFailed(botId: string, threadId: string, message: string): void {
+  const bot = store.bot(botId);
+  if (!bot || !store.botByThread(threadId)) return;
+  store.appendMessage(threadId, { role: "bot", kind: "activity", tool: failedTurnTool(message) });
+  notify(composeNotification("turn-failed", bot, threadId, redactSecretsInText(message), { avatarUrl: bot.avatarUrl }));
+}
+
+const carryRows = (botId: string, threadId: string): CarryOnRows => (tool, replaceId) => {
+  const bot = store.bot(botId);
+  if (!bot || !store.botByThread(threadId)) return;
+  if (replaceId) store.patchMessage(threadId, replaceId, { tool });
+  else store.appendMessage(threadId, { role: "bot", kind: "activity", tool });
+  if (!tool.ok) notify(composeNotification("turn-failed", bot, threadId, redactSecretsInText(tool.name.replace(/^error: /, "")), { avatarUrl: bot.avatarUrl }));
+};
 
 function carryOnInput(threadId: string): (CarryOnInput & { botId: string }) | undefined {
   const owner = store.botByThread(threadId);
@@ -8456,11 +8471,7 @@ function pickUpAfterReset(threadId: string): void {
   const outcome = carryOnAfterReset({
     ...input,
     full: threadBusy(input.botId, threadId) || botAtThreadCapacity(input.botId) || Boolean(activeGroupTurnForBot(input.botId)),
-    write: (tool, replaceId) => {
-      if (!store.botByThread(threadId)) return;
-      if (replaceId) store.patchMessage(threadId, replaceId, { tool });
-      else store.appendMessage(threadId, { role: "bot", kind: "activity", tool });
-    },
+    write: carryRows(input.botId, threadId),
   });
   settle(threadId, outcome, "reset");
 }
@@ -8471,12 +8482,8 @@ function pickUpAfterRestart(threadId: string): void {
   const outcome = !owner || !selection ? "skipped" : carryOnAfterRestart({
     battery: accountBattery, accounts: batteryAccounts(), threadId, selection, path: store.activePath(threadId),
     full: threadBusy(owner.id, threadId) || botAtThreadCapacity(owner.id) || Boolean(activeGroupTurnForBot(owner.id)),
-    write: (tool, replaceId) => {
-      if (!store.botByThread(threadId)) return;
-      if (replaceId) store.patchMessage(threadId, replaceId, { tool });
-      else store.appendMessage(threadId, { role: "bot", kind: "activity", tool });
-    },
-    start: (text, requestMessageId) => startTurn(owner.id, text, { threadId, cardContinuation: true, requestMessageId }),
+    write: carryRows(owner.id, threadId),
+    start: (text, requestMessageId) => startTurn(owner.id, text, { threadId, cardContinuation: true, requestMessageId, carriesOnWork: true }),
   });
   settle(threadId, outcome, "restart");
 }
@@ -10363,6 +10370,8 @@ async function startTurn(
     compactOnly?: boolean | "idle";
     automaticRecoveryAttempted?: boolean;
     accountBatteryReruns?: number;
+    carriesOnWork?: boolean;
+    carryStartFailures?: number;
     continuationSourceGenerations?: string[];
     automaticRecoveryIndex?: number;
     onTurnSettled?: () => void;
@@ -10568,6 +10577,7 @@ async function startTurn(
       rerun: async (continuation: string | null) => {
         const result = await startTurn(bot.id, continuation ? request ? continuation : `${continuation}\n\n${text}` : text, {
           ...opts, threadId, editedMessageId: undefined, accountBatteryReruns: (opts?.accountBatteryReruns ?? 0) + 1,
+          carriesOnWork: true, carryStartFailures: 0,
           continuationSourceGenerations: [...new Set([...(opts?.continuationSourceGenerations ?? []), dispatchClaimId])]
             .filter((source) => roomHandoffs.nodes.get(source)?.status === "source"),
           ...(continuation
@@ -10916,7 +10926,7 @@ async function startTurn(
           kind: "activity",
           tool: failedTurnTool(message, placeFailure ? { place: placeFailure.row } : {}),
         });
-        if (opts?.automationSource === undefined && !opts?.commsDepth && !opts?.cardContinuation) {
+        if ((opts?.carriesOnWork && !routineRunForTurn(threadId)) || (opts?.automationSource === undefined && !opts?.commsDepth && !opts?.cardContinuation)) {
           notify(composeNotification("turn-failed", bot, threadId, redactSecretsInText(message), { avatarUrl: bot.avatarUrl }));
           resourceOwner.lazyClaimFailureReported = true;
         }
@@ -11510,6 +11520,43 @@ async function startTurn(
           }
         } else if (refusal) message = `Automatic recovery unavailable: ${refusal} Original error: ${message}`;
       }
+      if (opts?.carriesOnWork && !directRequestOwners.get(threadId)?.stopped && carryStarts.retryLater({
+        threadId,
+        botId: bot.id,
+        requestMessageId: opts.requestMessageId ?? opts.userMessage?.id,
+        failures: opts.carryStartFailures ?? 0,
+        waiting: (delayMs) => {
+          console.warn(`[carry-start] ${threadId} could not start, trying again: ${redactSecretsInText(message)}`);
+          store.appendMessage(threadId, { role: "bot", kind: "activity", tool: { name: carryStartRetryName(delayMs), ok: true } });
+        },
+        stillWanted: () => directTurnGenerationByThread.get(threadId) === dispatchClaimId && !directRequestOwners.get(threadId)?.stopped &&
+          Boolean(store.taskByThread(bot.id, threadId)) && !threadBusy(bot.id, threadId) && !hasQueuedSteeredMessages(bot.id, threadId),
+        start: async (failures) => {
+          await startTurn(bot.id, text, { ...opts, threadId, editedMessageId: undefined, carryStartFailures: failures });
+          directFollowupSettlers.delete(dispatchClaimId);
+          directCoordinationSettlers.delete(dispatchClaimId);
+          directFollowupTurns.deleteGeneration(threadId, dispatchClaimId);
+        },
+        dropped: () => {
+          settleDirectFollowup(dispatchClaimId, { ok: false, text: message });
+          opts.onDispatchError?.(message);
+          drainQueuedSends();
+        },
+        failed: (why) => {
+          settleDirectFollowup(dispatchClaimId, { ok: false, text: why });
+          tellCarryFailed(bot.id, threadId, why);
+          opts.onDispatchError?.(why);
+        },
+      })) {
+        store.setTaskActivity(bot.id, threadId, "idle");
+        directTurnBots.delete(threadId);
+        drainQueuedSends();
+        drainConnectorResumes();
+        drainComputerResumes();
+        drainSecretResumes();
+        drainTakeoverResumes();
+        return;
+      }
       settleDirectFollowup(dispatchClaimId, { ok: false, text: message });
       store.appendMessage(threadId, {
         role: "bot",
@@ -11517,7 +11564,7 @@ async function startTurn(
         turnSucceeded: false,
         tool: failedTurnTool(message, e instanceof PlaceUnavailableError ? { place: e.row } : {}),
       });
-      if (opts?.automationSource === undefined && !opts?.commsDepth && !opts?.cardContinuation) {
+      if ((opts?.carriesOnWork && !routineRunForTurn(threadId)) || (opts?.automationSource === undefined && !opts?.commsDepth && !opts?.cardContinuation)) {
         notify(
           composeNotification("turn-failed", bot, threadId, redactSecretsInText(message), { avatarUrl: bot.avatarUrl }),
         );
@@ -23840,6 +23887,7 @@ server.listen(PORT, "127.0.0.1", async () => {
   }
   const waiting = safeMode.active ? [] : limitHold.resume();
   if (waiting.length) console.log(`token battery: ${waiting.length} conversation(s) waiting on a usage limit from a previous run`);
+  for (const left of safeMode.active ? [] : carryStarts.leftOver()) void carryOnLeftOver(left);
   void pickUpTurnsAfterRestart(restartPickupHost, leftoverTurns).then((outcomes) => {
     if (outcomes.length) console.log(`restart pickup: ${outcomes.map((outcome) => `${outcome.threadId} ${outcome.kind}`).join(", ")}`);
   }).finally(() => {
@@ -23849,6 +23897,16 @@ server.listen(PORT, "127.0.0.1", async () => {
     finishRestartPickup();
   });
 });
+
+async function carryOnLeftOver({ botId, threadId, requestMessageId }: SavedCarry): Promise<void> {
+  try {
+    await readChatHistory(threadId);
+    if (!store.taskByThread(botId, threadId) || !untouchedSinceWait(store.activePath(threadId))) return;
+    await startTurn(botId, CONTINUE_AFTER_SWITCH, { threadId, cardContinuation: true, requestMessageId, carriesOnWork: true });
+  } catch (error) {
+    tellCarryFailed(botId, threadId, `Could not carry on: ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
 
 async function postSafeModeNotice(): Promise<void> {
   const main = store.bot(store.mainBotId() ?? "");

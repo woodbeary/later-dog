@@ -15,6 +15,8 @@ export interface CarryOnInput {
 
 export type CarryOnOutcome = "started" | "full" | "skipped" | "needs-you";
 
+export type CarryOnRows = (tool: Notice | FailedTurnTool, replaceId?: string) => void;
+
 function keptRequest(input: CarryOnInput) {
   const { battery, accounts, threadId, selection, path } = input;
   if (!battery.enabled) return undefined;
@@ -32,7 +34,7 @@ export function carriesOn(input: CarryOnInput): boolean {
 
 export function carryOnAfterReset(input: CarryOnInput & {
   full: boolean;
-  write: (tool: Notice | FailedTurnTool, replaceId?: string) => void;
+  write: CarryOnRows;
 }): CarryOnOutcome {
   const { battery, accounts, selection, path } = input;
   const kept = keptRequest(input);
