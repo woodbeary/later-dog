@@ -2251,7 +2251,7 @@ export class Store {
   addTaskUsage(
     botId: string,
     threadId: string,
-    turn: { input?: number; output?: number; cachedInput?: number; costUsd: number | null; context?: { tokens?: number; window?: number; windowSource?: "provider" | "model" } },
+    turn: { input?: number; output?: number; cachedInput?: number; costUsd: number | null; context?: { tokens?: number; window?: number; windowSource?: "provider" | "model"; engine?: string } },
   ): TaskUsage | null {
     const task = this.taskByThread(botId, threadId);
     if (!task) return null;
@@ -2278,8 +2278,14 @@ export class Store {
         costUsd: cost,
       },
       ...(contextTokens > 0
-        ? { context: { tokens: contextTokens, ...(contextWindow > 0 ? { window: contextWindow, ...(turn.context?.windowSource ? { windowSource: turn.context.windowSource } : {}) } : {}) } }
-        : prev.context ? { context: prev.context } : {}),
+        ? {
+            context: {
+              tokens: contextTokens,
+              ...(contextWindow > 0 ? { window: contextWindow, ...(turn.context?.windowSource ? { windowSource: turn.context.windowSource } : {}) } : {}),
+              ...(turn.context?.engine ? { engine: turn.context.engine } : {}),
+            },
+          }
+        : prev.context && (!turn.context?.engine || prev.context.engine === turn.context.engine) ? { context: prev.context } : {}),
     };
     this.saveBotsSoon();
     this.emit({ type: "bot", botId });

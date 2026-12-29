@@ -848,6 +848,17 @@ describe("Store", () => {
     expect(bot).toMatchObject({ approvalMode: "full", autoApprove: false, alwaysAllow: ["old-tool"] });
   });
 
+  it("keeps a chat's size only while the same engine is replying, since another engine may report none", () => {
+    const store = new Store(selection);
+    const bot = store.createBot();
+    const settle = (context: { tokens?: number; engine?: string }) =>
+      store.addTaskUsage(bot.id, bot.threadId, { input: 10, output: 1, costUsd: null, context })?.context;
+    expect(settle({ tokens: 55_000, engine: "claudeAgent" })).toEqual({ tokens: 55_000, engine: "claudeAgent" });
+    expect(settle({ engine: "claudeAgent" })).toEqual({ tokens: 55_000, engine: "claudeAgent" });
+    expect(settle({ engine: "antigravityAgent" })).toBeUndefined();
+    expect(store.addTaskUsage(bot.id, bot.threadId, { input: 10, output: 1, costUsd: null })?.context).toBeUndefined();
+  });
+
   it("addTaskUsage accumulates settled-turn totals per task and survives a restart", () => {
     const store = new Store(selection);
     const bot = store.createBot();
