@@ -981,6 +981,7 @@ import { transcribeRoute } from "./laterdog/transcribe.ts";
 import { pickTranscriber, xaiVoice } from "./laterdog/transcribe-xai.ts";
 import { peerSteerNote, withOnItNote, withSteerNote, workUpdatesPrompt } from "./laterdog/work-updates.ts";
 import { OwedReplies, replyForTheRequest, teammateName } from "./laterdog/owed-replies.ts";
+import { mayFoldAnswer } from "./laterdog/may-fold-answer.ts";
 import { turnHoldsQuestionFrom, turnStartedForAsker, unansweredNote } from "./laterdog/joined-requests.ts";
 import { CompactionCarry } from "./laterdog/after-compaction.ts";
 import { QueuedStarts } from "./laterdog/queued-starts.ts";
@@ -8844,8 +8845,15 @@ bus.subscribe(guardTurnEnd((event: RuntimeEvent) => {
         const text = event.text;
         if (event.turnId && reactedTurns.has(tapbackTurnKey(event.threadId, event.turnId)) && onlyTapbackText(text)) break;
         if (replyEmoji && reactFromReply(event.threadId, event.turnId, replyEmoji, bot?.id ?? speaker?.botId)) break;
-        const row = pushMessage({ role: "bot", kind: "text", text, turnId: event.turnId });
-        owedReplies.said(event.threadId, row.id, row.text ?? "");
+        const words = redactSecretsInText(text);
+        owedReplies.said(event.threadId, words, (answering = []) => {
+          const asked = answering.map(({ requestId }) => {
+            const node = roomHandoffs.nodes.get(requestId);
+            return node ? roomHandoffs.sharedRequest(node).id : requestId;
+          });
+          const folds = mayFoldAnswer(store.messagesFor(event.threadId), asked, words, cfg.profile?.name);
+          return pushMessage({ role: "bot", kind: "text", text: words, turnId: event.turnId, ...(folds ? { answeringDogs: answering.map(({ from }) => from) } : {}) }).id;
+        });
         turnTiming.shown(event.threadId);
         lastReply.set(event.threadId, text);
       } else if (event.itemType === "assistant_image") {

@@ -2585,6 +2585,28 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     }
   }, 30_000);
 
+  it.each([["<synthetic>", []], ["claude-opus-5-5", ["No response requested."]]] as const)("shows the placeholder words only when a model wrote them, from %s", async (model, shown) => {
+    const cli = join(scratch, "placeholder.mjs");
+    writeFileSync(cli, [
+      "#!/usr/bin/env node",
+      "if (process.argv.includes('--version')) { console.log('2.1.293 (Claude Code)'); process.exit(0); }",
+      "if (process.argv.includes('--help')) { console.log('Usage: claude --autocompact <tokens>'); process.exit(0); }",
+      "if (process.argv[2] === 'auth') { console.log(JSON.stringify({ loggedIn: true, authMethod: 'claude.ai', apiProvider: 'firstParty' })); process.exit(0); }",
+      "const emit = (event) => console.log(JSON.stringify({ session_id: 'native-session', ...event }));",
+      "process.stdin.setEncoding('utf8');",
+      "process.stdin.on('data', () => {",
+      "emit({ type: 'system', subtype: 'init', model: 'test' });",
+      `emit({ type: 'assistant', message: { model: ${JSON.stringify(model)}, content: [{ type: 'text', text: 'No response requested.' }] } });`,
+      "emit({ type: 'result', subtype: 'success', usage: { input_tokens: 1, output_tokens: 1 } });",
+      "});",
+    ].join("\n"), { mode: 0o755 });
+    await create(undefined, {}, { cli });
+    await instance.adapter.sendTurn({ threadId: "t-placeholder", text: "Note this" });
+    expect(await recorder.until(e => e.type === "turn.completed")).toMatchObject({ ok: true });
+    expect(recorder.events.flatMap((event) => event.type === "item.completed" && event.itemType === "assistant_text" ? [event.text] : [])).toEqual(shown);
+    expect(recorder.events.flatMap((event) => event.type === "content.delta" && event.streamKind === "assistant_text" ? [event.delta] : [])).toEqual(shown);
+  }, 30_000);
+
   it("keeps native child content and usage out of the parent while preserving its activity", async () => {
     const cli = join(scratch, "native-activity.mjs");
     writeFileSync(cli, [

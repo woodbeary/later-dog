@@ -920,6 +920,7 @@
   "chat.showRenderedMarkdown": "Show rendered markdown",
   "chat.retry": "Retry",
   "chat.repeats": "Happened {count} times in this chat since {time}",
+  "chat.dogAnswer.to": "Replied to {name}",
   "chat.fyi.from": "FYI from {name}",
   "chat.fyi.to": "FYI to {name}",
   "chat.startFresh": "Start fresh from a summary",

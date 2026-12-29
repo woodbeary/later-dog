@@ -1,3 +1,4 @@
+import { foldsAway } from "../../shared/folded-answer";
 import type { WentAheadEntry } from "../../shared/went-ahead";
 import {
   createContext,
@@ -174,6 +175,7 @@ export interface Message {
   fromRoutine?: boolean;
   ownersRoutine?: boolean;
   roomRequest?: import("../../shared/wire").WireMessage["roomRequest"];
+  answeringDogs?: string[];
   handoffId?: string;
   exchange?: import("../../shared/room-exchange").WireExchange;
   exchanges?: import("../../shared/room-exchange").WireExchange[];
@@ -3540,7 +3542,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             const owner = stateRef.current.bots.find((b) => b.threadId === frame.threadId || b.tasks?.some((task) => task.threadId === frame.threadId));
             const live = stateRef.current.liveCall;
             const onLiveCall = Boolean(live && live.status !== "ended" && live.botId === owner?.id);
-            if (owner?.speakReplies && currentCall() === null && !onLiveCall && frame.message.text?.trim()) {
+            if (owner?.speakReplies && currentCall() === null && !onLiveCall && !foldsAway(frame.message) && frame.message.text?.trim()) {
               void speaker.speak(frame.message.text, {
                 botId: owner.id,
                 messageId: frame.message.id,

@@ -263,6 +263,7 @@ export type CardAnswerer = (
 
 export interface WireMessage {
   roomRequest?: { id: string; phase: "request" | "result" | "reply" };
+  answeringDogs?: string[];
   handoffId?: string;
   exchange?: WireExchange;
   exchanges?: WireExchange[];

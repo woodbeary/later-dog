@@ -31,6 +31,13 @@ describe("what a finished turn's ping says", () => {
     expect(turnOutput([said(undefined, "", [file("x.pdf")])], undefined, "")).toBe("");
   });
 
+  it("quotes the turn's own words before an answer it gave another dog", () => {
+    const answer = { ...said("t1", "@Biz there are 42 chairs."), answeringDogs: ["Biz"] };
+    expect(turnOutput([said("t1", "Counting the chairs now."), answer], "t1", "@Biz there are 42 chairs.")).toBe("Counting the chairs now.");
+    expect(turnOutput([answer], "t1", "@Biz there are 42 chairs.")).toBe("@Biz there are 42 chairs.");
+    expect(turnOutput([answer, said("t1", "All sorted.")], "t1", "All sorted.")).toBe("All sorted.");
+  });
+
   it("tells a posted file apart from the turn's words, so the turn's reply is still its words", () => {
     expect(postedOnlyFiles(said("t1", "", [file("a.pdf")]))).toBe(true);
     expect(postedOnlyFiles(said("t1", "Here", [file("a.pdf")]))).toBe(false);

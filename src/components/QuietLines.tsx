@@ -106,6 +106,47 @@ export function QuietLine({
   );
 }
 
+function FoldedLine({ kind, dog, label, forceOpen = false, children }: { kind: string; dog?: Parameters<typeof BotAvatar>[0]["bot"]; label: string; forceOpen?: boolean; children: ReactNode }) {
+  const [opened, setOpen] = useState(forceOpen);
+  useEffect(() => { if (forceOpen) setOpen(true); }, [forceOpen]);
+  const open = forceOpen || opened;
+  const bodyId = useId();
+  return (
+    <div className="flex w-full flex-col gap-1">
+      <QuietLine onClick={() => setOpen(!open)} expanded={open} controls={bodyId} kind={kind}>
+        {dog && <BotAvatar bot={dog} state="idle" size={16} animated={false} />}
+        <span className="min-w-0 truncate">{label}</span>
+        <ChevronRight size={14} className={cn("shrink-0 transition-transform motion-reduce:transition-none", open && "rotate-90")} />
+      </QuietLine>
+      {open && <div id={bodyId}>{children}</div>}
+    </div>
+  );
+}
+
+export function FyiLine({ message }: { message: Message }) {
+  const { bots } = useNamedOwners();
+  const from = message.from!;
+  const fyi = message.fyi!;
+  const dog = bots.find((candidate) => candidate.id === from.botId) ?? { name: from.name, color: from.color };
+  return (
+    <div data-fyi-row="">
+      <FoldedLine kind="fyi" dog={dog} label={t(fyi.to ? "chat.fyi.to" : "chat.fyi.from", { name: fyi.to ?? from.name })}>
+        <p className="mx-auto w-fit max-w-[min(42rem,78%)] whitespace-pre-wrap break-words rounded-xl border border-hairline/40 bg-panel px-3 py-1.5 text-[13px] text-ink-secondary">{fyi.text}</p>
+      </FoldedLine>
+    </div>
+  );
+}
+
+export function AnswerLine({ message, forceOpen, children }: { message: Message; forceOpen?: boolean; children: ReactNode }) {
+  const { bots } = useNamedOwners();
+  const names = message.answeringDogs!;
+  return (
+    <FoldedLine kind="answer" forceOpen={forceOpen} dog={bots.find((candidate) => candidate.name === names[0])} label={t("chat.dogAnswer.to", { name: names.join(", ") })}>
+      {children}
+    </FoldedLine>
+  );
+}
+
 export function PlainNoteLine({ message }: { message: Message }) {
   const state = useNamedOwners();
   const tool = message.tool;

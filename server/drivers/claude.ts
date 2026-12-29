@@ -60,6 +60,7 @@ import {
 } from "./local-inject.ts";
 import { appendNative } from "./native.ts";
 import { claudeModelAnswered, claudeUsageLimit, rejectedRateLimit, type UsageLimit } from "../laterdog/usage-limit.ts";
+import { enginePlaceholder } from "../laterdog/engine-placeholder.ts";
 import { claudeModelChange } from "../laterdog/model-change.ts";
 import { claudeLiveReading, noteLiveReading } from "../laterdog/plan-readings.ts";
 import { chatEngineEnvironment } from "../laterdog/chat-environment.ts";
@@ -2127,8 +2128,8 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
               emit({ ...base(threadId, currentTurnId()), type: "runtime.error", message: text.trim() });
               break;
             }
-            if (text.trim()) {
-              if (!o.parent_tool_use_id) session.repliedSinceResult = true;
+            if (text.trim() && !o.parent_tool_use_id) session.repliedSinceResult = true;
+            if (text.trim() && !enginePlaceholder(msg, text)) {
               const synthetic = o.is_api_error_message === true || typeof o.error === "string" ? { synthetic: true } : {};
               if (!session.turn?.sawStreamDelta) {
                 emit({ ...base(threadId, currentTurnId()), ...synthetic, type: "content.delta", streamKind: "assistant_text", delta: text });
