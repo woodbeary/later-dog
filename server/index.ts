@@ -6894,7 +6894,7 @@ bus.subscribe((event: RuntimeEvent) => {
   if (event.type === "request.opened") { watchdog.setWaitingOnHuman(event.threadId, true); announceHelpersChanged(event.threadId); }
   else if (event.type === "request.resolved") { watchdog.setWaitingOnHuman(event.threadId, false); announceHelpersChanged(event.threadId); }
   else if (event.type === "turn.replied") owedReplies.replied(event.threadId, event.helpersSince,
-    (after) => replyAfter(store.messagesFor(event.threadId), after, event.turnId, (message) => !postedOnlyFiles(message)));
+    (after, counts) => replyAfter(store.messagesFor(event.threadId), after, event.turnId, (message) => !postedOnlyFiles(message) && counts(message.text ?? "")));
   else if (event.type === "turn.wait_started") watchdog.setWaitingOnComputer(event.threadId, true);
   else if (event.type === "turn.wait_ended") watchdog.setWaitingOnComputer(event.threadId, false);
   else if (event.type === "turn.completed") {

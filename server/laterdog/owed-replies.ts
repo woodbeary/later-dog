@@ -37,9 +37,11 @@ export function replyAfter<T extends Said>(messages: readonly T[], after: string
 export class OwedReplies {
   private readonly owed = new Map<string, OwedReply>();
   private readonly addressedThisRound = new Set<string>();
+  private readonly askers = new Map<string, Set<string>>();
 
   add(reply: OwedReply): void {
     this.owed.set(reply.requestId, reply);
+    this.askers.set(reply.threadId, (this.askers.get(reply.threadId) ?? new Set()).add(reply.from));
   }
 
   read(requestId: string, after: string, at: number): void {
@@ -61,16 +63,18 @@ export class OwedReplies {
     }
   }
 
-  replied(threadId: string, helpersSince: number | undefined, said: (after: string) => string | undefined): void {
+  replied(threadId: string, helpersSince: number | undefined, said: (after: string, counts: (text: string) => boolean) => string | undefined): void {
     if (this.addressedThisRound.delete(threadId)) return;
     const [only, ...others] = this.on(threadId).filter((reply) => reply.read);
-    if (!only?.read || others.length || (helpersSince !== undefined && helpersSince >= only.read.at)) return;
-    const text = said(only.read.after);
+    if (!only?.read || others.length || (helpersSince !== undefined && helpersSince > only.read.at)) return;
+    const names = [...(this.askers.get(threadId) ?? [])].sort((a, b) => b.length - a.length);
+    const text = said(only.read.after, (candidate) => (names.find((name) => addressedTo(candidate, name) !== undefined) ?? only.from) === only.from);
     if (text) this.settle(only, text, false);
   }
 
   turnEnded(threadId: string): void {
     this.addressedThisRound.delete(threadId);
+    this.askers.delete(threadId);
   }
 
   private on(threadId: string): OwedReply[] {

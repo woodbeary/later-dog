@@ -100,10 +100,28 @@ describe("owed replies", () => {
   it("waits while a helper started since the read still has to report", () => {
     const { replies, got } = owing(["q1", "biz"]);
     replies.read("q1", "m1", 100);
-    replies.replied("thread", 100, () => "Started a helper for that");
+    replies.replied("thread", 101, () => "Started a helper for that");
     expect(got).toEqual([]);
     replies.replied("thread", undefined, () => "The helper found 40");
     expect(got).toEqual([["q1", "The helper found 40", false]]);
+  });
+
+  it("counts a helper started in the same millisecond as the read as older than it", () => {
+    const { replies, got } = owing(["q1", "biz"]);
+    replies.read("q1", "m1", 100);
+    replies.replied("thread", 100, () => "Here they are");
+    expect(got).toEqual([["q1", "Here they are", false]]);
+  });
+
+  it("never hands one dog words addressed to another that asked", () => {
+    const { replies, got } = owing(["q1", "biz"], ["q2", "ops"]);
+    replies.read("q1", "m1", 100);
+    replies.read("q2", "m1", 100);
+    replies.said("thread", "@biz here");
+    replies.replied("thread", undefined, () => undefined);
+    const said = ["The build passed", "@biz here"];
+    replies.replied("thread", undefined, (_after, counts) => said.findLast(counts));
+    expect(got).toEqual([["q1", "here", true], ["q2", "The build passed", false]]);
   });
 
   it("does not guess between two waiting dogs, or right after an addressed answer", () => {
