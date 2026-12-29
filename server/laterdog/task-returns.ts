@@ -1,8 +1,8 @@
 import { readFileSync } from "node:fs";
 import { writeFileAtomic } from "../atomic.ts";
-import { childOutcome, NO_REPLY, type ChildRow } from "./child-work.ts";
+import { childOutcome, DELETED, NO_REPLY, type ChildRow } from "./child-work.ts";
 import { readText } from "./read-text.ts";
-import { reportSender } from "./report-delivery.ts";
+import { reportAnswered, reportSender } from "./report-delivery.ts";
 
 export const TASK_RETURN_WATCH_MS = 30_000;
 export const TASK_RETURN_SETTLE_MS: readonly number[] = [500, 3_000, 10_000];
@@ -27,6 +27,7 @@ export interface TaskReturn {
   waitingSince?: number;
   waitedMs?: number;
   announced?: boolean;
+  sentAt?: number;
   returnedAt?: number;
 }
 
@@ -36,10 +37,12 @@ export interface TaskReturnDeps {
   file?: string;
   messages(threadId: string): readonly ChatMessage[];
   busy(botId: string, threadId: string): boolean;
+  helping?(threadId: string): boolean;
+  exists?(botId: string, threadId: string): boolean;
   waiting?(threadId: string): boolean;
   stopped?(threadId: string): boolean;
   dogExists(botId: string): boolean;
-  resume(botId: string, parentThreadId: string, text: string, line: string | undefined, settled: () => void, failed: (message: string) => void): Promise<unknown>;
+  resume(botId: string, parentThreadId: string, text: string, line: string | undefined, settled: (ran?: boolean) => void, failed: (message: string) => void): Promise<unknown>;
   note?(line: string): void;
   held?(startedAt: number): boolean;
   now?: () => number;
@@ -80,8 +83,8 @@ export function installTaskReturns(deps: TaskReturnDeps) {
   let records: TaskReturn[] | null = null;
   const reports = reportSender({
     now,
+    rows: deps.messages,
     stopped: deps.stopped,
-    answered: (threadId, since) => deps.messages(threadId).some((message) => message.role === "bot" && message.kind === "text" && (message.at ?? 0) > since),
     note: (line) => deps.note?.(`[tasks] ${line}`),
   });
 
@@ -112,8 +115,8 @@ export function installTaskReturns(deps: TaskReturnDeps) {
     save();
   };
 
-  const waits = (record: TaskReturn): boolean => {
-    const waiting = !deps.busy(record.botId, record.threadId) && deps.waiting?.(record.threadId) === true;
+  const waits = (record: TaskReturn, working: boolean): boolean => {
+    const waiting = !working && deps.waiting?.(record.threadId) === true;
     if (waiting && record.waitingSince === undefined) {
       record.waitingSince = now();
       delete record.quietSince;
@@ -129,8 +132,10 @@ export function installTaskReturns(deps: TaskReturnDeps) {
   const settle = (record: TaskReturn, quietCheck: boolean): boolean => {
     if (record.state !== "running" || deps.held?.(record.startedAt)) return false;
     if (!deps.dogExists(record.botId)) { end(record, "dropped", { returnedAt: now() }); return false; }
-    if (waits(record)) return false;
-    if (deps.busy(record.botId, record.threadId)) {
+    if (deps.exists?.(record.botId, record.threadId) === false) { end(record, "failed", { error: DELETED }); return true; }
+    const working = deps.busy(record.botId, record.threadId) || deps.helping?.(record.threadId) === true;
+    if (waits(record, working)) return false;
+    if (working) {
       if (record.quietSince !== undefined) { delete record.quietSince; save(); }
       if (now() - record.startedAt - (record.waitedMs ?? 0) >= TASK_RETURN_DEADLINE_MS) { end(record, "late"); return true; }
       return false;
@@ -148,6 +153,7 @@ export function installTaskReturns(deps: TaskReturnDeps) {
 
   const mark = (group: readonly TaskReturn[], returnedAt: number | undefined) => {
     for (const record of group) {
+      delete record.sentAt;
       if (returnedAt === undefined) delete record.returnedAt;
       else record.returnedAt = returnedAt;
     }
@@ -155,6 +161,7 @@ export function installTaskReturns(deps: TaskReturnDeps) {
   };
 
   const passBack = () => {
+    reports.check();
     const due = load().filter((record) => record.returnedAt === undefined && record.state !== "running" && record.state !== "dropped" && !deps.held?.(record.startedAt));
     const byParent = new Map<string, TaskReturn[]>();
     for (const record of due) {
@@ -165,15 +172,18 @@ export function installTaskReturns(deps: TaskReturnDeps) {
       const { botId, parentThreadId } = group[0]!;
       if (!deps.dogExists(botId)) { mark(group, now()); continue; }
       const batch = `${parent}\0${group.map((record) => record.threadId).join(",")}`;
-      if (!reports.ready(parent, batch) || deps.busy(botId, parentThreadId) || deps.waiting?.(parentThreadId)) continue;
+      const parentBusy = () => deps.busy(botId, parentThreadId) || deps.waiting?.(parentThreadId) === true;
+      if (!reports.ready(parent, batch) || parentBusy()) continue;
+      const heard = group.filter((record) => record.sentAt !== undefined && reportAnswered(deps.messages(parentThreadId), record.sentAt));
+      if (heard.length) { mark(heard, now()); continue; }
       const line = group.some((record) => !record.announced) ? taskReturnLine(group) : undefined;
-      for (const record of group) record.announced = true;
+      for (const record of group) Object.assign(record, { announced: true, sentAt: now() });
       save();
       const text = taskReturnText(group);
       deps.note?.(`[tasks] ${group.length} back into ${parentThreadId.slice(0, 8)} (${text.length} chars)`);
       reports.send(parent, batch, parentThreadId,
-        (failed) => deps.resume(botId, parentThreadId, text, line, () => after(passBack, TASK_RETURN_SETTLE_MS[0]!), failed),
-        { started: () => mark(group, now()), notStarted: () => mark(group, undefined), abandon: () => mark(group, now()) });
+        (turn) => deps.resume(botId, parentThreadId, text, line, (ran) => { turn.settled(ran); after(passBack, TASK_RETURN_SETTLE_MS[0]!); }, turn.failed),
+        { busy: parentBusy, started: () => mark(group, now()), notStarted: () => mark(group, undefined), abandon: () => mark(group, now()) });
     }
   };
 

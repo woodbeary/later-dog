@@ -1,6 +1,6 @@
 import { fromHelper } from "./helper-hook.ts";
 
-export type TurnShapeStart = { replyFirst: boolean; handOff: boolean; questions?: boolean };
+export type TurnShapeStart = { replyFirst: boolean; handOff: boolean; questions?: boolean; dogWrote?: boolean };
 
 export type PreToolDenial = { hookEventName: "PreToolUse"; permissionDecision: "deny"; permissionDecisionReason: string };
 
@@ -129,7 +129,7 @@ export class TurnShape {
     const name = toolName(payload);
     if (REPLYING_TOOLS.test(name)) turn.replied = true;
     const helperWorking = handsWorkToHelper(name, payload.tool_input);
-    if (!helperWorking || !turn.replied) return null;
+    if (!helperWorking || !turn.replied || turn.dogWrote) return null;
     return { why: "helper-working", output: { hookEventName: "PostToolUse", additionalContext: HELPER_WORKING_AFTER_REPLY }, stopReason: HELPER_WORKING_STOP };
   }
 }
