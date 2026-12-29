@@ -1231,7 +1231,7 @@ describe("ClaudeDriver turns (fake CLI)", () => {
       expect(await rareToolsLaunch("t-rare-opus", "claude-opus-5-5")).toEqual(rareOnDemand);
       expect(await rareToolsLaunch("t-rare-fable", "claude-fable-5-2[1m]")).toEqual(rareOnDemand);
       expect(await rareToolsLaunch("t-rare-haiku", "claude-haiku-5-5")).toEqual(allUpFront);
-      expect(await rareToolsLaunch("t-rare-sonnet", "claude-sonnet-5-5")).toEqual(allUpFront);
+      expect(await rareToolsLaunch("t-rare-sonnet", "claude-sonnet-5")).toEqual(allUpFront);
       expect(await rareToolsLaunch("t-rare-unknown", "some-new-model")).toEqual(allUpFront);
       for (const [threadId, onDemand] of [["t-rare-opus", true], ["t-rare-fable", true], ["t-rare-haiku", false], ["t-rare-sonnet", false], ["t-rare-unknown", false]] as const) {
         expect([threadId, instance.adapter.rareToolsOnDemand?.(threadId)]).toEqual([threadId, onDemand]);
