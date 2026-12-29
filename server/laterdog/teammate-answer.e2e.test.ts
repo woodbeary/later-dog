@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { removeTempDir, waitForExit } from "../testing/cleanup.ts";
-import { BACKGROUND_HELPER_CHECK_IN, BACKGROUND_HELPER_LABEL, BACKGROUND_HELPER_OPENING } from "../testing/fake-claude-background-helper.ts";
+import { BACKGROUND_HELPER_ANSWER, BACKGROUND_HELPER_CHECK_IN, BACKGROUND_HELPER_LABEL, BACKGROUND_HELPER_OPENING } from "../testing/fake-claude-background-helper.ts";
 import { leasePortBlock } from "../testing/ports.ts";
 
 const SERVER_DIR = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -67,7 +67,7 @@ posixOnly("a question for a dog whose helper is still working", () => {
     return (await api("GET", "/api/bots?messages=0")).bots.find((bot: any) => bot.id === created.id);
   };
 
-  it("gets its answer back while the helper carries on", async () => {
+  it("gets the answer the busy dog addresses to it, not its progress line, while the helper carries on", async () => {
     const biz = await dog("Biz", "asker");
     const proxy = await dog("Proxy", "helper");
     writeFileSync(join(home, "plan.json"), JSON.stringify({
@@ -80,7 +80,8 @@ posixOnly("a question for a dog whose helper is still working", () => {
 
     await expect.poll(() => requests().find((node) => node.parentId)?.joined, { timeout: 40_000, interval: 200 }).toBe(true);
     await expect.poll(() => requests().find((node) => node.parentId)?.status, { timeout: 30_000, interval: 200 }).toBe("completed");
-    expect(requests().find((node) => node.parentId)).toMatchObject({ result: BACKGROUND_HELPER_CHECK_IN });
+    expect(requests().find((node) => node.parentId)).toMatchObject({ result: BACKGROUND_HELPER_ANSWER });
+    expect((await rows(proxy.threadId)).map((row) => row.text)).toContain(BACKGROUND_HELPER_CHECK_IN);
     expect((await rows(proxy.threadId)).filter((row) => row.text === BACKGROUND_HELPER_OPENING)).toHaveLength(1);
     await expect.poll(async () => (await rows(biz.threadId)).some((row) => row.text === "Proxy answered"), { timeout: 30_000, interval: 200 }).toBe(true);
     expect((await api("GET", "/api/bots?messages=0")).bots.find((bot: any) => bot.id === proxy.id).busy).toBe(true);

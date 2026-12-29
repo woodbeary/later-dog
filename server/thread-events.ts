@@ -193,8 +193,6 @@ export function isRuntimeEvent(value: unknown): value is RuntimeEvent {
         (value.usage === undefined ||
           (isRecord(value.usage) && typeof value.usage.input === "number" && typeof value.usage.output === "number"))
       );
-    case "turn.replied":
-      return value.helpersSince === undefined || typeof value.helpersSince === "number";
     case "turn.wait_started":
       return typeof value.resource === "string" && computerHolderOrMissing(value.holder);
     case "turn.wait_ended":

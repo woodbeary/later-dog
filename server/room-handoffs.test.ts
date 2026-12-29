@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { RoomHandoffs, ROOM_HANDOFF_LIMITS, type RoomHandoff, type RoomHandoffHooks } from "./room-handoffs.ts";
 import type { HandoffRunResult } from "./laterdog/long-work.ts";
+import { UNANSWERED_TURN_FAILED } from "./laterdog/joined-requests.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
 
 const addr = (id: string) => ({ groupId: id, threadId: `${id}-thread`, botId: `${id}-bot` });
@@ -1217,7 +1218,7 @@ describe("a request given to a teammate inside the turn it is running", () => {
     return { wait, finish: (result: HandoffRunResult) => finish(result), signal: () => signal };
   };
 
-  it("runs alongside the recipient's turn, settles with that turn's reply and never starts a turn of its own", () => fixture(async (engine, hooks) => {
+  it("runs alongside the recipient's turn and settles with the answer addressed to the sender, never starting a turn of its own", () => fixture(async (engine, hooks) => {
     busyLead(hooks);
     const child = engine.enqueue(chief, "turn", undefined, lead, "check", "Check the export").node;
     engine.sourceSettled("turn", true);
@@ -1228,12 +1229,129 @@ describe("a request given to a teammate inside the turn it is running", () => {
     expect(engine.root(child).executions).toBe(1);
     engine.tick(); await flush();
     expect(hooks.run).not.toHaveBeenCalled();
-    turn.finish({ ok: true, text: "Export checked inside my own turn" });
+    turn.finish({ ok: true, text: "The export is correct", addressed: true });
     await flush();
-    expect(child).toMatchObject({ status: "completed", result: "Export checked inside my own turn" });
+    expect(child).toMatchObject({ status: "completed", result: "The export is correct" });
     for (let i = 0; i < 3; i++) { engine.tick(); await flush(); }
     expect(hooks.report).toHaveBeenCalledWith(child, engine.nodes.get("turn"));
     expect(vi.mocked(hooks.run).mock.calls.map(([node, resumed]) => [node.id, resumed])).toEqual([["turn", true]]);
+  }));
+
+  it("is not given the turn's reply when unanswered: it runs as a turn of its own, without being charged twice or joining again", () => fixture(async (engine, hooks) => {
+    let leadBusy = true;
+    hooks.busy = (node) => node.botId === "lead" && leadBusy;
+    const child = engine.enqueue(chief, "turn", undefined, lead, "check", "Check the export").node;
+    engine.sourceSettled("turn", true);
+    const turn = held();
+    engine.joinRunning(child.id, turn.wait);
+    turn.finish({ ok: true, text: "My own report, about something else" });
+    await flush();
+    expect(child).toMatchObject({ status: "queued", result: "", unanswered: true, prepaid: true });
+    expect(child.joined).toBeUndefined();
+    expect(engine.joinable(child.id)).toBe(false);
+    for (let i = 0; i < 3; i++) { engine.tick(); await flush(); }
+    expect(hooks.report).not.toHaveBeenCalled();
+    hooks.run = vi.fn(async () => ({ ok: true, text: "The export is correct" }));
+    leadBusy = false;
+    engine.tick(); await flush();
+    expect(hooks.run).toHaveBeenCalledWith(child, false, expect.anything());
+    expect(child).toMatchObject({ status: "completed", result: "The export is correct" });
+    expect(child.prepaid).toBeUndefined();
+    expect(engine.root(child).executions).toBe(1);
+    for (let i = 0; i < 3; i++) { engine.tick(); await flush(); }
+    expect(vi.mocked(hooks.run).mock.calls.map(([node, resumed]) => [node.id, resumed])).toEqual([[child.id, false], ["turn", true]]);
+  }));
+
+  it("still gets its own turn when the team has no runs left, because it was counted when it joined", () => fixture(async (engine, hooks) => {
+    let leadBusy = true;
+    hooks.busy = (node) => node.botId === "lead" && leadBusy;
+    const child = engine.enqueue(chief, "turn", undefined, lead, "check", "Check the export").node;
+    const turn = held();
+    engine.joinRunning(child.id, turn.wait);
+    turn.finish({ ok: true, text: "Something else" });
+    await flush();
+    leadBusy = false;
+    engine.tick(); await flush();
+    expect(child).toMatchObject({ status: "completed", result: "done" });
+  }, Date.now, { executions: 1 }));
+
+  it("gets an honest failure line, not the dog's last words, when the turn it joined failed before answering it", () => fixture(async (engine, hooks) => {
+    busyLead(hooks);
+    const child = engine.enqueue(chief, "turn", undefined, lead, "check", "Check the export").node;
+    const turn = held();
+    engine.joinRunning(child.id, turn.wait);
+    turn.finish({ ok: false, text: "Halfway through my own report" });
+    await flush();
+    expect(child).toMatchObject({ status: "failed", endedBy: "problem", result: UNANSWERED_TURN_FAILED });
+  }));
+
+  it("passes on why that turn failed, still without the dog's words", () => fixture(async (engine, hooks) => {
+    busyLead(hooks);
+    const child = engine.enqueue(chief, "turn", undefined, lead, "check", "Check the export").node;
+    const turn = held();
+    engine.joinRunning(child.id, turn.wait);
+    turn.finish({ ok: false, text: "Halfway through my own report", failure: "You reached your usage limit." });
+    await flush();
+    expect(child).toMatchObject({ status: "failed", result: "No answer. The turn that read this request ended before answering it: You reached your usage limit." });
+  }));
+
+  it("keeps a request set apart out of another request's digest", () => fixture(async (engine, hooks) => {
+    let leadBusy = true;
+    hooks.busy = (node) => node.botId === "lead" && leadBusy;
+    const ask = (from: string) => engine.enqueue({ botId: from, threadId: `${from}-chat` }, `${from}-turn`, undefined, lead, from, `From ${from}`).node;
+    const [first, apart, third] = [ask("chief"), ask("reviewer"), ask("scout")];
+    engine.keepApart(apart.id);
+    leadBusy = false;
+    for (let i = 0; i < 4; i++) { engine.tick(); await flush(); }
+    const ran = vi.mocked(hooks.run).mock.calls.filter(([node]) => node.botId === "lead").map(([node]) => node.id);
+    expect(ran).toEqual([first.id, apart.id]);
+    expect(engine.nodes.get(third.id)!.foldedInto).toBe(first.id);
+    expect(engine.nodes.get(apart.id)!.foldedInto).toBeUndefined();
+  }));
+
+  it("keeps a request nobody waits on done with the turn that read it", () => fixture(async (engine, hooks) => {
+    busyLead(hooks);
+    const notice = engine.enqueue(chief, "turn", undefined, lead, "note", "The export shipped", false, false, "", undefined, undefined, undefined, undefined, false, "none").node;
+    const turn = held();
+    engine.joinRunning(notice.id, turn.wait);
+    turn.finish({ ok: true, text: "My own report" });
+    await flush();
+    expect(notice).toMatchObject({ status: "completed", joined: true });
+    expect(notice.unanswered).toBeUndefined();
+  }));
+
+  it("waits on a card shown since it joined, then answers in the turn the card resumes", () => fixture(async (engine, hooks) => {
+    busyLead(hooks);
+    let waiting = true;
+    hooks.needsYou = () => waiting;
+    const child = engine.enqueue(chief, "turn", undefined, lead, "check", "Check the export").node;
+    const turn = held();
+    engine.joinRunning(child.id, turn.wait);
+    turn.finish({ ok: true, text: "Sign in so I can carry on with my own task" });
+    await flush();
+    expect(child).toMatchObject({ status: "needs-you", result: "", unanswered: true });
+    hooks.busy = () => false;
+    hooks.run = vi.fn(async () => ({ ok: true, text: "The export is correct" }));
+    waiting = false;
+    engine.tick(); await flush();
+    expect(hooks.run).toHaveBeenCalledWith(child, true, expect.anything());
+    expect(child).toMatchObject({ status: "completed", result: "The export is correct" });
+  }));
+
+  it("keeps a request that still has to be answered out of a digest, so its reply is its own", () => fixture(async (engine, hooks) => {
+    let leadBusy = true;
+    hooks.busy = (node) => node.botId === "lead" && leadBusy;
+    const joined = engine.enqueue(chief, "turn", undefined, lead, "a", "First").node;
+    const turn = held();
+    engine.joinRunning(joined.id, turn.wait);
+    const waiting = engine.enqueue({ botId: "reviewer", threadId: "reviewer-chat" }, "review-turn", undefined, lead, "b", "Second").node;
+    turn.finish({ ok: true, text: "Something else" });
+    await flush();
+    leadBusy = false;
+    engine.tick(); await flush(); engine.tick(); await flush();
+    expect(vi.mocked(hooks.run).mock.calls.filter(([node]) => node.botId === "lead").map(([node]) => node.id)).toEqual([joined.id, waiting.id]);
+    expect(engine.folded(joined.id)).toEqual([]);
+    expect(waiting.foldedInto).toBeUndefined();
   }));
 
   it("refuses work that is not a fresh direct request waiting for another chat", () => fixture(async (engine, hooks) => {
@@ -1284,6 +1402,7 @@ describe("a request given to a teammate inside the turn it is running", () => {
     expect(hooks.run).toHaveBeenCalledWith(child, false, expect.anything());
     expect(child.joined).toBeUndefined();
     expect(child.status).toBe("completed");
+    expect(engine.root(child).executions).toBe(1);
   }));
 
   it("counts requests given inside the running turn toward the recipient's inbox, and stops counting them once they settle", () => fixture(async (engine, hooks) => {
@@ -1294,7 +1413,7 @@ describe("a request given to a teammate inside the turn it is running", () => {
     engine.joinRunning(joined.id, turn.wait);
     expect(engine.inbox("lead", "lead-chat").map(n => n.id).sort()).toEqual([joined.id, waiting.id].sort());
     expect(engine.inbox("lead", "other-chat")).toEqual([]);
-    turn.finish({ ok: true, text: "done" });
+    turn.finish({ ok: true, text: "done", addressed: true });
     await flush();
     expect(engine.inbox("lead", "lead-chat").map(n => n.id)).toEqual([waiting.id]);
   }));

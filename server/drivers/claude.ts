@@ -2278,11 +2278,6 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
               emit({ ...base(threadId, currentTurnId()), type: "thread.token-usage.updated", ...native.usage, contextTokens: t.contextTokens, contextWindow });
             }
             const queuedTurns = typeof o.queued_turn_count === "number" ? o.queued_turn_count : 0;
-            const helpersSince = session.helpers.unreportedSince();
-            if (t && !t.settled && native.ok && !t.usageLimited && !t.authFailed && !t.updateRequired &&
-              (helpersSince !== undefined || queuedTurns > 0 || t.pendingSteers.size > 0)) {
-              emit({ ...base(threadId, t.turnId), type: "turn.replied", ...(helpersSince === undefined ? {} : { helpersSince }) });
-            }
             if (t && !t.settled && session.helpers.backgroundRunning() && native.ok && !t.usageLimited && !t.authFailed && !t.updateRequired) {
               t.deferred = sumNativeTurnResults(t.deferred, native);
               t.heldForHelpers = true;

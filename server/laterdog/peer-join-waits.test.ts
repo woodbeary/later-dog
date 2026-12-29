@@ -8,10 +8,11 @@ function facts(over: Partial<{ generation: string; queued: boolean; joining: boo
 }
 
 describe("a teammate's request that waits to join a dog's turn", () => {
-  it("waits only when it arrives while the turn starts or waits on the person", () => {
+  it("waits only when it arrives while the turn starts, waits on the person or holds an earlier question", () => {
     const waits = new PeerJoinWaits();
     expect(waits.waitToJoin("starting", "chat", "turn-1", "starting")).toBe(true);
     expect(waits.waitToJoin("on-person", "chat", "turn-1", "on-person")).toBe(true);
+    expect(waits.waitToJoin("held", "chat", "turn-1", "held")).toBe(true);
     for (const state of ["account-wait", "busy", "free", "join"] as const) {
       expect(waits.waitToJoin(state, "chat", "turn-1", state)).toBe(false);
       expect(waits.waiting(state)).toBe(false);
@@ -27,6 +28,14 @@ describe("a teammate's request that waits to join a dog's turn", () => {
     expect(waits.waiting("second")).toBe(true);
     expect(waits.due(facts({ state: "join" }))).toEqual([{ requestId: "second", state: "join" }]);
     expect(waits.waiting("second")).toBe(false);
+  });
+
+  it("goes on waiting behind an earlier question, and joins once that one is answered", () => {
+    const waits = new PeerJoinWaits();
+    waits.waitToJoin("second", "chat", "turn-1", "held");
+    expect(waits.due(facts({ state: "held" }))).toEqual([]);
+    expect(waits.waiting("second")).toBe(true);
+    expect(waits.due(facts({ state: "join" }))).toEqual([{ requestId: "second", state: "join" }]);
   });
 
   it("follows its request when the request runs again on another account or after a recharge", () => {

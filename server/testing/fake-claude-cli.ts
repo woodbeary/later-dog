@@ -754,7 +754,7 @@ const playTurn = async (prompt: JsonValue, late = false) => {
   }
 
   if (mode === "background-helper") {
-    await playBackgroundHelper(steerText(prompt));
+    await playBackgroundHelper(JSON.stringify(prompt));
     return;
   }
 

@@ -14,6 +14,7 @@ export interface DigestNode {
   reply?: "none" | "result";
   retried?: boolean;
   restarted?: boolean;
+  ownTurn?: boolean;
   createdAt: number;
   orderAt?: number;
 }
@@ -21,11 +22,11 @@ export interface DigestNode {
 export function joinsDigest(lead: DigestNode, other: DigestNode, parentHolds: (node: DigestNode) => boolean): boolean {
   return other.id !== lead.id && !other.groupId && !lead.groupId && Boolean(other.parentId) &&
     other.botId === lead.botId && other.threadId === lead.threadId && other.status === "queued" &&
-    other.retried === undefined && other.restarted === undefined && !parentHolds(other);
+    other.retried === undefined && other.restarted === undefined && !other.ownTurn && !parentHolds(other);
 }
 
 export function digestBatch<T extends DigestNode>(lead: T, nodes: Iterable<T>, parentHolds: (node: T) => boolean, max = DIGEST_MAX_LETTERS): T[] {
-  if (lead.groupId || !lead.parentId || lead.status !== "queued") return [];
+  if (lead.groupId || !lead.parentId || lead.status !== "queued" || lead.ownTurn) return [];
   const order = (node: T) => node.orderAt ?? node.createdAt;
   const asked = new Set<string | undefined>([lead.parentId]);
   return [...nodes].filter((node) => joinsDigest(lead, node, (held) => parentHolds(held as T)))
