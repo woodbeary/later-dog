@@ -85,7 +85,7 @@ no reply wanted; and the older fields below agree with the handoff record in eve
   without a result." and no wake-up, unless the computer restarted under it. The launch reads the computer's
   boot id and the home keeps it in the run's record; the same check that finds no exit record and reads
   another boot id ends the job as having no result and marks it `restarted`, on two checks in a row like a
-  death. A job already seen dead before the restart stays an ordinary loss, a job launched without a boot id
+  death. A job seen dead just before the restart is read as restarted too, a job launched without a boot id
   is read as before, and Stop on a job from another boot signals nothing, because its process ids may belong
   to something else by then. A bounded job still running at two hours (`MAX_RUN_MS` in
   `server/laterdog/computer-runs.ts`) is stopped by the first check after that which can read its computer:
@@ -279,9 +279,9 @@ With these agreeing, the phone can read `work` alone and drop its rebuild from t
 - The unreadable time is kept in memory, so a home restart starts it again.
 - Which not-woken lines were written is kept in memory, so a home restart within half an hour of a kept
   restarted ending can write its line again.
-- That a real cloud computer gives the same boot id to two calls on one boot and another after a restart or a
-  sleep and wake. The fixtures change the recorded id instead of restarting anything. If the id never changed,
-  a restarted job would end as before, without a wake-up.
+- A real computer restarting under a running command, end to end. On a test computer on 2026-12-28 two calls
+  on one boot read the same boot id and a call after a sleep and wake read another; a restart after a crash
+  was not tried.
 - A computer that stays in an error state: nothing here starts it, so the dog is not told until something does.
 - A bounded job on a computer unreadable for ten minutes still ends without a result and no wake-up, since its
   boot id cannot be read by then.
