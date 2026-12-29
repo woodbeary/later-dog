@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { COUNTED_PROFILE, DOG_KINDS, ENGINES, RECORD_BASELINE, measure, promptGrowth, readBaseline } from "./measure-dog-prompt.ts";
 
-const NOT_COUNTED = ["mcp", "mentions", "routine-execution", "skill-instructions", "webhook"];
+const NOT_COUNTED = ["mcp", "mentions", "routine-execution", "skill-instructions", "swarm-held", "webhook"];
 const SHARED_PARTS = ["guidanceParts", "profileParts"];
 const source = (path: string) => readFileSync(join(import.meta.dirname, "..", path), "utf8");
 

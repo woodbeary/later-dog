@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { NativeActivity, NativeActor, NativeActorState, NativeRun } from "../../shared/native-runs.ts";
+import { claudeAgentId } from "./claude-native-activity.ts";
 import type { NativeRunDatabase } from "./native-run-store.ts";
 
 export const HELPER_RUNS_READ = 12;
@@ -12,6 +13,7 @@ const STEP_CHARS = 140;
 
 export interface HelperView {
   id: string;
+  agentId?: string;
   runId: string;
   label: string;
   task?: string;
@@ -67,8 +69,10 @@ function view(database: DatabaseSync, run: NativeRun, actor: NativeActor): Helpe
   const note = recent.find(item => item.kind === "message" && item.text?.trim());
   const step = recent.find(item => item.kind === "tool" || item.kind === "search");
   const latestNote = flat(note?.text ?? actor.summary ?? actor.activity, NOTE_CHARS);
+  const agentId = claudeAgentId(actor);
   return {
     id: actor.nativeId ?? actor.id,
+    ...(agentId ? { agentId } : {}),
     runId: run.id,
     label: actor.label,
     ...(actor.task ? { task: flat(actor.task, TASK_CHARS) } : {}),
@@ -136,6 +140,7 @@ export function helperReportText(helpers: readonly HelperView[], now: number): s
       : `ended ${ago(now, helper.endedAt)}`;
     return [
       `- "${helper.label}": ${standing(helper)}; ${when}; ${helper.failures} failed step${helper.failures === 1 ? "" : "s"}.`,
+      helper.agentId ? `  Agent id: ${helper.agentId}` : "",
       helper.task ? `  Asked: ${helper.task}` : "",
       helper.lastStep ? `  Last step: ${helper.lastStep}` : "",
       helper.latestNote ? `  Latest note: ${helper.latestNote}` : "",

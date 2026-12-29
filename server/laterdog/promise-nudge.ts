@@ -1,5 +1,5 @@
 import type { WireMessage } from "../../shared/wire.ts";
-import { handsWorkToHelper } from "./turn-shape.ts";
+import { handsWorkToHelper, startsWork } from "./turn-shape.ts";
 
 type Message = WireMessage;
 
@@ -118,7 +118,7 @@ function asksOrHandsOff(message: Message): boolean {
   const tool = message.tool;
   if (!tool || tool.statusLine) return false;
   if (tool.ok === false && tool.name.startsWith("error:")) return true;
-  if (message.kind === "activity" && tool.ok !== false && handsWorkToHelper(tool.name, toolInput(tool.input))) return true;
+  if (message.kind === "activity" && tool.ok !== false && (startsWork(tool.name) || handsWorkToHelper(tool.name, toolInput(tool.input)))) return true;
   return message.kind === "activity" && Boolean(tool.itemId) && WAITS_ON_OTHERS.test(tool.name);
 }
 

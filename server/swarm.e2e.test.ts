@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { expect, it } from "vitest";
 import { launchVerificationServer, runControlLaterDog } from "../scripts/control-laterdog.ts";
 import { request } from "../scripts/mcp-server.ts";
+import { SPLIT_TO_SWARM } from "./laterdog/dog-guidance.ts";
 import { readJsonLines } from "./testing/json-lines.ts";
 
 const PARTS = 24;
@@ -32,8 +33,17 @@ it("runs two dogs' swarms of 24 parts each a bounded number at a time and gather
     const evidence = () => readJsonLines(`${planPath}.evidence.jsonl`);
     const offTurn = evidence().find((turn: any) => turn.threadId === olive.activeTaskId);
     expect(offTurn.evidence[0].result.tools.map((tool: { name: string }) => tool.name)).not.toContain("start_swarm");
+    expect(offTurn.system).not.toContain(SPLIT_TO_SWARM);
 
     expect((await api("/api/swarm", { method: "PUT", body: { enabled: true, parallel: 6, perSwarm: 4 } })).enabled).toBe(true);
+    const room = (await api("/api/groups", { method: "POST", body: { name: "Pages", memberIds: [olive.id], setup: { defaultResponder: { kind: "member", botId: olive.id } } } })).group;
+    writeFileSync(planPath, JSON.stringify({ [olive.id]: { reply: "Hello room." } }));
+    expect(await api(`/api/groups/${room.id}/messages`, { method: "POST", body: { text: "Check every page.", threadId: room.threadId } })).toBeTruthy();
+    await expect.poll(() => evidence().find((turn: any) => turn.threadId === room.threadId), { timeout: 30_000, interval: 250 }).toBeTruthy();
+    const roomTurn = evidence().find((turn: any) => turn.threadId === room.threadId);
+    expect(roomTurn.evidence[0].result.tools.map((tool: { name: string }) => tool.name)).not.toContain("start_swarm");
+    expect(roomTurn.system).not.toContain(SPLIT_TO_SWARM);
+    await expect.poll(async () => (await api("/api/bots?messages=0")).bots.find((bot: any) => bot.id === olive.id).busy, { timeout: 30_000, interval: 250 }).toBeFalsy();
     writeFileSync(planPath, JSON.stringify({ [olive.id]: plan("OLIVE"), [basil.id]: plan("BASIL") }));
     writeFileSync(`${planPath}.evidence.jsonl`, "");
     const oliveChat = (await api(`/api/bots/${olive.id}/tasks`, { method: "POST", body: { title: "swarm" } })).bot.tasks.find((task: any) => task.title === "swarm").threadId;
@@ -60,11 +70,13 @@ it("runs two dogs' swarms of 24 parts each a bounded number at a time and gather
     for (const [dog, marker, chat] of [[olive, "OLIVE", oliveChat], [basil, "BASIL", basilChat]] as const) {
       const start = turns.find((turn: any) => turn.threadId === chat && turn.evidence.some((entry: any) => entry.step?.tool === "start_swarm"));
       expect(start.evidence[0].result.tools.map((tool: { name: string }) => tool.name)).toContain("start_swarm");
+      expect(start.system).toContain(SPLIT_TO_SWARM);
       expect(start.evidence.find((entry: any) => entry.step?.tool === "start_swarm").response.result.content[0].text).toContain(`Started a swarm of ${PARTS} parts`);
       const tasks = (await api("/api/bots?messages=0")).bots.find((bot: any) => bot.id === dog.id).tasks.filter((task: any) => task.openedBy?.threadId === chat);
       expect(tasks).toHaveLength(PARTS);
       const partTurn = turns.find((turn: any) => turn.threadId === tasks[0].threadId);
       expect(partTurn.evidence[0].result.tools.map((tool: { name: string }) => tool.name)).not.toContain("start_swarm");
+      expect(partTurn.system).not.toContain(SPLIT_TO_SWARM);
       const messages = (await api(`/api/threads/${chat}/messages`)).messages;
       expect(messages.filter((message: any) => message.kind === "activity" && String(message.tool?.name).startsWith("Swarm results in:")).map((message: any) => message.tool.name), await failures())
         .toEqual([`Swarm results in: ${PARTS} of ${PARTS} parts done, writing the answer`]);

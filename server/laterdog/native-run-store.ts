@@ -207,7 +207,8 @@ export class NativeRunStore {
     }
   }
 
-  recoverInterrupted(now = Date.now()): void {
+  recoverInterrupted(now = Date.now()): Map<string, string[]> {
+    const cut = new Map<string, Set<string>>();
     this.access.write(database => {
       const rows = database.prepare("SELECT json FROM native_runs WHERE json_extract(json, '$.observation') IN ('live', 'partial') OR json_extract(json, '$.state') IN ('running', 'waiting', 'paused')").all() as Array<{ json: string }>;
       const threads = new Set<string>();
@@ -217,7 +218,12 @@ export class NativeRunStore {
         if (run.observation === "live" || run.observation === "partial") run.observation = "interrupted";
         run.currentActivity = undefined;
         run.revision += 1;
-        if (openState(run.state)) { run.state = "stopped"; run.endedAt ??= now; }
+        const wasOpen = openState(run.state);
+        if (wasOpen) { run.state = "stopped"; run.endedAt ??= now; }
+        for (const actor of wasOpen ? run.actors : []) {
+          if (actor.kind === "parent" || !actor.background || actor.ambient || actor.state !== "running") continue;
+          cut.set(run.threadId, (cut.get(run.threadId) ?? new Set<string>()).add(actor.label));
+        }
         run.actors = run.actors.map(actor => openState(actor.state)
           ? { ...actor, state: "stopped", endedAt: actor.endedAt ?? now, canStop: false }
           : { ...actor, canStop: false });
@@ -228,6 +234,7 @@ export class NativeRunStore {
       }
       for (const threadId of threads) this.capReceipts(database, threadId);
     });
+    return new Map([...cut].map(([threadId, labels]) => [threadId, [...labels]]));
   }
 
   pruneDetails(before: number, threadId?: string): void {

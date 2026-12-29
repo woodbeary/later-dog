@@ -4,6 +4,8 @@ import {
   DECIDE_YOURSELF,
   HAND_OFF_NOW,
   HAND_OFF_NOW_AFTER_REPLY,
+  HAND_OFF_NOW_SWARM,
+  HAND_OFF_NOW_SWARM_AFTER_REPLY,
   HELPER_IN_BACKGROUND,
   HELPER_IN_BACKGROUND_AFTER_REPLY,
   HELPER_WORKING_AFTER_REPLY,
@@ -61,6 +63,28 @@ describe("the shape of a turn the person started", () => {
     expect(shape.facts("t")).toMatchObject({ handedOff: true, rounds: 3 });
   });
 
+  it("never holds a message to a helper as a third round of its own, and counts it as the work being handed on", () => {
+    const shape = new TurnShape();
+    shape.begin("t", { replyFirst: true, handOff: true });
+    shape.replied("t");
+    for (const tool of ["Read", "Grep"]) {
+      expect(shape.beforeTool("t", pre(tool))).toBeNull();
+      shape.afterTool("t", post());
+    }
+    expect(shape.beforeTool("t", pre("SendMessage", { to: "helper-1", message: "carry on" }))).toBeNull();
+    expect(shape.facts("t")).toMatchObject({ handedOff: true, rounds: 2, held: 0 });
+    expect(shape.beforeTool("t", pre("SendMessage", { to: "helper-2", message: "carry on" }))).toBeNull();
+    expect(shape.beforeTool("t", pre("Edit"))).toBeNull();
+  });
+
+  it("still asks for the first reply before a message to a helper", () => {
+    const shape = new TurnShape();
+    shape.begin("t", { replyFirst: true, handOff: true, resumesHelpers: true });
+    expect(reason(shape.beforeTool("t", pre("SendMessage", { to: "helper-1" })))).toBe(REPLY_FIRST_HELD);
+    shape.replied("t");
+    expect(shape.beforeTool("t", pre("SendMessage", { to: "helper-1" }))).toBeNull();
+  });
+
   it("asks for a line about the hand-off only while the person has not heard from the dog in this turn", () => {
     const quiet = new TurnShape();
     quiet.begin("t", { replyFirst: false, handOff: true });
@@ -98,6 +122,31 @@ describe("the shape of a turn the person started", () => {
     expect(HELPER_WORKING_AFTER_REPLY).toMatch(/end your turn now without another message/i);
     shape.end("t");
     expect(shape.afterTool("t", started)).toBeNull();
+  });
+
+  it("keeps a turn a dog wrote going once a helper has the work, so its opening line is not the whole answer", () => {
+    const shape = new TurnShape();
+    shape.begin("task", { replyFirst: false, handOff: false, questions: false, dogWrote: true });
+    shape.replied("task");
+    expect(shape.afterTool("task", post({ tool_name: "Agent", tool_input: { run_in_background: true } }))).toBeNull();
+  });
+
+  it("lets a turn that is told to resume stopped helpers reach every one without a hand-off hold or an early end", () => {
+    const shape = new TurnShape();
+    shape.begin("t", { replyFirst: true, handOff: true, questions: false, resumesHelpers: true });
+    shape.replied("t");
+    for (const tool of ["Read", "Grep", "Bash", "Edit"]) {
+      expect(shape.beforeTool("t", pre(tool))).toBeNull();
+      expect(shape.afterTool("t", post({ tool_name: tool }))).toBeNull();
+    }
+    for (const to of ["helper-1", "helper-2"]) {
+      expect(shape.beforeTool("t", pre("SendMessage", { to }))).toBeNull();
+      expect(shape.afterTool("t", post({ tool_name: "SendMessage", tool_input: { to, message: "carry on" } }))).toBeNull();
+    }
+    expect(shape.beforeTool("t", pre("Agent", { prompt: "finish it", run_in_background: true }))).toBeNull();
+    expect(shape.afterTool("t", post({ tool_name: "Agent", tool_input: { prompt: "finish it", run_in_background: true } }))).toBeNull();
+    expect(shape.beforeTool("t", pre("Agent", { prompt: "check it" }))).toBeNull();
+    expect(shape.facts("t")).toMatchObject({ held: 0, rounds: 0 });
   });
 
   it("leaves a turn that only carries a routine without the note", () => {
@@ -166,5 +215,50 @@ describe("questions the dog asks the person", () => {
     expect(shape.beforeTool("t", pre("Bash"))).toBeNull();
     shape.begin("new", { replyFirst: false, handOff: false, questions: true });
     expect(shape.beforeTool("new", pre("AskUserQuestion"))).toBeNull();
+  });
+});
+
+describe("work handed to a swarm or to tasks", () => {
+  const atThirdRound = (swarm: boolean) => {
+    const shape = new TurnShape();
+    shape.begin("t", { replyFirst: false, handOff: true, swarm });
+    for (const tool of ["Read", "Grep"]) {
+      expect(shape.beforeTool("t", pre(tool))).toBeNull();
+      shape.afterTool("t", post());
+    }
+    return shape;
+  };
+
+  it("names start_swarm in the refusal only for a dog that has it", () => {
+    const shape = atThirdRound(true);
+    expect(reason(shape.beforeTool("t", pre("Edit")))).toBe(HAND_OFF_NOW_SWARM);
+    shape.replied("t");
+    expect(reason(shape.beforeTool("t", pre("Edit")))).toBe(HAND_OFF_NOW_SWARM_AFTER_REPLY);
+    expect(reason(atThirdRound(false).beforeTool("t", pre("Edit")))).toBe(HAND_OFF_NOW);
+    for (const refusal of [HAND_OFF_NOW_SWARM, HAND_OFF_NOW_SWARM_AFTER_REPLY]) {
+      expect(refusal).toContain("to start_swarm when it splits into independent parts, otherwise to a background helper");
+    }
+    for (const refusal of [HAND_OFF_NOW, HAND_OFF_NOW_AFTER_REPLY]) expect(refusal).not.toContain("start_swarm");
+    expect(HAND_OFF_NOW_SWARM).toContain("Tell the person in one line that you started");
+    expect(HAND_OFF_NOW_SWARM_AFTER_REPLY).toMatch(/end your turn without another message/);
+    expect(HAND_OFF_NOW_SWARM_AFTER_REPLY).not.toMatch(/one line/);
+  });
+
+  it.each(["mcp__agents__start_swarm", "mcp__agents__start_tasks", "start_swarm", "start_tasks"])("lifts the hold once %s has run, and leaves the turn open", (tool) => {
+    const shape = atThirdRound(true);
+    shape.replied("t");
+    expect(shape.beforeTool("t", pre(tool))).toBeNull();
+    expect(shape.beforeTool("t", pre("Edit"))?.why).toBe("hand-off");
+    expect(shape.afterTool("t", post({ tool_name: tool }))).toBeNull();
+    expect(shape.facts("t")?.handedOff).toBe(true);
+    expect(shape.beforeTool("t", pre("Edit"))).toBeNull();
+  });
+
+  it("keeps the hold when a helper or another server's tool starts them", () => {
+    const shape = atThirdRound(true);
+    shape.afterTool("t", post({ tool_name: "mcp__agents__start_swarm", agent_id: "helper-1" }));
+    shape.afterTool("t", post({ tool_name: "mcp__queue__start_tasks" }));
+    expect(shape.facts("t")?.handedOff).toBe(false);
+    expect(shape.beforeTool("t", pre("Edit"))?.why).toBe("hand-off");
   });
 });

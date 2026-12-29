@@ -876,7 +876,7 @@ const playTurn = async (prompt: JsonValue, late = false) => {
           if (!answer.includes('"permissionDecision":"deny"')) break;
           denied += 1;
           if (answersHolds && denied === 1) out({ type: "assistant", message: { content: [{ type: "text", text: "On it." }], usage } });
-          if (process.env.FAKE_CLAUDE_DENIALS) appendFileSync(process.env.FAKE_CLAUDE_DENIALS, `${JSON.stringify({ tool: call.name, at: Date.now() })}\n`);
+          if (process.env.FAKE_CLAUDE_DENIALS) appendFileSync(process.env.FAKE_CLAUDE_DENIALS, `${JSON.stringify({ tool: call.name, at: Date.now(), answer })}\n`);
           if (denied >= 40) break;
           await new Promise((resolve) => setTimeout(resolve, 300));
         }
