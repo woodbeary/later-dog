@@ -74,11 +74,12 @@ export class ClaudeTasks {
   private published = new Map<string, { at: number; helper: Helper }>();
   private consumed = new Set<string>();
   private continuations = 0;
+  private limitStops = 0;
   private readonly emit: (helper: Helper) => void;
   private readonly now: () => number;
   constructor(emit: (helper: Helper) => void, now: () => number = Date.now) { this.emit = emit; this.now = now; }
 
-  beginTurn(): void { this.helpers.clear(); this.published.clear(); this.consumed.clear(); this.continuations = 0; }
+  beginTurn(): void { this.helpers.clear(); this.published.clear(); this.consumed.clear(); this.continuations = 0; this.limitStops = 0; }
 
   running(): boolean { return [...this.helpers.values()].some(helper => helper.state === "running" && !helper.ambient); }
   backgroundRunning(): boolean { return [...this.helpers.values()].some(helper => helper.background && helper.state === "running" && !helper.ambient); }
@@ -139,6 +140,11 @@ export class ClaudeTasks {
   }
 
   continuationLimitReached(): boolean { return this.continuations >= 3 && [...this.helpers.values()].some(helper => helper.background && !helper.paused && !helper.ambient && helper.state !== "running" && !this.consumed.has(helper.id)); }
+
+  noteLimitStop(taskId: string): number {
+    for (const helper of this.helpers.values()) if ((helper.nativeId ?? helper.id) === taskId) this.consumed.add(helper.id);
+    return ++this.limitStops;
+  }
 
   markReported(): void {
     for (const helper of this.helpers.values()) if (helper.background && helper.state !== "running") this.consumed.add(helper.id);

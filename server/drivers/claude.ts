@@ -103,7 +103,7 @@ import { claudeRareToolsOnDemand } from "../laterdog/defer-by-model.ts";
 import { CLAUDE_PICKS_CACHE_LIFETIME, claudeCacheLifetime } from "../laterdog/cache-lifetime.ts";
 import { claudeCompactionSwitchedOff } from "../laterdog/native-compaction.ts";
 import { engineLossTold, helpersStoppedEvent } from "../laterdog/helpers-stopped.ts";
-import { HELPER_LIMIT_FOLLOW_UP, HelperLimit, helperLimitMs, helperStoppedAtLimitLine, helperStopWaitMs, helperWouldNotStopLine, stopHelperRequest } from "../laterdog/helper-limit.ts";
+import { HelperLimit, helperLimitMs, helperStoppedAtLimitLine, helperStoppedNote, helperStopWaitMs, helperWouldNotStopLine, stopHelperRequest } from "../laterdog/helper-limit.ts";
 import { claudeApiErrorFrame } from "../laterdog/claude-api-error.ts";
 import { APPROVAL_REVIEW_MODEL } from "../laterdog/dog-writer.ts";
 import { RESUME_REJECTED } from "../../shared/resume-pickup.ts";
@@ -1816,18 +1816,17 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
           waitMs: helperStopWaitMs(input.environment.LATERDOG_HELPER_STOP_WAIT_MS ?? process.env.LATERDOG_HELPER_STOP_WAIT_MS),
           helpers: () => session.helpers.limited(),
           askToStop: (taskId) => { void writeEngineLine(child.stdin, stopHelperRequest(taskId)); },
-          stopped: (label) => emit({ ...base(threadId, currentTurnId()), type: "runtime.notice", message: helperStoppedAtLimitLine(label, helperMaxMs) }),
+          stopped: (label, taskId) => {
+            const stops = session.helpers.noteLimitStop(taskId);
+            emit({ ...base(threadId, currentTurnId()), type: "runtime.notice", message: helperStoppedAtLimitLine(label, helperMaxMs) });
+            if (sessions.get(threadId) === session) void steer(threadId, helperStoppedNote(label, helperMaxMs, stops));
+          },
           wouldNotStop: (label) => {
             session.helperLimitReached = true;
             emit({ ...base(threadId, currentTurnId()), type: "runtime.error", message: helperWouldNotStopLine(label, helperMaxMs), written: true });
             const runningTurn = active.get(threadId);
             if (runningTurn) runningTurn.stop("helper limit");
             else { closeSession(threadId, "helper time limit"); stopSession(session); }
-          },
-          unanswered: () => {
-            const held = session.turn;
-            if (!held?.deferred || held.settled || held.stopRequested || session.closing || session.helpers.running()) return;
-            if (!continueAfterHelpers(HELPER_LIMIT_FOLLOW_UP)) settleResult(held.deferred);
           },
         }),
         repliedSinceResult: false,
@@ -1986,7 +1985,6 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
           recordEngineTurn(DATA_DIR, DRIVER_KIND, instanceId, session.turn.input, session.turn.turnId, acceptedEnginePlacement(session.child));
         }
         if ((o.type === "assistant" || o.type === "user") && typeof o.uuid === "string" && o.uuid) session.lastChainUuid = o.uuid;
-        session.helperLimit.heard(o);
         if (session.turn?.continuationSilence && !(o.type === "system" && o.subtype === "init") && !(o.type === "user" && o.isReplay === true)) {
           clearTimeout(session.turn.continuationSilence);
           session.turn.continuationSilence = null;

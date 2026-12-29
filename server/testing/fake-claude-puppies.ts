@@ -45,6 +45,7 @@ export function createPuppies(host: PuppiesHost): Puppies {
   const notes = env.FAKE_CLAUDE_PUPPIES_NOTES === "1";
   const deaf = env.FAKE_CLAUDE_PUPPIES_DEAF === "1";
   const silentStop = env.FAKE_CLAUDE_PUPPIES_SILENT_STOP === "1";
+  const restarts = env.FAKE_CLAUDE_PUPPIES_RESTARTS === "1";
   const { out } = host;
   let stage: Stage = "idle";
   let round = 0;
@@ -234,8 +235,15 @@ export function createPuppies(host: PuppiesHost): Puppies {
     return true;
   };
   const prompted = (promptText: string) => {
-    if (stage === "idle") {
+    const fromLaterdog = promptText.startsWith("A note from later.dog");
+    if (fromLaterdog) say(`Heard: ${promptText}`);
+    if (fromLaterdog && restarts && stage !== "running" && promptText.includes("start a new background job now")) {
       launch();
+      return;
+    }
+    if (stage === "idle") {
+      if (fromLaterdog) result();
+      else launch();
       return;
     }
     if (stage === "running") {
