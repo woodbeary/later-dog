@@ -116,7 +116,10 @@ export class ExecutionEvidenceTracker {
     return pending?.selected.instanceId === selected ? pending.providerInstanceId : undefined;
   }
 
-  running(): Array<[threadId: string, ran: { on: string; model: string }]> {
-    return [...this.pending].map(([threadId, pending]) => [threadId, { on: pending.providerInstanceId, model: pending.reportedModel ?? pending.dispatched.model }]);
+  running(): Array<[threadId: string, ran: { on: string; model: string; picked: { instanceId: string; model: string } }]> {
+    return [...this.pending].map(([threadId, pending]) => [threadId, {
+      on: pending.providerInstanceId, model: pending.reportedModel ?? pending.dispatched.model,
+      picked: { instanceId: pending.selected.instanceId, model: pending.selected.model },
+    }]);
   }
 }

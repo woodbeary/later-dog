@@ -497,13 +497,15 @@ export function ModelPicker({
   const battery = config?.accountBattery;
   const runningRoute = battery?.routed?.[threadId ?? bot.threadId];
   const shownRoute = runningRoute ?? battery?.fromNextMessage?.[threadId ?? bot.threadId];
-  const routed = shownRoute && shownRoute.on !== selection.instanceId ? shownRoute : undefined;
-  const inUse = instances.find((instance) => instance.instanceId === routed?.on) ?? active;
+  const routed = shownRoute && shownRoute.from === selection.instanceId && shownRoute.on !== selection.instanceId ? shownRoute : undefined;
+  const covering = routed === runningRoute ? routed : undefined;
+  const inUse = instances.find((instance) => instance.instanceId === covering?.on) ?? active;
+  const running = routed ? instances.find((instance) => instance.instanceId === routed.on) : undefined;
   const switcherAccounts = subscriptionAccounts(instances, battery)
     .filter((account) => pickerInstances.some((instance) => instance.instanceId === account.instanceId));
   const usageWanted = simpleUpdatesBotDefault && switcherAccounts.length > 0;
   const usage = usePlanUsage({ enabled: usageWanted });
-  const restsForModel = restingFor(battery, routed?.model ?? selection.model, usage.now);
+  const restsForModel = restingFor(battery, covering?.model || selection.model, usage.now);
   const carryOn = useCarryOn();
   useRefreshAfterTurn(bot.busy);
   const selectedVariantLabel = selection.variant === undefined ? undefined : variantLabel(
@@ -791,7 +793,7 @@ export function ModelPicker({
   );
 
   const ranModel = routed ? undefined : battery?.ranModel?.[threadId ?? bot.threadId];
-  const shownModel = !selection.instanceId ? t("model.choose") : routed?.model ? modelLabel(inUse, routed.model) : ranModel ? modelLabel(active, ranModel) : modelLabel(active, selection.model);
+  const shownModel = !selection.instanceId ? t("model.choose") : covering?.model ? modelLabel(inUse, covering.model) : ranModel ? modelLabel(active, ranModel) : modelLabel(active, selection.model);
   const summary = active
     ? `${active.displayName} · ${modelLabel(active, selection.model)}${
         modelProvider(active, selection.model) ? ` · ${modelProvider(active, selection.model)}` : ""
@@ -809,7 +811,7 @@ export function ModelPicker({
     : null;
   const otherEngine = crossEngine(active, inUse);
   const chosenFree = Boolean(active && active.enabled !== false && signedInNow(active) && !activeRest(restsForModel, active.instanceId, usage.now));
-  const routedWords = routed ? routedLine(active, inUse, routed !== runningRoute || routed.from !== selection.instanceId, chosenFree) : null;
+  const routedWords = routed ? routedLine(active, running, !covering, chosenFree) : null;
   const chatAccountName = inUse && otherEngine ? withEngine(inUse) : null;
   const chatEffortName = selectedVariantLabel
     ?? (shownEffortName && !effortIsDefault(active, selection.model, selection.effort) ? shownEffortName : null);
