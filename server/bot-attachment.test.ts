@@ -217,6 +217,25 @@ describe("attachForTurn", () => {
     expect(turn.attachedFiles).toBe(0);
   });
 
+  it("starts the count again once the person writes", async () => {
+    const turn: { attachedFiles?: number; attachedSince?: string } = {};
+    const seen = hooks();
+    expect((await attachForTurn(turn, 1, seen.hooks, "first")).status).toBe("attached");
+    expect(await attachForTurn(turn, 1, seen.hooks, "first")).toEqual({ status: "limit" });
+    expect((await attachForTurn(turn, 1, seen.hooks, "second")).status).toBe("attached");
+    expect(await attachForTurn(turn, 1, seen.hooks, "second")).toEqual({ status: "limit" });
+  });
+
+  it("does not give an earlier count's failed slot to the new one", async () => {
+    const turn: { attachedFiles?: number; attachedSince?: string } = {};
+    const copy = deferred<string>();
+    const early = attachForTurn(turn, 1, hooks({ save: () => copy.promise }).hooks, "first");
+    expect((await attachForTurn(turn, 1, hooks().hooks, "second")).status).toBe("attached");
+    copy.reject(new Error("copy failed"));
+    await expect(early).rejects.toThrow("copy failed");
+    expect(await attachForTurn(turn, 1, hooks().hooks, "second")).toEqual({ status: "limit" });
+  });
+
   it("does not discard a copy it published", async () => {
     const seen = hooks();
     expect(await attachForTurn({}, 10, seen.hooks)).toEqual({ status: "attached", saved: "saved" });
