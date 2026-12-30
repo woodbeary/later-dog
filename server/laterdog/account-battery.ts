@@ -301,6 +301,7 @@ const stateSchema = z.object({
     why: z.enum(["limit", "signIn", "signedOut", "off"]).optional(),
   })).default({}),
   placed: z.record(z.string(), z.object({ on: z.string(), at: z.string(), from: z.string().optional(), picked: z.string().optional() })).default({}),
+  hand: z.record(z.string(), z.string()).default({}),
   ran: z.record(z.string(), z.object({ on: z.string(), model: z.string(), at: z.string(), picked: z.object({ instanceId: z.string(), model: z.string() }).optional() })).default({}),
   chose: z.record(z.string(), z.string()).default({}),
   credited: z.record(z.string(), z.object({ on: z.string(), until: z.string() })).default({}),
@@ -315,7 +316,7 @@ export interface PickedModel {
 const samePick = (a: PickedModel, b: PickedModel): boolean =>
   a.instanceId === b.instanceId && sameModelId(a.model, b.model);
 
-const emptyState = (): BatteryState => ({ version: 1, resting: {}, away: {}, placed: {}, ran: {}, chose: {}, credited: {} });
+const emptyState = (): BatteryState => ({ version: 1, resting: {}, away: {}, placed: {}, hand: {}, ran: {}, chose: {}, credited: {} });
 
 function readState(file: string | undefined): BatteryState {
   if (!file || !existsSync(file)) return emptyState();
@@ -797,6 +798,7 @@ function joined(first: string | undefined, second: string | undefined): string |
 }
 
 export interface BatteryDog {
+  id?: string;
   preferred?: readonly ModelSelection[];
   pinned?: boolean;
 }
@@ -806,6 +808,7 @@ export interface AccountBatteryOptions {
   accounts?: () => readonly BatteryAccount[];
   preferred?: (threadId: string | undefined) => readonly ModelSelection[] | undefined;
   pinned?: (threadId: string) => boolean;
+  owner?: (threadId: string) => string | undefined;
   file?: string;
   now?: () => number;
   planReset?: (instanceId: string, kind: string | undefined) => Promise<string | undefined>;
@@ -883,6 +886,9 @@ export class AccountBattery {
     const pinned = dog ? dog.pinned === true : threadId ? this.options.pinned?.(threadId) === true : false;
     const stay = threadId ? this.stayOn(threadId, selection, accounts) : undefined;
     const pastPlan = threadId ? this.picksPastPlan(threadId, selection, accounts) : false;
+    const personPicked = threadId
+      ? [this.state.hand[threadId], this.state.hand[dog?.id ?? this.options.owner?.(threadId) ?? ""], this.state.away[threadId]?.to].filter((id) => id !== undefined)
+      : [];
     const spread = threadId && this.enabled && this.options.config()?.auto === true && !handPicked ? threadId : undefined;
     const warm = spread !== undefined && this.now() - (this.lastTurn.get(spread) ?? Number.NEGATIVE_INFINITY) < SPREAD_WARM_MS;
     return {
@@ -891,6 +897,7 @@ export class AccountBattery {
       ...(this.options.usage ? { usage: this.options.usage } : {}), ...(current ? { current } : {}),
       ...(handPicked ? { handPicked } : {}), ...(preferred ? { preferred } : {}), ...(pinned ? { pinned } : {}),
       ...(stay ? { stay } : {}), ...(pastPlan ? { pastPlan } : {}), ...(spread ? { spread } : {}), ...(warm ? { warm } : {}),
+      ...(personPicked.length ? { personPicked } : {}),
     };
   }
 
@@ -1348,6 +1355,16 @@ export class AccountBattery {
       for (const [oldest] of chosen.slice(0, chosen.length - MAX_RAN)) delete this.state.chose[oldest];
     }
     this.place(threadId, instanceId, instanceId, this.pastPlanUntil(instanceId));
+    this.save();
+  }
+
+  notePick(keys: readonly string[], instanceId: string): void {
+    for (const key of keys) {
+      delete this.state.hand[key];
+      this.state.hand[key] = instanceId;
+    }
+    const held = Object.keys(this.state.hand);
+    for (const key of held.slice(0, Math.max(0, held.length - MAX_PLACED))) delete this.state.hand[key];
     this.save();
   }
 

@@ -47,3 +47,25 @@ describe("an account that is low but has not hit its limit", () => {
     expect(next?.to.instanceId).toBe("daniel");
   });
 });
+
+describe("an account the person picked by hand", () => {
+  const both = { ...READINGS, daniel: reading("daniel", 97) };
+  const dog = (readings = READINGS) => new AccountBattery({
+    config: () => CONFIG, accounts: () => ACCOUNTS, now: () => NOW, usage: (id) => readings[id],
+    owner: (threadId) => threadId === "chat" ? "dog" : undefined,
+  });
+
+  it("is kept by every chat of the dog it was picked for", () => {
+    const kept = dog();
+    kept.notePick(["dog"], "jacob");
+    expect(kept.route(ON_JACOB, ACCOUNTS, "chat")).toBe(ON_JACOB);
+    expect(kept.route(ON_JACOB, ACCOUNTS, "elsewhere").instanceId).toBe("daniel");
+  });
+
+  it("is kept when it was picked on a limit message, after the one that ran out is back", () => {
+    const kept = dog(both);
+    kept.choose("chat", "daniel", "jacob", "daniel");
+    const chosen = { instanceId: "daniel", model: ON_JACOB.model };
+    expect(kept.route(chosen, ACCOUNTS, "chat").instanceId).toBe("jacob");
+  });
+});
