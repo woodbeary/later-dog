@@ -7,6 +7,7 @@ import { modelBackNotice } from "./model-change.ts";
 import { savedTrial } from "./cloud-computers.ts";
 import { planOfferedNow } from "./cloud-trial.ts";
 import { trialAi } from "./included-trial.ts";
+import { includedAiRefused, includedAiWithheld, NO_FREE_AI } from "./own-ai.ts";
 import { FREE_ACCOUNT_INSTANCE } from "./free-account.ts";
 import { nextUtcMidnight, type UsageLimit } from "./usage-limit-error.ts";
 
@@ -39,7 +40,6 @@ const FREE_MODELS: IncludedModels = {
 const asksGrok = (model: string) => model.toLowerCase().startsWith("grok");
 const ACCOUNTS = "Claude, ChatGPT, Grok or Cursor";
 const onCloudHome = () => process.env.LATERDOG_CLOUD_ROLE === "home";
-const NOT_STARTED = "Start the free trial to use the free models.";
 const HOME_SETTING_UP = `The free models are still being set up on your later.dog Cloud. Try again in a minute, or sign in to ${ACCOUNTS}.`;
 const ENDED = `Your free trial has ended. Sign in to ${ACCOUNTS} to keep going.`;
 const ENDED_WITH_PLAN = `Your free trial has ended. Sign in to ${ACCOUNTS}, or keep going on later.dog Cloud in Settings → Computer.`;
@@ -70,7 +70,8 @@ export function includedAiLimit(status: number, body: string, now = Date.now()):
 
 export function includedAiError(status: number, body: string): string | undefined {
   const { code, message } = serviceError(body);
-  if (status === 401) return ended();
+  if (status === 401) return includedAiWithheld() && !savedTrial()?.ended ? NO_FREE_AI : ended();
+  if (code === "own_key_required") return NO_FREE_AI;
   if (status === 413) return code === "prompt_too_large" ? CHAT_TOO_LONG : TOO_LARGE;
   if (status === 429 && code === "daily_limit") return DAILY;
   if (code === "busy_today") return FULL_TODAY;
@@ -118,7 +119,7 @@ export function servedNote(served: ChatServedBy, asked: string): ChatServedNote 
   return note(`${name ?? "Another model"} is answering instead of ${chosen}.`);
 }
 
-const notReady = () => (savedTrial()?.ended ? ended() : onCloudHome() ? HOME_SETTING_UP : NOT_STARTED);
+const notReady = () => (savedTrial()?.ended ? ended() : onCloudHome() && !includedAiWithheld() ? HOME_SETTING_UP : NO_FREE_AI);
 
 function includedDriver(driverKind: string, account = trialAi): ProviderDriver<Record<string, never>> {
   const displayName = FREE_ACCOUNT_NAME;
@@ -140,7 +141,11 @@ function includedDriver(driverKind: string, account = trialAi): ProviderDriver<R
         effortLevels: STANDARD_EFFORT_LEVELS,
         requestBody: (model, messages, stream, effort) => ({ model, messages, stream, ...(effort ? { reasoning_effort: effort } : {}) }),
         httpErrorLabel: displayName,
-        errorText: includedAiError,
+        errorText: (status, body) => {
+          const text = includedAiError(status, body);
+          if (text === NO_FREE_AI) includedAiRefused();
+          return text;
+        },
         limitOf: includedAiLimit,
         missingKeyError: notReady(),
         unavailableReason: notReady(),

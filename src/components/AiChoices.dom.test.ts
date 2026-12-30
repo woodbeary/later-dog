@@ -105,12 +105,12 @@ it("never offers a local-model, read-only, Company or policy-blocked engine as t
   expect(aiChoices([engine("claude-work", "claudeAgent", { snapshot: { state: "available", authenticated: true } })])[0]?.status).toBe("ready");
 });
 
-it("leaves the free AI out where there is none, and says why it is off where it cannot start", async () => {
+it("leaves the free AI out where there is none, and where the service offers none", async () => {
   fixture.instances = signedOut.filter((instance) => instance !== kimi);
   expect((await show(NoEngines)).map((row) => row.dataset.aiChoice)).not.toContain("free-ai");
   fixture.instances = signedOut;
   fixture.trial = { state: "none" } satisfies TrialStatus;
-  const free = (await show(NoEngines))[0]!;
-  expect(free.textContent).toContain("Start the free trial to use the free models.");
-  expect(free.querySelector("button")).toBeNull();
+  expect((await show(NoEngines)).map((row) => row.dataset.aiChoice)).toEqual(["claudeAgent", "codex", "grokAgent", "cursorAgent"]);
+  fixture.trial = { state: "offered", minutes: 60, days: 7 } satisfies TrialStatus;
+  expect((await show(NoEngines)).map((row) => row.dataset.aiChoice)).not.toContain("free-ai");
 });

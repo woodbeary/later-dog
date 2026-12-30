@@ -1,14 +1,16 @@
 # Changelog
 
-## 0.3.54 — 2026-12-29
+## 0.3.55 — 2026-12-30
 
 - **A hard restart no longer locks later.dog out,** from this version on. If your Mac restarted without quitting the app and had taken another network name, later.dog said its data folder belonged to another machine and would not start. If that message is already showing, delete the file it names and start again. It may then name a second file; delete that one too.
-- **Dogs carry on when work is cut short.** Helpers survive a restart, a dog is told when its computer restarted under a command, a job stopped at its time limit is no longer taken as your own stop, and a dog carries on when its account runs out while a helper is still working.
-- **Dogs get each other's answers.** A busy dog answers another dog at once and never passes on an unfinished round, and those answers fold into one line in the chat.
-- **A new model or account shows at once,** also while the old turn is still running, and an idle chat names the account it will really use.
-- **A Google engine keeps its conversations,** answers once and shows its own chat size.
-- **A Full access dog that never asks** runs code in a connected app without a card.
-- **On a cloud home, dogs post files from your Mac straight into the chat** and know what your vault already holds.
+
+## 0.3.54 — 2026-12-30
+
+- **Your dogs use your own AI.** later.dog no longer includes a free model for trial and free accounts. Sign in to Claude, ChatGPT, Grok or Cursor, or add your own API key, and a dog on the old free model moves over and says so.
+- **Long work finishes more often.** On later.dog Cloud, a dog keeps its task machine while its chat is still working. A dog carries on the helpers a restart stopped, and a routine cut off by a restart runs on.
+- **Quieter chats.** Answers between dogs fold into one line, and the note that ends a hand-off is never shown as a reply.
+- **A dog gets the answer to the question it asked,** and is never handed another dog's words.
+- **Post files from your Mac.** With later.dog Cloud, a dog can put a file from your Mac straight into the chat.
 - **Typing suggestions are off.**
 
 ## 0.3.53 — 2026-12-23

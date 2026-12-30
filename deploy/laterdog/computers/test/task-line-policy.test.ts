@@ -98,6 +98,14 @@ describe("task line admission", () => {
     expect(settle({ now: NOW, settings: settings(5), tickets: [], machines: [idle(NOW - 5 * MINUTE)] }, named).stop).toEqual(["m"]);
   });
 
+  it("keeps the machine a chat comes back to at the idle limit, instead of stopping it under the new ticket", () => {
+    const machines: Machine[] = [{ id: "m-t-a-small", thread: "t-a", size: "small", startedAt: NOW - 3_600_000, idleSince: NOW - 5 * MINUTE }];
+    const result = settle({ now: NOW, settings: settings(5), tickets: [ticket({ id: "a2", thread: "t-a" })], machines }, named);
+    expect(result.stop).toEqual([]);
+    expect(result.newMachines).toEqual([]);
+    expect(result.admit).toEqual([{ ticketId: "a2", machineId: "m-t-a-small", reuse: true }]);
+  });
+
   it("expires a lease nobody renewed and frees its machine as idle from the lease's end", () => {
     const machines: Machine[] = [{ id: "m-a", thread: "t-a", size: "small", startedAt: NOW - LEASE_MS * 2, ticketId: "a" }];
     const tickets = [ticket({ id: "a", state: "admitted", machineId: "m-a", leaseUntil: NOW - 1 })];

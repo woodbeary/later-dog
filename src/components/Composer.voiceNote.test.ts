@@ -257,7 +257,7 @@ describe("when transcription can't help", () => {
     await render();
     await click(micButton());
     await click(micButton());
-    expect(voiceNote()!.textContent).toContain("Start the free trial, or add an ElevenLabs or xAI key");
+    expect(voiceNote()!.textContent).toContain("Add an ElevenLabs or xAI key in Settings → API keys.");
     expect(voiceNote()!.textContent).toContain("Your voice note is saved.");
   });
 

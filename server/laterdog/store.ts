@@ -5,6 +5,8 @@ import { dirname } from "node:path";
 import { randomUUID } from "node:crypto";
 import { activeJob, repositorySchema, type BackendId, type CreateJob, type Job, type JobEvent, type Repository, type Wakeup, type WakeupSettlement } from "../../shared/laterdog.ts";
 
+const ENDED = new Set<Job["state"]>(["cancelled", "needs_attention", "submission_unknown"]);
+
 export class WorkspaceStore {
   readonly db: DatabaseSync;
   constructor(file: string) {
@@ -60,7 +62,9 @@ export class WorkspaceStore {
   }
   update(id: string, patch: Partial<Job>, type = "updated", detail = ""): Job {
     return this.transaction(() => {
-      const job = { ...this.job(id), ...patch, updatedAt: new Date().toISOString() };
+      const updatedAt = new Date().toISOString();
+      const job: Job = { ...this.job(id), ...patch, updatedAt };
+      if (patch.state && ENDED.has(patch.state)) job.finishedAt ??= updatedAt;
       this.db.prepare("UPDATE jobs SET document=? WHERE id=?").run(JSON.stringify(job), id);
       this.event(id, type, detail || job.state);
       return job;

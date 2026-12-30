@@ -1,4 +1,4 @@
-import { ComputersApiError, trialInUse } from "../laterdog/cloud-computers.ts";
+import { ComputersApiError, savedTrial, trialInUse } from "../laterdog/cloud-computers.ts";
 import { cancelPlan, endTrial, startPlan, startTrial, trialStatus, type PlanCheckout, type TrialOptions, type TrialStatus } from "../laterdog/cloud-trial.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 
@@ -19,7 +19,8 @@ export function createCloudTrialRoutes(deps: CloudTrialRouteDeps): RouteHandler 
       res.setHeader("allow", path === "/api/computers/plan" ? "POST, DELETE" : "GET, POST, DELETE");
       return json(res, 405, { error: "method not allowed" });
     }
-    const before = trialInUse();
+    const holding = () => JSON.stringify([trialInUse(), savedTrial()?.included ?? null]);
+    const before = holding();
     try {
       return json(res, 200, await action(deps));
     } catch (error) {
@@ -28,7 +29,7 @@ export function createCloudTrialRoutes(deps: CloudTrialRouteDeps): RouteHandler 
       if (typeof status === "number" && status >= 400 && status < 500) return json(res, status, { error: (error as Error).message });
       throw error;
     } finally {
-      if (trialInUse() !== before) deps.changed();
+      if (holding() !== before) deps.changed();
     }
   };
 }
