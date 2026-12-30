@@ -13,9 +13,16 @@ function namesOf(person: string | undefined): string[] {
 
 function speaksTo(words: string, name: string): boolean {
   const literal = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const opening = new RegExp(`^\\s*(?:\\*\\*)?(?:(?:hi|hey|hello)[ ,]+)?(?:@${literal}(?![\\p{L}\\p{N}_-])|${literal}(?:\\s*[,:\\u2014]|\\s+-\\s))`, "iu");
-  const waiting = new RegExp(`\\b(?:need ${literal}(?:'s)? (?:decision|answer|call|ok|okay|go-ahead|input|approval)|waiting (?:on|for) ${literal}(?![\\p{L}\\p{N}_-]))`, "iu");
-  return words.split("\n").some((line) => opening.test(line)) || waiting.test(words);
+  const whole = `${literal}(?![\\p{L}\\p{N}_-])`;
+  const marked = `(?:\\*\\*)?${literal}(?:\\*\\*)?`;
+  const address = `(?:@${whole}|${marked}(?:\\s*[,:\\u2014]|\\s+-\\s))`;
+  const lead = "[ \\t]*(?:(?:[-*+>#]+|\\d+[.)])[ \\t]+)*(?:\\*\\*)?(?:(?:hi|hey|hello)[ ,]+)?";
+  return [
+    `^${lead}${address}`,
+    `[.!?][*_"')\\]]*\\s+${marked}\\s*,`,
+    `,[ \\t]*${marked}[ \\t]*[?!.](?=\\s|$)`,
+    `\\b(?:need ${literal}(?:'s)? (?:decision|answer|call|ok|okay|go-ahead|input|approval)|waiting (?:on|for) ${whole})`,
+  ].some((source) => new RegExp(source, "imu").test(words));
 }
 
 function questionStillOpen(rows: readonly Row[]): boolean {
