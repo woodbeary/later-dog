@@ -139,6 +139,13 @@ function leavesBeforeEmpty(input: AccountChoiceInput, seat: string): BatteryAcco
   return ranked.find((account) => account.instanceId === input.current) ?? ranked[0];
 }
 
+export function leavesBetweenSteps(input: AccountChoiceInput, ranOn: string): string | undefined {
+  if (!leavesBeforeEmpty(input, ranOn)) return undefined;
+  const choice = decideAccount(input);
+  if (choice.kind === "waiting" || choice.run.instanceId === ranOn) return undefined;
+  return roomRank(roomOf(input.usage?.(choice.run.instanceId), input.now)) === PLAN_ROOM ? choice.run.instanceId : undefined;
+}
+
 export function rankByRoom(candidates: readonly BatteryAccount[], input: Pick<AccountChoiceInput, "usage" | "now" | "order">): BatteryAccount[] {
   const order = input.order ?? [];
   const position = (id: string) => { const at = order.indexOf(id); return at === -1 ? order.length : at; };

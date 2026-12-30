@@ -36,7 +36,7 @@ interface BatteryFixture {
 }
 
 async function withBatteryFixture(
-  options: { enabled?: boolean; secondOutOfUsage?: boolean; secondGated?: boolean; afterTool?: boolean; resetsIn?: number; gated?: boolean; scripted?: boolean; delegateBeforeLimit?: boolean; crossProvider?: boolean; signedOut?: boolean; defaultEnabled?: boolean; synthetic?: "grokAgent"; signInEnds?: boolean; slowFirst?: boolean; chiefHappy?: boolean; sessions?: boolean; firstRateLimit?: unknown; helperAtLimit?: boolean; retryScale?: number; secondCalls?: unknown[] },
+  options: { enabled?: boolean; secondOutOfUsage?: boolean; secondGated?: boolean; afterTool?: boolean; resetsIn?: number; gated?: boolean; scripted?: boolean; delegateBeforeLimit?: boolean; crossProvider?: boolean; signedOut?: boolean; defaultEnabled?: boolean; synthetic?: "grokAgent"; signInEnds?: boolean; slowFirst?: boolean; chiefHappy?: boolean; sessions?: boolean; firstRateLimit?: unknown; helperAtLimit?: boolean; stepThenHang?: unknown; secondRateLimit?: unknown; retryScale?: number; secondCalls?: unknown[] },
   check: (fixture: BatteryFixture) => Promise<void>,
 ) {
   const fixture = await launchVerificationServer({});
@@ -81,10 +81,11 @@ async function withBatteryFixture(
         ...(options.firstRateLimit ? { FAKE_CLAUDE_RATE_LIMIT_INFO: JSON.stringify(options.firstRateLimit) } : {}),
         ...(options.delegateBeforeLimit ? { FAKE_CLAUDE_USAGE_LIMIT_ROOM_PLAN: join(dataDir, "room-plan.json") } : {}),
         ...(options.gated ? { FAKE_CLAUDE_USAGE_LIMIT_RELEASE: release } : {}),
-        FAKE_CLAUDE_MODE: options.signInEnds ? "not-logged-in" : options.slowFirst ? "slow" : "usage-limit", FAKE_CLAUDE_SLOW_FINISH_GATE: slowGate, FAKE_CLAUDE_USAGE_LIMIT_GATE: gate, FAKE_CLAUDE_USAGE_RESETS_IN: String(options.resetsIn ?? 3_600),
+        FAKE_CLAUDE_MODE: options.stepThenHang ? "hang" : options.signInEnds ? "not-logged-in" : options.slowFirst ? "slow" : "usage-limit", FAKE_CLAUDE_SLOW_FINISH_GATE: slowGate, FAKE_CLAUDE_USAGE_LIMIT_GATE: gate, FAKE_CLAUDE_USAGE_RESETS_IN: String(options.resetsIn ?? 3_600),
         FAKE_CLAUDE_PROMPTS: firstFile, FAKE_CLAUDE_TOOL_CALLS: "[]",
         ...(options.signedOut ? { FAKE_CLAUDE_AUTH: "out" } : {}),
         ...(options.afterTool ? { FAKE_CLAUDE_USAGE_LIMIT_AFTER_TOOL: "1" } : {}),
+        ...(options.stepThenHang ? { FAKE_CLAUDE_STEP_THEN_HANG: JSON.stringify(options.stepThenHang) } : {}),
         ...(options.helperAtLimit ? { FAKE_CLAUDE_USAGE_LIMIT_WITH_HELPER: "1", FAKE_CLAUDE_STAYS_AFTER_INPUT: "1", FAKE_CLAUDE_EXIT_DELAY_MS: "1500" } : {}),
       },
     };
@@ -96,6 +97,7 @@ async function withBatteryFixture(
         ...sessions,
         FAKE_CLAUDE_MODE: options.secondOutOfUsage ? "usage-limit" : "happy", FAKE_CLAUDE_PROMPTS: secondFile, FAKE_CLAUDE_TOOL_CALLS: "[]",
         ...(options.secondGated ? { FAKE_CLAUDE_USAGE_LIMIT_RELEASE: release } : {}),
+        ...(options.secondRateLimit ? { FAKE_CLAUDE_RATE_LIMIT_INFO: JSON.stringify(options.secondRateLimit) } : {}),
         ...(options.signedOut ? { FAKE_CLAUDE_AUTH: "out" } : {}),
         FAKE_CLAUDE_REPLIES: JSON.stringify(["hello from account 2"]),
         ...(options.secondCalls ? {
@@ -157,10 +159,10 @@ async function withBatteryFixture(
   }
 }
 
-async function batteryBot({ api, control }: BatteryFixture, name: string) {
+async function batteryBot({ api, control }: BatteryFixture, name: string, selection = FIRST) {
   const { bot } = await control("new-bot", "--name", name);
   const threadId = bot.activeTaskId as string;
-  await api("PATCH", `/api/bots/${bot.id}/tasks/${threadId}`, { modelSelection: FIRST, updateBotDefault: true });
+  await api("PATCH", `/api/bots/${bot.id}/tasks/${threadId}`, { modelSelection: selection, updateBotDefault: true });
   const messages = async (): Promise<any[]> => (await api("GET", `/api/threads/${threadId}/messages?limit=200`)).messages;
   const task = async () => (await api("GET", "/api/bots")).bots.find((entry: any) => entry.id === bot.id)
     .tasks.find((entry: any) => entry.threadId === threadId);
@@ -467,6 +469,31 @@ it("tells account 2 its tool results came across when the session was carried ov
     const sent = promptText(fixture.secondPrompts()[0]);
     expect(sent).toContain("its tool results are in this session, so use them instead of running or reading the same things again.");
     expect(sent).not.toContain("tool results are not in this session");
+  });
+}, 120_000);
+
+it("leaves an account between two steps once it is nearly out, and hands the next one the plan", async () => {
+  const resetsAt = Math.ceil(Date.now() / 1000) + 7_200;
+  const reading = (used: number) => ({ status: "allowed", rateLimitType: "five_hour", resetsAt,
+    unifiedWindows: { five_hour: { utilization: used, resetsAt }, seven_day: { utilization: 0.2, resetsAt: resetsAt + 86_400 } } });
+  await withBatteryFixture({ sessions: true, stepThenHang: reading(0.97), secondRateLimit: reading(0.2) }, async (fixture) => {
+    const seed = await batteryBot(fixture, "Battery seed", { instanceId: "claude-two", model: MODEL });
+    await seed.send("SEEDS_THE_READING_11S");
+    await seed.settled((rows) => lastReply(rows)?.text === "hello from account 2");
+    const chat = await batteryBot(fixture, "Battery early");
+    await chat.send("LEAVES_BEFORE_EMPTY_12T");
+    await chat.settled((rows) => lastReply(rows)?.text === "hello from account 2");
+    const rows = await chat.messages();
+    fixture.evidence.push({ early: rows });
+    expect(rows.filter((row) => row.tool?.name === "notice: Running on Claude account 2 — Claude account 1 is nearly out of usage, so this moved before it could stop partway.")).toHaveLength(1);
+    expect(limitRows(rows)).toEqual([]);
+    expect(rows.filter((row) => /Stopped|didn't finish|failed/i.test(row.tool?.name ?? ""))).toEqual([]);
+    expect(fixture.firstPrompts()).toHaveLength(1);
+    expect(fixture.secondPrompts()).toHaveLength(2);
+    const sent = promptText(fixture.secondPrompts()[1]);
+    expect(sent).toContain("between two steps of your last turn");
+    expect(sent).toContain("its tool results are in this session");
+    expect(sent).toContain("Done: read the notes\\nDoing now: write the report\\nNot started: send it");
   });
 }, 120_000);
 

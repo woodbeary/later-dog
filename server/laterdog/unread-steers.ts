@@ -22,6 +22,10 @@ export class UnreadSteers {
     };
   }
 
+  pending(threadId: string): boolean {
+    return Boolean(this.waiting.get(threadId)?.size);
+  }
+
   turnEnded(threadId: string, outcome: string, rescue: (messageIds: string[]) => number): string[] {
     const set = this.waiting.get(threadId);
     if (!set?.size) return [];

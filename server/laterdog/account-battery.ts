@@ -8,7 +8,7 @@ import { resetInstant } from "./usage-limit.ts";
 import type { ProviderSnapshot } from "../contracts.ts";
 import { checkUnknown } from "./cli-version.ts";
 import { NEARLY_EMPTY_PERCENT, roomTier } from "./account-spread.ts";
-import { choiceReadyAt, decideAccount, idleOn, paysPastPlan, shownRoute, type AccountChoice, type AccountChoiceInput, type Blocked, type Ran } from "./account-choice.ts";
+import { choiceReadyAt, decideAccount, idleOn, leavesBetweenSteps, paysPastPlan, shownRoute, type AccountChoice, type AccountChoiceInput, type Blocked, type Ran } from "./account-choice.ts";
 import { modelFamily } from "../../shared/model-family.ts";
 import { SETUP_STOP, limitHit, modelLimitName, modelRestKey, restModel, restOwner, sameModel } from "./account-limits.ts";
 import { sameModelId } from "./model-change.ts";
@@ -49,10 +49,16 @@ export const CONTINUE_AFTER_RESET =
   `${STOPPED_HELPERS_NOTE} ` +
   "There is no need to mention the pause.]";
 
+export const CONTINUE_BEFORE_LIMIT =
+  "[later.dog note, not typed by the person: this conversation moved to another account between two steps of your last turn, before the first account ran out. " +
+  "Anything that turn already did (files written, commands run) is still in place, but its tool results are not in this session. " +
+  "First check the current state, then continue the person's last request from where it stopped without redoing finished work. " +
+  "There is no need to mention the move.]";
+
 const UNSURE_RESULTS = /(?:but|though) its tool results (?:are not|may not be) in this session\./;
 
 export function noteForResumedSession(text: string): string {
-  return [CONTINUE_AFTER_SWITCH, CONTINUE_AFTER_RESET].reduce((next, note) => next.replace(note, () =>
+  return [CONTINUE_AFTER_SWITCH, CONTINUE_AFTER_RESET, CONTINUE_BEFORE_LIMIT].reduce((next, note) => next.replace(note, () =>
     note.replace(UNSURE_RESULTS, "and its tool results are in this session, so use them instead of running or reading the same things again.")), text);
 }
 
@@ -863,6 +869,10 @@ export class AccountBattery {
 
   decide(selection: ModelSelection, accounts: readonly BatteryAccount[], threadId?: string): AccountChoice {
     return decideAccount(this.choiceInput(selection, accounts, threadId));
+  }
+
+  leavesBetweenSteps(threadId: string, selection: ModelSelection, ranOn: string, accounts: readonly BatteryAccount[]): string | undefined {
+    return this.enabled ? leavesBetweenSteps(this.choiceInput(selection, accounts, threadId), ranOn) : undefined;
   }
 
   private choiceInput(selection: ModelSelection, accounts: readonly BatteryAccount[], threadId: string | undefined, dog?: BatteryDog): AccountChoiceInput {

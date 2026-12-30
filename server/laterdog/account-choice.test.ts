@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { PlanProviderRow } from "../plan-usage.ts";
 import type { BatteryAccount, Rest } from "./account-battery.ts";
-import { choiceReadyAt, decideAccount, roomOf, shownRoute, type AccountChoiceInput } from "./account-choice.ts";
+import { choiceReadyAt, decideAccount, leavesBetweenSteps, roomOf, shownRoute, type AccountChoiceInput } from "./account-choice.ts";
 
 const NOW = Date.parse("2026-11-12T12:00:00Z");
 const HOUR = 3600_000;
@@ -79,6 +79,14 @@ describe("an account that is nearly empty when a turn is about to start", () => 
 
   it("stays when no account of its engine has plan room", () => {
     expect(decide({ usage: readings({ daniel: 3, adam: 2, anthony: 1, jacob: 4, chatgpt: 90 }) })).toEqual({ kind: "chosen", run: ON_DANIEL });
+  });
+
+  it("leaves between two steps only for an account known to have plan room", () => {
+    const input = { chosen: ON_DANIEL, accounts: ACCOUNTS, keepGoing: true, resting: {}, now: NOW };
+    expect(leavesBetweenSteps({ ...input, usage }, "daniel")).toBe("adam");
+    expect(leavesBetweenSteps({ ...input, usage }, "adam")).toBeUndefined();
+    expect(leavesBetweenSteps({ ...input, usage: readings({ daniel: 3 }) }, "daniel")).toBeUndefined();
+    expect(leavesBetweenSteps({ ...input, usage, pinned: true }, "daniel")).toBeUndefined();
   });
 
   it("stays while paid credits would let the turn finish", () => {

@@ -938,9 +938,10 @@ import { forgetAccountFolder } from "./laterdog/account-folder.ts";
 import { newChatGptAccount } from "./laterdog/chatgpt-accounts.ts";
 import { createGeminiKeyAccountSchema, newAntigravityAccount, newGeminiKeyAccount } from "./laterdog/google-accounts.ts";
 import {
-  AccountBattery, BATTERY_DRIVERS, SETUP_STOP, earlierTrouble, foldedTroubleTool, troubleKind, percentLeft, CONTINUE_AFTER_SWITCH, CONTINUE_AFTER_RESET, noteForResumedSession, carryOnNotice, checkBatteryConfig, crossEngineNotice, googleKeyUse, limitRowToReplace, planResetAt, recharges, selectionOnAccount, switchNotice, withoutAccount,
+  AccountBattery, BATTERY_DRIVERS, SETUP_STOP, earlierTrouble, foldedTroubleTool, troubleKind, percentLeft, CONTINUE_AFTER_SWITCH, CONTINUE_BEFORE_LIMIT, USAGE_FRESH_MS, CONTINUE_AFTER_RESET, noteForResumedSession, carryOnNotice, checkBatteryConfig, crossEngineNotice, googleKeyUse, limitRowToReplace, planResetAt, recharges, selectionOnAccount, switchNotice, withoutAccount,
   type BatteryAccount, type BatteryRerun, type BatteryTurn,
 } from "./laterdog/account-battery.ts";
+import { BetweenSteps, standingNote } from "./laterdog/between-steps.ts";
 import { carriesOn, carryOnAfterReset, type CarryOnInput, type CarryOnRows } from "./laterdog/carry-on.ts";
 import { carryStartRetryName, CarryStarts, untouchedSinceWait, type SavedCarry } from "./laterdog/carry-start.ts";
 import { accountNeedsYou, switchedOff, waitsOnPerson } from "./laterdog/account-needs-you.ts";
@@ -8383,6 +8384,7 @@ usageWatch.start();
 function automaticallyCarriesOn(event: RuntimeEvent): boolean {
   if (event.type === "turn.completed" && contextCarry.carries(event, accountBattery.keptTurn(event.threadId, directTurnGenerationByThread.get(event.threadId)), directRequestOwners.get(event.threadId)?.stopped)) return true;
   if (event.type !== "turn.completed" || !accountBattery.enabled || directRequestOwners.get(event.threadId)?.stopped) return false;
+  if ((event.stopReason === "interrupted" || event.stopReason === "cancelled") && betweenSteps.isCut(event.threadId, directTurnGenerationByThread.get(event.threadId))) return true;
   const setup = setupFailedTurns.has(event.threadId) && !event.ok && event.stopReason !== "interrupted";
   if (event.stopReason !== "usage_limit" && !setup) return false;
   if (setup && !setupFallbackFor(event.threadId, event.providerInstanceId ?? setupFailedTurns.get(event.threadId))) return false;
@@ -8456,9 +8458,47 @@ function continueOnNextAccount(threadId: string, turnId: string | undefined, gen
     accountBattery.takeTurn(threadId, generation);
     accountBattery.noteSwitch(threadId, next.from.instanceId, next.to.instanceId, next.reason === SETUP_STOP ? "signIn" : "limit");
     console.info(`token battery: ${threadId} carrying on from ${next.from.instanceId} to ${next.to.instanceId}`);
-    void turn.rerun(toolRan || newerWords ? CONTINUE_AFTER_SWITCH : null).catch((error) => {
+    void turn.rerun(toolRan || newerWords ? CONTINUE_AFTER_SWITCH + standingNote(dogPlans.get(threadId)?.items) : null).catch((error) => {
       settleDirectFollowup(generation, { ok: false, text: String(error) });
       tellCarryFailed(owner.id, threadId, `Could not continue on ${name(next.to)}: ${error instanceof Error ? error.message : String(error)}`);
+    });
+  }).catch((error) => dropContinuation(droppedContinuations, threadId, generation, "failed", error instanceof Error ? error.message : String(error)));
+}
+
+const betweenSteps = new BetweenSteps();
+bus.subscribe((event: RuntimeEvent) => {
+  if (!shouldIgnoreProviderEvent(event) && betweenSteps.finished(event)) leaveBeforeLimit(event.threadId);
+});
+
+function leaveBeforeLimit(threadId: string): void {
+  const generation = directTurnGenerationByThread.get(threadId);
+  const turn = accountBattery.keptTurn(threadId, generation);
+  const owner = store.botByThread(threadId);
+  const request = directRequestOwners.get(threadId);
+  const selection = owner ? chatSelection(threadId) : undefined;
+  if (!accountBattery.enabled || !generation || !turn?.rerun || !selection || !request || request.stopped || request.generation !== generation) return;
+  if (helperBoard.running(threadId) || nativeRuns.running(threadId) || watchdog.snapshot(threadId)?.waitingOnHuman || unreadSteers.pending(threadId)) return;
+  const accounts = batteryAccounts();
+  if (betweenSteps.refreshDue(Date.now(), USAGE_FRESH_MS)) void accountBattery.freshenUsage(accounts);
+  if (!accountBattery.leavesBetweenSteps(threadId, selection, turn.instanceId, accounts)) return;
+  if (!betweenSteps.cut(threadId, generation, turn.instanceId, turn.requestMessageId)) return;
+  console.info(`token battery: ${threadId} leaving ${turn.instanceId} between steps, before it runs out`);
+  void (runningTurnEngines.get(threadId) ?? registry.get(turn.instanceId))?.adapter.interruptTurn(threadId)
+    .catch(() => betweenSteps.take(threadId, generation));
+}
+
+function continueBeforeLimit(threadId: string, generation: string | undefined): void {
+  void accountBattery.freshenUsage(batteryAccounts()).then(() => {
+    const owner = store.botByThread(threadId);
+    if (!owner || directTurnGenerationByThread.get(threadId) !== generation || directRequestOwners.get(threadId)?.stopped) return;
+    if (threadBusy(owner.id, threadId) || botAtThreadCapacity(owner.id) || activeGroupTurnForBot(owner.id)) {
+      limitHold.retry(threadId);
+      return;
+    }
+    const turn = accountBattery.takeTurn(threadId, generation);
+    void turn?.rerun?.(CONTINUE_BEFORE_LIMIT + standingNote(dogPlans.get(threadId)?.items)).catch((error) => {
+      settleDirectFollowup(generation, { ok: false, text: String(error) });
+      tellCarryFailed(owner.id, threadId, `Could not continue on another account: ${error instanceof Error ? error.message : String(error)}`);
     });
   }).catch((error) => dropContinuation(droppedContinuations, threadId, generation, "failed", error instanceof Error ? error.message : String(error)));
 }
@@ -9329,7 +9369,8 @@ bus.subscribe(guardTurnEnd((event: RuntimeEvent) => {
         const room = groupBatteryTurns.get(event.threadId);
         if (room) room.pending = true;
         accountBattery.pauseTurn(event.threadId, directTurnGenerationByThread.get(event.threadId));
-        console.info(`token battery: ${event.threadId} ${nextAccount ? "switch scheduled" : "waiting for an account to recharge"}`);
+        const movingEarly = betweenSteps.isCut(event.threadId, directTurnGenerationByThread.get(event.threadId));
+        console.info(`token battery: ${event.threadId} ${nextAccount || movingEarly ? "switch scheduled" : "waiting for an account to recharge"}`);
       }
       if (bot && event.stopReason === "usage_limit" && !nextAccount) limitHold.hold(event.threadId);
       if (!event.ok && event.stopReason !== "interrupted" && !lazyClaimAlreadyReported && !computerParked && !carryingOn && !routineTurn(event.threadId)) {
@@ -9365,6 +9406,7 @@ bus.subscribe(guardTurnEnd((event: RuntimeEvent) => {
           if (!carryingOn && continueComputerSelection(event.threadId, generation, event.ok)) return;
           if (nextAccount) continueOnNextAccount(event.threadId, completedTurnId, generation, nextAccount);
           else if (backoff) retryAfterBackoff(event.threadId, completedTurnId, generation, backoff);
+          else if (carryingOn && betweenSteps.take(event.threadId, generation)) continueBeforeLimit(event.threadId, generation);
           else if (carryingOn) contextCarry.resume(event, { take: () => accountBattery.takeTurn(event.threadId, generation), rewind: () => markRewound(bot.id, event.threadId),
             notice: (name) => {
               const failed = store.activePath(event.threadId).slice(-6).findLast((m) => m.kind === "activity" && m.tool?.ok === false);

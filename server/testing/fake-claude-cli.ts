@@ -783,6 +783,15 @@ const playTurn = async (prompt: JsonValue, late = false) => {
 
   if (mode === "hang") {
     if (process.env.FAKE_CLAUDE_COMPACT === "1") playNativeCompaction();
+    if (process.env.FAKE_CLAUDE_STEP_THEN_HANG) {
+      const planId = `tu-${process.pid}-${++toolUseCount}`;
+      out({ type: "assistant", message: { content: [{ type: "tool_use", id: planId, name: "TodoWrite", input: { todos: [{ content: "read the notes", status: "completed" }, { content: "write the report", status: "in_progress" }, { content: "send it", status: "pending" }] } }] } });
+      out({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: planId, is_error: false, content: [{ type: "text", text: "noted" }] }] } });
+      const id = `tu-${process.pid}-${++toolUseCount}`;
+      out({ type: "assistant", message: { content: [{ type: "tool_use", id, name: "Bash", input: { command: "echo started" } }] } });
+      out({ type: "rate_limit_event", rate_limit_info: JSON.parse(process.env.FAKE_CLAUDE_STEP_THEN_HANG), uuid: `fake-rate-step-${process.pid}`, session_id: sessionId });
+      out({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, is_error: false, content: [{ type: "text", text: "started" }] }] } });
+    }
     const release = process.env.FAKE_CLAUDE_RELEASE;
     const finishGate = process.env.FAKE_CLAUDE_FINISH_GATE;
     const held = setInterval(() => {
