@@ -90,6 +90,22 @@ describe("a dog's row in the sidebar", () => {
     expect(preview(draw(dog({ tasks, messages: sending }))).textContent).toBe("Now draft the reply");
   });
 
+  it("shows a newer message or failure before the home has said it, and keeps what was said over a tool row", () => {
+    const tasks = [{ threadId: "thread-juniper", title: "Chat", createdAt: 1, said: { at: 5, role: "user" as const, text: "Deploy it" } }];
+    const shows = (...messages: unknown[]) => {
+      root?.unmount();
+      host?.remove();
+      return preview(draw(dog({ tasks, messages: messages as Bot["messages"] }))).textContent;
+    };
+    expect(shows({ id: "u2", sendId: "s2", role: "user", kind: "text", text: "And the docs", at: 9 })).toBe("And the docs");
+    expect(shows({ id: "b2", role: "bot", kind: "text", text: "Deployed.", at: 9 })).toBe("Deployed.");
+    expect(shows({ id: "f1", role: "bot", kind: "activity", at: 9, tool: { name: "error: Not signed in to the engine", ok: false } })).toBe("Not signed in to the engine");
+    const answered = { id: "q1", role: "bot", kind: "options", at: 9, card: { title: "Approval needed", subtitle: "", options: [], requestId: "r1", tool: "Bash", answered: "allow", answerScope: "once" } };
+    expect(shows(answered)).toBe("Allowed once");
+    const step = { id: "a1", role: "bot", kind: "activity", at: 12, tool: { name: "notice: a side job stopped", ok: true } };
+    expect(shows(answered, step)).toBe("Deploy it");
+  });
+
   it("writes the state word under a pinned dog, with the unread mark beside the working one", () => {
     host = document.createElement("div");
     document.body.append(host);

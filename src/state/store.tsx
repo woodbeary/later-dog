@@ -15,7 +15,7 @@ import { flushSync } from "react-dom";
 import { liveScreenAction, withLiveScreen, type LiveScreen, type LiveScreenAction } from "@/lib/live-screens";
 import { StoreChannelContext, createStoreFeed, type StoreChannel, type StoreFeed } from "./store-channel";
 import { followsTaskView, followTaskView, reduceTaskView, type TaskView, type TaskViewAction } from "./task-view";
-import type { BotVisibility, CardAnswerer, CloudBackend, ConnectorToolGrant, EffortLevel, InstalledPackageMetadata, LiveCallState, LiveSettings, ServerFrame, GroupThreadUsage, SteerQueueReason, WireAccountRoute, WireWaitingOn, WireSaid } from "../../shared/wire";
+import type { BotVisibility, CardAnswerer, CloudBackend, ConnectorToolGrant, EffortLevel, InstalledPackageMetadata, LiveCallState, LiveSettings, ServerFrame, GroupThreadUsage, SteerQueueReason, WireAccountRoute, WireWaitingOn, WireSaid, WireComputerCommand } from "../../shared/wire";
 import type { TurnDigest } from "../../shared/digest";
 import type { DamagedData } from "../../shared/damaged-data";
 import { mainDogId } from "../../shared/main-dog";
@@ -47,7 +47,7 @@ import {
 import type { Routine, RoutineInput, RoutineRun, RoutineRunStatusFilter } from "@/lib/routines";
 import { botShowsUnread } from "@/lib/bot-unread";
 import { announceAlwaysAllowedChange } from "@/lib/always-allowed-changes";
-import { personIsLooking, readWhenBack } from "@/lib/viewing";
+import { chatCovered, personIsLooking, readWhenBack } from "@/lib/viewing";
 import { jevRoomRoutingOn } from "@/lib/group-routing";
 import { descendsFrom, newestTip } from "@/lib/leaf-follow";
 import type { ComputerStart } from "@/lib/computer-start";
@@ -278,6 +278,7 @@ export interface ModelSelection {
 
 export interface Task {
   said?: WireSaid;
+  computerCommands?: WireComputerCommand[];
   waitingForTeammates?: boolean;
   waitingOn?: WireWaitingOn[];
   work?: import("../../shared/work-state").WorkState;
@@ -334,6 +335,7 @@ export interface TaskUsage {
 }
 
 export interface Bot {
+  computerCommands?: WireComputerCommand[];
   toolScope?: ToolScope;
   waitingForTeammates?: boolean;
   waitingOn?: WireWaitingOn[];
@@ -425,6 +427,7 @@ export function currentTaskBot(bot: Bot, threadId = bot.threadId): Bot {
     waitingOn: task.waitingOn ?? [],
     work: task.work,
     plan: task.plan,
+    computerCommands: task.computerCommands,
   };
 }
 
@@ -1213,7 +1216,7 @@ function dismissOnboardingCard(state: AppState, botId: string): AppState {
   return quiz ? patchCard(state, botId, quiz.id, { dismissed: true }) : state;
 }
 
-export const optimisticMessageId = (sendId: string): string => `optimistic-${sendId}`;
+const optimisticMessageId = (sendId: string): string => `optimistic-${sendId}`;
 
 function optimisticUserMessage(
   text: string,
@@ -3166,6 +3169,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           ensureThreadLoaded(bot?.threadId ?? group?.threadId);
           break;
         }
+        case "closeTask":
+        case "closeRoutines": {
+          const read = personIsLooking() ? readWhenBack({ ...stateRef.current, taskView: null, routinesOpen: false }) : null;
+          if (read) api(read.path, { method: "POST", ...(read.body ? { body: read.body } : {}) }).catch(() => {});
+          break;
+        }
         case "createGroup":
           api(`/api/groups`, {
             method: "POST",
@@ -3566,7 +3575,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           const bot = frame.bot as BotAnnouncement;
           const selected = stateRef.current.bots.find((candidate) => candidate.id === bot.id);
           const selectedTask = bot.tasks?.find((task) => task.threadId === selected?.threadId);
-          if (bot.id === stateRef.current.selectedId && !stateRef.current.routinesOpen && personIsLooking() &&
+          if (bot.id === stateRef.current.selectedId && !chatCovered(stateRef.current, selected?.threadId) && personIsLooking() &&
               (selectedTask?.unread || (!bot.tasks && bot.unread))) {
             if (selectedTask) selectedTask.unread = false;
             bot.unread = botShowsUnread(bot);
@@ -3580,7 +3589,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         }
         case "group": {
           const group = frame.group as Partial<Group> & { id: string };
-          if (group.unread && group.id === stateRef.current.selectedId && !stateRef.current.routinesOpen && personIsLooking()) {
+          if (group.unread && group.id === stateRef.current.selectedId && !chatCovered(stateRef.current) && personIsLooking()) {
             group.unread = false;
             fetch(`/api/groups/${group.id}/read`, { method: "POST" }).catch(() => {});
           }

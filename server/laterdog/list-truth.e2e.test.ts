@@ -135,3 +135,15 @@ it("lights the dog that asked once the answer lands, and nothing for the words b
   const groups = ((await api("GET", "/api/bots?messages=0")).body.groups ?? []) as any[];
   expect(groups.filter((group) => group.unread)).toEqual([]);
 }, 90_000);
+
+it("lists the failure and turns unread when a turn cannot start", async () => {
+  const moss = await newDog("Moss");
+  const placed = await api("PATCH", `/api/bots/${moss.id}`, { computer: "cloud" });
+  expect(placed.status, JSON.stringify(placed.body)).toBeLessThan(300);
+  await send(moss, moss.threadId, "Deploy it");
+  const failed = await until(() => rows(moss.threadId), (all) => all.some((row) => row.tool?.ok === false && row.tool.name.startsWith("error:")), "the failure row");
+  await settled(moss.id);
+  const words = failed.findLast((row) => row.tool?.ok === false).tool.name.slice("error:".length).trim();
+  expect((await chat(moss.id, moss.threadId)).said).toMatchObject({ role: "bot", text: words.slice(0, 200).trimEnd() });
+  expect((await dog(moss.id)).unread).toBe(true);
+}, 90_000);

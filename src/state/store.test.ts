@@ -2412,3 +2412,12 @@ describe("work state frames", () => {
     expect(next.bots[0]!.work).toEqual({ kind: "needs-you", what: "Allow?" });
   });
 });
+
+describe("a chat's commands left on the dog's computer", () => {
+  it("are the open chat's own, never another chat's", () => {
+    const command = { id: "job-1", words: "pnpm build", startedAt: 1 };
+    const dog = { threadId: "main", computerCommands: [command], tasks: [{ threadId: "main", title: "Main", createdAt: 1 }, { threadId: "side", title: "Side", createdAt: 2, computerCommands: [command] }] } as unknown as Bot;
+    expect(currentTaskBot(dog).computerCommands).toBeUndefined();
+    expect(currentTaskBot(dog, "side").computerCommands).toEqual([command]);
+  });
+});

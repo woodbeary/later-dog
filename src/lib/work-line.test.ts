@@ -13,6 +13,8 @@ const run = (fields: Partial<NativeRun> = {}): NativeRun => ({
   ...fields,
 });
 
+const command = (id: string) => ({ id, words: "pnpm build", startedAt: 0 });
+
 describe("the working line under the last message", () => {
   it("says the same phrase the panel's live row and the sidebar take from the live step", () => {
     const live = run();
@@ -136,7 +138,7 @@ describe("the working line under the last message", () => {
   it("counts running background work and background computer jobs as side jobs", () => {
     const background: NativeActor = { id: "bg", parentId: "parent", kind: "task", label: "Check", state: "running", startedAt: 0, background: true };
     const done: NativeActor = { ...background, id: "bg2", state: "done" };
-    expect(sideJobCount(run({ actors: [parent, background, done] }), { kind: "running", computerJobs: 1 })).toBe(2);
+    expect(sideJobCount(run({ actors: [parent, background, done] }), [command("job-1")])).toBe(2);
     expect(sideJobCount(undefined, undefined)).toBe(0);
   });
 
@@ -145,8 +147,8 @@ describe("the working line under the last message", () => {
     const older = run({ id: "run-1", botId: "juniper", actors: [parent, helper, { ...helper, id: "bg2" }] });
     const newer = run({ id: "run-2", botId: "juniper", actors: [parent, helper] });
     const other = run({ id: "run-3", botId: "otis", actors: [parent] });
-    expect(sideJobsGoing([other, newer, older], "juniper", { kind: "running", computerJobs: 2, computerBackground: 1 })).toBe(3);
-    expect(sideJobsGoing([other, newer, older], "juniper", { kind: "idle" })).toBe(1);
-    expect(sideJobsGoing([], "juniper", { kind: "running", computerJobs: 1 })).toBe(1);
+    expect(sideJobsGoing([other, newer, older], "juniper", [command("job-1"), command("job-2")])).toBe(3);
+    expect(sideJobsGoing([other, newer, older], "juniper", undefined)).toBe(1);
+    expect(sideJobsGoing([], "juniper", [command("job-1")])).toBe(1);
   });
 });

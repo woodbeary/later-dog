@@ -70,6 +70,14 @@ describe("an open task", () => {
     expect(host.textContent).not.toContain("Mark as done");
   });
 
+  it("leaves a reply in an open task unread while the person is not looking", () => {
+    vi.spyOn(document, "hasFocus").mockReturnValue(false);
+    const replied = { ...olive, tasks: olive.tasks!.map((task) => (task.threadId === "flights" ? { ...task, busy: false, unread: true } : task)) } as Bot;
+    show(view(), [replied]);
+    expect(fixture.api).not.toHaveBeenCalled();
+    vi.mocked(document.hasFocus).mockRestore();
+  });
+
   it("marks an open task read when a reply comes in while the person is looking at it", () => {
     const replied = { ...olive, tasks: olive.tasks!.map((task) => (task.threadId === "flights" ? { ...task, busy: false, unread: true } : task)) } as Bot;
     show(view(), [replied]);

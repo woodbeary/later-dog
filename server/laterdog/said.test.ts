@@ -18,6 +18,11 @@ describe("the words a chat's row shows", () => {
     expect(saidOf(message({ kind: "options", text: undefined, card: { title: "Which day?" } as Message["card"] }))?.text).toBe("Which day?");
   });
 
+  it("takes a turn that failed", () => {
+    const failed = message({ kind: "activity", text: undefined, tool: { name: "error: Not signed in to the engine", ok: false } });
+    expect(saidOf(failed)).toEqual({ at: 7, role: "bot", text: "Not signed in to the engine" });
+  });
+
   it("cuts long words without splitting a character", () => {
     const text = saidOf(message({ text: "🐕".repeat(SAID_MAX * 3) }))!.text;
     expect(Array.from(text)).toHaveLength(SAID_MAX);
@@ -26,6 +31,12 @@ describe("the words a chat's row shows", () => {
 
   it.each([
     ["a tool row", message({ kind: "activity", text: undefined, tool: { name: "Bash", ok: true } })],
+    ["a tool step that failed", message({ kind: "activity", text: undefined, tool: { name: "Bash", ok: false } })],
+    ["an answered card", message({ kind: "options", text: undefined, card: { title: "Approval needed", answered: "allow" } as Message["card"] })],
+    ["a dismissed card", message({ kind: "options", text: undefined, card: { title: "Which day?", dismissed: true } as Message["card"] })],
+    ["an expired card", message({ kind: "options", text: undefined, card: { title: "Approval needed", expired: true } as Message["card"] })],
+    ["a connected app's card", message({ kind: "connector", text: "Connect your calendar", connector: { status: "connected" } as Message["connector"] })],
+    ["a provided key's card", message({ kind: "secret", text: "A key is needed", secret: { provided: true } as Message["secret"] })],
     ["a tidied history", message({ kind: "compaction", text: "Summary" })],
     ["a request to another dog", message({ roomRequest: { id: "r1", phase: "request" } as Message["roomRequest"] })],
     ["an answer to another dog kept folded", message({ answeringDogs: ["dog-2"] as Message["answeringDogs"] })],
@@ -65,6 +76,26 @@ describe("a chat's last words in the store", () => {
     store.appendMessage(side, { role: "bot", kind: "text", text: "Anything else?", at: 20 });
     store.patchMessage(side, first.id, { text: "Done, twice over" });
     expect(task().said?.text).toBe("Anything else?");
+  });
+
+  it("goes back to the earlier words once a card is answered", () => {
+    const { store, side, task } = setUp();
+    store.appendMessage(side, { role: "user", kind: "text", text: "Deploy it", at: 10 });
+    const card = store.appendMessage(side, { role: "bot", kind: "options", at: 20, card: { title: "Approval needed" } as Message["card"] });
+    expect(task().said?.text).toBe("Approval needed");
+    store.patchMessage(side, card.id, { card: { ...card.card!, answered: "allow" } });
+    expect(task().said).toEqual({ at: 10, role: "user", text: "Deploy it" });
+    store.appendMessage(side, { role: "bot", kind: "activity", at: 30, tool: { name: "Bash", ok: true } });
+    expect(task().said?.text).toBe("Deploy it");
+  });
+
+  it("drops a failure's words once its row is rewritten as something else", () => {
+    const { store, side, task } = setUp();
+    store.appendMessage(side, { role: "user", kind: "text", text: "Deploy it", at: 10 });
+    const failed = store.appendMessage(side, { role: "bot", kind: "activity", at: 20, tool: { name: "error: Usage limit reached", ok: false } });
+    expect(task().said?.text).toBe("Usage limit reached");
+    store.patchMessage(side, failed.id, { tool: { name: "recovery: Continuing on another account", ok: true } });
+    expect(task().said?.text).toBe("Deploy it");
   });
 
   it("forgets the words when the chat is rewound or switched to another branch", () => {

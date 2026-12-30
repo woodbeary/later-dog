@@ -1707,10 +1707,21 @@ export class Store {
     if (!applied) return committed;
     t.messages[idx] = next;
     this.emit({ type: "message.patch", threadId, message: next });
-    const said = saidOf(next);
-    const kept = said ? this.taskForThread(threadId)?.said : undefined;
-    if (said && kept && kept.at === said.at && kept.role === said.role && kept.text !== said.text) this.keepSaid(threadId, said);
+    const kept = this.taskForThread(threadId)?.said;
+    if (kept && kept.at === next.at && kept.role === next.role) {
+      const said = saidOf(next) ?? this.lastSaid(threadId);
+      if (said?.at !== kept.at || said.text !== kept.text) this.keepSaid(threadId, said);
+    }
     return next;
+  }
+
+  private lastSaid(threadId: string): WireSaid | undefined {
+    const path = this.activePath(threadId);
+    for (let index = path.length - 1; index >= 0; index -= 1) {
+      const said = saidOf(path[index]!);
+      if (said) return said;
+    }
+    return undefined;
   }
 
   bot(id: string) {

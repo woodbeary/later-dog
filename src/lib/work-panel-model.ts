@@ -1,6 +1,7 @@
 import type { NativeActivity, NativeActor, NativeRun } from "../../shared/native-runs";
 import type { WirePlan } from "../../shared/dog-plan";
 import type { CloudTaskSummary } from "../../shared/cloud-task";
+import type { WireComputerCommand } from "../../shared/wire";
 import { helperNoteLine } from "../../shared/helper-note";
 import { stepInputPart, stepOutputPart, type StepPart } from "../../shared/step-parts";
 import { activityOutcome, activityStep, ageWords, foldedSteps, goingWords, hiddenStep, lastMovedWords, stepLabel, stepNow, stepTime, type LiveStep, type OutcomeKind } from "../../shared/step-words";
@@ -49,7 +50,7 @@ export type StepGlyphKind = "spinner" | "play" | "pencil" | "page" | "magnifier"
 export interface StepRow { id: string; runId: string; label: string; time: string; glyph: StepGlyphKind; live: boolean; failed: boolean; stepIds: string[] }
 export interface TodoRow { text: string; mark: "done" | "working" | "current" | "next" }
 export interface HelperRow { botId: string; name: string; threadId?: string; phrase: string; needsYou: boolean }
-export interface SideJobCard { id: string; title: string; meta: string; glyph: StepGlyphKind; canStop: boolean; startedAt: number; lastActivityAt: number; doing?: string; finished: boolean; actorId?: string; asked?: string; cameBack?: string }
+export interface SideJobCard { id: string; title: string; meta: string; glyph: StepGlyphKind; canStop: boolean; startedAt: number; lastActivityAt?: number; doing?: string; finished: boolean; actorId?: string; asked?: string; cameBack?: string }
 export interface HelpingDog { botId: string; name: string; threadId?: string; state?: "queued" | "running" | "needsYou"; step?: LiveStep | null }
 
 const GLYPHS: Partial<Record<OutcomeKind, StepGlyphKind>> = {
@@ -148,8 +149,8 @@ const timeOf = (iso: string | undefined) => { const at = iso ? Date.parse(iso) :
 const sideActor = (actor: NativeActor) => actor.kind !== "parent" && (actor.background === true || actor.kind === "task");
 const startOfToday = (now: number) => { const day = new Date(now); day.setHours(0, 0, 0, 0); return day.getTime(); };
 
-export function sideJobCards(run: NativeRun | undefined, jobs: readonly CloudTaskSummary[], now: number): { running: SideJobCard[]; finished: SideJobCard[] } {
-  const cards: SideJobCard[] = [];
+export function sideJobCards(run: NativeRun | undefined, jobs: readonly CloudTaskSummary[], now: number, commands: readonly WireComputerCommand[] = []): { running: SideJobCard[]; finished: SideJobCard[] } {
+  const cards: SideJobCard[] = commands.map(command => ({ id: `command:${command.id}`, title: command.words, meta: goingWords(now - command.startedAt), glyph: "play", canStop: false, startedAt: command.startedAt, finished: false }));
   for (const job of jobs) {
     const startedAt = timeOf(job.startedAt) ?? timeOf(job.createdAt) ?? now;
     const lastActivityAt = timeOf(job.updatedAt) ?? startedAt;
@@ -169,7 +170,7 @@ export function sideJobCards(run: NativeRun | undefined, jobs: readonly CloudTas
   const today = startOfToday(now);
   return {
     running: cards.filter(card => !card.finished).sort((a, b) => a.startedAt - b.startedAt),
-    finished: cards.filter(card => card.finished && card.lastActivityAt >= today).sort((a, b) => b.lastActivityAt - a.lastActivityAt),
+    finished: cards.filter(card => card.finished && card.lastActivityAt! >= today).sort((a, b) => b.lastActivityAt! - a.lastActivityAt!),
   };
 }
 

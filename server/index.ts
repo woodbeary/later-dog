@@ -1001,6 +1001,7 @@ import { createNotifier } from "./laterdog/push-decisions.ts";
 import { postedOnlyFiles, turnOutput } from "./laterdog/done-ping.ts";
 import { markRead, noteNews } from "./laterdog/read-state.ts";
 import { saidOf } from "./laterdog/said.ts";
+import { speaks } from "../shared/said.ts";
 import { createMacPromptGate, macPromptOf, macPromptWords } from "./laterdog/mac-prompt.ts";
 import { createStatusLines, fileStatusLineLedger, statusLineTimingFromEnv, threadWork } from "./laterdog/status-lines.ts";
 import { createCompactionLive, fileCompactionLedger } from "./laterdog/compaction-live.ts";
@@ -6314,7 +6315,7 @@ store.onChange((change) => {
       break;
     case "message.patch":
       broadcast({ kind: "message.patch", threadId: change.threadId, message: slimMessage(change.message) });
-      if (saidOf(change.message)) relist(change.threadId);
+      if (speaks(change.message)) relist(change.threadId);
       break;
     case "thread":
       broadcast({ kind: "thread", threadId: change.threadId, activeLeafId: change.activeLeafId });
@@ -8474,6 +8475,7 @@ function tellCarryFailed(botId: string, threadId: string, message: string): void
   const bot = store.bot(botId);
   if (!bot || !store.botByThread(threadId)) return;
   store.appendMessage(threadId, { role: "bot", kind: "activity", tool: failedTurnTool(message) });
+  store.patchTask(botId, threadId, { unread: true });
   notify(composeNotification("turn-failed", bot, threadId, redactSecretsInText(message), { avatarUrl: bot.avatarUrl }));
 }
 
@@ -9946,6 +9948,7 @@ function drainQueuedSends() {
           role: "bot", kind: "activity",
           tool: failedTurnTool(`queued message could not start — ${saidBy(err) || "it did not say why"}`),
         });
+        store.patchTask(botId, threadId, { unread: true });
         resolve();
         queueMicrotask(drainQueuedSends);
       }).catch(reject);
@@ -10976,6 +10979,7 @@ async function startTurn(
           tool: failedTurnTool(message, placeFailure ? { place: placeFailure.row } : {}),
         });
         if ((opts?.carriesOnWork && !routineRunForTurn(threadId)) || (opts?.automationSource === undefined && !opts?.commsDepth && !opts?.cardContinuation)) {
+          store.patchTask(bot.id, threadId, { unread: true });
           notify(composeNotification("turn-failed", bot, threadId, redactSecretsInText(message), { avatarUrl: bot.avatarUrl }));
           resourceOwner.lazyClaimFailureReported = true;
         }
@@ -11621,6 +11625,7 @@ async function startTurn(
         tool: failedTurnTool(message, e instanceof PlaceUnavailableError ? { place: e.row } : {}),
       });
       if ((opts?.carriesOnWork && !routineRunForTurn(threadId)) || (opts?.automationSource === undefined && !opts?.commsDepth && !opts?.cardContinuation)) {
+        store.patchTask(bot.id, threadId, { unread: true });
         notify(
           composeNotification("turn-failed", bot, threadId, redactSecretsInText(message), { avatarUrl: bot.avatarUrl }),
         );

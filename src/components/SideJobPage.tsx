@@ -28,7 +28,7 @@ export function SideJobPage({ card, steps, botName, now, onStop, onOpenStep }: {
     <div data-side-job-page>
       <div className="work-panel-facts">
         <div>{startedWords(card.startedAt, now)}</div>
-        <div>{lastMovedLine(now - card.lastActivityAt)}</div>
+        {card.lastActivityAt !== undefined && <div>{lastMovedLine(now - card.lastActivityAt)}</div>}
       </div>
       {card.doing && (
         <>

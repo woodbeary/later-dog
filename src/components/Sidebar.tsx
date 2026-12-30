@@ -30,9 +30,10 @@ import {
   Users,
   X,
 } from "lucide-react";
-import { api, formatTime, visibleMessages, openNotificationTarget, currentTaskBot, optimisticMessageId, type Action, type AppState, type Bot, type Group, type InstanceInfo, type Message } from "@/state/store";
+import { api, formatTime, visibleMessages, openNotificationTarget, currentTaskBot, type Action, type AppState, type Bot, type Group, type InstanceInfo, type Message } from "@/state/store";
 import { dogIn, sameFields, sameItems, useDogsApartFromMessages, useRoomsApartFromMessages, useStoreDispatch, useStoreReader, useStoreSelector } from "@/state/store-selectors";
 import { isPersistentQuestionCard } from "../../shared/ask-question";
+import { speaks } from "../../shared/said";
 import { peerLine } from "@/lib/peer-message";
 
 import { BotAvatar } from "./Avatar";
@@ -147,8 +148,7 @@ function lastWords(bot: Bot, visible: Message[], instances: InstanceInfo[], show
   const row = lastShownRow(visible.filter((message) => shownToPerson(message) && !foldsAway(message)), showToolCalls);
   const drawn = row ? rowWords(bot, row, instances) : "";
   const said = bot.tasks?.find((task) => task.threadId === bot.threadId)?.said;
-  const onItsWay = Boolean(row?.sendId && row.id === optimisticMessageId(row.sendId));
-  if (!said || (row && drawn && (row.at === said.at || (onItsWay && row.at > said.at)))) return drawn;
+  if (!said || (row && drawn && (row.at === said.at || (row.at > said.at && speaks(row))))) return drawn;
   const text = citationPreviewText(said.text);
   return said.role === "user" ? text : markdownPreview(text);
 }

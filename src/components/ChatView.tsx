@@ -757,9 +757,9 @@ const MessagesList = memo(function MessagesList({
   justSent?: boolean;
 }) {
   const { botId, threadId, botName, busy, bots, focus, locale } = useChatRows();
-  const work = useStoreSelector((state) => {
+  const commands = useStoreSelector((state) => {
     const dog = dogIn(state, botId);
-    return dog && currentTaskBot(dog, threadId).work;
+    return dog && currentTaskBot(dog, threadId).computerCommands;
   });
   const nativeRuns = useNativeRuns(threadId, filledWindow[0]?.at);
   const folds = useMemo(() => turnFolds(transcript, nativeRuns), [transcript, nativeRuns]);
@@ -936,7 +936,7 @@ const MessagesList = memo(function MessagesList({
           </Fragment>
         );
       })}
-      {!busy && <SideJobsStillGoing threadId={threadId} count={sideJobsGoing(nativeRuns, botId, work)} />}
+      {!busy && <SideJobsStillGoing threadId={threadId} count={sideJobsGoing(nativeRuns, botId, commands)} />}
     </>
   );
 });
