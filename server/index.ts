@@ -1068,7 +1068,8 @@ import { createComputerChangeRoutes } from "./routes/computer-change.ts";
 import { createComputerCopiesRoutes } from "./routes/computer-copies.ts";
 import { createCloudTrialRoutes } from "./routes/cloud-trial.ts";
 import { createIncludedUsageRoutes } from "./routes/included-usage.ts";
-import { autoStartTrial } from "./laterdog/cloud-trial.ts";
+import { autoStartTrial, refreshIncluded } from "./laterdog/cloud-trial.ts";
+import { includedAiWithheld, keepIncludedCurrent, NO_FREE_AI, onIncludedAiRefused, ownEngineMoveText, ownEnginePick, untilNotRunning } from "./laterdog/own-ai.ts";
 import { newDogComputer } from "./laterdog/new-dog-computer.ts";
 import { cloudComputerNotReady, homeCloudPlan, type HomeCloudReadiness } from "./laterdog/home-cloud-computer.ts";
 import { isStorageFailure, plainFailure, saidBy, tooBigMessage } from "./laterdog/plain-error.ts";
@@ -1200,6 +1201,7 @@ setEngineOpener(taskMachineOpener(poolEngineOpener(computerEngineOpener({ ...eng
   dataDir: DATA_DIR,
   ticketClass: (botId, threadId) => startedFromTask(store.taskByThread(botId, threadId)?.openedBy, botId) ? "task" : null,
   size: (botId, threadId) => machineSizes.choose(botId, threadId, undefined).size,
+  stillWorking: (botId, threadId) => threadBusy(botId, threadId),
   openOn: async (machineId, botId, plan, signal) => openEngineOnMachine(await boat.taskMachineComputer(machineId, signal), botId, plan, { ...taskMachineFolderOptions(plan.threadId), egress: engineEgress }),
   onWait: (botId, threadId, wait) => {
     if (wait.waiting) {
@@ -4214,7 +4216,8 @@ function controlIntegration(
 
 async function defaultSelection(saved: ModelSelection | null = cfg.defaultModelSelection ?? null) {
   if (hostedModels) return hostedModels.select(saved ?? undefined);
-  return selectDefaultModelSelection(await registry.describe(), saved ?? undefined, {
+  const usable = saved && includedAiWithheld() && INCLUDED_AI_INSTANCES.includes(saved.instanceId) ? null : saved;
+  return selectDefaultModelSelection(await registry.describe(), usable ?? undefined, {
     company: (instanceId) => managedDesktop.owns(instanceId),
     refusal: (instance) => policyModelRefusal(instance),
   });
@@ -4225,6 +4228,7 @@ interface EngineRemoval {
   label: string;
   replacement: () => Promise<ModelSelection>;
   text: (move: ComputerEngineMove, botName: string, engine: string) => string;
+  quiet?: true;
 }
 
 async function computerEngineReplacement(): Promise<ModelSelection> {
@@ -4240,17 +4244,24 @@ async function includedAiReplacement(): Promise<ModelSelection> {
   if (included && readyToRun(included, { refusal: (instance) => policyModelRefusal(instance) })) return selection(included);
   const fallback = await defaultSelection(null);
   if (fallback.instanceId) return fallback;
-  return included?.models.default ? selection(included) : { instanceId: "", model: "" };
+  return included?.models.default && !includedAiWithheld() ? selection(included) : { instanceId: "", model: "" };
+}
+
+async function ownEngineReplacement(): Promise<ModelSelection> {
+  const instances = await registry.describe();
+  const chosen = ownEnginePick(await defaultSelection(), instances, INCLUDED_AI_INSTANCES);
+  return chosen.instanceId ? chosen : ownEnginePick(await defaultSelection(null), instances, INCLUDED_AI_INSTANCES);
 }
 
 function engineRemovals(): EngineRemoval[] {
   return [
     { removed: removedComputerInstanceIds(cfg.instances), label: "Computer engine", replacement: computerEngineReplacement, text: computerEngineMoveText },
     { removed: retiredInstanceIds(cfg.instances), label: "retired engines", replacement: includedAiReplacement, text: retiredEngineMoveText },
+    { removed: new Set(includedAiWithheld() ? INCLUDED_AI_INSTANCES : []), label: "free models", replacement: ownEngineReplacement, text: ownEngineMoveText, quiet: true },
   ];
 }
 
-async function moveOffRemovedEngine({ removed, label, replacement: pick, text }: EngineRemoval): Promise<void> {
+async function moveOffRemovedEngine({ removed, label, replacement: pick, text, quiet }: EngineRemoval): Promise<void> {
   const named = (selection?: { instanceId: string }) => namesRetiredInstance(removed, selection);
   if (named(cfg.automaticRecovery?.backup)) {
     saveConfig({ automaticRecovery: { enabled: false } });
@@ -4261,7 +4272,7 @@ async function moveOffRemovedEngine({ removed, label, replacement: pick, text }:
     store.tasks(bot.id).some(task => named(task.modelSelection)))) return;
   const replacement = await pick();
   if (!replacement.instanceId) {
-    console.warn(`[engines] the ${label} were removed and no other engine is available yet; their bots move when one is`);
+    if (!quiet) console.warn(`[engines] the ${label} were removed and no other engine is available yet; their bots move when one is`);
     return;
   }
   if (defaults) {
@@ -4329,7 +4340,7 @@ function checkedModelSelection(
     model: value.model.trim(),
   });
   if (hostedModels && !hostedModels.allows(selection)) return { ok: false, status: 400, error: hostedModels.error() };
-  if (value.effort !== undefined) {
+  if (value.effort !== undefined && selection.model === value.model.trim()) {
     if (!isEffortLevel(value.effort)) {
       return { ok: false, status: 400, error: `effort "${String(value.effort)}" is not recognized` };
     }
@@ -4683,6 +4694,7 @@ const teamComputers = new TeamComputers(join(DATA_DIR, "team-computers.json"), E
 let followupsReady = false;
 const sendSequencer = new SendSequencer();
 store.renameInstances(MERGED_FREE_INSTANCES);
+store.reselect(onFreeAccount);
 const freeAccountChoices = freeAccountConfigPatch(cfg);
 if (freeAccountChoices) {
   saveConfig(freeAccountChoices);
@@ -5917,7 +5929,7 @@ async function holdingThread<T>(botId: string, threadId: string, work: () => Pro
 
 async function routineWakeSkipped(botId: string, threadId: string, runId: string, trigger: "schedule" | "manual" | "webhook", prompt: string): Promise<boolean> {
   const run = routines?.findRun(runId);
-  if (!run) return false;
+  if (!run || run.interruptedAt !== undefined) return false;
   const previous = routines!.listRuns()
     .filter((other) => other.routineId === run.routineId && other.id !== runId && other.finishedAt !== undefined)
     .sort((a, b) => b.finishedAt! - a.finishedAt!)[0];
@@ -10140,6 +10152,7 @@ async function acceptDirectSend(
         });
         if (busyAdmission.action === "steer" && instance?.adapter.steer) {
           recordAcceptedSend(botId, threadId, { text, prompt: directPrompt(text, replyTo), replyToId: replyTo?.id, sendId, sender, trigger, via });
+          turnShape.personWrote(threadId);
           const words = steerWords(withSteerNote(directPrompt(currentAtStart.computer === "cloud" ? computerAttachmentNote(text, ATTACHMENTS_DIR) : text, replyTo)));
           const adapter = instance.adapter;
           steered = await steerWhileRunning(
@@ -11356,6 +11369,7 @@ async function startTurn(
       const dogWrote = writtenByDog(task.openedBy, bot.id, store.messagesFor(threadId));
       const opensWithLine = fromPerson && !dogWrote && !fromLocalTool && !opts?.carryingOn;
       executionEvidence.dispatch(threadId, (picked ?? bot).modelSelection, { instanceId, model, effort, ...(fast ? { fast: true } : {}) });
+      if (instanceId !== (picked ?? bot).modelSelection.instanceId) configBroadcasts.soon("config");
       runningTurnEngines.set(threadId, instance);
       const dispatchedConfig = sessionConfig(liveBot?.soul ?? bot.soul);
       if (strictResume && !(opts?.cardContinuation && continuingRoutine) && dispatchedConfig !== plannedConfig) dispatchContext = decideContext(dispatchedConfig);
@@ -11872,6 +11886,7 @@ const routineCheckHost: RoutineCheckHost = {
 };
 
 startPhases.mark("boot", "turn handling setup");
+const routinesToldNoModel = new Set<string>();
 routines = new RoutineManager({
   runCheck: (run, command, threadId, signal) => routineChecksEnabled(cfg)
     ? runRoutineCheck(routineCheckHost, run.botId, threadId, command, signal)
@@ -11943,6 +11958,10 @@ routines = new RoutineManager({
   onRunFailed: (run) => {
     const bot = store.bot(run.botId);
     if (!bot) return;
+    if (run.error?.includes(NO_FREE_AI)) {
+      if (routinesToldNoModel.has(run.routineId)) return;
+      routinesToldNoModel.add(run.routineId);
+    }
     const detail = run.error ? `${run.routineName}: ${run.error}` : run.routineName;
     const notificationBot = routineSourceOwner(run)?.bot ?? bot;
     notify(composeNotification("routine-failed", notificationBot, routineSourceThread(run) ?? run.threadId ?? bot.threadId, detail));
@@ -15972,24 +15991,41 @@ ROUTES.push(createCloudTrialRoutes({
   cloudHome: Boolean(CLOUD_HOME),
   changed: () => {
     broadcast({ kind: "config", ...configStatus() });
-    void reloadIncludedAi().catch((error) => console.warn(`[included-ai] reload failed: ${(error as Error).message}`));
+    void reloadIncludedAi().then(retryRemovedEngineMove).catch((error) => console.warn(`[included-ai] reload failed: ${(error as Error).message}`));
   },
 }));
 ROUTES.push(createIncludedUsageRoutes());
 
+const includedTrials = () => ({ otherComputers: () => boat.otherComputersConfigured(cfg), cloudHome: Boolean(CLOUD_HOME) });
+const rereadIncluded = () => refreshIncluded(includedTrials());
+async function includedChanged() {
+  await reloadIncludedAi();
+  await retryRemovedEngineMove();
+}
+onIncludedAiRefused(() => void rereadIncluded().then((differs) => (differs ? includedChanged() : undefined))
+  .catch((error) => console.warn(`[included-ai] could not re-read what is included: ${(error as Error).message}`)));
+
 if (!process.env.VITEST) setTimeout(() => {
   void (async () => {
+    const trials = includedTrials();
+    await keepIncludedCurrent(rereadIncluded, includedChanged);
     const own = (await describeInstances()).some((instance) => !INCLUDED_AI_INSTANCES.includes(instance.instanceId)
       && answeredReady(instance.snapshot));
     if (own) return;
-    if (await autoStartTrial({ otherComputers: () => boat.otherComputersConfigured(cfg), cloudHome: Boolean(CLOUD_HOME) })) {
+    if (await autoStartTrial(trials)) {
       broadcast({ kind: "config", ...configStatus() });
       await reloadIncludedAi();
     }
   })().catch((error) => console.warn(`[free-trial] automatic start failed: ${(error as Error).message}`));
 }, 1_500).unref?.();
 
+function includedAiTurnRunning(): boolean {
+  return [...runningTurnEngines].some(([threadId, instance]) => INCLUDED_AI_INSTANCES.includes(instance.instanceId)
+    && (Boolean(store.groupByThread(threadId)?.busyBotId) || store.bots.some((bot) => threadBusy(bot.id, threadId))));
+}
+
 async function reloadIncludedAi() {
+  await untilNotRunning(includedAiTurnRunning);
   const configs = instanceConfigs(cfg);
   for (const instanceId of INCLUDED_AI_INSTANCES) {
     const entry = configs[instanceId];
@@ -16656,10 +16692,9 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise
           }
         }
         const stop = hookName === "PostToolUse" ? turnShape.afterTool(internalCapability.threadId, body) : null;
-        if (stop) console.log(`[turn-shape] ${stop.stopReason ? "ended" : "told"} chat=${internalCapability.threadId} tool=${String((body as { payload?: { tool_name?: unknown } }).payload?.tool_name ?? "")} why=${stop.why}`);
+        if (stop) console.log(`[turn-shape] ended chat=${internalCapability.threadId} tool=${String((body as { payload?: { tool_name?: unknown } }).payload?.tool_name ?? "")} why=${stop.why}`);
         const answer = guarded ?? ingestEngineHook(internalCapability, body);
-        const ends = stop?.stopReason ? { continue: false, stopReason: stop.stopReason } : {};
-        return json(res, 200, stop ? { ...answer, hookSpecificOutput: stop.output, ...ends } : answer);
+        return json(res, 200, stop ? { ...answer, hookSpecificOutput: stop.output, continue: false, stopReason: stop.stopReason } : answer);
       }
       if (method === "POST" && path === "/api/internal/tool-result") {
         const body = await readInternalBody();
@@ -19483,6 +19518,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise
       }
       if (words.images && !instance?.adapter.capabilities.steerImages) return json(res, 200, await sendNow());
       const receipt = steerReceipt(targetThreadId);
+      turnShape.personWrote(targetThreadId);
       const steered: SteerOutcome = instance?.adapter.steer
         ? await steerWhileRunning(
             () => instance.adapter.steer!(targetThreadId, words.text, words.images, receipt.onRead),
@@ -20988,6 +21024,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise
       }
       const steerTarget = handoffs.current(bot.threadId);
       const receipt = steerReceipt(bot.threadId);
+      turnShape.personWrote(bot.threadId);
       let steered: SteerOutcome = "refused";
       if (
         currentAtStart?.busy &&

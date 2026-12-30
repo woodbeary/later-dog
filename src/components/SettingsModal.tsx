@@ -14,7 +14,7 @@ import { ReleaseCheckRow, releaseChecksOff, releaseOffer } from "./ReleaseCheck"
 import { updateReceiptLine } from "./UpdateButton";
 import { AboutMeSettings } from "./AboutMeSettings";
 import { AccountsPanel, AccountsRefresh } from "./AccountsPanel";
-import { SavedApiKeys, savedKeyEngines } from "./SavedApiKeys";
+import { SavedApiKeys, keyEngines } from "./SavedApiKeys";
 import { HelpRows } from "./SettingsHelp";
 import { CloudComputerRows } from "./CloudComputerRows";
 import { CloudAccountSettings, cloudAccountShown } from "./CloudAccountSettings";
@@ -236,7 +236,7 @@ function MacPermissions({ permissions, intro }: { permissions: readonly DesktopP
 
 function GeneralPage({ mac }: { mac: boolean }) {
   const { state } = useStore();
-  const keyed = savedKeyEngines(state.instances);
+  const keyed = keyEngines(state.instances);
   const analytics = analyticsConfigured();
   return (
     <>

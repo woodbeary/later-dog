@@ -1138,7 +1138,7 @@
   "chat.results.secureFillsOne": "1 remplissage sécurisé",
   "billing.why.macOff": "later.dog Cloud permet à tes chiens de continuer à travailler quand ton Mac est éteint.",
   "billing.why.phone": "Tu peux les joindre depuis ton iPhone.",
-  "billing.why.computer": "Chaque chien y dispose d’un ordinateur cloud qui se met en veille quand il est inactif, avec la voix, la dictée et l’IA incluse dans la limite d’un quota quotidien.",
+  "billing.why.computer": "Chaque chien y dispose d’un ordinateur cloud qui se met en veille quand il est inactif. Vos chiens utilisent votre propre connexion IA ou votre clé API.",
   "vm.plan.renews": "Renouvellement le {date}",
   "vm.plan.meter.time": "Temps d’ordinateur",
   "vm.plan.meter.week": "Cette semaine",

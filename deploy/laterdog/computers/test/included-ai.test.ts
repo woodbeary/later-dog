@@ -127,9 +127,24 @@ describe("the included AI", () => {
     expect(standing.headers.get("x-ai-engine")).toBe("grok");
     expect((gatewayRun.mock.calls[0]![0] as { query: { model: string } }).query.model).toBe(AI_DEFAULT_MODEL);
     expect(run).not.toHaveBeenCalled();
-    const picked = await w.fetch(apiRequest("POST", "/v1/ai/chat/completions", key, { body: chat(false, { model: "glm-5.3" }) }));
+    const picked = await w.fetch(apiRequest("POST", "/v1/ai/chat/completions", key, { body: chat(false, { model: "gpt-oss-120b" }) }));
     expect(picked.headers.get("x-ai-engine")).toBe("workers");
     expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  it("answers an app still asking for the removed GLM 5.3 as it answers the standing model", async () => {
+    const old = { model: "glm-5.3", reasoning_effort: "max" };
+    const grok = await ai();
+    const first = await grok.w.fetch(apiRequest("POST", "/v1/ai/chat/completions", grok.key, { body: chat(false, old) }));
+    expect(first.status).toBe(200);
+    expect(first.headers.get("x-ai-engine")).toBe("grok");
+    expect(grok.run).not.toHaveBeenCalled();
+    const workersOnly = await ai({});
+    const second = await workersOnly.w.fetch(apiRequest("POST", "/v1/ai/chat/completions", workersOnly.key, { body: chat(false, old) }));
+    expect(second.status).toBe(200);
+    expect((workersOnly.run.mock.calls[0] as unknown[])[0]).toBe(AI_WORKERS_MODEL);
+    expect((workersOnly.run.mock.calls[0] as unknown[])[1]).toMatchObject({ chat_template_kwargs: { thinking: false } });
+    expect((workersOnly.run.mock.calls[0] as unknown[])[1]).not.toHaveProperty("reasoning_effort");
   });
 
   it("streams the answer back and charges the tokens the stream reports", async () => {
@@ -174,9 +189,6 @@ describe("the included AI", () => {
     ["kimi-k2.6", "none", { chat_template_kwargs: { thinking: false } }],
     ["kimi-k2.6", "high", { reasoning_effort: "high" }],
     ["kimi-k2.6", "medium", { chat_template_kwargs: { thinking: false } }],
-    ["glm-5.3", undefined, {}],
-    ["glm-5.3", "low", { reasoning_effort: "low" }],
-    ["glm-5.3", "none", {}],
     ["gpt-oss-120b", "high", { reasoning_effort: "high" }],
     ["qwen3.8-27b", undefined, {}],
     ["qwen3.8-27b", "none", { chat_template_kwargs: { enable_thinking: false } }],
@@ -197,7 +209,7 @@ describe("the included AI", () => {
       { role: "assistant", content: null, tool_calls: [{ id: "c1", type: "function", function: { name: "f", arguments: "{}" } }] },
       { role: "tool", tool_call_id: "c1", content: "done" },
     ];
-    for (const model of ["gpt-oss-120b", "glm-5.3"]) expect((await w.fetch(apiRequest("POST", "/v1/ai/chat/completions", key, { body: chat(false, { model, messages }) }))).status).toBe(200);
+    for (const model of ["gpt-oss-120b", "qwen3.8-27b"]) expect((await w.fetch(apiRequest("POST", "/v1/ai/chat/completions", key, { body: chat(false, { model, messages }) }))).status).toBe(200);
     const sent = run.mock.calls.map((call) => (call[1] as { messages: Array<{ content: unknown }> }).messages[1]!.content);
     expect(sent).toEqual(["", null]);
   });
@@ -378,7 +390,7 @@ describe("the included AI", () => {
       { model: AI_WORKERS_MODEL, listed: true, retiresOn: null },
       { model: COMPLETE_DEFAULT_MODEL, listed: true, retiresOn: null },
       { model: VOICE_MODEL, listed: true, retiresOn: null },
-      { model: WORKERS_CHOICES["glm-5.3"], listed: false, retiresOn: null },
+      { model: WORKERS_CHOICES["gpt-oss-120b"], listed: false, retiresOn: null },
       { model: TRANSCRIBE_MODEL, listed: false, retiresOn: null },
       { model: DECIDE_MODELS["clef-2"], listed: false, retiresOn: null },
     ]));

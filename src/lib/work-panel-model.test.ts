@@ -171,10 +171,26 @@ describe("one step and the titles", () => {
 
 describe("finished side jobs", () => {
   it("never says a finished job is still going", () => {
-    const done = { id: "j2", title: "Built the preview", state: "succeeded", startedAt: new Date(NOW - 46 * 60_000).toISOString(), updatedAt: new Date(NOW - 40 * 60_000).toISOString(), finishedAt: new Date(NOW - 40 * 60_000).toISOString(), stoppable: false } as unknown as CloudTaskSummary;
+    const done = { id: "j2", title: "Built the preview", state: "ready", changes: { files: 0, additions: 0, deletions: 0 }, startedAt: new Date(NOW - 46 * 60_000).toISOString(), updatedAt: new Date(NOW - 40 * 60_000).toISOString(), finishedAt: new Date(NOW - 40 * 60_000).toISOString(), stoppable: false } as unknown as CloudTaskSummary;
     const card = sideJobCards(run(), [done], NOW).finished[0]!;
     expect(card.meta).not.toMatch(/Going/);
-    expect(card.meta).toBe("Last moved 40 min ago");
+    expect(card.meta).toBe("Done · 40 min ago");
+  });
+  it("does not list a job that stopped without an end time as still running", () => {
+    const ended = (state: string) => ({ id: state, title: state, state, createdAt: new Date(NOW - 2 * 3_600_000).toISOString(), updatedAt: new Date(NOW - 2 * 3_600_000 + 60_000).toISOString(), stoppable: false }) as unknown as CloudTaskSummary;
+    const cards = sideJobCards(run(), [ended("cancelled"), ended("needs_attention"), ended("submission_unknown")], NOW);
+    expect(cards.running).toEqual([]);
+    expect(cards.finished.map(card => card.title).sort()).toEqual(["cancelled", "needs_attention", "submission_unknown"]);
+  });
+  it("times a finished job by when it ended, not by a later change to it", () => {
+    const built = (id: string, endedAt: number) => ({ id, title: id, state: "ready", changes: { files: 0, additions: 0, deletions: 0 }, startedAt: new Date(endedAt - 60_000).toISOString(), finishedAt: new Date(endedAt).toISOString(), updatedAt: new Date(NOW).toISOString(), stoppable: false }) as unknown as CloudTaskSummary;
+    const cards = sideJobCards(run(), [built("this morning", NOW - 3 * 3_600_000), built("yesterday", NOW - 24 * 3_600_000)], NOW).finished;
+    expect(cards.map(card => [card.title, card.meta])).toEqual([["this morning", "Done · 3 hr ago"]]);
+  });
+  it("says on each finished row how it ended and how long ago", () => {
+    const helper = (id: string, state: NativeActor["state"], minute: number) => ({ id, parentId: "parent", kind: "subagent", label: id, state, startedAt: at(9, 0), lastActivityAt: at(9, minute), background: true }) as NativeActor;
+    const cards = sideJobCards(run({ actors: [main, helper("h1", "done", 50), helper("h2", "failed", 40), helper("h3", "stopped", 30)] }), [], at(9, 55)).finished;
+    expect(cards.map(card => card.meta)).toEqual(["Done · 5 min ago", "Didn't work · 15 min ago", "Stopped · 25 min ago"]);
   });
 });
 

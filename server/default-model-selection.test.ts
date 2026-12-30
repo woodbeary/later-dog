@@ -174,15 +174,15 @@ describe("new bot default model selection wiring in index.ts", () => {
   };
   const companyClaude = { ...claude, instanceId: "company.fixture.anthropic", models: { default: "company-claude", options: [{ id: "company-claude", label: "Company" }] } };
   const signedOut = { ...claude, snapshot: { state: "available", authenticated: false } satisfies ProviderSnapshot };
-  function server(instances: unknown[], { enrolled = false, companyModelsOnly = false, saved }: { enrolled?: boolean; companyModelsOnly?: boolean; saved?: ModelSelection } = {}) {
+  function server(instances: unknown[], { enrolled = false, companyModelsOnly = false, saved, freeWithdrawn = false }: { enrolled?: boolean; companyModelsOnly?: boolean; saved?: ModelSelection; freeWithdrawn?: boolean } = {}) {
     const managedPolicy = new ManagedDesktopPolicy();
     if (companyModelsOnly) managedPolicy.apply({ organizationId: "11111111-1111-4111-8111-111111111111", organizationName: "Fixture Company", expiresAt: Date.now() + 60_000,
       version: 1, companyModelsOnly: true, allowedEngines: "all", mcp: { allowCustom: true, allowlist: [] },
       computers: { thisComputer: true, localVm: true, box: true, vps: true }, remoteAccess: true });
     const managedDesktop = { owns: (instanceId: string) => enrolled && instanceId.startsWith("company.") };
-    const defaultSelection = new Function("hostedModels", "cfg", "registry", "managedDesktop", "managedPolicy", "BUILT_IN_DRIVERS", "selectDefaultModelSelection",
+    const defaultSelection = new Function("hostedModels", "cfg", "registry", "managedDesktop", "managedPolicy", "BUILT_IN_DRIVERS", "selectDefaultModelSelection", "includedAiWithheld", "INCLUDED_AI_INSTANCES",
       `${code}; return defaultSelection;`)(undefined, { defaultModelSelection: saved }, { describe: async () => instances }, managedDesktop, managedPolicy,
-      [{ driverKind: "claudeAgent", metadata: { displayName: "Claude" } }], selectDefaultModelSelection) as (saved?: ModelSelection | null) => Promise<ModelSelection>;
+      [{ driverKind: "claudeAgent", metadata: { displayName: "Claude" } }], selectDefaultModelSelection, () => freeWithdrawn, ["laterdogAi"]) as (saved?: ModelSelection | null) => Promise<ModelSelection>;
     return { defaultSelection, close: () => managedPolicy.close() };
   }
 
@@ -200,6 +200,17 @@ describe("new bot default model selection wiring in index.ts", () => {
     await expect(saved.defaultSelection()).resolves.toEqual({ instanceId: "", model: "" });
     await expect(saved.defaultSelection(null)).resolves.toEqual({ instanceId: "claude", model: "claude-default" });
     saved.close();
+  });
+
+  it("passes over a saved free model once later.dog has withdrawn it, and keeps any other saved choice", async () => {
+    const free = { instanceId: "laterdogAi", model: "kimi-k2.6" };
+    const withdrawn = server([claude, codex], { saved: free, freeWithdrawn: true });
+    await expect(withdrawn.defaultSelection()).resolves.toEqual({ instanceId: "claude", model: "claude-default" });
+    const offered = server([claude, codex], { saved: free });
+    await expect(offered.defaultSelection()).resolves.toEqual({ instanceId: "", model: "" });
+    const own = server([claude, codex], { saved: { instanceId: "codex", model: "codex-default" }, freeWithdrawn: true });
+    await expect(own.defaultSelection()).resolves.toEqual({ instanceId: "codex", model: "codex-default" });
+    withdrawn.close(); offered.close(); own.close();
   });
 
   it("passes the organisation's policy into the choice", async () => {

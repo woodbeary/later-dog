@@ -173,7 +173,7 @@ export class Supervisor {
     const adapter = this.adapter(job);
     const taskUrl = adapter.describeTask?.(taskId).taskUrl ?? "";
     await adapter.inspect(taskId, this.context(job));
-    return this.store.update(id, { taskId, taskUrl, state: "running", blocker: undefined }, "reconciled", "Explicit provider task identity attached; no resubmission");
+    return this.store.update(id, { taskId, taskUrl, state: "running", blocker: undefined, finishedAt: undefined }, "reconciled", "Explicit provider task identity attached; no resubmission");
   }
   cancel(id: string, acknowledgeUnknown = false): Job {
     const job = this.store.job(id);

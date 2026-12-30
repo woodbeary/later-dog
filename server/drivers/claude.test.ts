@@ -766,6 +766,24 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     expect(recorder.events.some((event) => event.type === "turn.retrying")).toBe(false);
   });
 
+  it("never streams or keeps the note that ended a hand-off turn when the model recites it", async () => {
+    const notice = "PostToolUse:SendMessage hook stopped continuation: Your helper has the work; this turn ended so the person hears from you once.";
+    const reply = "Post the release notes first.";
+    const plan = join(scratch, "stream.json");
+    writeFileSync(plan, JSON.stringify({ everyMs: 0, chars: 4 }));
+    await create("happy", { FAKE_CLAUDE_REPLIES: JSON.stringify([notice, reply]), FAKE_CLAUDE_STREAM_FILE: plan });
+    const words = () => recorder.events.flatMap((event) => event.type === "content.delta" && event.streamKind === "assistant_text" ? [event.delta] : []).join("");
+    const kept = () => recorder.events.flatMap((event) => event.type === "item.completed" && event.itemType === "assistant_text" ? [event.text] : []);
+    const first = await instance.adapter.sendTurn({ threadId: "t-notice", text: "hand it on" });
+    await recorder.until((event) => event.type === "turn.completed" && event.turnId === first.turnId);
+    expect(words()).toBe("");
+    expect(kept()).toEqual([]);
+    const second = await instance.adapter.sendTurn({ threadId: "t-notice", text: "and then?" });
+    await recorder.until((event) => event.type === "turn.completed" && event.turnId === second.turnId);
+    expect(words()).toBe(reply);
+    expect(kept()).toEqual([reply]);
+  });
+
   it("runs a guest's turn on a Cloud home with no command-running tool and no read outside its folder", async () => {
     await create(undefined, { FAKE_CLAUDE_VERSION: "2.1.284" });
     expect(instance.adapter.capabilities.guestTurns).toBe("confined");

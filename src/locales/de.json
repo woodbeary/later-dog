@@ -1139,7 +1139,7 @@
   "chat.results.secureFillsOne": "1 geschützte Eingabe",
   "billing.why.macOff": "later.dog Cloud lässt deine Hunde weiterarbeiten, während dein Mac aus ist.",
   "billing.why.phone": "Du erreichst sie von deinem iPhone.",
-  "billing.why.computer": "Jeder Hund dort bekommt einen Cloud-Computer, der bei Leerlauf schläft, mit Sprachausgabe, Diktat und inklusiver KI im Rahmen eines täglichen Kontingents.",
+  "billing.why.computer": "Jeder Hund dort bekommt einen Cloud-Computer, der bei Leerlauf schläft. Deine Hunde nutzen deine eigene KI-Anmeldung oder deinen eigenen API-Schlüssel.",
   "vm.plan.renews": "Verlängert sich am {date}",
   "vm.plan.meter.time": "Computerzeit",
   "vm.plan.meter.week": "Diese Woche",

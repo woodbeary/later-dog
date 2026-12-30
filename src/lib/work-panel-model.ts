@@ -11,6 +11,7 @@ import { activityLineKind, BUSY_WORDS, linePhrase, stepLinePhrase } from "./line
 import { ofThisTurn } from "./work-line";
 import type { TurnNote } from "./left-running";
 import type { LocaleKey } from "@/locales";
+import { cloudTaskActive, cloudTaskStatus } from "./cloud-tasks";
 
 export const PANEL_WORDS = {
   get close() { return t("workPanel.close"); },
@@ -145,6 +146,8 @@ const sideJobMeta = (startedAt: number, lastActivityAt: number, now: number) => 
   const going = goingWords(now - startedAt);
   return now - startedAt < 60_000 ? going : `${going} · last moved ${lastMovedWords(now - lastActivityAt)}`;
 };
+const endedMeta = (ended: string, ms: number) => `${ended} · ${lastMovedWords(ms)}`;
+const actorEnded = (state: NativeActor["state"]) => state === "failed" ? PANEL_WORDS.failed : state === "stopped" ? t("cloudTask.status.stopped") : t("tasks.status.done");
 const timeOf = (iso: string | undefined) => { const at = iso ? Date.parse(iso) : NaN; return Number.isFinite(at) ? at : undefined; };
 const sideActor = (actor: NativeActor) => actor.kind !== "parent" && (actor.background === true || actor.kind === "task");
 const startOfToday = (now: number) => { const day = new Date(now); day.setHours(0, 0, 0, 0); return day.getTime(); };
@@ -153,9 +156,9 @@ export function sideJobCards(run: NativeRun | undefined, jobs: readonly CloudTas
   const cards: SideJobCard[] = commands.map(command => ({ id: `command:${command.id}`, title: command.words, meta: goingWords(now - command.startedAt), glyph: "play", canStop: false, startedAt: command.startedAt, finished: false }));
   for (const job of jobs) {
     const startedAt = timeOf(job.startedAt) ?? timeOf(job.createdAt) ?? now;
-    const lastActivityAt = timeOf(job.updatedAt) ?? startedAt;
-    const finished = Boolean(job.finishedAt);
-    cards.push({ id: `job:${job.id}`, title: job.title, meta: finished ? lastMovedLine(now - lastActivityAt) : sideJobMeta(startedAt, lastActivityAt, now), glyph: "cloud", canStop: !finished && job.stoppable, startedAt, lastActivityAt, finished, ...(job.stage ? { doing: job.stage } : {}) });
+    const finished = Boolean(job.finishedAt) || !cloudTaskActive(job);
+    const lastActivityAt = timeOf(finished ? job.finishedAt ?? job.updatedAt : job.updatedAt) ?? startedAt;
+    cards.push({ id: `job:${job.id}`, title: job.title, meta: finished ? endedMeta(cloudTaskStatus({ summary: job }).label, now - lastActivityAt) : sideJobMeta(startedAt, lastActivityAt, now), glyph: "cloud", canStop: !finished && job.stoppable, startedAt, lastActivityAt, finished, ...(job.stage ? { doing: job.stage } : {}) });
   }
   for (const actor of run?.actors ?? []) {
     if (!sideActor(actor)) continue;
@@ -165,7 +168,7 @@ export function sideJobCards(run: NativeRun | undefined, jobs: readonly CloudTas
     const cameBack = actor.summary?.trim() || undefined;
     const doing = finished ? undefined : actor.activity?.trim() || (asked || cameBack ? undefined : actor.task?.trim());
     const note = finished ? null : helperNoteLine(actor.note, now);
-    cards.push({ id: `actor:${actor.id}`, title: actor.label, meta: finished ? lastMovedLine(now - lastActivityAt) : note ?? sideJobMeta(actor.startedAt, lastActivityAt, now), glyph: actor.kind === "subagent" ? "paw" : "play", canStop: false, startedAt: actor.startedAt, lastActivityAt, finished, actorId: actor.id, ...(doing && doing !== cameBack ? { doing } : {}), ...(asked ? { asked } : {}), ...(cameBack ? { cameBack } : {}) });
+    cards.push({ id: `actor:${actor.id}`, title: actor.label, meta: finished ? endedMeta(actorEnded(actor.state), now - lastActivityAt) : note ?? sideJobMeta(actor.startedAt, lastActivityAt, now), glyph: actor.kind === "subagent" ? "paw" : "play", canStop: false, startedAt: actor.startedAt, lastActivityAt, finished, actorId: actor.id, ...(doing && doing !== cameBack ? { doing } : {}), ...(asked ? { asked } : {}), ...(cameBack ? { cameBack } : {}) });
   }
   const today = startOfToday(now);
   return {

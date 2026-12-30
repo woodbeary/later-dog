@@ -3,7 +3,7 @@ import { Check, Loader2, RefreshCw } from "lucide-react";
 import { ACCOUNT_ENGINES, AccountMark, type AccountKind } from "@/components/AccountsPanel";
 import { pill } from "@/components/account-pill";
 import { engineReady } from "@/components/EngineLibrary";
-import { IncludedAiAccount, includedAi } from "@/components/IncludedAiAccount";
+import { IncludedAiAccount } from "@/components/IncludedAiAccount";
 import { requestAccountSignIn } from "@/lib/add-account-request";
 import { t } from "@/lib/i18n";
 import { useStore, type InstanceInfo } from "@/state/store";
@@ -71,11 +71,7 @@ export function AiChoices() {
   return (
     <>
       <ul data-ai-choices className="mt-6 divide-y divide-hairline/40 overflow-hidden rounded-xl bg-card">
-        {includedAi(state.instances) && (
-          <li data-ai-choice="free-ai">
-            <IncludedAiAccount instances={state.instances} primary className="min-h-14 py-2" />
-          </li>
-        )}
+        <IncludedAiAccount instances={state.instances} primary className="min-h-14 py-2" wrap={(row) => <li data-ai-choice="free-ai">{row}</li>} />
         {aiChoices(state.instances).map((choice) => <ChoiceRow key={choice.kind} choice={choice} />)}
       </ul>
       <button
