@@ -11356,6 +11356,7 @@ async function startTurn(
       const dogWrote = writtenByDog(task.openedBy, bot.id, store.messagesFor(threadId));
       const opensWithLine = fromPerson && !dogWrote && !fromLocalTool && !opts?.carryingOn;
       executionEvidence.dispatch(threadId, (picked ?? bot).modelSelection, { instanceId, model, effort, ...(fast ? { fast: true } : {}) });
+      if (instanceId !== (picked ?? bot).modelSelection.instanceId) configBroadcasts.soon("config");
       runningTurnEngines.set(threadId, instance);
       const dispatchedConfig = sessionConfig(liveBot?.soul ?? bot.soul);
       if (strictResume && !(opts?.cardContinuation && continuingRoutine) && dispatchedConfig !== plannedConfig) dispatchContext = decideContext(dispatchedConfig);
