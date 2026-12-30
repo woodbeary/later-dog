@@ -1066,7 +1066,7 @@ import { createComputerCopiesRoutes } from "./routes/computer-copies.ts";
 import { createCloudTrialRoutes } from "./routes/cloud-trial.ts";
 import { createIncludedUsageRoutes } from "./routes/included-usage.ts";
 import { autoStartTrial, refreshIncluded } from "./laterdog/cloud-trial.ts";
-import { includedAiWithheld, keepIncludedCurrent, NO_FREE_AI, ownEngineMoveText, ownEnginePick } from "./laterdog/own-ai.ts";
+import { includedAiWithheld, keepIncludedCurrent, NO_FREE_AI, onIncludedAiRefused, ownEngineMoveText, ownEnginePick } from "./laterdog/own-ai.ts";
 import { newDogComputer } from "./laterdog/new-dog-computer.ts";
 import { cloudComputerNotReady, homeCloudPlan, type HomeCloudReadiness } from "./laterdog/home-cloud-computer.ts";
 import { isStorageFailure, plainFailure, saidBy, tooBigMessage } from "./laterdog/plain-error.ts";
@@ -15953,13 +15953,19 @@ ROUTES.push(createCloudTrialRoutes({
 }));
 ROUTES.push(createIncludedUsageRoutes());
 
+const includedTrials = () => ({ otherComputers: () => boat.otherComputersConfigured(cfg), cloudHome: Boolean(CLOUD_HOME) });
+const rereadIncluded = () => refreshIncluded(includedTrials());
+async function includedChanged() {
+  await reloadIncludedAi();
+  await retryRemovedEngineMove();
+}
+onIncludedAiRefused(() => void rereadIncluded().then((differs) => (differs ? includedChanged() : undefined))
+  .catch((error) => console.warn(`[included-ai] could not re-read what is included: ${(error as Error).message}`)));
+
 if (!process.env.VITEST) setTimeout(() => {
   void (async () => {
-    const trials = { otherComputers: () => boat.otherComputersConfigured(cfg), cloudHome: Boolean(CLOUD_HOME) };
-    await keepIncludedCurrent(() => refreshIncluded(trials), async () => {
-      await reloadIncludedAi();
-      await retryRemovedEngineMove();
-    });
+    const trials = includedTrials();
+    await keepIncludedCurrent(rereadIncluded, includedChanged);
     const own = (await describeInstances()).some((instance) => !INCLUDED_AI_INSTANCES.includes(instance.instanceId)
       && answeredReady(instance.snapshot));
     if (own) return;

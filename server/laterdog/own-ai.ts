@@ -7,7 +7,17 @@ export const NO_FREE_AI = "later.dog doesn't include a free model. Sign in to Cl
 
 export function includedAiWithheld(): boolean {
   const saved = savedTrial();
-  return Boolean(saved?.confirmed && !saved.ended && saved.included && !saved.included.includes("ai"));
+  return Boolean(saved?.confirmed && (saved.ended || (saved.included && !saved.included.includes("ai"))));
+}
+
+let whenRefused = () => {};
+
+export function onIncludedAiRefused(listener: () => void): void {
+  whenRefused = listener;
+}
+
+export function includedAiRefused(): void {
+  whenRefused();
 }
 
 export function ownEnginePick(pick: ModelSelection, instances: readonly SelectableInstance[], included: readonly string[]): ModelSelection {

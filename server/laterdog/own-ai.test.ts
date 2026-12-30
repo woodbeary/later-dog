@@ -46,6 +46,11 @@ describe("a home whose free models were withdrawn", () => {
     expect(trialAi()).not.toBeNull();
   });
 
+  it("counts an ended trial as no longer included, so its dogs can move to the person's own engine", () => {
+    writeFileSync(trialStateFile(), JSON.stringify({ api, confirmed: true, ended: true }));
+    expect(includedAiWithheld()).toBe(true);
+  });
+
   it("changes nothing when the service cannot be reached", async () => {
     const failing = (async () => { throw new Error("offline"); }) as unknown as typeof fetch;
     await expect(refreshIncluded({ otherComputers: () => false, cloudHome: true, fetch: failing })).rejects.toThrow();

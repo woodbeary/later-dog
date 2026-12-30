@@ -7,7 +7,7 @@ import { modelBackNotice } from "./model-change.ts";
 import { savedTrial } from "./cloud-computers.ts";
 import { planOfferedNow } from "./cloud-trial.ts";
 import { trialAi } from "./included-trial.ts";
-import { includedAiWithheld, NO_FREE_AI } from "./own-ai.ts";
+import { includedAiRefused, includedAiWithheld, NO_FREE_AI } from "./own-ai.ts";
 import { FREE_ACCOUNT_INSTANCE } from "./free-account.ts";
 import { nextUtcMidnight, type UsageLimit } from "./usage-limit-error.ts";
 
@@ -141,7 +141,11 @@ function includedDriver(driverKind: string, account = trialAi): ProviderDriver<R
         effortLevels: STANDARD_EFFORT_LEVELS,
         requestBody: (model, messages, stream, effort) => ({ model, messages, stream, ...(effort ? { reasoning_effort: effort } : {}) }),
         httpErrorLabel: displayName,
-        errorText: includedAiError,
+        errorText: (status, body) => {
+          const text = includedAiError(status, body);
+          if (text === NO_FREE_AI) includedAiRefused();
+          return text;
+        },
         limitOf: includedAiLimit,
         missingKeyError: notReady(),
         unavailableReason: notReady(),
