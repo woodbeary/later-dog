@@ -47,6 +47,33 @@ describe("a dog that recovers by itself", () => {
     expect(items.map((item) => item.kind)).toEqual(["message", "recovered"]);
   });
 
+  it("shows one line when a job was picked up after several restarts in a row", () => {
+    const line = "later.dog restarted while Scout was working on this, so Scout is picking it up again.";
+    const step = (): Message => ({ id: `m${n + 1}`, role: "bot", kind: "activity", at: at(), tool: { name: "Read", ok: true, itemId: `i${n}` } });
+    const rows = [user("Go on"), recovery("restart", line), step(), recovery("restart", line), digest()];
+    const last = recovery("restart", line);
+    const items = visible([...rows, last]);
+    expect(items.map((item) => item.kind === "message" ? item.message.id : item.kind)).toEqual([rows[0]!.id, last.id]);
+  });
+
+  it("keeps the failures under that one line", () => {
+    const line = "later.dog restarted while Scout was working on this, so Scout is picking it up again.";
+    const died = failure("codex exited 1 before turn/completed");
+    const first = recovery("restart", line);
+    const again = failure("codex exited 1 before turn/completed");
+    const last = recovery("restart", line);
+    const items = visible([user("Go on"), died, first, again, last]);
+    expect(items.map((item) => item.kind)).toEqual(["message", "recovered"]);
+    const folded = items[1]!;
+    expect(folded.kind === "recovered" && [folded.recovery.id, ...folded.folded.map((message) => message.id)]).toEqual([last.id, died.id, again.id]);
+  });
+
+  it("keeps both lines when the dog said something between the restarts", () => {
+    const line = "later.dog restarted while Scout was working on this, so Scout is picking it up again.";
+    const items = visible([user("Go on"), recovery("restart", line), reply("Half done."), recovery("restart", line)]);
+    expect(items).toHaveLength(4);
+  });
+
   it("still folds when tool calls are shown and a digest sits between", () => {
     const items = visible([user("Go on"), failure(LIVE), digest(), recovery("watch")], true);
     expect(items.map((item) => item.kind === "message" ? item.message.kind : item.kind)).toEqual(["text", "digest", "recovered"]);

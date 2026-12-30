@@ -13,6 +13,7 @@ import {
   type RoutineRun,
   type RoutineSchedule,
 } from "./routines.ts";
+import { CUT_ROUTINE_ENDINGS } from "./laterdog/cut-routine.ts";
 
 const dirs: string[] = [];
 
@@ -872,7 +873,7 @@ describe("RoutineManager", () => {
     expect(h.started[1]!.prompt).toContain("Tidy up");
 
     const afterSecondRestart = new RoutineManager(h.options);
-    expect(afterSecondRestart.listRuns()).toMatchObject([{ status: "failed", error: "later.dog restarted while this routine was running" }]);
+    expect(afterSecondRestart.listRuns()).toMatchObject([{ status: "failed", error: CUT_ROUTINE_ENDINGS.twice }]);
     expect(h.failed).toHaveLength(1);
   });
 
@@ -924,7 +925,7 @@ describe("RoutineManager", () => {
     h.setBot("ready");
     await afterRestart.tick();
     expect(h.started).toHaveLength(1);
-    expect(afterRestart.listRuns()).toMatchObject([{ status: "failed", error: "later.dog restarted while this routine was running" }]);
+    expect(afterRestart.listRuns()).toMatchObject([{ status: "failed", error: CUT_ROUTINE_ENDINGS.old }]);
   });
 
   it("persists definitions separately from permanent run receipts", async () => {
@@ -966,7 +967,7 @@ describe("RoutineManager", () => {
         routineName: "Morning brief",
         status: "failed",
         threadId: "thread-1",
-        error: "later.dog restarted while this routine was running",
+        error: CUT_ROUTINE_ENDINGS.old,
       },
     ]);
   });

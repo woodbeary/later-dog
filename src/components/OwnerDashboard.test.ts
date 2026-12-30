@@ -99,7 +99,7 @@ describe("the owner dashboard", () => {
       "Dictation1h 30mToday 28s",
       "Voice1.2k charactersToday 0",
       "Chat476k tokensToday 476k",
-      "Grok (free)188k tokensToday 188k",
+      "Grok188k tokensToday 188k",
       "Active users2Today 2",
     ]);
     expect(use.querySelector('[role="group"][aria-label="Dictation by day"]')).not.toBeNull();

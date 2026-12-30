@@ -1027,7 +1027,7 @@ async function anthropicAnswer(env: Env, body: MessagesRequest, metadata: Gatewa
   }
 }
 
-const PROMPT_TOO_LARGE: Refusal = { status: 413, code: "prompt_too_large", message: `The free model takes prompts of up to about ${AI_MAX_PROMPT_TOKENS / 1000}k tokens. Start a new chat or send less.` };
+const PROMPT_TOO_LARGE: Refusal = { status: 413, code: "prompt_too_large", message: `The included model takes prompts of up to about ${AI_MAX_PROMPT_TOKENS / 1000}k tokens. Start a new chat or send less.` };
 
 type ChatAttempt = { provider: ChatSource; model?: string; budget: TokenBudget; cap?: TokenBudget; answer: (metadata: GatewayMetadata) => Promise<ChatResult> };
 

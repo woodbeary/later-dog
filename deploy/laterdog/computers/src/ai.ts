@@ -409,8 +409,8 @@ export function workersFailure(model: string, message: string): ChatFailure {
 
 export function chatFailed(failures: readonly ChatFailure[]): Refusal {
   const said = failures.map((failure) => failure.failed).join("; ");
-  if (failures.length > 0 && failures.every((failure) => failure.busy)) return { status: 503, code: "busy", message: `The free models are busy: ${said}.` };
-  return { status: 502, code: "upstream_failed", message: failures.length ? `The free models did not answer: ${said}.` : "The free models did not answer." };
+  if (failures.length > 0 && failures.every((failure) => failure.busy)) return { status: 503, code: "busy", message: `The included models are busy: ${said}.` };
+  return { status: 502, code: "upstream_failed", message: failures.length ? `The included models did not answer: ${said}.` : "The included models did not answer." };
 }
 
 export type CatalogEntry = { name: string; properties?: Array<{ property_id: string; value: unknown }> };

@@ -2233,10 +2233,12 @@ describe("harness HTTP API", () => {
       rmSync(oneShotTextDump, { force: true });
       const sent = await api("POST", `/api/groups/${room.id}/messages`, { text });
       expect(sent.status).toBe(202);
-      await expect.poll(() => existsSync(oneShotTextDump), { timeout: 5_000 }).toBe(true);
-      const seen = JSON.parse(readFileSync(oneShotTextDump, "utf8"));
-      expect(seen.prompt).toContain(firstMessage);
-      expect(seen.prompt).not.toContain("attached-image");
+      const dumped = () => {
+        try { return JSON.parse(readFileSync(oneShotTextDump, "utf8")) as { prompt: string }; }
+        catch { return { prompt: "" }; }
+      };
+      await expect.poll(() => dumped().prompt, { timeout: 5_000 }).toContain(firstMessage);
+      expect(dumped().prompt).not.toContain("attached-image");
       await new Promise((resolve) => setTimeout(resolve, 150));
       const state = (await api("GET", "/api/bots?messages=0")).body.groups.find(
         (candidate: { id: string }) => candidate.id === room.id,

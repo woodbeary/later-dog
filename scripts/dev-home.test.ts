@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { list } from "tar";
 import { DEV_CODE_HAND_OVER_MS } from "../deploy/laterdog/home/runtime/dev-code.mjs";
-import { archiveProblems, packServer, bucketFor, bundleKey, confirmSwitch, DEV_BUCKET, HOME_BUCKET, HOME_SETTLE_MS, holdsLiveCode, pointerCommit, pointerFor, POINTER_KEY, pushOnSave, runsThisCode, READY_AFTER_DRAIN_MS, READY_TIMEOUT_MS, waitForNewServer, watchedChange } from "./dev-home.mjs";
+import { archiveProblems, packServer, bucketFor, bundleKey, confirmSwitch, DEV_BUCKET, HOME_BUCKET, HOME_SETTLE_MS, holdsLiveCode, OLDER_IMAGE_WAIT_MS, pointerCommit, pointerFor, POINTER_KEY, pushOnSave, runsThisCode, READY_AFTER_DRAIN_MS, READY_TIMEOUT_MS, waitForNewServer, watchedChange } from "./dev-home.mjs";
 
 describe("pushing server code to test homes", () => {
   it("writes only to the test bucket, under the keys test homes read", () => {
@@ -92,8 +92,8 @@ describe("pushing server code from later.dog Dev to the person's own home", () =
   it("allows the runtime's full drain plus the restart before calling a switch late, from the runtime's own constant", () => {
     const source = readFileSync(new URL("./dev-home.mjs", import.meta.url), "utf8");
     expect(source).not.toMatch(/\d\s*\*\s*60_000/);
-    expect(DEV_CODE_HAND_OVER_MS).toBe(5 * 60_000);
-    expect(READY_TIMEOUT_MS).toBe(DEV_CODE_HAND_OVER_MS + READY_AFTER_DRAIN_MS);
+    expect(DEV_CODE_HAND_OVER_MS).toBe(0);
+    expect(READY_TIMEOUT_MS).toBe(DEV_CODE_HAND_OVER_MS + READY_AFTER_DRAIN_MS + OLDER_IMAGE_WAIT_MS);
   });
 
   it("measures the wait from the moment the pointer was published, so an earlier delay cannot expire it", async () => {

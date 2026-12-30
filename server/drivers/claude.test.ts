@@ -2384,6 +2384,14 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     expect(seen.argv).not.toContain("--dangerously-skip-permissions");
   });
 
+  it("keeps Claude's own per-account notes off, so a dog has one memory on every account", async () => {
+    const dump = join(scratch, "one-memory.json");
+    await create(undefined, { FAKE_CLAUDE_DUMP: dump });
+    await instance.adapter.sendTurn({ threadId: "t-one-memory", text: "hi" });
+    await recorder.until((e) => e.type === "turn.completed");
+    expect(JSON.parse(readFileSync(dump, "utf8")).env.CLAUDE_CODE_DISABLE_AUTO_MEMORY).toBe("1");
+  });
+
   it("keeps each chat's prompt cached for an hour on an older Claude Code and leaves helpers and compaction on its own cache lifetime", async () => {
     const dump = join(scratch, "cache-hour.json");
     await create(undefined, { FAKE_CLAUDE_DUMP: dump, FAKE_CLAUDE_VERSION: "2.1.315" });

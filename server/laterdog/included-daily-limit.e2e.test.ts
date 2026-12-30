@@ -72,7 +72,7 @@ it("ends a free turn on a daily limit that resets at midnight UTC, asked once, a
     const messages = (await api(`/api/threads/${sent.taskId}/messages?limit=200`)).messages as any[];
     evidence.push({ asked, battery, messages });
 
-    const limit = messages.find((message) => message.kind === "activity" && message.tool?.name?.startsWith("error: You've used today's free messages."));
+    const limit = messages.find((message) => message.kind === "activity" && message.tool?.name?.startsWith("error: You've used today's included messages."));
     expect(limit?.tool).toMatchObject({ ok: false, quota: { kind: "daily", instanceId: "laterdogAi" } });
     expect(resets).toContain(limit.tool.quota.resetsAt);
     expect(battery.troubles.laterdogAi).toEqual([expect.objectContaining({ kind: "usage_limit" })]);
