@@ -682,6 +682,8 @@
   "homeUpdate.pill": "Update ready",
   "homeUpdate.title": "Restart your home to update",
   "homeUpdate.restart": "Restart now",
+  "homeUpdate.titleBoth": "Update {app}",
+  "homeUpdate.alsoApp": "The {app} app updates too and reopens.",
   "homeUpdate.body.quiet": "Takes a few seconds. Your dogs and chats are kept.",
   "homeUpdate.body.one": "{name} is working and picks up from its last saved step after the restart. A helper in the middle of a job starts that job again.",
   "homeUpdate.body.many": "{count} dogs are working and pick up from their last saved step after the restart. A helper in the middle of a job starts that job again.",
