@@ -1,5 +1,7 @@
-import type { BotActivity, WireWaitingOn } from "../../shared/wire.ts";
-import type { RoomHandoff } from "../room-handoffs.ts";
+import type { BotActivity, WireMessage, WireWaitingOn } from "../../shared/wire.ts";
+import { servedInItsOwnTurn, type RoomHandoff } from "../room-handoffs.ts";
+import type { ComputerJob } from "./computer-jobs.ts";
+import { fromPerson } from "./job-wake.ts";
 
 const ENDED: ReadonlySet<RoomHandoff["status"]> = new Set(["completed", "failed", "cancelled"]);
 
@@ -13,14 +15,21 @@ export function handoffWait(busy: boolean, awaitingReplies: boolean, sentStillOp
   return { waitingForTeammates: awaitingReplies, waitingOn: dogs() };
 }
 
-export function handoffWorkDone(threadId: string, nodes: Iterable<RoomHandoff>, personAt: number | undefined): boolean {
-  let latest: RoomHandoff | undefined;
-  for (const node of nodes) {
-    if (node.groupId || node.threadId !== threadId || !node.parentId) continue;
-    if (!latest || node.createdAt > latest.createdAt) latest = node;
-  }
-  if (!latest || (personAt !== undefined && personAt > latest.createdAt)) return false;
-  return ENDED.has(latest.status);
+export function runningErrand(threadId: string, nodes: Iterable<RoomHandoff>): RoomHandoff | undefined {
+  for (const node of nodes) if (node.threadId === threadId && servedInItsOwnTurn(node)) return node;
+  return undefined;
+}
+
+export function errandForCommand(threadId: string, nodes: Iterable<RoomHandoff>, turnRequest: string | undefined, helperFromBeforeStillWorking: (startedAt: number) => boolean): string | undefined {
+  const errand = runningErrand(threadId, nodes);
+  if (errand?.startedAt === undefined || errand.id !== turnRequest) return undefined;
+  return helperFromBeforeStillWorking(errand.startedAt) ? undefined : errand.id;
+}
+
+export function errandOver(job: Pick<ComputerJob, "errandId" | "startedAt">, nodes: ReadonlyMap<string, RoomHandoff>, path: readonly WireMessage[]): boolean {
+  const errand = job.errandId ? nodes.get(job.errandId) : undefined;
+  if (!errand || !ENDED.has(errand.status)) return false;
+  return !path.some((message) => fromPerson(message) && message.at >= errand.createdAt && message.at <= job.startedAt);
 }
 
 export interface OlderWorkFields {

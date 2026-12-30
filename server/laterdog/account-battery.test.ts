@@ -212,9 +212,9 @@ describe("most available first", () => {
     expect(route({ config: ON, usage, resting: { claude: rest(HOUR) } }).instanceId).toBe("claude-c");
   });
 
-  it("keeps a turn on its account until it hits the limit", () => {
+  it("keeps a turn on its account until that account is nearly empty", () => {
     const readings: Record<string, PlanProviderRow> = {
-      claude: reading("claude", 40, 99), "claude-b": reading("claude-b", 100, 0), "claude-c": reading("claude-c", 30, 21),
+      claude: reading("claude", 40, 94), "claude-b": reading("claude-b", 100, 0), "claude-c": reading("claude-c", 30, 21),
     };
     const instance = new AccountBattery({ config: () => ON, now: () => NOW, usage: (id) => readings[id] });
     expect(instance.route(SELECTION, ACCOUNTS, "thread-low")).toBe(SELECTION);
@@ -222,10 +222,9 @@ describe("most available first", () => {
     readings["claude-c"] = reading("claude-c", 90, 21);
     expect(instance.route(SELECTION, ACCOUNTS, "thread-low")).toBe(SELECTION);
     readings["claude-c"] = reading("claude-c", 30, 21);
-    readings.claude = reading("claude", 40, 94);
-    expect(instance.route(SELECTION, ACCOUNTS, "thread-low")).toBe(SELECTION);
     readings.claude = reading("claude", 40, 99);
     expect(new AccountBattery({ config: () => ({ ...ON, enabled: false }), now: () => NOW, usage: (id) => readings[id] }).route(SELECTION, ACCOUNTS, "thread-low")).toBe(SELECTION);
+    expect(instance.route(SELECTION, ACCOUNTS, "thread-low").instanceId).toBe("claude-c");
   });
 
   it("brings back an account it only guessed was out once a newer reading shows room, and keeps a known reset or a reading that agrees", () => {

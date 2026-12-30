@@ -12,6 +12,7 @@ const jobSchema = z.object({
   quiet: z.boolean().optional(),
   durable: z.boolean().optional(),
   computerId: z.string().optional(),
+  errandId: z.string().optional(),
 });
 export type ComputerJob = z.infer<typeof jobSchema>;
 export type ComputerJobEnd = z.infer<typeof endSchema>;
@@ -106,8 +107,10 @@ export class ComputerJobs implements ComputerJobLedger {
   }
 
   started(job: ComputerJob): void {
-    const known = this.#jobs.has(job.id);
-    this.#jobs.set(job.id, job);
+    const known = this.#jobs.get(job.id);
+    const { errandId: offered, ...facts } = job;
+    const errandId = known ? known.errandId : offered;
+    this.#jobs.set(job.id, errandId ? { ...facts, errandId } : facts);
     this.#unverifiedLegacy.delete(job.id);
     this.#save();
     if (!known) noteJobStarted(job);

@@ -5,7 +5,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import { RoomHandoffs, type RoomHandoff, type RoomHandoffHooks } from "../room-handoffs.ts";
 import type { HandoffRunResult } from "./long-work.ts";
 import { removeTempDir } from "../testing/cleanup.ts";
-import { handoffWait, handoffWorkDone, olderWorkFields } from "./chat-work.ts";
+import { errandForCommand, errandOver, handoffWait, olderWorkFields, runningErrand } from "./chat-work.ts";
 import { TURNLESS_MS } from "./turnless-requests.ts";
 import { waitingOn } from "./waiting-on.ts";
 import { workState } from "./work-state.ts";
@@ -214,12 +214,39 @@ describe("the older fields", () => {
     expect(olderWorkFields(true, "working", noHandoff, 1).helpersWorking).toBeUndefined();
   });
 
-  it("says a handoff's work is done only when the chat's latest received handoff ended after the person last wrote", () => {
-    const node = (over: Partial<RoomHandoff>): RoomHandoff => ({ id: "n", rootId: "r", parentId: "r", threadId: "scout-chat", botId: "scout", key: "k", text: "t", createdAt: 100, status: "completed", result: "", reported: true, executions: 1, approvalGranted: false, kind: "work", ...over });
-    expect(handoffWorkDone("scout-chat", [node({})], 50)).toBe(true);
-    expect(handoffWorkDone("scout-chat", [node({})], 150)).toBe(false);
-    expect(handoffWorkDone("scout-chat", [node({ status: "running" })], 50)).toBe(false);
-    expect(handoffWorkDone("scout-chat", [], 50)).toBe(false);
+});
+
+describe("the teammate request a command belongs to", () => {
+  const node = (over: Partial<RoomHandoff> = {}): RoomHandoff => ({ id: "n", rootId: "r", parentId: "r", threadId: "scout-chat", botId: "scout", key: "k", text: "t", createdAt: 100, startedAt: 200, status: "running", result: "", reported: false, executions: 1, approvalGranted: false, kind: "work", ...over });
+  const nobody = () => false;
+
+  it("is only one the chat is serving in a turn of its own", () => {
+    expect(runningErrand("scout-chat", [node()])?.id).toBe("n");
+    for (const other of [{ joined: true }, { foldedInto: "m" }, { groupId: "g" }, { parentId: undefined }, { status: "waiting" as const }, { threadId: "patch-chat" }]) {
+      expect(runningErrand("scout-chat", [node(other)]), JSON.stringify(other)).toBeUndefined();
+    }
   });
 
+  it("is named for a command only when its own turn asks and no older helper could be the caller", () => {
+    expect(errandForCommand("scout-chat", [node()], "n", nobody)).toBe("n");
+    expect(errandForCommand("scout-chat", [node()], undefined, nobody)).toBeUndefined();
+    expect(errandForCommand("scout-chat", [node()], "another", nobody)).toBeUndefined();
+    expect(errandForCommand("scout-chat", [node({ joined: true })], "n", nobody)).toBeUndefined();
+    const asked: number[] = [];
+    expect(errandForCommand("scout-chat", [node()], "n", (startedAt) => { asked.push(startedAt); return true; })).toBeUndefined();
+    expect(asked).toEqual([200]);
+  });
+
+  it("is over once it ended, unless the person wrote between its arrival and the command's start", () => {
+    const person = (at: number) => [{ id: "u", role: "user" as const, kind: "text" as const, text: "Go on.", at }];
+    const over = (status: RoomHandoff["status"], path = person(50), named: { errandId?: string } = { errandId: "n" }) =>
+      errandOver({ ...named, startedAt: 300 }, new Map([["n", node({ status })]]), path);
+    for (const status of ["completed", "failed", "cancelled"] as const) expect(over(status), status).toBe(true);
+    for (const status of ["running", "waiting", "resume", "queued", "needs-you"] as const) expect(over(status), status).toBe(false);
+    expect(over("completed", person(100))).toBe(false);
+    expect(over("completed", person(300))).toBe(false);
+    expect(over("completed", person(301))).toBe(true);
+    expect(over("completed", person(50), {})).toBe(false);
+    expect(over("completed", person(50), { errandId: "gone" })).toBe(false);
+  });
 });

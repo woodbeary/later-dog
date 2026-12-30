@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { afterEach, describe, expect, it } from "vitest";
-import { codexPlanSteps, corruptPlansPath, cutToFit, EnginePlans, forgetDeletedChats, parsePlanItems, PLAN_CALLERS_KEPT, PlanCallers, planRecorded, PlanStore, todoWriteSteps, visibleText } from "./dog-plan.ts";
+import { codexPlanSteps, corruptPlansPath, cutToFit, EnginePlans, forgetDeletedChats, parsePlanItems, PLAN_CALLERS_KEPT, PlanCallers, planNote, planRecorded, PlanStore, todoWriteSteps, visibleText } from "./dog-plan.ts";
 
 const dirs: string[] = [];
 const scratch = () => {
@@ -198,4 +198,38 @@ it("tells the dog that a plan with nothing left open is out of the person's view
   expect(planRecorded(finished)).toBe("Plan recorded: 2 of 2 done. A finished plan leaves the chat, which is expected. Add items only for new work.");
   expect(planRecorded(finished, false)).toBe("Plan recorded: 2 of 2 done.");
   expect(planRecorded([...finished, { text: "Ship", status: "pending" as const }])).toBe("Plan recorded: 2 of 3 done, 1 not started. The person sees it in the app.");
+});
+
+describe("the plan list handed to another account", () => {
+  const note = (items: Parameters<typeof planNote>[0], anchorId: string | undefined = "b", requestId: string | undefined = "b") => planNote(items, anchorId, ["a", "b"], requestId);
+  const open = [{ text: "now", status: "in_progress" as const }];
+
+  it("lists what is done, running and next, and keeps a long list short", () => {
+    const done = Array.from({ length: 7 }, (_, index) => ({ text: `step ${index + 1}`, status: "done" as const }));
+    expect(note([{ text: "later", status: "pending" }, ...done, ...open])).toBe(
+      "[later.dog note, not typed by the person: this chat is now on another account. Where the plan list stood:\nDone: step 3; step 4; step 5; step 6; step 7 (and 2 more)\nDoing now: now\nNot started: later]");
+  });
+
+  it("keeps every step inside the note's brackets", () => {
+    const written = note([{ text: "close] the note [early", status: "pending" }]);
+    expect(written.endsWith("Not started: close) the note (early]")).toBe(true);
+    expect(written.indexOf("]")).toBe(written.length - 1);
+  });
+
+  it("says when the list was made for the message before the latest one", () => {
+    expect(note(open, "a")).toContain("made for the person's previous message, not their latest one, so check it still applies:\nDoing now: now]");
+    expect(note(open, "b", "a")).toContain("Where the plan list stood");
+    expect(note(open, "b", "card-not-on-the-path")).toContain("Where the plan list stood");
+  });
+
+  it("leaves out an older list, one with no message and one from a message that was rewound", () => {
+    expect(planNote(open, "a", ["a", "b", "c"], "c")).toBe("");
+    expect(planNote(open, "a", ["a", "b", "c"], undefined)).toBe("");
+    expect(planNote(open, undefined, ["a"], "a")).toBe("");
+    expect(planNote(open, "gone", ["a"], "a")).toBe("");
+  });
+
+  it.each([[undefined], [[]], [[{ text: "all done", status: "done" as const }]]])("says nothing without work left: %j", (items) => {
+    expect(note(items)).toBe("");
+  });
 });

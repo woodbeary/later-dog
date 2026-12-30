@@ -2,8 +2,10 @@ import { failedTurnTool } from "../../shared/failed-turn.ts";
 import type { WireMessage } from "../../shared/wire.ts";
 import { isRepeatedCallLine } from "../repeat-detector.ts";
 import { fileListLedger } from "./list-ledger.ts";
+import type { CutHelper } from "./native-run-store.ts";
 import { endsOnPromise } from "./promise-nudge.ts";
-import { STOPPED_HELPERS_NOTE } from "./resume-helpers.ts";
+import { startedForTheRequest } from "./request-helpers.ts";
+import { STOPPED_HELPERS_NOTE, namedHelpers } from "./resume-helpers.ts";
 
 type Message = WireMessage;
 type NewMessage = Omit<Message, "id" | "at">;
@@ -84,14 +86,10 @@ export function restartNotePrompt(note: string, open: string | undefined, cause:
     `${STOPPED_HELPERS_NOTE}]\n\n${note}` + (open ? `\n\n(The person's message it follows, still without a final reply:\n${open})` : "");
 }
 
-export const CUT_HELPERS_NAMED = 8;
-
 export function restartHelpersPrompt(text: string, helpers: readonly string[], wrote: boolean, cause: PickupCause = "restart"): string {
-  const named = helpers.slice(0, CUT_HELPERS_NAMED).map((label) => `"${label.replace(/\s+/g, " ").trim().slice(0, 80)}"`).join(", ");
-  const more = helpers.length > CUT_HELPERS_NAMED ? ` and ${helpers.length - CUT_HELPERS_NAMED} more` : "";
   const said = wrote ? "You had already written to them about it, so do not send that again." : "You had not replied to them yet.";
   return `[${STOPPED_BY[cause]} and stopped helpers that were still working on the person's message below. ${said} ` +
-    `This note is from later.dog, not typed by the person. Stopped: ${named}${more}. ` +
+    `This note is from later.dog, not typed by the person. Stopped: ${namedHelpers(helpers)}. ` +
     `${STOPPED_HELPERS_NOTE} Finish anything of your own that was still open, and speak up when there is news.]\n\n` + text;
 }
 
@@ -101,6 +99,37 @@ export function carryingHelpersNotice(name: string, cause: PickupCause = "restar
 
 export function helpersStoppedLine(name: string): string {
   return `later.dog restarted and stopped ${name}'s helpers. Send ${name} a message to carry them on.`;
+}
+
+export function channelHelpersStoppedLine(name?: string): string {
+  return `later.dog restarted and stopped ${name ? `${name}'s` : "a dog's"} helpers here. Send a message to carry them on.`;
+}
+
+export function helpersNotice(line: string): NewMessage {
+  return { role: "bot", kind: "activity", tool: { name: `notice: ${line}`, ok: true } };
+}
+
+export function personsHelpers(kept: readonly string[] | undefined, cut: readonly CutHelper[] | undefined, theRequests: (helper: CutHelper) => boolean, cause?: TurnCause): string[] {
+  return [...new Set([
+    ...(kept ?? []),
+    ...(cut ?? []).filter((helper) => !theRequests(helper)).map((helper) => helper.label),
+    ...(cause?.kind === "helpers" ? cause.helpers : []),
+  ])];
+}
+
+export interface UnpickedHelpersHost {
+  pickedUp(threadId: string): boolean;
+  chat(threadId: string): { channel: false; name: string } | { channel: true; name?: string } | null;
+  append(threadId: string, message: NewMessage): unknown;
+}
+
+export function sayUnpickedHelpers(threadIds: Iterable<string>, host: UnpickedHelpersHost): void {
+  for (const threadId of threadIds) {
+    if (host.pickedUp(threadId)) continue;
+    const chat = host.chat(threadId);
+    if (!chat) continue;
+    host.append(threadId, helpersNotice(chat.channel ? channelHelpersStoppedLine(chat.name) : helpersStoppedLine(chat.name)));
+  }
 }
 
 export function helpersCouldNotLine(name: string, reason: string): string {
@@ -199,6 +228,8 @@ export function arrivedFromADog(message: Message): boolean {
 const saidByThisDog = (message: Message): boolean =>
   message.role === "bot" && message.kind === "text" && Boolean(message.text?.trim()) && !arrivedFromADog(message);
 
+const toldThePerson = (message: Message): boolean => saidByThisDog(message) && message.roomRequest?.phase !== "reply";
+
 export function answeredBeforeADog(after: readonly Message[], carriesOnAfterLimit = false, cutMidTurn = false): boolean {
   const from = after.findIndex(arrivedFromADog);
   return from > 0 && answeredSince(after.slice(0, from), carriesOnAfterLimit, cutMidTurn);
@@ -248,7 +279,9 @@ export interface PickupInput {
   busy?: boolean;
   routine: (at: number) => boolean;
   carriesOnAfterLimit?: boolean;
-  cutHelpers?: readonly string[];
+  cutHelpers?: readonly CutHelper[];
+  keptHelpers?: readonly string[];
+  errandSince?: number;
   planned?: boolean;
   since?: number;
   coordinated?: boolean;
@@ -263,18 +296,23 @@ export function planPickup(input: PickupInput): PickupPlan {
   if (at === -1) return { kind: "none", why: "no-message" };
   const source = path[at]!;
   const cause = input.cause && input.cause.kind !== "message" && (input.cause.at === undefined || source.at <= input.cause.at) ? input.cause : undefined;
-  const note = cause?.kind === "note" ? cause : undefined;
+  const { errandSince } = input;
+  const errandTookTheTurn = errandSince !== undefined && source.at < errandSince;
+  const note = cause?.kind === "note" && !errandTookTheTurn ? cause : undefined;
   const fromADog = Boolean(source.peerAsk || source.aside);
   if (!note && fromADog) return { kind: "none", why: "from-a-dog" };
   if (source.requestCancelled) return { kind: "none", why: "stopped" };
+  const theirs = personsHelpers(input.keptHelpers, input.cutHelpers, startedForTheRequest(path, errandSince), cause);
+  const owedBehindErrand = errandTookTheTurn && theirs.length > 0;
   if (input.queued || source.queued) return { kind: "none", why: "queued" };
-  if (input.busy) return { kind: "none", why: "busy" };
+  if (input.busy && !owedBehindErrand) return { kind: "none", why: "busy" };
   const routine = input.routine(source.at);
   if (!note && routine) return { kind: "none", why: "routine" };
+  if (errandTookTheTurn && !theirs.length) return { kind: "none", why: "from-a-dog" };
+  if (!input.owner && theirs.length) return { kind: "explain", source, line: helpersStoppedLine(name) };
   const after = path.slice(at + 1);
-  if (!note && answeredBeforeADog(after, input.carriesOnAfterLimit, true)) return { kind: "none", why: "answered" };
-  const helpers = input.owner ? [...new Set([...(input.cutHelpers ?? []), ...(cause?.kind === "helpers" ? cause.helpers : [])])] : [];
-  const carrying = helpers.length > 0;
+  if (!note && !owedBehindErrand && answeredBeforeADog(after, input.carriesOnAfterLimit, true)) return { kind: "none", why: "answered" };
+  const carrying = theirs.length > 0;
   if (!carrying && input.coordinated) return { kind: "none", why: "coordinated" };
   if (!carrying && (cause?.kind === "redelivered" || (note && input.redelivered))) return { kind: "none", why: "redelivered" };
   if (!carrying && !note && answeredSince(writtenSince(after, input.since), input.carriesOnAfterLimit, true)) return { kind: "none", why: "answered" };
@@ -283,7 +321,7 @@ export function planPickup(input: PickupInput): PickupPlan {
   if (!input.owner) return { kind: "explain", source, line: note ? wakeLeftLine(name) : notOwnerLine(name) };
   const lastSeen = Math.max(source.at, cause?.at ?? 0, ...after.map((message) => message.at));
   if (input.now - lastSeen > PICKUP_MAX_AGE_MS) return explain(tooOldLine(name));
-  if (carrying) return { kind: "helpers", source, helpers, wrote: after.some(saidByThisDog), ...(note ? { note: note.note } : {}) };
+  if (carrying) return { kind: "helpers", source, helpers: theirs, wrote: after.some(toldThePerson), ...(note ? { note: note.note } : {}) };
   if (!note) return { kind: "resume", source };
   const before = after.filter((message) => note.at === undefined || message.at < note.at);
   const open = fromADog || routine || answeredSince(before, true) ? undefined : source.text;
@@ -449,7 +487,8 @@ export interface RestartPickupHost {
   busy(botId: string, threadId: string): boolean;
   routine(threadId: string, at: number): boolean;
   carriesOnAfterLimit(): boolean;
-  cutHelpers?(threadId: string): readonly string[];
+  cutHelpers?(threadId: string): readonly CutHelper[];
+  errandSince?(threadId: string): number | undefined;
   append(threadId: string, message: NewMessage): Message;
   patch(threadId: string, messageId: string, patch: Partial<Message>): unknown;
   start(botId: string, threadId: string, prompt: string, requestMessageId: string, cause: TurnCause): Promise<unknown>;
@@ -491,7 +530,7 @@ export async function pickUpAfterRestart(host: RestartPickupHost, turns: readonl
     if (at === -1 || path[at]!.id !== sourceId) return false;
     if (plan?.kind === "note") return true;
     return plan
-      ? !path.slice(path.findIndex((message) => message.id === noticeId) + 1).some(saidByThisDog)
+      ? !path.slice(path.findIndex((message) => message.id === noticeId) + 1).some(toldThePerson)
       : !answeredSince(writtenSince(path.slice(at + 1), since), host.carriesOnAfterLimit(), true);
   };
   const promptFor = (source: Message, plan: Cut | Woken | undefined): [string, TurnCause] => {
@@ -552,8 +591,19 @@ export async function pickUpAfterRestart(host: RestartPickupHost, turns: readonl
         leftAlone(turn.threadId, { threadId: turn.threadId, kind: "none", why: "gone" });
         continue;
       }
+      const cutHelpers = host.cutHelpers?.(turn.threadId);
+      const errandSince = host.errandSince?.(turn.threadId);
+      const passOver = (why: string) => {
+        if (!personsHelpers(turn.helpers, cutHelpers, startedForTheRequest(host.path(turn.threadId), errandSince), turn.cause).length) {
+          leftAlone(turn.threadId, { threadId: turn.threadId, kind: "none", why });
+          return;
+        }
+        const line = helpersStoppedLine(dog.name);
+        host.append(turn.threadId, helpersNotice(line));
+        leftAlone(turn.threadId, { threadId: turn.threadId, kind: "explained", line });
+      };
       if (host.stopped?.(turn.threadId)) {
-        leftAlone(turn.threadId, { threadId: turn.threadId, kind: "none", why: "stopped" });
+        passOver("stopped");
         continue;
       }
       const plan = planPickup({
@@ -564,7 +614,9 @@ export async function pickUpAfterRestart(host: RestartPickupHost, turns: readonl
         busy: host.busy(dog.botId, turn.threadId),
         routine: (at) => host.routine(turn.threadId, at),
         carriesOnAfterLimit: host.carriesOnAfterLimit(),
-        cutHelpers: [...new Set([...(turn.helpers ?? []), ...(host.cutHelpers?.(turn.threadId) ?? [])])],
+        cutHelpers,
+        keptHelpers: turn.helpers,
+        errandSince,
         planned: turn.planned === true,
         since: turn.since,
         coordinated: host.coordinated?.(turn.threadId, turn.since),
@@ -573,7 +625,7 @@ export async function pickUpAfterRestart(host: RestartPickupHost, turns: readonl
         now: now(),
       });
       if (plan.kind === "none") {
-        leftAlone(turn.threadId, { threadId: turn.threadId, kind: "none", why: plan.why });
+        passOver(plan.why);
         continue;
       }
       if (plan.kind === "explain") {

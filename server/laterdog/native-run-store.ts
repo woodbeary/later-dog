@@ -74,6 +74,11 @@ const saveRun = (database: DatabaseSync, run: NativeRun): void => {
     .run(run.id, run.threadId, run.startedAt, JSON.stringify(run));
 };
 
+export interface CutHelper {
+  label: string;
+  startedAt: number;
+}
+
 export class NativeRunStore {
   private readonly access: NativeRunDatabase;
   constructor(access: NativeRunDatabase) { this.access = access; }
@@ -207,8 +212,8 @@ export class NativeRunStore {
     }
   }
 
-  recoverInterrupted(now = Date.now()): Map<string, string[]> {
-    const cut = new Map<string, Set<string>>();
+  recoverInterrupted(now = Date.now()): Map<string, CutHelper[]> {
+    const cut = new Map<string, Map<string, CutHelper>>();
     this.access.write(database => {
       const rows = database.prepare("SELECT json FROM native_runs WHERE json_extract(json, '$.observation') IN ('live', 'partial') OR json_extract(json, '$.state') IN ('running', 'waiting', 'paused')").all() as Array<{ json: string }>;
       const threads = new Set<string>();
@@ -222,7 +227,9 @@ export class NativeRunStore {
         if (wasOpen) { run.state = "stopped"; run.endedAt ??= now; }
         for (const actor of wasOpen ? run.actors : []) {
           if (actor.kind === "parent" || !actor.background || actor.ambient || actor.state !== "running") continue;
-          cut.set(run.threadId, (cut.get(run.threadId) ?? new Set<string>()).add(actor.label));
+          const records = actor.nativeId === undefined ? [actor] : run.actors.filter(other => other.nativeId === actor.nativeId);
+          const helper = { label: actor.label, startedAt: Math.min(...records.map(record => record.startedAt)) };
+          cut.set(run.threadId, (cut.get(run.threadId) ?? new Map<string, CutHelper>()).set(JSON.stringify(helper), helper));
         }
         run.actors = run.actors.map(actor => openState(actor.state)
           ? { ...actor, state: "stopped", endedAt: actor.endedAt ?? now, canStop: false }
@@ -234,7 +241,7 @@ export class NativeRunStore {
       }
       for (const threadId of threads) this.capReceipts(database, threadId);
     });
-    return new Map([...cut].map(([threadId, labels]) => [threadId, [...labels]]));
+    return new Map([...cut].map(([threadId, helpers]) => [threadId, [...helpers.values()]]));
   }
 
   pruneDetails(before: number, threadId?: string): void {

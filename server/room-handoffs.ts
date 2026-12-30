@@ -7,6 +7,9 @@ import {
   type HandoffActivity, type HandoffEnd,
 } from "./laterdog/handoff-budget.ts";
 import { timedOutAgain, type HandoffRunResult } from "./laterdog/long-work.ts";
+import type { CutHelper } from "./laterdog/native-run-store.ts";
+import { startedForTheRequest } from "./laterdog/request-helpers.ts";
+import type { WireMessage } from "../shared/wire.ts";
 import { turnResultsSchema } from "./laterdog/turn-results.ts";
 import { TURNLESS_MS, settledByHome } from "./laterdog/turnless-requests.ts";
 import { digestBatch } from "./laterdog/inbox-digest.ts";
@@ -40,6 +43,7 @@ const nodeSchema = z.object({
   cutMidTurn: z.boolean().optional(),
   cutAt: z.number().optional(),
   cutByStop: z.boolean().optional(),
+  cutHelpers: z.array(z.string()).optional(),
   orderAt: z.number().optional(),
   urgent: z.boolean().optional(),
   reply: z.enum(["none", "result"]).optional(),
@@ -58,6 +62,7 @@ export const ROOM_HANDOFF_LIMITS = { depth: 4, requests: 24, executions: 48, idl
   resultQuietMs: RESULT_QUIET_MS, resultMaxWaitMs: RESULT_MAX_WAIT_MS, turnlessMs: TURNLESS_MS };
 const terminal = (n: RoomHandoff) => ["completed", "failed", "cancelled"].includes(n.status);
 export const awaitsReply = (n: RoomHandoff) => n.reply !== "none";
+export const servedInItsOwnTurn = (n: RoomHandoff) => Boolean(n.parentId) && !n.groupId && n.status === "running" && !n.joined && !n.foldedInto;
 export const queueOrder = (n: RoomHandoff) => n.orderAt ?? n.createdAt;
 export const QUEUE_STATUSES: readonly RoomHandoff["status"][] = ["running", "resume", "queued", "needs-you"];
 const addressOf = (n: RoomHandoff): RoomAddress => ({ groupId: n.groupId, threadId: n.threadId, botId: n.botId });
@@ -86,6 +91,7 @@ export interface RoomHandoffHooks {
   lastWords?(node: RoomHandoff): string | undefined;
   stopping?(): boolean;
   resumable?(node: RoomHandoff): boolean;
+  helpersLost?(node: RoomHandoff, labels: readonly string[]): void;
 }
 
 function storedEnd(n: RoomHandoff): RoomHandoff {
@@ -111,6 +117,7 @@ export class RoomHandoffs {
   private readonly budget: HandoffBudget;
   private readonly longCache = new Map<string, { at: number; long: boolean }>();
   private restartPending = false;
+  private readonly cutErrands = new Map<string, { id: string; startedAt: number }>();
   private readonly cutAndLost = new Set<string>();
 
   constructor(file: string, hooks: RoomHandoffHooks, now: () => number = Date.now,
@@ -124,6 +131,7 @@ export class RoomHandoffs {
       if (ids.size !== saved.length || saved.some(n => !ids.has(n.rootId) || ids.get(n.rootId)?.parentId ||
         (n.parentId && (!ids.has(n.parentId) || ids.get(n.parentId)?.rootId !== n.rootId)))) throw new Error("Invalid room handoff tree");
       for (const n of saved) this.nodes.set(n.id, readEnd(n));
+      for (const n of saved) if (servedInItsOwnTurn(n) && n.startedAt !== undefined) this.cutErrands.set(n.threadId, { id: n.id, startedAt: n.startedAt });
       givenBeforeUpdate(this.nodes);
       if (hooks.longWork) this.restartPending = saved.some(n => !terminal(n));
       else {
@@ -151,6 +159,16 @@ export class RoomHandoffs {
     });
     this.hooks.changed(new Set(nodes.flatMap(node => node.groupId ? [node.groupId] : [])),
       new Set([...nodes.filter(node => !node.groupId).map(node => node.threadId), ...senders]));
+    this.tellLostHelpers();
+  }
+  private tellLostHelpers(): void {
+    for (const n of this.nodes.values()) {
+      const labels = n.cutHelpers;
+      if (!labels || !terminal(n)) continue;
+      delete n.cutHelpers;
+      this.save();
+      if (!this.runs.has(n.id)) this.hooks.helpersLost?.(n, labels);
+    }
   }
   delivery(id: string): "waiting" | "started" | "lost" | "ended" | null {
     const n = this.nodes.get(id);
@@ -258,6 +276,7 @@ export class RoomHandoffs {
       for (const n of open) this.lostToRestart(n);
     }
     this.save();
+    this.tellLostHelpers();
   }
   private runsLimit(): string {
     return `${this.limits.executions} teammate ${this.limits.executions === 1 ? "run" : "runs"}`;
@@ -451,7 +470,7 @@ export class RoomHandoffs {
     const node: RoomHandoff = { ...old, id: randomUUID(), text, createdAt: this.now(), orderAt: queueOrder(old), status: "queued",
       result: "", reported: false, executions: 0 };
     delete node.startedAt; delete node.lastProgressAt; delete node.replacedBy; delete node.retried; delete node.restarted; delete node.cutMidTurn; delete node.cutAt; delete node.cutByStop;
-    delete node.unanswered; delete node.prepaid; delete node.ownTurn;
+    delete node.unanswered; delete node.prepaid; delete node.ownTurn; delete node.cutHelpers;
     const problem = this.hooks.validate(node, parent);
     if (problem) return problem;
     this.nodes.set(node.id, node);
@@ -517,6 +536,26 @@ export class RoomHandoffs {
   }
   settleAfterRestart() {
     this.settleRestart();
+  }
+  errandSince(threadId: string): number | undefined {
+    return this.cutErrands.get(threadId)?.startedAt;
+  }
+  keepCutHelpers(cut: ReadonlyMap<string, readonly CutHelper[]>, path: (threadId: string) => readonly WireMessage[]): Map<string, CutHelper[]> {
+    const others = new Map<string, CutHelper[]>();
+    let kept = false;
+    for (const [threadId, helpers] of cut) {
+      const errand = this.cutErrands.get(threadId);
+      const node = errand && this.nodes.get(errand.id);
+      const its = node ? helpers.filter(startedForTheRequest(path(threadId), errand?.startedAt)) : [];
+      const rest = helpers.filter(helper => !its.includes(helper));
+      if (rest.length) others.set(threadId, rest);
+      if (!node || !its.length) continue;
+      node.cutHelpers = [...new Set([...(node.cutHelpers ?? []), ...its.map(helper => helper.label)])];
+      kept = true;
+    }
+    if (kept) this.save();
+    this.tellLostHelpers();
+    return others;
   }
   assignerOf(threadId: string): RoomHandoff | undefined {
     for (const node of this.nodes.values()) {
@@ -772,7 +811,7 @@ export class RoomHandoffs {
     n.restarted = undefined;
     n.cutMidTurn = undefined;
     n.cutAt = undefined;
-    if (result.ok) delete n.retried;
+    if (result.ok) { delete n.retried; delete n.cutHelpers; }
     const unanswered = n.joined === true && awaitsReply(n) && !result.addressed;
     if (unanswered) { delete n.joined; n.unanswered = true; n.ownTurn = true; n.prepaid = true; }
     n.result = unanswered ? "" : result.text.slice(0, 12_000);

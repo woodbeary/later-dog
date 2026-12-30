@@ -15,6 +15,9 @@ const FIRST = { instanceId: "claude", model: MODEL };
 const jsonLines = (path: string): any[] => existsSync(path)
   ? readJsonLines(path) : [];
 const promptText = (prompt: any): string => JSON.stringify(prompt?.message?.content ?? prompt);
+const PLAN_LINES = "Done: read the notes\\nDoing now: write the report\\nNot started: send it]";
+const PLAN_HANDED = `this chat is now on another account. Where the plan list stood:\\n${PLAN_LINES}`;
+const PLAN_EARLIER = `this chat is now on another account. This plan list was made for the person's previous message, not their latest one, so check it still applies:\\n${PLAN_LINES}`;
 
 interface BatteryFixture {
   api: (method: string, path: string, body?: unknown, expectedStatus?: number) => Promise<any>;
@@ -36,7 +39,7 @@ interface BatteryFixture {
 }
 
 async function withBatteryFixture(
-  options: { enabled?: boolean; secondOutOfUsage?: boolean; secondGated?: boolean; afterTool?: boolean; resetsIn?: number; gated?: boolean; scripted?: boolean; delegateBeforeLimit?: boolean; crossProvider?: boolean; signedOut?: boolean; defaultEnabled?: boolean; synthetic?: "grokAgent"; signInEnds?: boolean; slowFirst?: boolean; chiefHappy?: boolean; sessions?: boolean; firstRateLimit?: unknown; helperAtLimit?: boolean; retryScale?: number; secondCalls?: unknown[] },
+  options: { enabled?: boolean; secondOutOfUsage?: boolean; secondGated?: boolean; afterTool?: boolean; resetsIn?: number; gated?: boolean; scripted?: boolean; delegateBeforeLimit?: boolean; crossProvider?: boolean; signedOut?: boolean; defaultEnabled?: boolean; synthetic?: "grokAgent"; signInEnds?: boolean; slowFirst?: boolean; chiefHappy?: boolean; chiefPlanOn?: string; sessions?: boolean; secondRateLimit?: Record<string, unknown>; firstRateLimit?: unknown; helperAtLimit?: boolean; planOn?: string; retryScale?: number; secondCalls?: unknown[] },
   check: (fixture: BatteryFixture) => Promise<void>,
 ) {
   const fixture = await launchVerificationServer({});
@@ -79,6 +82,7 @@ async function withBatteryFixture(
         ...roomPlan,
         ...sessions,
         ...(options.firstRateLimit ? { FAKE_CLAUDE_RATE_LIMIT_INFO: JSON.stringify(options.firstRateLimit) } : {}),
+        ...(options.planOn ? { FAKE_CLAUDE_PLAN_ON: options.planOn } : {}),
         ...(options.delegateBeforeLimit ? { FAKE_CLAUDE_USAGE_LIMIT_ROOM_PLAN: join(dataDir, "room-plan.json") } : {}),
         ...(options.gated ? { FAKE_CLAUDE_USAGE_LIMIT_RELEASE: release } : {}),
         FAKE_CLAUDE_MODE: options.signInEnds ? "not-logged-in" : options.slowFirst ? "slow" : "usage-limit", FAKE_CLAUDE_SLOW_FINISH_GATE: slowGate, FAKE_CLAUDE_USAGE_LIMIT_GATE: gate, FAKE_CLAUDE_USAGE_RESETS_IN: String(options.resetsIn ?? 3_600),
@@ -95,6 +99,7 @@ async function withBatteryFixture(
         ...roomPlan,
         ...sessions,
         FAKE_CLAUDE_MODE: options.secondOutOfUsage ? "usage-limit" : "happy", FAKE_CLAUDE_PROMPTS: secondFile, FAKE_CLAUDE_TOOL_CALLS: "[]",
+        ...(options.secondRateLimit ? { FAKE_CLAUDE_RATE_LIMIT_INFO: JSON.stringify(options.secondRateLimit) } : {}),
         ...(options.secondGated ? { FAKE_CLAUDE_USAGE_LIMIT_RELEASE: release } : {}),
         ...(options.signedOut ? { FAKE_CLAUDE_AUTH: "out" } : {}),
         FAKE_CLAUDE_REPLIES: JSON.stringify(["hello from account 2"]),
@@ -104,10 +109,11 @@ async function withBatteryFixture(
         } : {}),
       },
     };
-    if (options.scripted) config.instances["chief-account"] = {
+    if (options.scripted || options.chiefPlanOn) config.instances["chief-account"] = {
       ...config.instances["claude-two"], displayName: "Chief account",
       config: { cli, configDir: join(dataDir, "providers", "chief-account") },
-      ...(options.chiefHappy ? { access: "custom", environment: { ...roomPlan, FAKE_CLAUDE_MODE: "happy", FAKE_CLAUDE_TOOL_CALLS: "[]" } } : {}),
+      ...(options.chiefHappy || options.chiefPlanOn ? { access: "custom", environment: { ...roomPlan, FAKE_CLAUDE_MODE: "happy", FAKE_CLAUDE_TOOL_CALLS: "[]",
+        ...(options.chiefPlanOn ? { FAKE_CLAUDE_PLAN_ON: options.chiefPlanOn } : {}) } } : {}),
     };
     if (options.crossProvider) config.instances["codex-last"] = {
       driver: "codex", displayName: "Codex final account",
@@ -447,6 +453,7 @@ it("tells account 2 to continue, not redo, when a tool already ran on account 1"
     expect(secondPrompts()).toHaveLength(1);
     const sent = promptText(secondPrompts()[0]);
     expect(sent).toContain("without redoing finished work");
+    expect(sent).toContain("its tool results are not in this session");
     expect(sent.split(text)).toHaveLength(2);
     const rows = await chat.messages();
     evidence.push({ rows });
@@ -454,6 +461,117 @@ it("tells account 2 to continue, not redo, when a tool already ran on account 1"
     expect(rows.some((row) => row.tool?.name === "Bash")).toBe(true);
     expect(switches(rows)).toHaveLength(1);
     expect(rows.find((row) => row.role === "user" && row.text === text).requestPending).toBe(false);
+  });
+}, 120_000);
+
+it("tells account 2 its tool results came across when the session was carried over", async () => {
+  await withBatteryFixture({ afterTool: true, sessions: true }, async (fixture) => {
+    const chat = await batteryBot(fixture, "Battery carried results");
+    writeFileSync(fixture.gate, "out of usage");
+    await chat.send("CARRIED_RESULTS_2B");
+    await chat.settled((rows) => lastReply(rows)?.text === "hello from account 2");
+    const sent = promptText(fixture.secondPrompts()[0]);
+    expect(sent).toContain("its tool results are in this session, so use them instead of running or reading the same things again.");
+    expect(sent).not.toContain("tool results are not in this session");
+  });
+}, 120_000);
+
+it.each([true, false])("hands account 2 the plan list when a limit moves the chat, after a tool ran or before: %s", async (afterTool) => {
+  await withBatteryFixture({ sessions: true, planOn: "MAKES_A_PLAN", afterTool }, async (fixture) => {
+    const chat = await batteryBot(fixture, "Battery planner");
+    await chat.send("MAKES_A_PLAN_15A");
+    await chat.settled((rows) => lastReply(rows)?.role === "bot");
+    writeFileSync(fixture.gate, "limited");
+    await chat.send("CARRIES_ON_15B");
+    await chat.settled((rows) => lastReply(rows)?.text === "hello from account 2");
+    fixture.evidence.push({ planned: await chat.messages() });
+    expect(fixture.secondPrompts()).toHaveLength(1);
+    expect(promptText(fixture.secondPrompts()[0])).toContain(PLAN_EARLIER);
+    expect(fixture.firstPrompts().map(promptText).join()).not.toContain("Where the plan list stood");
+  });
+}, 90_000);
+
+it("hands account 2 the plan list when a nearly empty account 1 is left before a turn", async () => {
+  const resetsAt = Math.ceil(Date.now() / 1000) + 7_200;
+  const reading = (used: number) => ({ status: "allowed", rateLimitType: "five_hour", resetsAt,
+    unifiedWindows: { five_hour: { utilization: used, resetsAt }, seven_day: { utilization: 0.2, resetsAt: resetsAt + 86_400 } } });
+  await withBatteryFixture({ sessions: true, planOn: "MAKES_A_PLAN", firstRateLimit: reading(0.97), secondRateLimit: reading(0.2) }, async (fixture) => {
+    const seed = await batteryBot(fixture, "Battery seed");
+    await fixture.api("PATCH", `/api/bots/${seed.bot.id}/tasks/${seed.threadId}`, { modelSelection: { ...FIRST, instanceId: "claude-two" }, updateBotDefault: true });
+    await seed.send("SEEDS_ACCOUNT_TWO_15C");
+    await seed.settled((rows) => lastReply(rows)?.text === "hello from account 2");
+    const chat = await batteryBot(fixture, "Battery planner");
+    await chat.send("MAKES_A_PLAN_15D");
+    await chat.settled((rows) => lastReply(rows)?.role === "bot");
+    await chat.send("NEXT_REQUEST_15E");
+    await chat.settled((rows) => lastReply(rows)?.text === "hello from account 2");
+    const moved = promptText(fixture.secondPrompts()[1]);
+    expect(moved).toContain("NEXT_REQUEST_15E");
+    expect(moved).toContain(PLAN_EARLIER);
+  });
+}, 90_000);
+
+it("leaves out a plan from two messages ago when a limit moves the chat", async () => {
+  await withBatteryFixture({ sessions: true, planOn: "MAKES_A_PLAN" }, async (fixture) => {
+    const chat = await batteryBot(fixture, "Battery old plan");
+    await chat.send("MAKES_A_PLAN_15F");
+    await chat.settled((rows) => lastReply(rows)?.role === "bot");
+    await chat.send("SOMETHING_ELSE_15G");
+    await chat.settled((rows) => repliesAfter(rows, "SOMETHING_ELSE_15G").length > 0);
+    writeFileSync(fixture.gate, "limited");
+    await chat.send("AND_ANOTHER_15H");
+    await chat.settled((rows) => lastReply(rows)?.text === "hello from account 2");
+    expect(fixture.secondPrompts()).toHaveLength(1);
+    expect(promptText(fixture.secondPrompts()[0])).not.toContain("plan list");
+  });
+}, 90_000);
+
+it("hands account 2 the plan list after a restart, when the move was already recorded", async () => {
+  await withBatteryFixture({ sessions: true, gated: true, retryScale: 4, planOn: "CARRY_THIS_ON_2M" }, async (fixture) => {
+    const chat = await unstartable(fixture, "Battery restart plan");
+    await expect.poll(async () => waitingRows(await chat.messages()).length, { timeout: 30_000, interval: 100 }).toBe(1);
+    await fixture.api("PATCH", `/api/bots/${chat.bot.id}`, { computer: "off" });
+    await fixture.restart(() => {
+      const file = join(fixture.dataDir, "bots.json");
+      const bots = JSON.parse(readFileSync(file, "utf8"));
+      for (const task of bots.find((bot: any) => bot.id === chat.bot.id).tasks) task.lastInstanceId = "claude-two";
+      writeFileSync(file, JSON.stringify(bots));
+    });
+    await chat.settled((rows) => lastReply(rows)?.text === "hello from account 2");
+    expect(fixture.secondPrompts()).toHaveLength(1);
+    expect(promptText(fixture.secondPrompts()[0])).toContain(PLAN_HANDED);
+  });
+}, 90_000);
+
+it("leaves a nearly empty account a dog was given by default, and stays on one the person switched to", async () => {
+  const resetsAt = Math.ceil(Date.now() / 1000) + 7_200;
+  const reading = (used: number) => ({ status: "allowed", rateLimitType: "five_hour", resetsAt,
+    unifiedWindows: { five_hour: { utilization: used, resetsAt }, seven_day: { utilization: 0.2, resetsAt: resetsAt + 86_400 } } });
+  await withBatteryFixture({ firstRateLimit: reading(0.97), secondRateLimit: reading(0.2) }, async (fixture) => {
+    const filled = await batteryBot(fixture, "Battery filled in");
+    const picked = await batteryBot(fixture, "Battery picked");
+    const seed = await batteryBot(fixture, "Battery seed");
+    const switchTo = (chat: typeof filled, selection: Record<string, unknown>) =>
+      fixture.api("PATCH", `/api/bots/${chat.bot.id}/tasks/${chat.threadId}`, { modelSelection: selection, updateBotDefault: true });
+    await switchTo(seed, { ...FIRST, instanceId: "claude-two" });
+    await seed.send("SEEDS_ACCOUNT_TWO_14A");
+    await seed.settled((rows) => lastReply(rows)?.text === "hello from account 2");
+    await filled.send("SEEDS_ACCOUNT_ONE_14B");
+    await filled.settled((rows) => lastReply(rows)?.role === "bot");
+    await switchTo(picked, { ...FIRST, instanceId: "claude-two" });
+    await switchTo(picked, FIRST);
+    await switchTo(filled, { ...FIRST, effort: "low" });
+
+    await filled.send("FILLED_IN_14C");
+    await filled.settled((rows) => lastReply(rows)?.text === "hello from account 2");
+    await picked.send("PICKED_BY_HAND_14D");
+    await picked.settled((rows) => lastReply(rows)?.role === "bot");
+
+    const sent = (prompts: any[]) => prompts.map(promptText).join("\n");
+    expect(sent(fixture.secondPrompts())).toContain("FILLED_IN_14C");
+    expect(sent(fixture.firstPrompts())).toContain("PICKED_BY_HAND_14D");
+    expect(sent(fixture.secondPrompts())).not.toContain("PICKED_BY_HAND_14D");
+    expect((await picked.messages()).filter((row) => row.tool?.name?.includes("nearly out of usage"))).toEqual([]);
   });
 }, 120_000);
 
@@ -954,6 +1072,26 @@ it.each([false, true])("continues a room member automatically, including an all-
       .findLast((row) => row.threadId === group.threadId && row.instanceId === "claude-two")?.execution, { timeout: 10_000 })
       .toMatchObject({ selected: FIRST, dispatched: { instanceId: "claude-two", model: FIRST.model }, verification: "unverified" });
     expect(promptText(fixture.secondPrompts()[0])).toContain("without redoing finished work");
+  });
+}, 90_000);
+
+it("hands a room member moved by a limit no plan list, so never another dog's", async () => {
+  await withBatteryFixture({ chiefPlanOn: "SPLIT_ROOM_REQUEST" }, async (fixture) => {
+    const ada = await batteryBot(fixture, "Ada");
+    const bo = await batteryBot(fixture, "Bo");
+    await fixture.api("PATCH", `/api/bots/${ada.bot.id}/tasks/${ada.threadId}`, { modelSelection: { ...FIRST, instanceId: "chief-account" }, updateBotDefault: true });
+    const { group } = await fixture.api("POST", "/api/groups", {
+      name: "Split room", memberIds: [ada.bot.id, bo.bot.id], setup: { bulletin: "", defaultResponder: { kind: "member", botId: ada.bot.id } },
+    });
+    writeFileSync(fixture.gate, "limited");
+    await fixture.api("POST", `/api/groups/${group.id}/messages`, { text: "@Ada @Bo Ada writes and sends the report. Bo only checks the prices. SPLIT_ROOM_REQUEST" });
+    await expect.poll(() => fixture.secondPrompts().length, { timeout: 30_000 }).toBe(1);
+    expect(readFileSync(join(fixture.dataDir, "dog-plans.json"), "utf8")).toContain("write the report");
+    const moved = promptText(fixture.secondPrompts()[0]);
+    expect(moved).toContain("SPLIT_ROOM_REQUEST");
+    expect(moved).toContain("without redoing finished work");
+    expect(moved).not.toContain("plan list");
+    expect(moved).not.toContain("write the report");
   });
 }, 90_000);
 

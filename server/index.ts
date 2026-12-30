@@ -73,7 +73,7 @@ import type { AlwaysAllowedItem, AlwaysAllowedList } from "../shared/lasting-all
 import { VAULT_ALLOW_PREFIX } from "../shared/vault.ts";
 import type { CommandAllowlistResponse } from "../shared/command-allowlist.ts";
 import { updateClaudeCli } from "./claude-update.ts";
-import { configuredAccountDirectory, assertSeparateClaudeAccount, claudeAccountInfo, createClaudeAccountSchema, instanceSettingsSchema, newClaudeAccount } from "./claude-accounts.ts";
+import { accountDirectory, configuredAccountDirectory, assertSeparateClaudeAccount, claudeAccountInfo, createClaudeAccountSchema, instanceSettingsSchema, newClaudeAccount } from "./claude-accounts.ts";
 import { providerIconPatchSchema, withInstanceIcon } from "./provider-icon.ts";
 import { providerIconError } from "../shared/provider-icon.ts";
 import {
@@ -172,7 +172,7 @@ import { openUnansweredCommands } from "./laterdog/unanswered-commands.ts";
 import { createScreenChecks } from "./laterdog/screen-checks.ts";
 import { controlEpoch, modelSight } from "./laterdog/settled-screen.ts";
 import { ComputerJobs, JOB_CHECK_MS } from "./laterdog/computer-jobs.ts";
-import { handoffWait, handoffWorkDone, olderWorkFields } from "./laterdog/chat-work.ts";
+import { errandForCommand, errandOver, handoffWait, olderWorkFields, runningErrand } from "./laterdog/chat-work.ts";
 import { createJobStop } from "./laterdog/stop-computer-jobs.ts";
 import { createStopAllRoute, stopChildren, type ChildStopHost, type StopReport } from "./laterdog/stop-children.ts";
 import { createJobWake, fromPerson } from "./laterdog/job-wake.ts";
@@ -181,7 +181,7 @@ import { letterWakeGate, markNotWoken, routineWakeGate, settleRoutineGate, shado
 import { answerInWords, answerOnCard, createTapLabels, tapLabelsDir, tapQuestion } from "./laterdog/tap-labels.ts";
 import { createMorningCheck, waitsForAnswer, LOW_DISK_BYTES, MORNING_CHECK_TICK_MS, MORNING_NOTE_ANSWER, type MorningFacts } from "./laterdog/morning-check.ts";
 import { createHelperPulse, lastHeardAt, PULSE_LOOKBACK_MS } from "./laterdog/helper-pulse.ts";
-import { readHelpers, runningHelpers } from "./laterdog/helper-report.ts";
+import { helperFromBeforeStillWorking, readHelpers, runningHelpers } from "./laterdog/helper-report.ts";
 import { createHelperStatusRoute } from "./routes/helper-status.ts";
 import { waitCapMs } from "./laterdog/run-wait.ts";
 import { CONTEXT_CARRY_TRIES, ContextCarryOn, START_FRESH_NOTE, STARTING_FRESH_LINE, afterCompaction, startFreshTool } from "./laterdog/compaction-continue.ts";
@@ -496,7 +496,7 @@ import { CloudHold } from "./laterdog/cloud-hold.ts";
 import { createCloudHoldRoutes } from "./laterdog/cloud-hold-http.ts";
 import { RESTART_EXIT_CODE } from "./restart.ts";
 import { holdIncludedServices, voiceCredential } from "./included-services.ts";
-import type { ProviderInstance } from "./contracts.ts";
+import type { InstanceConfig, ProviderInstance } from "./contracts.ts";
 import { readyToRun, selectDefaultModelSelection, withNewBotEffort } from "./default-model-selection.ts";
 import type { ThreadEngine } from "./thread-model.ts";
 import { threadGivesWay, turnSelectionFor, type TurnSelectionInput } from "./laterdog/turn-selection.ts";
@@ -591,6 +591,7 @@ import { keepSkillsPrompts, skillsCall, skillsPromptReady } from "./skills-threa
 import type { SkillPackageStamp } from "./skills.ts";
 import { prepareTurnFolders } from "./laterdog/turn-folders.ts";
 import { homeAvailableBytes } from "./laterdog/home-memory.ts";
+import { carryEngineNotes } from "./laterdog/carry-engine-notes.ts";
 import { warmRecipeKey, warmRecipes } from "./laterdog/warm-recipes.ts";
 import { knownMemory, promptMemory } from "./laterdog/memory-prompt-snapshot.ts";
 import { SearchUnavailable } from "./message-search-worker.ts";
@@ -861,7 +862,7 @@ import { createStreamWatchRoutes } from "./routes/stream-watch.ts";
 import { createReactRoute } from "./routes/react.ts";
 import { createSendMessageRoute } from "./routes/send-message.ts";
 import { createPlanRoute, PLAN_CALLER_WAIT_MS } from "./routes/dog-plan.ts";
-import { enginePlans, forgetDeletedChats, PlanStore } from "./laterdog/dog-plan.ts";
+import { enginePlans, forgetDeletedChats, planNote, PlanStore } from "./laterdog/dog-plan.ts";
 import { FinishedPlans, planDoneDetail, planJustFinished } from "./laterdog/plan-finish.ts";
 import type { PlanItem } from "../shared/dog-plan.ts";
 import {
@@ -938,7 +939,7 @@ import { forgetAccountFolder } from "./laterdog/account-folder.ts";
 import { newChatGptAccount } from "./laterdog/chatgpt-accounts.ts";
 import { createGeminiKeyAccountSchema, newAntigravityAccount, newGeminiKeyAccount } from "./laterdog/google-accounts.ts";
 import {
-  AccountBattery, BATTERY_DRIVERS, SETUP_STOP, earlierTrouble, foldedTroubleTool, troubleKind, percentLeft, CONTINUE_AFTER_SWITCH, CONTINUE_AFTER_RESET, carryOnNotice, checkBatteryConfig, crossEngineNotice, googleKeyUse, limitRowToReplace, planResetAt, recharges, selectionOnAccount, switchNotice, withoutAccount,
+  AccountBattery, BATTERY_DRIVERS, SETUP_STOP, earlierTrouble, foldedTroubleTool, troubleKind, percentLeft, CONTINUE_AFTER_SWITCH, CONTINUE_AFTER_RESET, noteForResumedSession, carryOnNotice, checkBatteryConfig, crossEngineNotice, googleKeyUse, limitRowToReplace, planResetAt, recharges, selectionOnAccount, switchNotice, withoutAccount,
   type BatteryAccount, type BatteryRerun, type BatteryTurn,
 } from "./laterdog/account-battery.ts";
 import { carriesOn, carryOnAfterReset, type CarryOnInput, type CarryOnRows } from "./laterdog/carry-on.ts";
@@ -1029,7 +1030,7 @@ import { createAnsweredWithout } from "./laterdog/answered-without.ts";
 import { createStallWatch, handoffWorking, NO_PROGRESS_MS, STALL_LOOKBACK_MS, stallWatchMode, type StallFacts } from "./laterdog/stall-watch.ts";
 import { ownerHome } from "./laterdog/owner-home.ts";
 import { beginStart } from "./laterdog/safe-mode.ts";
-import { channelReplyCutLine, createInflightTurns, fileInflightLedger, PICKUP_RETRY_FOR_MS, pickUpAfterRestart as pickUpTurnsAfterRestart, turnCause, type InflightLedger, type InflightTurn, type RestartPickupHost, type TurnCause } from "./laterdog/restart-pickup.ts";
+import { channelReplyCutLine, createInflightTurns, fileInflightLedger, helpersNotice, helpersStoppedLine, PICKUP_RETRY_FOR_MS, pickUpAfterRestart as pickUpTurnsAfterRestart, sayUnpickedHelpers, turnCause, type InflightLedger, type InflightTurn, type RestartPickupHost, type TurnCause } from "./laterdog/restart-pickup.ts";
 import { createChannelRounds, fileChannelRounds, resumeChannelRounds, type ChannelResume, type ChannelRoundHost } from "./laterdog/channel-rounds.ts";
 import { createPickupStops, keepsNewerTurn, persistPickupStop } from "./laterdog/pickup-stops.ts";
 import { firstEngine, hasNoModel } from "./laterdog/first-engine.ts";
@@ -1834,6 +1835,7 @@ const accountBattery = new AccountBattery({
   accounts: batteryAccounts,
   preferred: (threadId) => threadId ? batteryThreadBot(threadId)?.fallback : undefined,
   pinned: (threadId) => batteryThreadBot(threadId)?.accountPinned === true,
+  owner: (threadId) => batteryThreadBot(threadId)?.id,
   file: join(DATA_DIR, "account-battery.json"),
   planReset: async (instanceId, kind) => {
     const account = planAccountsFromInstances(instanceConfigs(cfg)).find((candidate) => candidate.id === instanceId);
@@ -1875,7 +1877,7 @@ function batteryAccounts(): BatteryAccount[] {
 }
 function onBatteryAccount<T extends BotRecord | null | undefined>(bot: T, threadId?: string): T {
   if (!bot || !accountBattery.routes(threadId)) return bot;
-  const modelSelection = accountBattery.route(bot.modelSelection, batteryAccounts(), threadId, { preferred: bot.fallback, pinned: bot.accountPinned === true });
+  const modelSelection = accountBattery.route(bot.modelSelection, batteryAccounts(), threadId, { id: bot.id, preferred: bot.fallback, pinned: bot.accountPinned === true });
   return modelSelection === bot.modelSelection ? bot : { ...bot, modelSelection };
 }
 const groupBatteryTurns = new Map<string, { botId: string; generation: string; selection: ModelSelection; pending: boolean }>();
@@ -4910,6 +4912,12 @@ const recordPlan = (threadId: string, items: PlanItem[], botId?: string) => {
 };
 const engineForks = new EngineForks(join(DATA_DIR, "engine-forks.json"));
 const planAnchor = (threadId: string) => store.activePath(threadId).findLast(isPersonText)?.id;
+const carriedPlanNote = (threadId: string, requestId?: string, sameTurn: readonly string[] = []) => {
+  const anchorId = dogPlans.anchorOf(threadId);
+  const personIds = store.activePath(threadId).filter(isPersonText).map((message) => message.id)
+    .filter((id) => id === requestId || id === anchorId || !sameTurn.includes(id));
+  return planNote(dogPlans.get(threadId)?.items, anchorId, personIds, requestId);
+};
 const markRewound = (botId: string, threadId: string) => {
   store.patchTask(botId, threadId, { rewound: true });
   const kept = new Set(store.activePath(threadId).map((message) => message.id));
@@ -5718,6 +5726,10 @@ const roomHandoffs = new RoomHandoffs(join(DATA_DIR, "room-handoffs.json"), {
   needsYou: (node) => syncDelegatedNeedsYou(node),
   longWork: handoffLongWork,
   resumable: (node) => ownersToResume(node.threadId),
+  helpersLost: (node) => {
+    const name = store.bot(node.botId)?.name;
+    if (name && store.taskByThread(node.botId, node.threadId)) store.appendMessage(node.threadId, helpersNotice(helpersStoppedLine(name)));
+  },
   continued: (old, _root, end) => handoffLine(old, autoContinuedLine(end, roomHandoffLimits(cfg).idleMs)),
   validate: (node, parent) => {
     const sender = parent ? store.bot(parent.botId) : undefined;
@@ -5825,7 +5837,7 @@ const roomHandoffs = new RoomHandoffs(join(DATA_DIR, "room-handoffs.json"), {
       store.appendMessage(node.threadId, { role: "bot", kind: "activity",
         tool: { name: digestLine([node, ...letters].map(letter => store.bot(roomHandoffs.senderOf(letter) ?? "")?.name ?? "A teammate")), ok: true } });
     }
-    if (coordinationWakeSkipped(node, resumed, Boolean(group) || letters.length > 0)) return Promise.resolve({ ok: true, text: "" });
+    if (coordinationWakeSkipped(node, resumed, Boolean(group) || letters.length > 0 || Boolean(node.cutHelpers))) return Promise.resolve({ ok: true, text: "" });
     markInternalTurn(node.threadId);
     const settledFrom = resumed ? roomHandoffs.claimSettledRow(node) : undefined;
     if (settledFrom) {
@@ -6847,7 +6859,7 @@ const screenChecks = createScreenChecks(({ botId, ...fields }) => noteDiagnostic
 const watchesInputs = (botId: string) => settledInputsEnabled(cfg) && (computersSelected() || screenOnBox(botId));
 const helperBoard = new HelperBoard();
 const nativeRunStore = new NativeRunStore(nativeRunDatabase);
-const helpersCutByRestart = nativeRunStore.recoverInterrupted();
+const helpersCutByRestart = roomHandoffs.keepCutHelpers(nativeRunStore.recoverInterrupted(), (threadId) => store.activePath(threadId));
 const nativeRunPublisher = new NativeRunPublisher(run => broadcast({ kind: "native.run.updated", threadId: run.threadId, run }));
 const nativeRuns = new NativeRunProjector(nativeRunStore, run => nativeRunPublisher.publish(run), threadId => {
   const bot = store.botByThread(threadId);
@@ -7018,7 +7030,7 @@ statusLines.foldLeftovers();
 compactionLive.foldLeftovers();
 let companyShutdown = false;
 const inflightTurns = createInflightTurns(objectSlotsLedger(fileInflightLedger(join(DATA_DIR, "turns-running.json"))), { stopping: () => companyShutdown });
-inflightTurns.keepHelpers(helpersCutByRestart);
+inflightTurns.keepHelpers(new Map([...helpersCutByRestart].map(([threadId, helpers]) => [threadId, helpers.map((helper) => helper.label)])));
 const channelRounds = createChannelRounds(fileChannelRounds(join(DATA_DIR, "channel-rounds.json")), { stopping: () => companyShutdown });
 let pickingUpAfterRestart = true;
 const awaitingPickup = new Set<string>();
@@ -7083,6 +7095,7 @@ const restartPickupHost: RestartPickupHost = {
   },
   halted: () => companyShutdown,
   coordinated: (threadId, since) => roomHandoffs.resumesItself(threadId, since),
+  errandSince: (threadId) => roomHandoffs.errandSince(threadId),
   path: (threadId) => store.activePath(threadId),
   dog: (threadId) => {
     const bot = store.botByThread(threadId);
@@ -7128,10 +7141,8 @@ const jobWake = createJobWake(computerJobs, {
     !usageStranded(threadId) && teammateCanRun(botId, threadId) && !store.hasPendingRequest(threadId) && !delegatedNeedsYou(threadId) &&
     !waitingOnPerson(threadId) && store.taskByThread(botId, threadId)?.activity !== "waiting-on-you",
   path: (threadId) => store.activePath(threadId),
-  handoffDone: (threadId) => {
-    const at = store.activePath(threadId).findLast((message) => message.role === "user")?.at;
-    return handoffWorkDone(threadId, roomHandoffs.nodes.values(), at);
-  },
+  errandOver: (job) => errandOver(job, roomHandoffs.nodes, store.activePath(job.threadId)),
+  turnErrand: (threadId) => runningErrand(threadId, roomHandoffs.nodes.values())?.id,
   request: (threadId) => store.activePath(threadId).findLast((message) => message.role === "user")?.id,
   append: (threadId, message) => store.appendMessage(threadId, message),
   start: (botId, threadId, prompt, requestMessageId, jobs) => journaledWake({ source: "job", botId, threadId, trigger: "computer", rule: "result-waited-for" },
@@ -8587,8 +8598,16 @@ function runningTurnInstance(bot: BotRecord | null | undefined, threadId: string
   return runningTurnEngines.get(threadId) ?? (bot ? registry.get(bot.modelSelection.instanceId) : null);
 }
 
-function followAccountPick(threadId: string, after: ModelSelection): void {
+function noteAccountPick(keys: string[], from: ModelSelection, sent: unknown, to: ModelSelection): void {
+  const tapped = (sent as { accountByHand?: unknown } | undefined)?.accountByHand === true;
+  const switched = to.instanceId !== from.instanceId &&
+    registry.cliTarget(to.instanceId)?.driverKind === registry.cliTarget(from.instanceId)?.driverKind;
+  if (tapped || switched) accountBattery.notePick(keys, to.instanceId);
+}
+
+function followAccountPick(threadId: string, after: ModelSelection, person?: { from: ModelSelection; sent: unknown; dogId?: string }): void {
   accountBattery.pin(threadId, after.instanceId);
+  if (person) noteAccountPick(person.dogId ? [threadId, person.dogId] : [threadId], person.from, person.sent, after);
 }
 
 function providerTransitionForTurn(
@@ -9763,6 +9782,41 @@ function directContext(bot: BotRecord, threadId: string, messages: Message[]): C
   }));
 }
 
+async function carryOldEngineNotes(): Promise<void> {
+  const claudeDirs: string[] = [];
+  const codexHomes: string[] = [];
+  const entries: InstanceConfig[] = [{ driver: "claudeAgent" }, { driver: "codex" }, ...Object.values(instanceConfigs(cfg))];
+  for (const entry of entries) {
+    if (entry.driver === "claudeAgent") {
+      try { claudeDirs.push(accountDirectory(entry)); } catch {}
+    } else if (entry.driver === "codex") {
+      const home = codexHome({ ...process.env, ...entry.environment });
+      if (home) codexHomes.push(home);
+    }
+  }
+  const sharedFolders = store.groups.flatMap((group) => [group.cwd, group.pinnedCwd, ...(group.tasks ?? []).map((task) => task.pinnedCwd)]);
+  const dogs = store.bots.map((bot) => {
+    const tasks = store.tasks(bot.id);
+    const chats = CLOUD_HOME ? tasks.filter((task) => cloudOwnerOnlyThread(task.threadId)) : tasks;
+    sharedFolders.push(...tasks.filter((task) => !chats.includes(task)).map((task) => task.cwd ?? bot.cwd));
+    return {
+      id: bot.id,
+      keepsMemory: bot.memoryEnabled !== false,
+      folders: [bot.cwd, ...tasks.map((task) => task.cwd)],
+      chats: chats.map((task) => task.threadId),
+    };
+  });
+  await carryEngineNotes({
+    dataDir: DATA_DIR,
+    home: process.env.HOME || homedir(),
+    claudeDirs,
+    codexHomes,
+    dogs,
+    sharedFolders,
+    ready: async (botId) => !mountedFoldersActive() || Boolean(await mountedFolderGate.answers(workspaceDir(botId))),
+  });
+}
+
 function claudeConfigDirOf(instanceId: string): string | undefined {
   const plan = planAccountsFromInstances(instanceConfigs(cfg)).find((account) => account.id === instanceId && account.driver === "claude");
   if (!plan) return undefined;
@@ -10737,6 +10791,7 @@ async function startTurn(
         if (!readiness.ready) throw new Error(readiness.reason ?? "The cloud computer is not ready");
       }
       turnPhases.mark(threadId, "saved logs");
+      const lastRanOn = store.taskByThread(bot.id, threadId)?.lastInstanceId;
       await carrySessionAcross(bot.id, threadId, instance);
       await compactConversation({ bot, threadId, generation: dispatchClaimId, instance, model,
         excludedIds: new Set([userMessage.id, ...(opts?.excludeMessageIds ?? [])]), manual: opts?.compactOnly === true, idle: opts?.compactOnly === "idle" });
@@ -10808,11 +10863,12 @@ async function startTurn(
       const skillAuthoring = skillAuthoringEnabled(cfg) && agentsMounted;
       const heldFyis = unreadFyis(activeMessages);
       for (const note of heldFyis) store.patchMessage(threadId, note.id, { fyi: { ...note.fyi!, read: Date.now() } });
-      const userTurnText = withFyis(heldFyis, (name, text) => peerMessageText(name, text), promptWithReply(
+      const movedAccount = text.startsWith(CONTINUE_AFTER_SWITCH) || Boolean(lastRanOn) && !externalContextMarker && lastRanOn !== instanceId;
+      const userTurnText = [withFyis(heldFyis, (name, text) => peerMessageText(name, text), promptWithReply(
         bot.computer === "cloud" ? computerAttachmentNote(providerText, ATTACHMENTS_DIR) : providerText,
         opts?.replyTo,
         cfg.profile?.name?.trim() || "User",
-      ));
+      )), movedAccount ? carriedPlanNote(threadId, requestMessageId, opts?.excludeMessageIds) : ""].filter(Boolean).join("\n\n");
       const keptForFork = rewound && !contextReset && !externalContextMarker
         ? engineForks.pointFor(threadId, instanceId, activeMessages.filter((m) => !skipTranscript.has(m.id))) : undefined;
       const forking = keptForFork && await instance.adapter.forksAtPoint?.().catch(() => false) === true ? keptForFork : undefined;
@@ -10841,7 +10897,7 @@ async function startTurn(
         const windowIds = forking ? contextOrder.filter((id) => !skipTranscript.has(id)) : selection.representedIds;
         return {
           rebuilt: !forking && replayed.turnText !== userTurnText,
-          turnText: withUnseenMessages(unseenBlock, contextTurnText),
+          turnText: withUnseenMessages(unseenBlock, resumeCursor === undefined ? contextTurnText : noteForResumedSession(contextTurnText)),
           resumeCursor, sessionReset: !resume, recoveryText, recoveryIsReplay, fork: forking,
           handoff: strictResume ? {
             botId: bot.id, instanceId, config, resumeCursor: typeof resumeCursor === "string" ? resumeCursor : undefined,
@@ -14944,7 +15000,7 @@ async function reloadProviders() {
   drainSecretResumes();
   drainTakeoverResumes();
   if (direct.length) {
-    void pickUpTurnsAfterRestart({ ...restartPickupHost, coordinated: undefined }, direct.map(({ botId, threadId }) => ({ since: 0, ...running.get(threadId), botId, threadId })), "settings")
+    void pickUpTurnsAfterRestart({ ...restartPickupHost, coordinated: undefined, errandSince: undefined }, direct.map(({ botId, threadId }) => ({ since: 0, ...running.get(threadId), botId, threadId })), "settings")
       .catch((error) => console.error("[settings pickup]", error));
   }
 }
@@ -15864,6 +15920,8 @@ INTERNAL_ROUTES.push(createComputerRunRoute({
   runs: computerRuns,
   commands: (botId) => unansweredCommands.for(botId),
   jobs: computerJobs, stopJob: stopJobs,
+  errand: (threadId, capability) => errandForCommand(threadId, roomHandoffs.nodes.values(), (capability as InternalCapability).roomHandoffId,
+    (startedAt) => nativeRunDatabase.read((database) => helperFromBeforeStillWorking(database, threadId, startedAt))),
   attachments: (box, _botId, threadId, command) => carryAttachments(command, chatAttachments(threadId, async () => box)),
   ...(Number(process.env.LATERDOG_COMPUTER_RUN_WAIT_MS) > 0 ? { windowMs: Number(process.env.LATERDOG_COMPUTER_RUN_WAIT_MS) } : {}),
   computer: boat.heavyRunBox,
@@ -20501,6 +20559,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise
           (freshBrowserBot.busy || browserRuntime.heldBy(currentBrowserSession(freshBrowserBot.id, freshBrowserBot.browserProfile)))) {
         return json(res, 409, { error: "Stop the dog and release browser control before changing its profile." });
       }
+      const selectionBefore = existingBot?.modelSelection;
       if (body.cwd !== undefined) await selectProjects(cloudOwnerSession(auth), [{subject:"dog:"+m[1],cwd:patch.cwd as string | undefined,members:[m[1]]}]);
       if (profile.patch.soul !== undefined) {
         const runtimePatch = { ...patch };
@@ -20511,6 +20570,9 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise
         bot = store.patchBot(m[1], patch);
       }
       if (!bot) return json(res, 404, { error: "no such bot" });
+      if (normalizedSelection && selectionBefore && !auth.localTools && !(auth.kind === "loopback" && auth.trust === "service")) {
+        noteAccountPick([m[1]], selectionBefore, rawSelection, normalizedSelection);
+      }
       if (body.memoryUpkeep === false || body.memoryEnabled === false) memoryUpkeep.dropBot(bot.id);
       if (computerSpecified && requestedComputer !== undefined) store.clearAutoSurfacePins(m[1], requestedComputer);
       if (normalizedSelection && selectedTask) {
@@ -21662,12 +21724,15 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise
         }, patch.modelSelection, body.updateBotDefault === true, body.resetApprovalToAsk === true, body.requireAvailableModel === true);
         if (!checked.ok) return json(res, checked.status, { error: checked.error });
       }
+      const selectionBefore = current.modelSelection;
       const task = patch.modelSelection
         ? store.switchTaskModel(m[1], m[2], patch.modelSelection, body.updateBotDefault === true, body.resetApprovalToAsk === true,
           { ...patch, ...hostedModels?.resetTask(current.modelSelection, patch.modelSelection),
             ownerModelSelection: !auth.localTools && (auth.kind === "loopback" ? auth.trust !== "service" : cloudOwnerSession(auth)) ? patch.modelSelection : undefined })!
         : store.patchTask(m[1], m[2], patch)!;
-      if (patch.modelSelection) followAccountPick(m[2], patch.modelSelection);
+      if (patch.modelSelection) followAccountPick(m[2], patch.modelSelection, !auth.localTools && !(auth.kind === "loopback" && auth.trust === "service")
+        ? { from: selectionBefore, sent: body.modelSelection, ...(body.updateBotDefault === true ? { dogId: m[1] } : {}) }
+        : undefined);
       return json(res, 200, { task: wireTask(task, store.bot(m[1])!.modelSelection), bot: publicBot(store.bot(m[1])!) });
     }
     if (m && method === "DELETE") {
@@ -24061,6 +24126,7 @@ try {
   if (movedAutoPins) console.log(`Works on: moved ${movedAutoPins} auto-pinned thread(s) to their bot's current Works on`);
 }
 
+if (!safeMode.active) await carryOldEngineNotes().catch((error) => console.warn(`[engine notes] ${error instanceof Error ? error.message : String(error)}`));
 startPhases.mark("boot", "interrupted work restored");
 server.listen(PORT, "127.0.0.1", async () => {
   startPhases.end("boot", "listening");
@@ -24083,6 +24149,18 @@ server.listen(PORT, "127.0.0.1", async () => {
     if (rounds.some((round) => round.threadId === turn.threadId && (round.botIds?.includes(turn.botId) ?? true))) inflightTurns.settle(turn.threadId);
     else sayChannelReplyCut(turn);
   }
+  sayUnpickedHelpers(helpersCutByRestart.keys(), {
+    pickedUp: (threadId) => inflightTurns.waitsForPickup(threadId) || routines!.rerunsCutTurn(threadId),
+    chat: (threadId) => {
+      if (!store.groupByThread(threadId)) {
+        const bot = store.botByThread(threadId);
+        return bot ? { channel: false, name: bot.name } : null;
+      }
+      const speaker = leftover.find((turn) => turn.channel && turn.threadId === threadId)?.botId;
+      return { channel: true, name: speaker ? store.bot(speaker)?.name : undefined };
+    },
+    append: restartPickupHost.append,
+  });
   let directPickupsStarted = () => {};
   resumeChannelRounds(channelRoundHost(new Promise<void>((resolve) => { directPickupsStarted = resolve; })), channelRounds, rounds);
   followupsReady = true;
