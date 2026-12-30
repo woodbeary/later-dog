@@ -2,7 +2,7 @@
 
 ## 0.3.54 — 2026-12-29
 
-- **A hard restart no longer locks later.dog out,** from this version on. If your Mac restarted without quitting the app and had taken another network name, later.dog said its data folder belonged to another machine and would not start. If that message is already showing, delete the file it names once.
+- **A hard restart no longer locks later.dog out,** from this version on. If your Mac restarted without quitting the app and had taken another network name, later.dog said its data folder belonged to another machine and would not start. If that message is already showing, delete the file it names and start again. It may then name a second file; delete that one too.
 - **Dogs carry on when work is cut short.** Helpers survive a restart, a dog is told when its computer restarted under a command, a job stopped at its time limit is no longer taken as your own stop, and a dog carries on when its account runs out while a helper is still working.
 - **Dogs get each other's answers.** A busy dog answers another dog at once and never passes on an unfinished round, and those answers fold into one line in the chat.
 - **A new model or account shows at once,** also while the old turn is still running, and an idle chat names the account it will really use.
