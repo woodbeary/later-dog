@@ -1,3 +1,4 @@
+import { EDGE_SAVED_COPY_HEADER } from "@/lib/held-thread-check";
 import { statusFallback } from "@/lib/plain-client-error";
 import { HOME_WAKE_WORDS, WAKE_LIMIT_MS, WAKE_TOO_LONG, homeWake, retryAfterMs, wakeDelayMs, type HomeWake } from "../../shared/home-wake";
 
@@ -16,7 +17,7 @@ export class ApiError extends Error {
   }
 }
 
-export type ApiInit = RequestInit & { timeoutMs?: number; rideWake?: boolean };
+export type ApiInit = RequestInit & { timeoutMs?: number; rideWake?: boolean; onSavedCopy?: () => void };
 
 const sleepUnlessAborted = (ms: number, signal: AbortSignal | null | undefined) =>
   new Promise<void>((resolve, reject) => {
@@ -33,7 +34,7 @@ const sleepUnlessAborted = (ms: number, signal: AbortSignal | null | undefined) 
   });
 
 export async function api<T = any>(path: string, init?: ApiInit): Promise<T> {
-  const { timeoutMs, signal, rideWake, ...rest } = init ?? {};
+  const { timeoutMs, signal, rideWake, onSavedCopy, ...rest } = init ?? {};
   const bounded = timeoutMs === undefined
     ? signal
     : signal
@@ -47,7 +48,10 @@ export async function api<T = any>(path: string, init?: ApiInit): Promise<T> {
       signal: bounded,
     });
     const body = await res.json().catch(() => ({}));
-    if (res.ok) return body;
+    if (res.ok) {
+      if (res.headers?.has?.(EDGE_SAVED_COPY_HEADER)) onSavedCopy?.();
+      return body;
+    }
     const wake = homeWake(res.status, res.headers);
     const waitMs = retryAfterMs(res.headers, body);
     if (wake && rideWake !== false && (rest.body == null || typeof rest.body === "string")) {

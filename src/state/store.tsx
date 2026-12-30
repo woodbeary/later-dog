@@ -50,6 +50,7 @@ import { announceAlwaysAllowedChange } from "@/lib/always-allowed-changes";
 import { personIsLooking, readWhenBack } from "@/lib/viewing";
 import { jevRoomRoutingOn } from "@/lib/group-routing";
 import { descendsFrom, newestTip } from "@/lib/leaf-follow";
+import { chatsOverSavedCopy, queuesOverSavedCopy, withSavedCopyRows } from "@/lib/saved-copy";
 import type { ComputerStart } from "@/lib/computer-start";
 import { answerResponse, dismissResponse } from "@/lib/card-answer";
 import { currentCall } from "@/lib/call";
@@ -213,6 +214,7 @@ export interface Message {
   mime?: string;
   at: number;
   parentId?: string | null;
+  gapParentId?: string;
   replyToId?: string;
   sendId?: string;
   held?: boolean;
@@ -500,7 +502,7 @@ export function visibleMessages(bot: Pick<Bot, "messages" | "activeLeafId">): Me
   let cur = byId.get(leafId);
   while (cur) {
     path.push(cur);
-    cur = cur.parentId ? byId.get(cur.parentId) : undefined;
+    cur = cur.parentId ? byId.get(cur.parentId) ?? byId.get(cur.gapParentId ?? "") : undefined;
   }
   return path.reverse();
 }
@@ -900,6 +902,24 @@ function replaceBotQueues(state: AppState, queues: AppState["pendingQueued"]): A
   return { ...state, pendingQueued, consumedQueueIds };
 }
 
+function withSavedSnapshot(state: AppState, action: Extract<Action, { type: "hydrate" }>): AppState {
+  const holdsChats = state.bots.length > 0 || state.groups.length > 0;
+  const bots = chatsOverSavedCopy(state.bots, action.bots);
+  const groups = chatsOverSavedCopy(state.groups, action.groups);
+  return reconcileSnapshotQueues({
+    ...state,
+    hydrated: true,
+    bots,
+    groups,
+    sections: holdsChats ? state.sections : (action.sections ?? []),
+    computerControl: holdsChats ? state.computerControl : action.computerControl,
+    selectedId: [...bots, ...groups].some((chat) => chat.id === state.selectedId) ? state.selectedId : (mainDogId(bots) ?? ""),
+    previewThreads: { ...state.previewThreads, ...action.previewThreads },
+    pendingQueued: queuesOverSavedCopy(state.pendingQueued, action.botQueuedMessages ?? {}, state.consumedQueueIds),
+    paneErrors: afterPaneRefresh(state.paneErrors, "chat"),
+  }, [...bots, ...groups]);
+}
+
 export type BotAnnouncement = Omit<Bot, "messages"> & { messages?: Message[] };
 
 export type Action =
@@ -912,6 +932,7 @@ export type Action =
       computerControl: Record<string, { held: boolean; helpReason: string | null }>;
       botQueuedMessages?: AppState["pendingQueued"];
       previewThreads?: Record<string, true>;
+      saved?: boolean;
     }
   | { type: "botQueues"; queues: AppState["pendingQueued"] }
   | { type: "sections"; sections: string[] }
@@ -981,7 +1002,7 @@ export type Action =
   | { type: "threadActive"; threadId: string; activeLeafId: string }
   | { type: "loadOlderMessages"; threadId: string }
   | { type: "olderMessages"; threadId: string; generation: number; messages: Message[]; hasMore: boolean }
-  | { type: "threadHydrated"; threadId: string; generation: number; messages: Message[]; hasMore: boolean; activeLeafId?: string | null }
+  | { type: "threadHydrated"; threadId: string; generation: number; messages: Message[]; hasMore: boolean; activeLeafId?: string | null; saved?: boolean }
   | { type: "answerCard"; botId: string; messageId: string; answer: string; threadId?: string; groupId?: string; sendId?: string }
   | { type: "cardAnswered"; botId: string; messageId: string; answer: string; groupId?: string }
   | { type: "cardAnswerFailed"; botId: string; messageId: string; groupId?: string }
@@ -1335,6 +1356,7 @@ function baseReducer(state: AppState, action: Action): AppState {
     case "closeTask":
       return reduceTaskView(state, action);
     case "hydrate": {
+      if (action.saved) return withSavedSnapshot(state, action);
       const known = (id: string) => action.bots.some((b) => b.id === id) || action.groups.some((g) => g.id === id);
       const selectedId =
         state.selectedId && known(state.selectedId) ? state.selectedId : (mainDogId(action.bots) ?? "");
@@ -1393,12 +1415,14 @@ function baseReducer(state: AppState, action: Action): AppState {
       if ((state.transcriptGeneration[action.threadId] ?? 0) !== action.generation) {
         return { ...state, previewThreads };
       }
-      const apply = <T extends { messages: Message[]; threadId: string; hasMore?: boolean; activeLeafId?: string | null }>(owner: T): T => ({
-        ...owner,
-        messages: mergeHydratedThread(owner.messages, action.messages),
-        hasMore: action.hasMore,
-        ...(action.activeLeafId !== undefined ? { activeLeafId: action.activeLeafId } : {}),
-      });
+      const apply = <T extends { messages: Message[]; threadId: string; hasMore?: boolean; activeLeafId?: string | null }>(owner: T): T => action.saved
+        ? withSavedCopyRows(owner, action)
+        : {
+          ...owner,
+          messages: mergeHydratedThread(owner.messages, action.messages),
+          hasMore: action.hasMore,
+          ...(action.activeLeafId !== undefined ? { activeLeafId: action.activeLeafId } : {}),
+        };
       return {
         ...state,
         previewThreads,
@@ -2338,6 +2362,13 @@ export function mergeHydratedThread(current: readonly Message[], fetched: readon
   return tail.length > 0 ? [...fetched, ...tail] : [...fetched];
 }
 
+async function botsFromHome(botId: string, signal?: AbortSignal): Promise<BotAnnouncement[]> {
+  let saved = false;
+  const { bots }: { bots: BotAnnouncement[] } = await api(botReconcilePath(botId), { signal, onSavedCopy: () => { saved = true; } });
+  if (saved) throw new Error("only a saved copy of the chat list answered");
+  return bots;
+}
+
 function withoutMessages(bot: BotAnnouncement): BotAnnouncement {
   const { messages: _messages, hasMore: _hasMore, ...meta } = bot;
   return meta;
@@ -2545,8 +2576,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     if (!threadId || hydratingThreads.has(threadId) || (!force && !stateRef.current.previewThreads[threadId])) return;
     hydratingThreads.add(threadId);
     const generation = stateRef.current.transcriptGeneration[threadId] ?? 0;
+    let saved = false;
     void api<{ messages?: Message[]; hasMore?: boolean; activeLeafId?: string | null }>(
       `/api/threads/${encodeURIComponent(threadId)}/messages?limit=${MESSAGE_PAGE_SIZE}`,
+      { onSavedCopy: () => { saved = true; } },
     )
       .then((page) => {
         if (!Array.isArray(page?.messages)) return;
@@ -2557,6 +2590,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           messages: page.messages,
           hasMore: Boolean(page.hasMore),
           activeLeafId: page.activeLeafId ?? null,
+          saved,
         });
       })
       .catch(() => {})
@@ -2570,8 +2604,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         send: (botId, patch, signal, currentBot) =>
           persistBotUpdate(botId, patch, signal, api, window.laterdog?.approvals, currentBot),
         reconcile: async (botId, signal) => {
-          const result: { bots: BotAnnouncement[] } = await api(botReconcilePath(botId), { signal });
-          const found = result.bots.find((candidate) => candidate.id === botId) ?? null;
+          const found = (await botsFromHome(botId, signal)).find((candidate) => candidate.id === botId) ?? null;
           return found ? withoutMessages(found) : null;
         },
         onAuthoritative: (bot, optimisticOverlay) => {
@@ -2696,9 +2729,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         reportError(error, shownPaneOr(stateRef.current, chatPane(threadId)));
         if (taskWrites.get(threadId) === pending) {
           pending.patch = {};
-          void api(botReconcilePath(botId)).then(({ bots }) => {
+          void botsFromHome(botId).then((bots) => {
             if (taskWrites.get(threadId) !== pending) return;
-            const bot = bots.find((candidate: Bot) => candidate.id === botId);
+            const bot = bots.find((candidate) => candidate.id === botId);
             if (bot) {
               rawDispatch({ type: "botPatched", bot: withTaskWrites(withoutMessages(bot)) });
               taskWrites.delete(threadId);
@@ -3415,17 +3448,20 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           (previous.restored || previous.previewThreads[previousSelected.threadId] || needsFullThread(previousSelected) || previousSelected.messages.length > SNAPSHOT_PREVIEW_MESSAGES)
           ? previousSelected.threadId
           : null;
+        let savedPage = false;
+        let saved = false;
         const prefetchPromise = prefetchThreadId
           ? api<{ messages?: Message[]; hasMore?: boolean; activeLeafId?: string | null }>(
               `/api/threads/${encodeURIComponent(prefetchThreadId)}/messages?limit=${MESSAGE_PAGE_SIZE}`,
+              { onSavedCopy: () => { savedPage = true; } },
             ).catch(() => null)
           : Promise.resolve(null);
         const [{ bots, groups, sections, computerControl, botQueuedMessages }, prefetched] = await Promise.all([
-          api(SNAPSHOT_PATH),
+          api(SNAPSHOT_PATH, { onSavedCopy: () => { saved = true; } }),
           prefetchPromise,
         ]);
         if (!alive) return;
-        const fullThread = prefetchThreadId && Array.isArray(prefetched?.messages) ? prefetched : null;
+        const fullThread = prefetchThreadId && Array.isArray(prefetched?.messages) && (saved || !savedPage) ? prefetched : null;
         const previewThreads: Record<string, true> = {};
         const hydratedBots: Bot[] = (bots ?? []).map((bot: Bot) => {
           if (fullThread && bot.threadId === prefetchThreadId) {
@@ -3449,6 +3485,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           computerControl: computerControl ?? {},
           botQueuedMessages,
           previewThreads,
+          saved,
         });
         const selectedId = previous.selectedId &&
           (hydratedBots.some((bot) => bot.id === previous.selectedId) || hydratedGroups.some((group) => group.id === previous.selectedId))

@@ -13,7 +13,14 @@ export function homeUpdateWarning(working: readonly string[]): string {
   return t("homeUpdate.body.many", { count: working.length });
 }
 
-export function HomeUpdateCard({ state, pending, failed, onRestart, onClose }: { state: HomeUpdateState; pending: boolean; failed: boolean; onRestart: () => void; onClose: () => void }) {
+export interface AlongsideUpdate {
+  title: string;
+  line: string;
+  warning: string | null;
+  install(): void;
+}
+
+export function HomeUpdateCard({ state, pending, failed, alongside, onRestart, onClose }: { state: HomeUpdateState; pending: boolean; failed: boolean; alongside?: AlongsideUpdate; onRestart: () => void; onClose: () => void }) {
   const busy = pending || state.restarting;
   return (
     <>
@@ -22,8 +29,10 @@ export function HomeUpdateCard({ state, pending, failed, onRestart, onClose }: {
           <ArrowDownToLine size={24} />
         </span>
         <div className="min-w-0 flex-1">
-          <h2 className="text-[15px] font-semibold leading-snug text-ink">{t("homeUpdate.title")}</h2>
+          <h2 className="text-[15px] font-semibold leading-snug text-ink">{alongside?.title ?? t("homeUpdate.title")}</h2>
           <p data-home-update-body className="mt-1 text-[13px] leading-snug text-ink-secondary">{failed ? t("homeUpdate.failed") : homeUpdateWarning(state.working)}</p>
+          {alongside && <p data-home-update-alongside className="mt-1 text-[13px] leading-snug text-ink-secondary">{alongside.line}</p>}
+          {alongside?.warning && <p className="mt-1 text-[12px] leading-snug text-warning">{alongside.warning}</p>}
         </div>
       </div>
       <div className="mt-4 flex justify-end gap-2 px-5 pb-5">
@@ -34,33 +43,35 @@ export function HomeUpdateCard({ state, pending, failed, onRestart, onClose }: {
         )}
         <button type="button" data-home-update-confirm disabled={busy} onClick={onRestart}
           className="flex items-center gap-1.5 rounded-full bg-update px-4 py-1.5 text-[13px] font-medium text-white hover:bg-update-hover disabled:cursor-default disabled:opacity-70">
-          {busy ? <><Loader2 size={13} className="animate-spin" /> {t("settings.updates.restartingShort")}</> : t("homeUpdate.restart")}
+          {busy ? <><Loader2 size={13} className="animate-spin" /> {t("settings.updates.restartingShort")}</> : alongside ? t("update.confirm.update") : t("homeUpdate.restart")}
         </button>
       </div>
     </>
   );
 }
 
-function HomeUpdateDialog({ dialogRef, store, state, onClose }: { dialogRef: RefObject<HTMLDivElement | null>; store: HomeUpdateStore; state: HomeUpdateState; onClose: () => void }) {
+function HomeUpdateDialog({ dialogRef, store, state, alongside, onClose }: { dialogRef: RefObject<HTMLDivElement | null>; store: HomeUpdateStore; state: HomeUpdateState; alongside?: AlongsideUpdate; onClose: () => void }) {
   const [pending, setPending] = useState(false);
   const [failed, setFailed] = useState(false);
   useModalDialog(dialogRef, onClose);
   const restart = () => {
     setPending(true);
     setFailed(false);
-    void store.restart().then((asked) => { setPending(false); setFailed(!asked); });
+    const asked = store.restart();
+    alongside?.install();
+    void asked.then((ok) => { setPending(false); setFailed(!ok); });
   };
   return createPortal(
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-6" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
-      <div ref={dialogRef} role="dialog" aria-modal="true" aria-label={t("homeUpdate.title")} tabIndex={-1} data-home-update-dialog className="w-full max-w-sm animate-pop-in rounded-2xl border border-hairline/50 bg-panel text-ink shadow-xl focus:outline-none">
-        <HomeUpdateCard state={state} pending={pending} failed={failed} onRestart={restart} onClose={onClose} />
+      <div ref={dialogRef} role="dialog" aria-modal="true" aria-label={alongside?.title ?? t("homeUpdate.title")} tabIndex={-1} data-home-update-dialog className="w-full max-w-sm animate-pop-in rounded-2xl border border-hairline/50 bg-panel text-ink shadow-xl focus:outline-none">
+        <HomeUpdateCard state={state} pending={pending} failed={failed} alongside={alongside} onRestart={restart} onClose={onClose} />
       </div>
     </div>,
     document.body,
   );
 }
 
-export function HomeUpdatePill({ compact = false, store = homeUpdate }: { compact?: boolean; store?: HomeUpdateStore }) {
+export function HomeUpdatePill({ compact = false, store = homeUpdate, alongside }: { compact?: boolean; store?: HomeUpdateStore; alongside?: AlongsideUpdate }) {
   const state = useSyncExternalStore(store.subscribe, store.state, store.state);
   const [open, setOpen] = useState(false);
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -82,7 +93,7 @@ export function HomeUpdatePill({ compact = false, store = homeUpdate }: { compac
         {state.restarting ? <Loader2 size={14} className="animate-spin" /> : <ArrowDownToLine size={14} />}
         {!compact && <span className="truncate">{label}</span>}
       </button>
-      {open && <HomeUpdateDialog dialogRef={dialogRef} store={store} state={state} onClose={() => setOpen(false)} />}
+      {open && <HomeUpdateDialog dialogRef={dialogRef} store={store} state={state} alongside={alongside} onClose={() => setOpen(false)} />}
     </>
   );
 }

@@ -1,18 +1,33 @@
 import { describe, expect, it } from "vitest";
 
-import { nextFollowStep, sendBringsToLatest, type NewestRowSeen } from "./follow-latest";
+import { FAR_FROM_LATEST_PX, isNewOwnSend, nextFollowStep, sentFromFarAbove, type NewestRowSeen } from "./follow-latest";
 
-describe("an own send brings the chat to the latest", () => {
-  it("asks for the latest when the newest row becomes the person's unconfirmed message", () => {
-    expect(sendBringsToLatest("m9", "optimistic-a")).toBe(true);
-    expect(sendBringsToLatest(null, "optimistic-a")).toBe(true);
+describe("what counts as the person's own send", () => {
+  it("is the newest row becoming the person's unconfirmed message", () => {
+    expect(isNewOwnSend("m9", "optimistic-a")).toBe(true);
+    expect(isNewOwnSend(null, "optimistic-a")).toBe(true);
   });
 
-  it("does nothing for the same row, a confirmed send, a dog's row or an empty chat", () => {
-    expect(sendBringsToLatest("optimistic-a", "optimistic-a")).toBe(false);
-    expect(sendBringsToLatest("optimistic-a", "m10")).toBe(false);
-    expect(sendBringsToLatest("m9", "reply")).toBe(false);
-    expect(sendBringsToLatest("m9", null)).toBe(false);
+  it("is not the same row, a confirmed send, a dog's row or an empty chat", () => {
+    expect(isNewOwnSend("optimistic-a", "optimistic-a")).toBe(false);
+    expect(isNewOwnSend("optimistic-a", "m10")).toBe(false);
+    expect(isNewOwnSend("m9", "reply")).toBe(false);
+    expect(isNewOwnSend("m9", null)).toBe(false);
+  });
+});
+
+describe("a send from far above the newest message", () => {
+  const sent = (top: number) => ({ id: "optimistic-a", top, own: true });
+
+  it("is one whose message lands past the far line below what is on screen", () => {
+    expect(sentFromFarAbove("optimistic-a", sent(1_000 + FAR_FROM_LATEST_PX + 1), 1_000)).toBe(true);
+    expect(sentFromFarAbove("optimistic-a", sent(1_000 + FAR_FROM_LATEST_PX), 1_000)).toBe(false);
+    expect(sentFromFarAbove("optimistic-a", sent(900), 1_000)).toBe(false);
+  });
+
+  it("is also one whose message is not drawn because later rows are held back", () => {
+    expect(sentFromFarAbove("optimistic-a", { id: "m10", top: 1_000, own: false }, 1_000)).toBe(true);
+    expect(sentFromFarAbove("optimistic-a", null, 1_000)).toBe(true);
   });
 });
 
