@@ -182,12 +182,21 @@ function holdLease(line: TaskLineService, first: string, link: EngineLink, turn:
   let ticketId: string | null = first;
   let replyEnded = false;
   let taking = false;
+  let closed = false;
   const tail = { text: "" };
+  const working = () => stillWorking?.() === true;
+  const unfinished = () => ticketId ? !replyEnded || working() : !replyEnded && working();
   const renew = () => {
     if (!ticketId) return;
     const id = ticketId;
     void line.ticket(id, 0).then(
-      (ticket) => { if (!ticket || ticket.state !== "admitted") { note(`lease on ${id} ended (${ticket?.state ?? "gone"})`); if (ticketId === id) ticketId = null; } },
+      (ticket) => {
+        if (ticket?.state === "admitted") return;
+        note(`lease on ${id} ended (${ticket?.state ?? "gone"})`);
+        if (ticketId !== id) return;
+        ticketId = null;
+        if (working()) retake();
+      },
       () => undefined,
     );
   };
@@ -195,28 +204,27 @@ function holdLease(line: TaskLineService, first: string, link: EngineLink, turn:
     if (!ticketId) return;
     const id = ticketId;
     ticketId = null;
-    replyEnded = false;
     tail.text = "";
     note(`turn ended on ${turn.machineId} (${why}); its slot is free and the machine idles out unless the chat comes back`);
     void line.drop(id);
   };
-  const releaseOnceIdle = () => { if (replyEnded && !stillWorking?.()) release("reply finished"); };
+  const releaseOnceIdle = () => { if (replyEnded && !working()) release("reply finished"); };
   const retake = () => {
     if (ticketId || taking) return;
     taking = true;
     void line.take({ key: `${turn.dog}:${turn.thread}:${randomUUID()}`, thread: turn.thread, dog: turn.dog, size: turn.size, class: turn.class }).then(
       (ticket) => {
-        if (ticket.state === "admitted" && ticket.machine?.id === turn.machineId) { ticketId = ticket.id; note(`next turn holds ${turn.machineId} again`); }
+        if (!closed && ticket.state === "admitted" && ticket.machine?.id === turn.machineId) { ticketId = ticket.id; note(`next turn holds ${turn.machineId} again`); }
         else { note(`next turn found ${turn.machineId} given away (${ticket.state}); the warm engine carries on without a slot`); void line.drop(ticket.id); }
       },
-      () => undefined,
+      (error) => note(`could not take ${turn.machineId} back: ${error instanceof Error ? error.message : String(error)}`),
     ).finally(() => { taking = false; });
   };
   let closedHere = false;
   const emit = link.emit.bind(link);
   let closing = false;
   link.emit = ((event: string | symbol, ...args: unknown[]) => {
-    if (event !== "close" || closing || closedHere || !ticketId || !gone) return emit(event, ...args);
+    if (event !== "close" || closing || closedHere || !gone || !unfinished()) return emit(event, ...args);
     closing = true;
     const midTurnLost = { why: args[0] };
     void Promise.race([gone(turn.machineId), new Promise<boolean>((resolve) => setTimeout(() => resolve(false), GONE_CHECK_MS).unref?.())])
@@ -244,16 +252,21 @@ function holdLease(line: TaskLineService, first: string, link: EngineLink, turn:
     send(frame);
   };
   link.on("line", (frame: string) => {
-    if (!ticketId || !turnEnded(frame, tail)) return;
-    if (frame.includes("native_exit")) return release("engine exited");
+    if (!turnEnded(frame, tail)) return;
     replyEnded = true;
+    if (frame.includes("native_exit")) return release("engine exited");
     setImmediate(releaseOnceIdle);
   });
-  const timer = setInterval(() => { releaseOnceIdle(); renew(); }, renewMs);
+  const timer = setInterval(() => {
+    releaseOnceIdle();
+    if (!replyEnded && working()) retake();
+    renew();
+  }, renewMs);
   timer.unref?.();
   link.once("close", (why: unknown) => {
     clearInterval(timer);
-    const midTurn = lostMidTurn !== null || (ticketId !== null && !closedHere);
+    const midTurn = lostMidTurn !== null || (!closedHere && unfinished());
+    closed = true;
     if (ticketId) void line.drop(ticketId);
     if (ticketHeldAtLoss && ticketHeldAtLoss !== ticketId) void line.drop(ticketHeldAtLoss);
     ticketId = null;
