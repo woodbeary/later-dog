@@ -1074,7 +1074,7 @@ import { isStorageFailure, plainFailure, saidBy, tooBigMessage } from "./laterdo
 import { retryUntilDone } from "./laterdog/retry-until.ts";
 import { guardTurnEnd } from "./laterdog/turn-end-guard.ts";
 import { expireStaleApprovals } from "./laterdog/stale-approvals.ts";
-import { cutRoutineLine } from "./laterdog/cut-routine.ts";
+import { askedByRoutine, cutRoutineLine } from "./laterdog/cut-routine.ts";
 import { answerLate, carryOpenApprovals, LateDecisions, type LateHost } from "./laterdog/late-approval.ts";
 import { callDigest, cardDetail } from "./laterdog/approval-digest.ts";
 import { createUndoRoutes } from "./routes/undo.ts";
@@ -7076,7 +7076,7 @@ const restartPickupHost: RestartPickupHost = {
   owner: ownersToResume,
   queued: (botId, threadId) => (hasQueuedSteeredMessages(botId, threadId) && !awaitingPickup.has(threadId)) || limitHold.holds(threadId),
   busy: (botId, threadId) => threadBusy(botId, threadId),
-  routine: (threadId, at) => Boolean(routines?.runDuring(threadId, at)),
+  routine: (threadId, at) => askedByRoutine(routines?.runDuring(threadId, at), store.activePath(threadId), at),
   carriesOnAfterLimit: () => accountBattery.enabled,
   cutHelpers: (threadId) => {
     const helpers = helpersCutByRestart.get(threadId) ?? [];
@@ -11712,12 +11712,13 @@ function sayRoutineCut(run: RoutineRun): void {
   store.appendMessage(run.threadId, { role: "bot", kind: "activity", tool: { name: `notice: ${redactSecretsInText(cutRoutineLine(run))}`, ok: true } });
 }
 
-function routineTargetState(botId: string, run?: Pick<RoutineRun, "webhookId">): "ready" | "busy" | "missing" {
+function routineTargetState(botId: string, run?: Pick<RoutineRun, "webhookId" | "threadId">): "ready" | "busy" | "missing" {
   const state = unattendedDispatchState(botId);
   const bot = store.bot(botId);
   if (state !== "ready" || !bot) return state;
   const threadId = run?.webhookId ? webhooks.list().find((trigger) => trigger.id === run.webhookId)?.resultsThreadId : bot.threadId;
-  return threadId && (threadBusy(botId, threadId) || activeRoutineRunForThread(threadId)) ? "busy" : "ready";
+  const taken = (id: string | undefined) => Boolean(id && (threadBusy(botId, id) || activeRoutineRunForThread(id) || awaitingPickup.has(id)));
+  return taken(threadId) || taken(run?.threadId) ? "busy" : "ready";
 }
 
 function routineTurn(threadId: string): boolean {
@@ -24101,7 +24102,7 @@ function channelRoundHost(ready: Promise<unknown>): ChannelRoundHost {
     },
     path: (threadId) => store.activePath(threadId),
     owner: restartPickupHost.owner,
-    routine: restartPickupHost.routine,
+    routine: (threadId, at) => Boolean(routines?.runDuring(threadId, at)),
     told: (threadId) => warnedAtBoot.has(threadId),
     runsAgain: (groupId, threadId, botId, since) => roomHandoffs.runsAgain(groupId, threadId, botId, since),
     carriesOnAfterLimit: restartPickupHost.carriesOnAfterLimit,

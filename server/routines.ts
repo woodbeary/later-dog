@@ -234,7 +234,7 @@ export interface RoutineManagerOptions {
   file?: string;
   now?: () => number;
   emit?: (payload: Record<string, unknown>) => void;
-  botState: (botId: string, run?: Pick<RoutineRun, "webhookId">) => "ready" | "busy" | "missing";
+  botState: (botId: string, run?: Pick<RoutineRun, "webhookId" | "threadId">) => "ready" | "busy" | "missing";
   goalState?: (groupId: string, coordinatorBotId: string) => "ready" | "busy" | "missing";
   conversationFor: (run: RoutineRun) => string | { refusal: string } | null;
   startTurn: (
@@ -641,7 +641,7 @@ export class RoutineManager {
       if (run.status === "running" || run.status === "waiting") {
         const ending = this.cutEnding(run);
         if (ending === null) {
-          if (run.threadId) this.cutTurns.add(run.threadId);
+          if (run.status === "running" && run.threadId) this.cutTurns.add(run.threadId);
           run.status = "queued";
           run.interruptedAt = this.now();
           run.cutStartedAt = run.startedAt;
@@ -1580,7 +1580,7 @@ export class RoutineManager {
     this.options.onRunFailed?.(cloneRun(run));
   }
 
-  private targetState(target: Pick<RoutineRun, "target" | "groupId" | "botId" | "webhookId">): "ready" | "busy" | "missing" {
+  private targetState(target: Pick<RoutineRun, "target" | "groupId" | "botId" | "webhookId" | "threadId">): "ready" | "busy" | "missing" {
     if (target.target === "room-goal") {
       if (!target.groupId || !this.options.goalState) return "missing";
       return this.options.goalState(target.groupId, target.botId);

@@ -1,3 +1,4 @@
+import type { WireMessage } from "../../shared/wire.ts";
 import type { Routine, RoutineRun } from "../routines.ts";
 
 export const WAITING_ON_DOG = "Waiting on another dog";
@@ -31,6 +32,10 @@ export function cutRunEnding(run: RoutineRun, { routine, heldForPerson, startedS
   if (run.webhookId) return null;
   if (!routine) return CUT_ROUTINE_ENDINGS.deleted;
   return !run.manual && turnedOff(routine) ? CUT_ROUTINE_ENDINGS.off : null;
+}
+
+export function askedByRoutine(run: Pick<RoutineRun, "webhookId"> | null | undefined, path: readonly Pick<WireMessage, "at" | "fromRoutine">[], at: number): boolean {
+  return Boolean(run && (run.webhookId || path.some((message) => message.at === at && message.fromRoutine)));
 }
 
 export function cutRoutineLine(run: Pick<RoutineRun, "routineName" | "error">): string {
