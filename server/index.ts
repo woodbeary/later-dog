@@ -16603,10 +16603,9 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise
           }
         }
         const stop = hookName === "PostToolUse" ? turnShape.afterTool(internalCapability.threadId, body) : null;
-        if (stop) console.log(`[turn-shape] ${stop.stopReason ? "ended" : "told"} chat=${internalCapability.threadId} tool=${String((body as { payload?: { tool_name?: unknown } }).payload?.tool_name ?? "")} why=${stop.why}`);
+        if (stop) console.log(`[turn-shape] ended chat=${internalCapability.threadId} tool=${String((body as { payload?: { tool_name?: unknown } }).payload?.tool_name ?? "")} why=${stop.why}`);
         const answer = guarded ?? ingestEngineHook(internalCapability, body);
-        const ends = stop?.stopReason ? { continue: false, stopReason: stop.stopReason } : {};
-        return json(res, 200, stop ? { ...answer, hookSpecificOutput: stop.output, ...ends } : answer);
+        return json(res, 200, stop ? { ...answer, hookSpecificOutput: stop.output, continue: false, stopReason: stop.stopReason } : answer);
       }
       if (method === "POST" && path === "/api/internal/tool-result") {
         const body = await readInternalBody();
