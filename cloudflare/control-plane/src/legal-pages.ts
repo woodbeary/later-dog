@@ -1,4 +1,4 @@
-const UPDATED = "December 12, 2026";
+const UPDATED = "December 30, 2026";
 
 function legalPage(title: string, body: string): string {
   return `<!doctype html>
@@ -31,7 +31,7 @@ export const PRIVACY_PAGE = legalPage("Privacy Policy", `
 <li><strong>Your Mac, only if you lend it.</strong> When you turn on Let My Cloud use this Mac, your dogs can read the folders you pick (and save in those you allow), and use apps and screen if you allow it. Your Mac keeps its own list of what they did.</li>
 </ul>
 <h2>Who processes your messages</h2>
-<p>To answer you, your messages go to the AI your dog uses. The free models run on Cloudflare Workers AI, and the free Grok comes from xAI. When one can't answer, for example because it is busy or the free Grok has used up today's allowance, your message goes to the other instead. We turn off prompt logging for both. If you sign in with your own Claude or ChatGPT account, those messages go to Anthropic or OpenAI under your account with them. Spoken replies use Cloudflare Workers AI voices.</p>
+<p>To answer you, your messages go to the AI your dog uses. A paid plan includes AI from later.dog: models on Cloudflare Workers AI, and Grok from xAI. When one can't answer, for example because it is busy or Grok has used up today's allowance, your message goes to the other instead. We turn off prompt logging for both. If you sign in with your own Claude or ChatGPT account, those messages go to Anthropic or OpenAI under your account with them. With a paid plan, spoken replies use Cloudflare Workers AI or ElevenLabs voices. With any account, later.dog also runs two small checks on Cloudflare Workers AI: it picks which dog answers in a group chat, using the recent messages, and it looks at pictures of a dog's computer screen to see whether a step worked.</p>
 <h2>What we don't do</h2>
 <p>No ads, no tracking across apps or websites, no selling or sharing your data for marketing. We don't read your chats. We look at your home only if you ask us to help with it.</p>
 <h2>Deleting everything</h2>
@@ -45,7 +45,7 @@ export const PRIVACY_PAGE = legalPage("Privacy Policy", `
 export const TERMS_PAGE = legalPage("Terms of Service", `
 <p>These terms are between you and The Interpreting App, LLC, which makes later.dog.</p>
 <h2>The beta</h2>
-<p>later.dog Cloud is free during the beta. It has fair limits, such as a number of free AI messages and emails each day. Things may change or break while we build it, and the beta may end; we'll tell you in the app before it does.</p>
+<p>later.dog Cloud is free during the beta. It has fair limits, such as a number of emails each day. Things may change or break while we build it, and the beta may end; we'll tell you in the app before it does.</p>
 <h2>Your stuff</h2>
 <p>What you and your dogs make is yours. You give us permission to store and process it only to run later.dog for you.</p>
 <h2>Using it well</h2>

@@ -107,7 +107,7 @@ With that file present, `pnpm laterdog:dev` and a Finder-launched packaged app s
   gives its turns on later.dog's own chat protocol no step limit (`server/laterdog/owner-home.ts`). Installs listed
   by key hash in the computers secret `OWNER_KEY_SHA256S` stay owners too. Deploy the computers Worker before the home
   Worker; until then the home asks again at each maintenance tick and logs that the owner's allowance was not granted.
-- **A free model's daily limit:** when the included AI answers `daily_limit` (this home) or `busy_today` (everyone),
+- **The included AI's daily limit:** when the included AI answers `daily_limit` (this home) or `busy_today` (everyone),
   the turn ends on a usage-limit row that says when it resets (midnight UTC); it is asked once, never retried, and
   never read as a sign-in.
 

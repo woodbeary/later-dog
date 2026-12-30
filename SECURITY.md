@@ -38,7 +38,7 @@ Every hosted service runs on Cloudflare Workers, Durable Objects and Containers.
   per email; codes to addresses with no account share a daily cap; throwaway email domains cannot
   start an account; and Turnstile is required on the web sign-in page when its secret is set.
   Asking for a code never wakes anyone's home.
-- **In cloud.later.dog:** keys are stored only as SHA-256 digests. Free usage is reserved before
+- **In cloud.later.dog:** keys are stored only as SHA-256 digests. Included usage is reserved before
   each model call and settled after it, so parallel calls cannot overshoot a key's allowance;
   bodies, outputs and prompt sizes are capped; starting a free trial needs a passing Turnstile
   check. When the rate limiter is unreachable, the trial form and the chat, speech and transcription routes

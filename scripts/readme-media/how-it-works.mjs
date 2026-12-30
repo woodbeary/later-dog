@@ -13,8 +13,8 @@ const font = "-apple-system, BlinkMacSystemFont, &quot;Segoe UI&quot;, &quot;Not
 const description =
   "The Mac app and the iPhone app sign in once with your email and a code. They open your Cloud home, which keeps " +
   "your dogs, chats, routines and memory and stays on when your Mac is closed. Each dog gets its own computer in " +
-  "the cloud. For AI, your dogs use the Claude, ChatGPT, Grok or Cursor plan you already have, or the free AI that " +
-  "comes with later.dog. Voice lets you talk to a dog and hear it answer.";
+  "the cloud. For AI, your dogs use the Claude, ChatGPT, Grok or Cursor plan you already have, or your own API " +
+  "key. Voice lets you talk to a dog and hear it answer.";
 
 const width = 480;
 
@@ -39,7 +39,7 @@ function render(theme) {
   const branchX = 22;
   const leaves = [
     { y: 300, title: "A computer for each dog", line: "A desktop in the cloud that you can watch" },
-    { y: 380, title: "AI", line: "Your Claude, ChatGPT, Grok or Cursor plan, or free AI" },
+    { y: 380, title: "AI", line: "Your Claude, ChatGPT, Grok or Cursor plan, or your API key" },
     { y: 460, title: "Voice", line: "Talk to a dog and hear it answer" },
   ];
   const parts = [
