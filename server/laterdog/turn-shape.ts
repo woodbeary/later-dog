@@ -10,7 +10,7 @@ export type TurnHold = { why: HoldReason; output: PreToolDenial };
 
 export type PostToolNote = { hookEventName: "PostToolUse"; additionalContext: string };
 
-export type PostToolStop = { why: "helper-working"; output: PostToolNote; stopReason: string };
+export type PostToolStop = { why: "helper-working"; output: PostToolNote; stopReason?: string };
 
 export const REPLY_FIRST_HELD =
   "Not run yet: the person has not heard from you in this turn. Send them one short line now, the answer or what you are doing, then call this tool again.";
@@ -149,6 +149,7 @@ export class TurnShape {
     if (startsWork(name)) turn.handedOff = true;
     const helperWorking = handsWorkToHelper(name, payload.tool_input);
     if (!helperWorking || !turn.replied || turn.dogWrote || turn.resumesHelpers) return null;
-    return { why: "helper-working", output: { hookEventName: "PostToolUse", additionalContext: HELPER_WORKING_AFTER_REPLY }, stopReason: HELPER_WORKING_STOP };
+    const output: PostToolNote = { hookEventName: "PostToolUse", additionalContext: HELPER_WORKING_AFTER_REPLY };
+    return HELPER_FOLLOW_UPS.has(name) ? { why: "helper-working", output } : { why: "helper-working", output, stopReason: HELPER_WORKING_STOP };
   }
 }
