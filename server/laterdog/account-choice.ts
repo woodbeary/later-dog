@@ -20,6 +20,7 @@ export interface AccountChoiceInput {
   pinned?: boolean;
   stay?: string;
   pastPlan?: boolean;
+  personPicked?: readonly string[];
   spread?: string;
   warm?: boolean;
 }
@@ -27,7 +28,7 @@ export interface AccountChoiceInput {
 export type AccountChoice =
   | { kind: "chosen"; run: ModelSelection }
   | { kind: "staying"; run: ModelSelection; chosen: string }
-  | { kind: "spreading"; run: ModelSelection; chosen: string }
+  | { kind: "spreading"; run: ModelSelection; chosen: string; early?: true }
   | { kind: "covering"; run: ModelSelection; chosen: string; blocked: Blocked; until?: string; byHand?: true }
   | { kind: "waiting"; run: ModelSelection; chosen: string; blocked: Blocked; until?: string };
 
@@ -116,7 +117,7 @@ function staysOn(input: AccountChoiceInput, own: BatteryAccount): ModelSelection
 }
 
 function spreadsTo(input: AccountChoiceInput, own: BatteryAccount): BatteryAccount | undefined {
-  if (!input.spread || input.warm || input.pinned || input.pastPlan) return undefined;
+  if (!input.spread || input.warm || input.pinned || input.pastPlan || input.personPicked?.includes(own.instanceId)) return undefined;
   const left = (account: BatteryAccount) => {
     const room = roomOf(input.usage?.(account.instanceId), input.now);
     return roomRank(room) === PLAN_ROOM ? room.left : undefined;
@@ -129,6 +130,14 @@ function spreadsTo(input: AccountChoiceInput, own: BatteryAccount): BatteryAccou
   const kept = pool.find((account) => account.instanceId === input.current) ?? pool.find((account) => account === own);
   const settled = kept && (kept === target || left(target)! - left(kept)! < SPREAD_GAP_PERCENT) ? kept : target;
   return settled === own ? undefined : settled;
+}
+
+function leavesBeforeEmpty(input: AccountChoiceInput, seat: string): BatteryAccount | undefined {
+  if (!input.keepGoing || input.pinned || input.pastPlan || input.personPicked?.includes(seat)) return undefined;
+  const rank = (instanceId: string) => roomRank(roomOf(input.usage?.(instanceId), input.now));
+  if (rank(seat) !== NEARLY_EMPTY) return undefined;
+  const ranked = rankByRoom(sameEngineCovers(input).filter((account) => rank(account.instanceId) === PLAN_ROOM), input);
+  return ranked.find((account) => account.instanceId === input.current) ?? ranked[0];
 }
 
 export function rankByRoom(candidates: readonly BatteryAccount[], input: Pick<AccountChoiceInput, "usage" | "now" | "order">): BatteryAccount[] {
@@ -150,9 +159,11 @@ export function decideAccount(input: AccountChoiceInput): AccountChoice {
   const blocked = blockedBy(own, rest);
   if (!blocked) {
     const stay = staysOn(input, own);
-    if (stay) return { kind: "staying", run: stay, chosen: own.instanceId };
-    const spread = spreadsTo(input, own);
-    return spread ? { kind: "spreading", run: { ...chosen, instanceId: spread.instanceId }, chosen: own.instanceId } : { kind: "chosen", run: chosen };
+    const spread = stay ? undefined : spreadsTo(input, own);
+    if (spread) return { kind: "spreading", run: { ...chosen, instanceId: spread.instanceId }, chosen: own.instanceId };
+    const early = leavesBeforeEmpty(input, stay?.instanceId ?? own.instanceId);
+    if (early) return { kind: "spreading", run: { ...chosen, instanceId: early.instanceId }, chosen: own.instanceId, early: true };
+    return stay ? { kind: "staying", run: stay, chosen: own.instanceId } : { kind: "chosen", run: chosen };
   }
   const until = rest && Date.parse(rest.until) > now ? { until: rest.until } : {};
   const hand = handAccount(input, own);
