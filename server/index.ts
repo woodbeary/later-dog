@@ -996,6 +996,7 @@ import { signInNeeded } from "./laterdog/sign-in-needed.ts";
 import { onlyTapbackText, replyTapback, replyTapbackStreamChunk, tapbackTarget, tapbackStreamChunk, tapbackTurnKey, withTapback } from "./laterdog/tapback.ts";
 import { createMacWaits } from "./laterdog/mac-waits.ts";
 import { createMacQueue, macReconnectWaitMs } from "./laterdog/mac-queue.ts";
+import { createMacWork } from "./laterdog/mac-work.ts";
 import { heldMacResend, onceOnMac, type MacHandOver } from "./laterdog/mac-unanswered.ts";
 import { carriedYes, createMacScreens } from "./laterdog/mac-exact.ts";
 import { whyNotPushed } from "./laterdog/push-gate.ts";
@@ -1324,7 +1325,8 @@ const TIME_ZONE_FILE = join(DATA_DIR, "time-zone.json");
 restoreTimeZone(TIME_ZONE_FILE);
 const sharedComputers = new SharedComputers(id => sessions.isLive(id), CLOUD_HOME ? { file: join(DATA_DIR, "known-macs.json") } : {});
 const macWaits = createMacWaits();
-const macQueue = createMacQueue({ redirectPortable: CLOUD_HOME !== null });
+const macWork = createMacWork({ file: join(DATA_DIR, "mac-work.jsonl") });
+const macQueue = createMacQueue({ redirectPortable: CLOUD_HOME !== null, record: (entry) => macWork.add(entry) });
 const phoneDesk = new PhoneDesk(id => sessions.isLive(id), { file: join(DATA_DIR, "known-phones.json") });
 const phoneToolsEnabled = () => CLOUD_HOME !== null;
 const MAC_WAIT_MS = 25_000;
@@ -2037,8 +2039,10 @@ async function macListing(capability: InternalCapability): Promise<Record<string
   }
   const computers = sharedComputers.list(principal);
   const offline = CLOUD_HOME && principal && computers.length === 0 ? sharedComputers.known(principal).filter((computer) => !computer.online) : [];
-  if (offline.length) return { computers, offline: offline.map((computer) => ({ name: computer.name, lastSeenAt: new Date(computer.lastSeenAt).toISOString() })), note: macOffline(offline) };
-  return withConnectMac({ computers }, Boolean(CLOUD_HOME) && !macKnown());
+  const day = macWork.lastDay();
+  const work = day ? { last_24_hours: day } : {};
+  if (offline.length) return { computers, offline: offline.map((computer) => ({ name: computer.name, lastSeenAt: new Date(computer.lastSeenAt).toISOString() })), note: macOffline(offline), ...work };
+  return withConnectMac({ computers, ...work }, Boolean(CLOUD_HOME) && !macKnown());
 }
 
 function phoneOwner(auth: RequestAuth): PhoneOwner | { error: string; status: number } {

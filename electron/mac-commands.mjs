@@ -90,6 +90,7 @@ export function createCommandRunner({ environment, spawnImpl = spawn, now = Date
       output: text,
       ...(skipped ? { skipped_bytes: skipped } : {}),
       seconds: seconds(entry.startedAt, entry.done ? () => entry.endedAt : now),
+      load_per_core: Math.round((os.loadavg()[0] / os.availableParallelism()) * 10) / 10,
     };
   };
   const settle = (entry, waitMs, signal) => new Promise(resolve => {

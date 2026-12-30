@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { SharedComputerOperation } from "../shared-computers.ts";
-import { createMacQueue, macCommandKind, macReconnectWaitMs, MAC_AWAY_WAIT_MS, MAC_PEEK_AFTER_MS, MAC_RECONNECT_WAIT_MS } from "./mac-queue.ts";
+import { createMacQueue, macCommandKind, macReconnectWaitMs, MAC_AWAY_WAIT_MS, MAC_BUSY_NOTICE_MS, MAC_BUSY_SEEN_MS, MAC_LOAD_FRESH_MS, MAC_PEEK_AFTER_MS, MAC_RECONNECT_WAIT_MS } from "./mac-queue.ts";
+import type { MacWorkEntry } from "./mac-work.ts";
 
 const MAC = "5b0f2c4e-7d1a-4e3b-9c8d-2a1b3c4d5e6f";
 const op = (fields: Partial<SharedComputerOperation>): SharedComputerOperation => ({ computer_id: MAC, action: "run_command", ...fields } as SharedComputerOperation);
@@ -26,6 +27,12 @@ describe("which Mac commands need the Mac", () => {
     expect(macCommandKind("git status && git log -1")).toBe("light");
     expect(macCommandKind("echo 'make sure it works'")).toBe("light");
     expect(macCommandKind("cd repo && make")).toBe("portable");
+  });
+
+  it("counts renders as long work by the program run, not by a mention", () => {
+    expect(macCommandKind('cd ~/film && "/Applications/Blender.app/Contents/MacOS/Blender" -b shot.blend -a')).toBe("heavy");
+    expect(macCommandKind("ffmpeg -i in.mov out.mp4")).toBe("portable");
+    expect(macCommandKind("ls ~/blender && cat ffmpeg.log")).toBe("light");
   });
 });
 
@@ -155,5 +162,52 @@ describe("the Mac queue", () => {
     expect(macReconnectWaitMs([{ lastSeenAt: now - 60_000 }], now)).toBe(MAC_RECONNECT_WAIT_MS);
     expect(macReconnectWaitMs([{ lastSeenAt: now - 3 * 60 * 60_000 }], now)).toBe(MAC_AWAY_WAIT_MS);
     expect(MAC_RECONNECT_WAIT_MS).toBeGreaterThan(60_000);
+  });
+
+  it("tells a chat once that a loaded Mac is busy, and runs what needs the Mac or is sent again", async () => {
+    let clock = 9_000_000;
+    const records: Omit<MacWorkEntry, "at">[] = [];
+    const queue = createMacQueue({ log: quiet, now: () => clock, record: (entry) => records.push(entry) });
+    let id = 0;
+    const send = async () => report({ running: false, command_id: `b${++id}`, load_per_core: 3.2 });
+    const ask = (chat: string, command: string) => queue.run({ chat, dog: "Desk" }, op({ command }), send);
+    expect(read(await ask("a", "grep -r x ~/code"))).toMatchObject({ load_per_core: 3.2 });
+    const told = read(await ask("a", "python3 crunch.py"));
+    expect(told).toMatchObject({ ran: false, needs_mac: false });
+    expect(String(told.note)).toContain("about 3 times more work");
+    expect(read(await ask("a", "python3 crunch.py"))).toMatchObject({ running: false });
+    expect(read(await ask("a", "python3 other.py"))).toMatchObject({ running: false });
+    expect(read(await ask("b", "osascript -e 'beep'"))).toMatchObject({ running: false });
+    clock += MAC_LOAD_FRESH_MS;
+    expect(read(await ask("c", "python3 later.py"))).toMatchObject({ running: false });
+    clock += MAC_BUSY_NOTICE_MS;
+    await ask("a", "ls");
+    expect(read(await ask("a", "python3 again.py"))).toMatchObject({ ran: false });
+    expect(records.filter((entry) => entry.sentAway === "mac-busy").map((entry) => entry.program)).toEqual(["python3", "python3"]);
+    expect(records.filter((entry) => entry.anyway)).toEqual([expect.objectContaining({ program: "python3", load: 3.2 })]);
+  });
+
+  it("calls a Mac busy when several commands are still running on it, until they end or go unseen", async () => {
+    let clock = 3_000_000;
+    const records: Omit<MacWorkEntry, "at">[] = [];
+    const queue = createMacQueue({ log: quiet, now: () => clock, record: (entry) => records.push(entry) });
+    for (const id of ["r1", "r2", "r3"]) {
+      await queue.run({ chat: id, dog: "Speed" }, op({ command: `./scan-${id}.sh` }), async () => report({ running: true, command_id: id }));
+    }
+    expect(records).toEqual([1, 2, 3].map((n) => ({ dog: "Speed", program: `scan-r${n}.sh`, long: true })));
+    const told = read(await queue.run({ chat: "d", dog: "Desk" }, op({ command: "du -sh ~" }), async () => report({ running: false, command_id: "r4" })));
+    expect(String(told.note)).toContain("3 long commands already running");
+    await queue.run({ chat: "r1", dog: "Speed" }, op({ action: "command_output", command_id: "r1" }), async () => report({ running: false, command_id: "r1" }));
+    expect(read(await queue.run({ chat: "e", dog: "Desk" }, op({ command: "du -sh ~" }), async () => report({ running: false, command_id: "r5" })))).toMatchObject({ running: false });
+    await queue.run({ chat: "r1", dog: "Speed" }, op({ command: "./scan-more.sh" }), async () => report({ running: true, command_id: "r6" }));
+    clock += MAC_BUSY_SEEN_MS;
+    expect(read(await queue.run({ chat: "f", dog: "Desk" }, op({ command: "du -sh ~" }), async () => report({ running: false, command_id: "r7" })))).toMatchObject({ running: false });
+  });
+
+  it("never calls a Mac busy when it is the only computer", async () => {
+    const queue = createMacQueue({ log: quiet, redirectPortable: false });
+    const send = async () => report({ running: false, command_id: "x", load_per_core: 9 });
+    await queue.run({ chat: "a", dog: "A" }, op({ command: "ls" }), send);
+    expect(read(await queue.run({ chat: "a", dog: "A" }, op({ command: "python3 x.py" }), send))).toMatchObject({ running: false });
   });
 });
