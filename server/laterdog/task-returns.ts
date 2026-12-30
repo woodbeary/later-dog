@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { writeFileAtomic } from "../atomic.ts";
 import { childOutcome, DELETED, NO_REPLY, type ChildRow } from "./child-work.ts";
 import { readText } from "./read-text.ts";
-import { reportAnswered, reportSender } from "./report-delivery.ts";
+import { CUT_REPORT_NOTE, reportHeard, reportSender } from "./report-delivery.ts";
 
 export const TASK_RETURN_WATCH_MS = 30_000;
 export const TASK_RETURN_SETTLE_MS: readonly number[] = [500, 3_000, 10_000];
@@ -41,6 +41,7 @@ export interface TaskReturnDeps {
   exists?(botId: string, threadId: string): boolean;
   waiting?(threadId: string): boolean;
   stopped?(threadId: string): boolean;
+  cut?(): boolean;
   dogExists(botId: string): boolean;
   resume(botId: string, parentThreadId: string, text: string, line: string | undefined, settled: (ran?: boolean) => void, failed: (message: string) => void): Promise<unknown>;
   note?(line: string): void;
@@ -85,6 +86,7 @@ export function installTaskReturns(deps: TaskReturnDeps) {
     now,
     rows: deps.messages,
     stopped: deps.stopped,
+    cut: deps.cut,
     note: (line) => deps.note?.(`[tasks] ${line}`),
   });
 
@@ -162,6 +164,7 @@ export function installTaskReturns(deps: TaskReturnDeps) {
 
   const passBack = () => {
     reports.check();
+    if (deps.cut?.()) return;
     const due = load().filter((record) => record.returnedAt === undefined && record.state !== "running" && record.state !== "dropped" && !deps.held?.(record.startedAt));
     const byParent = new Map<string, TaskReturn[]>();
     for (const record of due) {
@@ -174,12 +177,13 @@ export function installTaskReturns(deps: TaskReturnDeps) {
       const batch = `${parent}\0${group.map((record) => record.threadId).join(",")}`;
       const parentBusy = () => deps.busy(botId, parentThreadId) || deps.waiting?.(parentThreadId) === true;
       if (!reports.ready(parent, batch) || parentBusy()) continue;
-      const heard = group.filter((record) => record.sentAt !== undefined && reportAnswered(deps.messages(parentThreadId), record.sentAt));
+      const heard = group.filter((record) => record.sentAt !== undefined && reportHeard(deps.messages(parentThreadId), record.sentAt));
       if (heard.length) { mark(heard, now()); continue; }
+      const resent = group.some((record) => record.sentAt !== undefined);
       const line = group.some((record) => !record.announced) ? taskReturnLine(group) : undefined;
       for (const record of group) Object.assign(record, { announced: true, sentAt: now() });
       save();
-      const text = taskReturnText(group);
+      const text = (resent ? CUT_REPORT_NOTE : "") + taskReturnText(group);
       deps.note?.(`[tasks] ${group.length} back into ${parentThreadId.slice(0, 8)} (${text.length} chars)`);
       reports.send(parent, batch, parentThreadId,
         (turn) => deps.resume(botId, parentThreadId, text, line, (ran) => { turn.settled(ran); after(passBack, TASK_RETURN_SETTLE_MS[0]!); }, turn.failed),

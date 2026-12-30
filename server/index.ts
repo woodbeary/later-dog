@@ -1026,7 +1026,7 @@ import { createAnsweredWithout } from "./laterdog/answered-without.ts";
 import { createStallWatch, handoffWorking, NO_PROGRESS_MS, STALL_LOOKBACK_MS, stallWatchMode, type StallFacts } from "./laterdog/stall-watch.ts";
 import { ownerHome } from "./laterdog/owner-home.ts";
 import { beginStart } from "./laterdog/safe-mode.ts";
-import { channelReplyCutLine, createInflightTurns, fileInflightLedger, PICKUP_RETRY_FOR_MS, pickUpAfterRestart as pickUpTurnsAfterRestart, type InflightLedger, type InflightTurn, type RestartPickupHost } from "./laterdog/restart-pickup.ts";
+import { channelReplyCutLine, createInflightTurns, fileInflightLedger, PICKUP_RETRY_FOR_MS, pickUpAfterRestart as pickUpTurnsAfterRestart, turnCause, type InflightLedger, type InflightTurn, type RestartPickupHost, type TurnCause } from "./laterdog/restart-pickup.ts";
 import { createChannelRounds, fileChannelRounds, resumeChannelRounds, type ChannelResume, type ChannelRoundHost } from "./laterdog/channel-rounds.ts";
 import { createPickupStops, keepsNewerTurn, persistPickupStop } from "./laterdog/pickup-stops.ts";
 import { firstEngine, hasNoModel } from "./laterdog/first-engine.ts";
@@ -1640,7 +1640,7 @@ async function reconcileQueueObjects(): Promise<void> {
     if (!restored) { counts.unreachable += 1; return; }
     counts.slots += inflightTurns.adopt(restored.slots
       .filter((slot) => store.taskByThread(bot.id, slot.chat))
-      .map((slot) => ({ botId: bot.id, threadId: slot.chat, since: slot.since, planned: slot.planned })));
+      .map((slot) => ({ botId: bot.id, threadId: slot.chat, since: slot.since, planned: slot.planned, cause: slot.cause })));
     const known = new Set<string>();
     for (const [threadId, rows] of Object.entries(restored.chats)) {
       if (store.taskByThread(bot.id, threadId) && !messagesMirrorReady()) await readChatHistory(threadId);
@@ -7015,8 +7015,8 @@ store.onChange((change) => {
   else if (change.type === "bot.deleted") inflightTurns.forget(change.botId);
   if (change.type === "group" || change.type === "group.deleted") inflightTurns.channels([...groupSpeakers].map(([threadId, speaker]) => ({ threadId, botId: speaker.botId })));
 });
-const startContinuation = (botId: string, threadId: string, prompt: string, requestMessageId: string) =>
-  startTurn(botId, prompt, { threadId, cardContinuation: true, carryingOn: true, requestMessageId, carriesOnWork: true });
+const startContinuation = (botId: string, threadId: string, prompt: string, requestMessageId: string, cause?: TurnCause) =>
+  startTurn(botId, prompt, { threadId, cardContinuation: true, carryingOn: true, requestMessageId, carriesOnWork: true, cause });
 const carryOnHost: PromiseNudgeHost = {
   path: (threadId) => store.activePath(threadId),
   request: (threadId) => {
@@ -7074,15 +7074,16 @@ const restartPickupHost: RestartPickupHost = {
   },
   append: (threadId, message) => store.appendMessage(threadId, message),
   patch: (threadId, messageId, patch) => store.patchMessage(threadId, messageId, patch),
-  start: async (botId, threadId, prompt, requestMessageId) => {
+  start: async (botId, threadId, prompt, requestMessageId, cause) => {
     pickupStops.resuming(threadId);
     try {
-      return await startContinuation(botId, threadId, prompt, requestMessageId);
+      return await startContinuation(botId, threadId, prompt, requestMessageId, cause);
     } catch (error) {
       pickupStops.settled(threadId);
       throw error;
     }
   },
+  redelivers: (_threadId, cause) => cause.kind === "note" && computerJobs.unannounced().some((job) => cause.jobs?.includes(job.id)),
   blocked: isTurnAdmissionBlocked,
   stopped: (threadId) => pickupStops.stopped(threadId),
 };
@@ -7106,8 +7107,9 @@ const jobWake = createJobWake(computerJobs, {
   },
   request: (threadId) => store.activePath(threadId).findLast((message) => message.role === "user")?.id,
   append: (threadId, message) => store.appendMessage(threadId, message),
-  start: (botId, threadId, prompt, requestMessageId) => journaledWake({ source: "job", botId, threadId, trigger: "computer", rule: "result-waited-for" },
-    () => startContinuation(botId, threadId, prompt, requestMessageId)),
+  start: (botId, threadId, prompt, requestMessageId, jobs) => journaledWake({ source: "job", botId, threadId, trigger: "computer", rule: "result-waited-for" },
+    () => startContinuation(botId, threadId, prompt, requestMessageId, { kind: "note", note: prompt, jobs })),
+  halted: () => companyShutdown,
   blocked: isTurnAdmissionBlocked,
   held: (job) => safeMode.holds(job.startedAt),
   turn: (threadId) => {
@@ -7206,7 +7208,7 @@ async function deliverCheckIn(botId: string, threadId: string, prompt: string): 
     return;
   }
   if (botAtThreadCapacity(botId)) throw new Error("the dog has no free thread");
-  await startContinuation(botId, threadId, prompt, store.activePath(threadId).findLast((message) => message.role === "user")?.id ?? "");
+  await startContinuation(botId, threadId, prompt, store.activePath(threadId).findLast((message) => message.role === "user")?.id ?? "", { kind: "redelivered" });
 }
 const helperPulse = createHelperPulse({
   chats: () => store.bots.flatMap((bot) => store.tasks(bot.id)
@@ -10442,6 +10444,7 @@ async function startTurn(
     onTurnSettled?: (ran?: boolean) => void;
     coordination?: { id: string; resumed: boolean; named?: string[]; settle: (outcome: DirectTurnOutcome) => void; handoff?: { lender?: string; macLender?: string | null; messageId?: string } };
     lentBy?: string;
+    cause?: TurnCause;
   },
 ) {
   workspaceMaintenance.assertAvailable();
@@ -10634,6 +10637,7 @@ async function startTurn(
   const arrival = !opts?.compactOnly && picked ? accountBattery.arrive(threadId, picked.modelSelection, instanceId, batteryAccounts()) : undefined;
   if (arrival) store.appendMessage(threadId, { role: "bot", kind: "activity", tool: { name: `notice: ${arrival}`, ok: true,
     ...(picked!.modelSelection.instanceId !== instanceId ? { carry: { from: picked!.modelSelection.instanceId, to: instanceId } } : {}) } });
+  const cause = opts?.cause ?? turnCause(text, opts);
   {
     const asked = userMessage;
     const request = opts?.cardContinuation ? opts.requestMessageId : asked.id;
@@ -10641,7 +10645,7 @@ async function startTurn(
     accountBattery.trackTurn(threadId, { generation: dispatchClaimId, instanceId, requestMessageId: request, ...(once ? {} : {
       rerun: async (continuation: string | null) => {
         const result = await startTurn(bot.id, continuation ? request ? continuation : `${continuation}\n\n${text}` : text, {
-          ...opts, threadId, editedMessageId: undefined, accountBatteryReruns: (opts?.accountBatteryReruns ?? 0) + 1,
+          ...opts, cause, threadId, editedMessageId: undefined, accountBatteryReruns: (opts?.accountBatteryReruns ?? 0) + 1,
           carriesOnWork: true, carryStartFailures: 0,
           continuationSourceGenerations: [...new Set([...(opts?.continuationSourceGenerations ?? []), dispatchClaimId])]
             .filter((source) => roomHandoffs.nodes.get(source)?.status === "source"),
@@ -10667,6 +10671,7 @@ async function startTurn(
     if (source) computerSelectionTurns.set(threadId, { generation: dispatchClaimId, botId: bot.id, source, text });
   }
   if (opts?.compactOnly && !opts.rerunsAfter) inflightTurns.leaveOut(threadId);
+  else inflightTurns.turnStarts(threadId, cause);
   store.setTaskActivity(bot.id, threadId, "working");
   if (!logArchive) watchdog.watch(threadId, bot.id);
   store.setTaskClosedBy(bot.id, threadId, null);
@@ -14841,7 +14846,7 @@ async function reloadProviders() {
     .filter((task) => threadBusy(bot.id, task.threadId))
     .map((task) => ({ botId: bot.id, threadId: task.threadId, owner: turnResourceOwners.get(task.threadId) })));
   const rooms = [...groupSpeakers.entries()];
-  const startedAt = new Map(inflightTurns.running().map((turn) => [turn.threadId, turn.since]));
+  const running = new Map(inflightTurns.running().map((turn) => [turn.threadId, turn]));
   let reloaded = false;
   for (const task of direct) {
     cancelDirectTurnDispatch(task.botId, task.threadId);
@@ -14891,7 +14896,7 @@ async function reloadProviders() {
   drainSecretResumes();
   drainTakeoverResumes();
   if (direct.length) {
-    void pickUpTurnsAfterRestart({ ...restartPickupHost, coordinated: undefined }, direct.map(({ botId, threadId }) => ({ botId, threadId, since: startedAt.get(threadId) ?? 0 })), "settings")
+    void pickUpTurnsAfterRestart({ ...restartPickupHost, coordinated: undefined }, direct.map(({ botId, threadId }) => ({ since: 0, ...running.get(threadId), botId, threadId })), "settings")
       .catch((error) => console.error("[settings pickup]", error));
   }
 }
@@ -15338,7 +15343,7 @@ ROUTES.push(createStartFreshRoutes({
   startFresh: async ({ id, threadId }, rowId, requestMessageId) => {
     store.patchMessage(threadId, rowId, { tool: { name: STARTING_FRESH_LINE, ok: true } });
     contextCarry.startedFresh(threadId, requestMessageId);
-    const rerun = () => startTurn(id, START_FRESH_NOTE, { threadId, cardContinuation: true, ...(requestMessageId ? { requestMessageId } : {}) }).catch((error: unknown) => {
+    const rerun = () => startTurn(id, START_FRESH_NOTE, { threadId, cardContinuation: true, cause: { kind: "message" }, ...(requestMessageId ? { requestMessageId } : {}) }).catch((error: unknown) => {
       if (store.botByThread(threadId)) store.appendMessage(threadId, { role: "bot", kind: "activity", tool: failedTurnTool(`Could not start fresh: ${saidBy(error) || "it did not say why"}`) });
     });
     await startTurn(id, "Summarize conversation context", { threadId, compactOnly: true, rerunsAfter: true, cardContinuation: true, onTurnSettled: () => { void rerun(); } });
@@ -15493,7 +15498,8 @@ const stoppedByPerson = (threadId: string) => directRequestOwners.get(threadId)?
 const taskReturns = installTaskReturns({ file: join(DATA_DIR, "task-returns.json"), messages: (threadId) => store.activePath(threadId), busy: threadBusy, helping: helpersAtWork, exists: (botId, threadId) => Boolean(store.taskByThread(botId, threadId)), waiting: accountWait, stopped: stoppedByPerson, dogExists: (botId) => Boolean(store.bot(botId)), note: (line) => notePlacement(DATA_DIR, line), held: safeMode.holds,
   resume: (botId, parentThreadId, text, line, settled, failed) => {
     if (line) store.appendMessage(parentThreadId, { role: "bot", kind: "activity", tool: { name: line, ok: true } });
-    return journaledWake({ source: "helper-report", botId, threadId: parentThreadId, trigger: "task", rule: "final-report" }, () => startTurn(botId, text, { threadId: parentThreadId, cardContinuation: true, onTurnSettled: settled, onDispatchError: failed })); } });
+    return journaledWake({ source: "helper-report", botId, threadId: parentThreadId, trigger: "task", rule: "final-report" }, () => startTurn(botId, text, { threadId: parentThreadId, cardContinuation: true, cause: { kind: "redelivered" }, onTurnSettled: settled, onDispatchError: failed })); },
+  cut: () => companyShutdown || providerFleetReloading });
 INTERNAL_ROUTES.push(createDogTaskRoute({
   active: (capability) => internalCapabilityIsActive(capability as InternalCapability),
   insideTask: (sender, threadId) => startedFromTask(store.taskByThread(sender.id, threadId)?.openedBy, sender.id),
@@ -15509,7 +15515,7 @@ INTERNAL_ROUTES.push(createDogTaskRoute({
   }),
   returns: taskReturns,
 }));
-const swarms = installSwarm({ turnHold: swarmTurnHold, report: (botId, threadId, start) => journaledWake({ source: "helper-report", botId, threadId, trigger: "helpers", rule: "final-report" }, start), dataDir: DATA_DIR, store, machineSizes, threadStarters, accountBattery, batteryAccounts, openerFrom, startTurn, threadBusy, helping: helpersAtWork, waiting: accountWait, stopped: stoppedByPerson, markInternalTurn, unattended: isUnattended, capabilityActive: (capability) => internalCapabilityIsActive(capability as InternalCapability), dogThreadLimit: () => maxConcurrentBotThreads(cfg), changed: announceHelpersChanged, held: safeMode.holds });
+const swarms = installSwarm({ turnHold: swarmTurnHold, report: (botId, threadId, start) => journaledWake({ source: "helper-report", botId, threadId, trigger: "helpers", rule: "final-report" }, start), dataDir: DATA_DIR, store, machineSizes, threadStarters, accountBattery, batteryAccounts, openerFrom, startTurn, threadBusy, helping: helpersAtWork, waiting: accountWait, stopped: stoppedByPerson, markInternalTurn, unattended: isUnattended, capabilityActive: (capability) => internalCapabilityIsActive(capability as InternalCapability), dogThreadLimit: () => maxConcurrentBotThreads(cfg), changed: announceHelpersChanged, held: safeMode.holds, cut: () => companyShutdown || providerFleetReloading });
 const helpersOutsideSwarms = helpersWorkingIn;
 helpersWorkingIn = (threadId) => helpersOutsideSwarms(threadId) + swarms.runningFrom(threadId);
 const childStop: ChildStopHost = {

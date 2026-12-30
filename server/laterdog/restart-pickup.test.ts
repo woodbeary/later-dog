@@ -28,7 +28,12 @@ import {
   carryingHelpersNotice,
   helpersStoppedLine,
   restartHelpersPrompt,
+  restartNotePrompt,
+  turnCause,
+  wakeLeftLine,
+  type TurnCause,
 } from "./restart-pickup.ts";
+import { jobWakePrompt } from "./job-wake.ts";
 import { tellsToResumeHelpers } from "./resume-helpers.ts";
 
 const NOW = 10_000_000;
@@ -342,6 +347,7 @@ describe("remembering which turns are running", () => {
 
 function pickupHost(paths: Record<string, WireMessage[]>, overrides: Partial<RestartPickupHost> = {}) {
   const started: Array<{ botId: string; threadId: string; prompt: string; requestMessageId: string }> = [];
+  const causes: TurnCause[] = [];
   const timers: Array<() => void> = [];
   const host: RestartPickupHost = {
     path: (threadId) => paths[threadId] ?? [],
@@ -361,14 +367,14 @@ function pickupHost(paths: Record<string, WireMessage[]>, overrides: Partial<Res
       const at = list.findIndex((entry) => entry.id === messageId);
       list[at] = { ...list[at]!, ...patch };
     },
-    start: async (botId, threadId, prompt, requestMessageId) => { started.push({ botId, threadId, prompt, requestMessageId }); },
+    start: async (botId, threadId, prompt, requestMessageId, cause) => { started.push({ botId, threadId, prompt, requestMessageId }); causes.push(cause); },
     blocked: (error) => (error as { code?: string }).code === "thread_limit",
     now: () => NOW,
     later: (run) => { timers.push(run); },
     log: () => {},
     ...overrides,
   };
-  return { host, started, timers };
+  return { host, started, timers, causes };
 }
 
 const turn = (threadId: string): InflightTurn => ({ threadId, botId: "bot-1", since: NOW - 120_000 });
@@ -684,5 +690,118 @@ describe("picking work back up after a settings change", () => {
     expect(restartPickupPrompt("Fix it.", "settings").endsWith("\n\nFix it.")).toBe(true);
     expect(pickingUpNotice("Scout", "settings")).toBe("later.dog applied a settings change while Scout was working on this, so Scout is picking it up again.");
     expect(pickingUpNotice("Scout")).toBe("later.dog restarted while Scout was working on this, so Scout is picking it up again.");
+  });
+});
+
+const computerJob = { id: "job-7", botId: "bot-1", threadId: "t1", command: "pnpm report:send", startedAt: NOW - 500_000, end: { how: "finished" as const, exitCode: 0, at: NOW - 40_000 } };
+
+function cutWhile(path: WireMessage[], cause: TurnCause, before: InflightTurn[] = []) {
+  let saved = before;
+  const turns = createInflightTurns({ read: () => saved, write: (next) => { saved = next; } }, { now: () => path.at(-1)!.at + 1 });
+  turns.turnStarts("t1", cause);
+  turns.sync("bot-1", [{ threadId: "t1", busy: true }]);
+  return saved;
+}
+
+describe("a restart that cuts a turn later.dog started by itself", () => {
+  it("knows which turns continue the person's message and which carry something else", () => {
+    expect(turnCause("note", { cardContinuation: true })).toEqual({ kind: "note", note: "note" });
+    expect(turnCause("note", { cardContinuation: true, coordination: { resumed: true } })).toEqual({ kind: "note", note: "note" });
+    for (const facts of [undefined, {}, { cardContinuation: true, compactOnly: true }, { cardContinuation: true, routineRunId: "run" },
+      { cardContinuation: true, automationSource: "schedule" }, { cardContinuation: true, coordination: { resumed: false } }]) {
+      expect(turnCause("words", facts)).toEqual({ kind: "message" });
+    }
+  });
+
+  it("gives the dog a finished computer job again without running the answered request", async () => {
+    const source = ask("Send the weekly report.");
+    const paths = { t1: [source, say("It is running on my computer.")] };
+    const note = jobWakePrompt([computerJob]);
+    const cutTurns = cutWhile(paths.t1, { kind: "note", note, jobs: [computerJob.id] });
+    const { host, started, causes } = pickupHost(paths);
+    expect(await pickUpAfterRestart(host, cutTurns)).toEqual([{ threadId: "t1", kind: "resumed", sourceId: source.id }]);
+    expect(started.map((entry) => entry.prompt)).toEqual([restartNotePrompt(note, undefined)]);
+    expect(started[0]!.prompt).toContain("job-7");
+    expect(started[0]!.prompt).not.toContain("Send the weekly report.");
+    expect(causes).toEqual([expect.objectContaining({ kind: "note", note, jobs: ["job-7"] })]);
+  });
+
+  it("leaves a computer job to its own wake while that has not been marked told", () => {
+    const paths = [ask(), say("It is running.")];
+    expect(plan(paths, { since: NOW, cause: { kind: "note", note: "n" }, redelivered: true })).toEqual({ kind: "none", why: "redelivered" });
+  });
+
+  it("starts nothing for a task or helper report, which is passed on again by itself", async () => {
+    const paths = { t1: [ask("Find me flights."), say("I started a task for the flights.")] };
+    const cutTurns = cutWhile(paths.t1, { kind: "redelivered" });
+    const { host, started } = pickupHost(paths);
+    expect(await pickUpAfterRestart(host, cutTurns)).toEqual([{ threadId: "t1", kind: "none", why: "redelivered" }]);
+    expect(started).toEqual([]);
+    expect(paths.t1).toHaveLength(2);
+  });
+
+  it("gives the dog the person's words too when the note cut was following a message with no final reply yet", () => {
+    const source = ask("Connect my calendar and add the standup.");
+    const before = [source, midTurn("I need the calendar first.", "turn-1"), step()];
+    const result = plan(before, { since: NOW, cause: { kind: "note", note: "Connected.", at: before.at(-1)!.at + 1 } });
+    expect(result).toMatchObject({ kind: "note", open: "Connect my calendar and add the standup." });
+    expect(restartNotePrompt("Connected.", "Connect my calendar.")).toMatch(/still without a final reply:\nConnect my calendar\.\)$/);
+  });
+
+  it("tries the note again after planned restarts, then says in one line that it was left", async () => {
+    const source = ask();
+    const paths = { t1: [source, say("Running it.")] };
+    const note = jobWakePrompt([computerJob]);
+    let saved = cutWhile(paths.t1, { kind: "note", note }).map((entry) => ({ ...entry, planned: true }));
+    const { host, started } = pickupHost(paths);
+    for (let restart = 0; restart < PLANNED_PICKUP_TRIES; restart += 1) {
+      expect((await pickUpAfterRestart(host, saved))[0]).toMatchObject({ kind: "resumed" });
+    }
+    expect(await pickUpAfterRestart(host, saved)).toEqual([{ threadId: "t1", kind: "explained", line: wakeLeftLine("Scout") }]);
+    expect(started).toHaveLength(PLANNED_PICKUP_TRIES);
+    expect(started.every((entry) => entry.prompt === restartNotePrompt(note, undefined))).toBe(true);
+  });
+
+  it("applies the message rules to something the person sent into that turn", () => {
+    const paths = [ask(), say("Running it.")];
+    const added = ask("Also send it to Rex.");
+    expect(plan([...paths, added], { since: paths[1]!.at, cause: { kind: "redelivered", at: paths[1]!.at } })).toEqual({ kind: "resume", source: added });
+  });
+
+  it("still picks up a message the person asked to have answered a second time", async () => {
+    const source = ask();
+    const paths = { t1: [source, say("Here is an answer.")] };
+    const cutTurns = cutWhile(paths.t1, { kind: "message" });
+    expect(cutTurns[0]).not.toHaveProperty("cause");
+    const { host, started } = pickupHost(paths);
+    expect((await pickUpAfterRestart(host, cutTurns))[0]).toMatchObject({ kind: "resumed", sourceId: source.id });
+    expect(started[0]!.prompt).toBe(restartPickupPrompt(source.text!));
+  });
+
+  it("keeps carrying helpers on when a restart cuts that turn too", async () => {
+    const source = ask("Map the codebase.");
+    const paths = { t1: [source, say("My helpers are on it.")] };
+    const first = pickupHost(paths);
+    await pickUpAfterRestart(first.host, [{ ...turn("t1"), planned: true, helpers: ["Read the server"] }]);
+    expect(first.causes).toEqual([{ kind: "helpers", helpers: ["Read the server"] }]);
+    const second = pickupHost(paths);
+    await pickUpAfterRestart(second.host, cutWhile(paths.t1, first.causes[0]!).map((entry) => ({ ...entry, planned: true })));
+    expect(second.started[0]!.prompt).toContain("\"Read the server\"");
+    expect(second.causes).toEqual([{ kind: "helpers", helpers: ["Read the server"] }]);
+  });
+
+  it("remembers what a running turn carries, through a restart, and not after later.dog starts stopping", () => {
+    let saved: InflightTurn[] = [];
+    let stopping = false;
+    const turns = createInflightTurns({ read: () => saved, write: (next) => { saved = next; } }, { now: () => 5, stopping: () => stopping });
+    turns.turnStarts("t1", { kind: "note", note: "x".repeat(20_000) });
+    turns.sync("bot-1", [{ threadId: "t1", busy: true }]);
+    expect(saved[0]!.cause).toMatchObject({ kind: "note", at: 5 });
+    expect((saved[0]!.cause as { note: string }).note).toHaveLength(8_000);
+    turns.turnStarts("t1", { kind: "redelivered" });
+    expect(saved[0]!.cause).toEqual({ kind: "redelivered", at: 5 });
+    stopping = true;
+    turns.turnStarts("t1", { kind: "message" });
+    expect(saved[0]!.cause).toEqual({ kind: "redelivered", at: 5 });
   });
 });

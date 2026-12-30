@@ -300,3 +300,39 @@ it.skipIf(process.platform === "win32")("does not bring back a channel message t
     await fixture.close();
   }
 }, 120_000);
+
+it.skipIf(process.platform === "win32")("passes a task's result on once after a release cuts that turn, without running the person's answered request again", async () => {
+  const prompts = join(process.env.TMPDIR ?? "/tmp", `cut-report-${process.pid}-${Date.now()}.log`);
+  const fixture = await restartable({ FAKE_CLAUDE_PROMPTS: prompts }, true);
+  try {
+    const cli = (...args: string[]) => runControlLaterDog(args, { env: { LATERDOG_URL: fixture.url } }) as Promise<any>;
+    const olive = (await cli("new-bot", "--name", "Olive")).bot;
+    const gateFile = join(fixture.dataDir, "pass-on.gate");
+    writeFileSync(join(fixture.dataDir, "room-plan.json"), JSON.stringify({
+      [olive.id]: {
+        when: [
+          { includes: "Pass the result on to the person", gateFile, reply: "PASSED-ON Three flights." },
+          { includes: "TASK-FLIGHTS", reply: "Three flights found." },
+          { includes: "Find me flights", steps: [{ tool: "start_tasks", arguments: { tasks: [{ title: "Flights", instruction: "TASK-FLIGHTS Search for Tokyo." }] } }], reply: "I started a task for the flights." },
+        ],
+      },
+    }));
+    await cli("send", "--bot", olive.id, "--task", olive.activeTaskId, "--text", "Find me flights to Tokyo.");
+    await expect.poll(() => lines(prompts).some((prompt) => prompt.includes("Pass the result on to the person")), { timeout: 60_000, interval: 250 }).toBe(true);
+    const before = lines(prompts).length;
+
+    await fixture.restart({ FAKE_CLAUDE_PROMPTS: prompts });
+    writeFileSync(gateFile, "release");
+
+    const said = async () => (await fixture.messages(olive.activeTaskId)).findLast((row) => row.role === "bot" && row.kind === "text")?.text;
+    await expect.poll(said, { timeout: 90_000, interval: 1_000 }).toBe("PASSED-ON Three flights.");
+    await new Promise((resolve) => setTimeout(resolve, 3_000));
+    const after = lines(prompts).slice(before);
+    expect(after.filter((prompt) => prompt.includes("so your turn stopped partway"))).toEqual([]);
+    expect(after.filter((prompt) => prompt.includes("Pass the result on to the person"))).toHaveLength(1);
+    expect(after.filter((prompt) => prompt.includes("when that turn was cut off"))).toHaveLength(1);
+    expect((JSON.parse(readFileSync(join(fixture.dataDir, "task-returns.json"), "utf8")) as Array<{ title: string }>).map((record) => record.title)).toEqual(["Flights"]);
+  } finally {
+    await fixture.close();
+  }
+}, 240_000);
