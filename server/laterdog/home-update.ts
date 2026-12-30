@@ -14,6 +14,7 @@ export interface HomeUpdateView {
 export interface HomeUpdateOptions {
   now?: () => number;
   hold(holder: string, forMs: number): unknown;
+  switching?(): boolean;
   log?(line: string): void;
   noted?(event: "asked" | "refused", fields: Record<string, string | number | boolean>): void;
 }
@@ -60,7 +61,7 @@ export function createHomeUpdate(options: HomeUpdateOptions) {
     },
     restarting,
     answer(real: HomeActivity): HomeActivity {
-      return restarting() ? { ...real, restartCuts: false } : real;
+      return restarting() || options.switching?.() ? { ...real, restartCuts: false } : real;
     },
   };
 }

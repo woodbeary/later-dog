@@ -65,6 +65,8 @@ describe("timeouts are timeouts", () => {
     expect(handoffRunNote({})).toBe("");
     expect(handoffRunNote({ retried: true })).toContain("ran out of time");
     expect(handoffRunNote({ restarted: true, retried: true })).toContain("later.dog restarted");
+    expect(handoffRunNote({ restarted: false })).toContain("later.dog restarted");
+    expect(handoffRunNote({ cutMidTurn: true })).toContain("later.dog restarted");
   });
   it("says why the watchdog stopped a turn", () => {
     const turn = { threadId: "t", botId: "b", startedAt: 0, lastEventAt: 0, waitingOnHuman: false, waitingOnComputer: false, waitingOnHelpers: false };

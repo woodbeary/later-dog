@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 
 export const DEV_CODE_POLL_MS = 3_000;
-export const DEV_CODE_HAND_OVER_MS = 5 * 60_000;
+export const DEV_CODE_HAND_OVER_MS = 0;
 export const HANDS_OVER = "hand-over";
 export const DEV_CODE_DRAIN_LEASE_MS = 15_000;
 export const SWITCH_DRAIN_FILE = "/run/laterdog-switch-drain.json";
@@ -151,7 +151,7 @@ export function devCodeWatcher({ store, base, root, log, onCode, refuse = () => 
         waiting.draining = true;
         return false;
       }
-      if (!quiet) log(`pushed server code ${short(waiting.code.hash)}: turns still running after ${Math.round(handOverMs / 60_000)} min are handed over, and the new server picks them up again`);
+      if (!quiet) log(`pushed server code ${short(waiting.code.hash)}: turns still running are handed over, and the new server picks them up again`);
       const ready = waiting.code;
       const wasDraining = waiting.draining;
       waiting = null;
