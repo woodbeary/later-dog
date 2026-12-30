@@ -102,10 +102,32 @@ const CORRECTION = new RegExp(
   "i",
 );
 
+const FILLER = "(?:(?:lol|haha|ok(?:ay)?|oh|wait|so|but|hm+|um+|uh+|yeah|sorry)\\b[,.!…]*\\s+){0,4}";
+const ENDS = "(?=(?:[\\s,.…]+(?:lol|haha|tbh|though|tho|here|now|rn|either|at all)\\b){0,2}[\\s.,!?…😅🤔😕🙃😵🤨😬]*$)";
+const ABOUT_THE_WORK = "(?= what (?:our goal|we'?re doing|we are doing|you'?re saying|(?:you|u) mean)\\b)";
+const THAT_WAY = "(?:that way|this way|like (?:that|this))";
+
+const PUSHBACK = new RegExp(
+  "^\\s*" + FILLER + "(?:" + [
+    "wdym\\b",
+    "what do (?:you|u) mean(?: by (?:that|this))?" + ENDS,
+    "(?:i (?:(?:still|really|just) )?(?:don'?t|do not) (?:(?:even|really) )?(?:follow|get|understand)|(?:i'?m|i am) (?:(?:still|really) )?not (?:understanding|following|getting))(?: (?:it|this|that|you|u))?(?:" + ENDS + "|" + ABOUT_THE_WORK + ")",
+    "(?:(?:i'?m|i am) (?:(?:so|still|really|very) )?(?:confused|lost)|still (?:confused|lost))" + ENDS,
+    "(?:that|this|it) (?:makes no sense|(?:still )?(?:doesn'?t|does not) (?:really )?(?:make (?:any )?sense|explain(?: (?:anything|much|it))?))" + ENDS,
+    "maybe (?:you'?re|you are|u'?re|ur) (?:just )?(?:too (?:focused|narrow|fixated|literal|zoomed in)\\b|missing the point\\b|not (?:getting|understanding|following) (?:it|me|what)\\b|(?:wrong|overthinking (?:it|this)|misunderstanding(?: me)?)" + ENDS + ")",
+    "why would (?:you|u) do (?:it|that|this)(?: (?:from|without|instead|as opposed)\\b|(?: " + THAT_WAY + ")?" + ENDS + ")",
+    "why (?:did (?:you|u) (?:just |even )?(?:make|do|build|write) (?:it|that|this)|was (?:it|that|this) (?:done|made|built|written)) " + THAT_WAY + ENDS,
+    "why did (?:you|u) (?:just |even )?(?:do|delete|remove|change|send|skip|ignore) (?:it|that|this|those|them)" + ENDS,
+  ].join("|") + ")",
+  "iu",
+);
+
 const NEGATIVE = ["👎", "❌", "🙅", "😡"];
 const POSITIVE = ["👍", "❤", "🎉", "✅", "🔥", "💯"];
 
-export const readsAsCorrection = (text: string): boolean => CORRECTION.test(text);
+export function readsAsCorrection(text: string): boolean {
+  return CORRECTION.test(text) || PUSHBACK.test(text.replaceAll("’", "'"));
+}
 
 function clip(text: string, limit: number): string {
   const trimmed = text.trim();

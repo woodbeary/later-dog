@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 
 import { parse as parseYaml } from "yaml";
+import { emailHabits, holdingsNote, type VaultHoldings } from "./known-access.ts";
 
 export type GuidanceEngine = "claude" | "codex" | "other";
 
@@ -30,6 +31,7 @@ export interface DogKit {
   mac?: boolean;
   github?: boolean;
   google?: boolean;
+  holds?: VaultHoldings;
 }
 
 export interface GuidanceInput {
@@ -97,6 +99,7 @@ export interface HomeKitInput {
   vault: boolean;
   macsOnline: number;
   google?: boolean;
+  holds?: VaultHoldings;
 }
 
 export function homeKit(input: HomeKitInput, githubSignedIn: () => boolean = homeGitHubSignedIn): DogKit {
@@ -108,6 +111,7 @@ export function homeKit(input: HomeKitInput, githubSignedIn: () => boolean = hom
     github: input.cloudHome && githubSignedIn(),
     google: input.google,
     mac: onHome && input.macsOnline > 0,
+    ...(onHome && input.vault && input.holds ? { holds: input.holds } : {}),
   };
 }
 
@@ -323,8 +327,9 @@ export function connectedNowPrompt(kit: DogKit | undefined): string {
     kit?.google && "Google through connect_google and the gmail tools",
     kit?.mac && "a lent Mac, only for what only that Mac has (its files, its apps, what is signed in there) and never for work your own computer can do: its commands through run_on_computer with computer \"mac\", its files and apps through shared_computer",
   ].filter((item): item is string => Boolean(item));
-  if (!connected.length) return "";
-  return ` Connected now: ${connected.join("; ")}.`;
+  const now = connected.length ? ` Connected now: ${connected.join("; ")}.` : "";
+  const saved = holdingsNote(kit?.holds);
+  return saved ? `${now} ${saved}` : now;
 }
 
 export function dogGuidance(input: GuidanceInput): string {
@@ -374,7 +379,7 @@ export function nicheRules(input: GuidanceInput): string {
   const payments = allowed.payments && (topics.payments || !general);
   const medicine = allowed.medicine && (topics.medicine || !general);
   const medication = medicine ? medicationBlock(modelFamily(input.model)) : "";
-  return [payments ? PAYMENTS_BLOCK : "", medication].filter(Boolean).join("\n\n");
+  return [payments ? PAYMENTS_BLOCK : "", medication, emailHabits(input.conversation)].filter(Boolean).join("\n\n");
 }
 
 export function guidancePart(input: GuidanceInput): { id: string; label: string; text: string } {

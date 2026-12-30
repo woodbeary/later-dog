@@ -301,6 +301,19 @@ describe("what the picker shows", () => {
   it("says From the next message when the person picks while the dog works, or when the chosen account is back", () => {
     expect(shownRoute(decide(), ON_DANIEL, { on: "adam", model: "claude-fable-5-2" })).toEqual({ from: "daniel", on: "adam", model: "claude-fable-5-2", next: true });
   });
+
+  it("never says From the next message when the chosen account is out and the next run would only move between other accounts", () => {
+    const choice = decide({ resting: { daniel: hold(HOUR) }, usage: readings({ anthony: 90, adam: 40 }) });
+    expect(choice).toMatchObject({ kind: "covering", run: { instanceId: "anthony" } });
+    expect(shownRoute(choice, ON_DANIEL, { on: "adam", model: "claude-fable-5-2" })).toEqual({ from: "daniel", on: "adam", model: "claude-fable-5-2" });
+  });
+
+  it("never says From the next message while nothing can run", () => {
+    const resting = Object.fromEntries(["jacob", "adam", "anthony", "daniel"].map((id) => [id, hold(HOUR)]));
+    const choice = decide({ resting });
+    expect(choice.kind).toBe("waiting");
+    expect(shownRoute(choice, ON_DANIEL, { on: "adam", model: "claude-fable-5-2" })).toEqual({ from: "daniel", on: "adam", model: "claude-fable-5-2" });
+  });
 });
 
 describe("the dated incidents", () => {

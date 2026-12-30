@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -7,6 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { HAND_OFF_NOW_SWARM_AFTER_REPLY } from "./laterdog/turn-shape.ts";
 import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
+import { readJsonLines } from "./testing/json-lines.ts";
 import { leasePortBlock } from "./testing/ports.ts";
 
 const SERVER_DIR = dirname(fileURLToPath(import.meta.url));
@@ -33,7 +34,7 @@ posixOnly("the forced hand-off of a dog that has swarm", () => {
   };
   const denials = () => {
     const file = join(home, "denials.ndjson");
-    return existsSync(file) ? readFileSync(file, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line) as { tool: string; answer: string }) : [];
+    return existsSync(file) ? readJsonLines<{ tool: string; answer: string }>(file) : [];
   };
 
   beforeAll(async () => {

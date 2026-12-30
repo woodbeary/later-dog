@@ -185,6 +185,40 @@ describe("reading a request", () => {
       expect(readsAsCorrection(text), text).toBe(false);
     }
   });
+
+  it("reads casual confusion and pushback as a correction, not as approval", () => {
+    for (const text of [
+      "wdym", "lol wdym", "um wdym", "what do you mean?", "i don't follow", "sorry i don't follow", "I don’t get it",
+      "yeah i don't get it", "ok… i don't get it", "i don't get it 😅", "i don't get it though", "i'm not following",
+      "im confused", "i'm really confused", "still confused", "i am lost here", "that doesn't make sense",
+      "that makes no sense", "that doesn't make any sense", "that doesn't really explain anything",
+      "maybe you're missing the point", "maybe ur overthinking this", "ok why would you do it that way",
+      "why did you make it like that", "why was it done that way", "why did you delete that",
+    ]) {
+      expect(readsAsCorrection(text), text).toBe(true);
+    }
+  });
+
+  it("leaves agreement, praise and new requests alone", () => {
+    for (const text of [
+      "ok thanks", "yes. lol", "oh wait", "oh no", "i get it now", "maybe you're right, do that", "maybe ur right",
+      "maybe you're not wrong", "i don't get paid until friday", "i don't follow that account", "i'm not getting any younger",
+      "i'm lost without this, thank you", "why did you pick that one? love it", "don’t worry",
+      "Don’t forget to call mom tomorrow", "Don’t change a thing, it’s perfect", "That’s not bad at all, thanks",
+      "Actually, that’s perfect", "You didn’t have to do that, thank you",
+      "i'm confused about my insurance bill, can you look", "i don't get how taxes work, can you explain",
+      "why would you pick a roth ira over a 401k", "i'm lost, can you give me directions home",
+      "maybe you're missing the attachment, here it is", "i don't get why my wifi drops",
+      "i don't understand what this is for", "maybe you're too good at this lol", "why did you stop? keep going",
+    ]) {
+      expect(readsAsCorrection(text), text).toBe(false);
+    }
+  });
+
+  it("reads a very long message without failing", () => {
+    expect(readsAsCorrection("lol ".repeat(1_000_000))).toBe(false);
+    expect(readsAsCorrection(`i don't get it${" ".repeat(1_000_000)}x`)).toBe(false);
+  });
 });
 
 describe("mining the owner's turns", () => {
