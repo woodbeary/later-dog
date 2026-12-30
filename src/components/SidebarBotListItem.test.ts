@@ -193,11 +193,12 @@ describe("BotListItem", () => {
     expect(markup).not.toContain("max-w-[45%]");
   });
 
-  it("says the step in words while the bot works, with no typing dots", () => {
+  it("says it is working beside the name, with no typing dots", () => {
     const markup = renderRow(bot({ busy: true }));
 
     expect(markup).not.toContain("animate-status-pulse");
-    expect(markup).toContain('data-row-preview="" class="truncate">Working</span>');
+    expect(/data-row-state="working"[^>]*>([^<]*)</.exec(markup)?.[1]).toBe("Working…");
+    expect(markup).toContain('aria-label="Atlas · Working"');
   });
 
   it("shows work on the dog's face, its preview and one green dot, never the attention dots", () => {
@@ -212,7 +213,7 @@ describe("BotListItem", () => {
     const step = { id: "reply:thread-atlas:5", kind: "replying" as const, startedAt: 5, lastActivityAt: 5 };
     const markup = renderRow(bot({ busy: true, step } as Partial<Bot>));
     expect(markup).toContain('data-mood="reply"');
-    expect(markup).toContain('data-row-preview="" class="truncate">Typing</span>');
+    expect(markup).toContain('aria-label="Atlas · Typing"');
   });
 
   it("rests every dog with nothing happening the same way, has news while unread and looks alarmed after a failed run", () => {
@@ -271,7 +272,7 @@ describe("BotListItem", () => {
 
   it("keeps real sibling work visible while another thread waits for a teammate", () => {
     const markup = renderRow(bot({ waitingForTeammates: true, busy: true, activity: "working" }));
-    expect(markup).toContain(">Working</span>");
+    expect(markup).toContain(">Working…</span>");
     expect(markup).not.toContain("Waiting on another dog…");
   });
 

@@ -39,7 +39,11 @@ export function ofThisTurn(startedAt: number, turnStartedAt: number | null | und
 
 export function sideJobCount(run: NativeRun | undefined, work: WorkState | undefined): number {
   const actors = run?.actors.filter(actor => actor.kind !== "parent" && actor.background && actor.state === "running").length ?? 0;
-  return actors + (work?.kind === "running" ? work.computerBackground ?? 0 : 0);
+  return actors + (work?.kind === "running" ? work.computerJobs ?? 0 : 0);
+}
+
+export function sideJobsGoing(runs: readonly NativeRun[], botId: string, work: WorkState | undefined): number {
+  return sideJobCount(runs.find(run => run.botId === botId), work);
 }
 
 export function helperNoteNow(runs: readonly NativeRun[]): string | null {

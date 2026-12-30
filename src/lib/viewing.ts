@@ -9,6 +9,7 @@ type ViewedBot = {
 
 type Viewed = {
   selectedId: string | null;
+  routinesOpen?: boolean;
   bots: readonly ViewedBot[];
   groups: ReadonlyArray<{ id: string; unread?: boolean }>;
 };
@@ -25,7 +26,7 @@ export function selectedChatUnread(bot: ViewedBot): boolean {
 }
 
 export function readWhenBack(state: Viewed): ReadRequest | null {
-  if (!state.selectedId) return null;
+  if (!state.selectedId || state.routinesOpen) return null;
   const bot = state.bots.find((candidate) => candidate.id === state.selectedId);
   if (bot) {
     return selectedChatUnread(bot)

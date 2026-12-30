@@ -16,7 +16,7 @@ function Probe({ facts }: { facts: DogRowFacts }) {
 }
 
 const facts = (step: string | null, doing: DogRowFacts["doing"], working = true): DogRowFacts => ({
-  waiting: false, working, teammates: false, queued: false, unread: false, work: null, step, doing, helperAsk: null, dot: working ? "working" : null,
+  waiting: false, working, teammates: false, queued: false, unread: false, work: null, step, doing, helperAsk: null, held: null, state: working ? "working" : null, moving: working, dot: working ? "working" : null,
 });
 
 beforeEach(() => {

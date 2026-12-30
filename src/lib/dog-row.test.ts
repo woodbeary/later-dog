@@ -98,6 +98,35 @@ describe("the row's one dot and its step words", () => {
   });
 });
 
+describe("the word beside the dog's name", () => {
+  const quiet = bot(proxy("answered"));
+  const chat = { threadId: "clover-thread", title: "Chat", createdAt: 1 };
+  const side = { threadId: "side", title: "Side", createdAt: 2 };
+
+  it("keeps a dot, a word and a moving face while only a side chat works", () => {
+    const facts = dogRowFacts({ ...quiet, busy: true, activity: "working", tasks: [{ ...chat, busy: false, activity: "idle" }, { ...side, busy: true, activity: "working" }] }, {});
+    expect([facts.dot, facts.state, facts.moving, facts.working]).toEqual(["working", "working", true, false]);
+  });
+
+  it("says Running for a command left on its computer, in the open chat or a side chat", () => {
+    const running = { kind: "running" as const, computerJobs: 1, computerBackground: 1 };
+    expect(dogRowFacts({ ...quiet, work: running }, {})).toMatchObject({ state: "running", dot: "working", moving: false });
+    expect(dogRowFacts({ ...quiet, tasks: [chat, { ...side, work: running }] }, {})).toMatchObject({ state: "running", dot: "working" });
+  });
+
+  it("says Needs you for a side chat's question without calling it work", () => {
+    const facts = dogRowFacts({ ...quiet, busy: true, activity: "waiting-on-you", tasks: [{ ...chat, activity: "idle", busy: false }, { ...side, activity: "waiting-on-you", busy: true }] }, {});
+    expect([facts.state, facts.dot, facts.moving, facts.waiting]).toEqual(["needs-you", null, false, false]);
+  });
+
+  it("holds a stop or a usage wait for the preview line, and has no word for a still dog", () => {
+    expect(dogRowFacts({ ...quiet, work: { kind: "waiting-for-usage" } }, {})).toMatchObject({ held: "Waiting for usage to reset", state: "waiting" });
+    expect(dogRowFacts({ ...quiet, work: { kind: "stopped", cause: "engine" } }, {}).held).not.toBeNull();
+    expect(dogRowFacts({ ...quiet, work: { kind: "stopped", cause: "you" } }, {}).held).toBeNull();
+    expect(dogRowFacts(quiet, {})).toMatchObject({ held: null, state: null, moving: false });
+  });
+});
+
 describe("the row's face", () => {
   const busy = (fields: Partial<Bot> & { step?: { id: string; kind: "reading" | "thinking"; startedAt: number; lastActivityAt: number } }): Bot => ({ ...bot(proxy("answered")), busy: true, activity: "working", ...fields } as Bot);
 

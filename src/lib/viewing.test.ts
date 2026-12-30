@@ -26,6 +26,12 @@ describe("finished work the person has not looked at yet", () => {
     });
   });
 
+  it("stays unread while Routines covers the open chat", () => {
+    expect(readWhenBack({ selectedId: "pepper", bots: [pepper(true)], groups: [], routinesOpen: true })).toBeNull();
+    expect(readWhenBack({ selectedId: "room", bots: [], groups: [{ id: "room", unread: true }], routinesOpen: true })).toBeNull();
+    expect(readWhenBack({ selectedId: "pepper", bots: [pepper(true)], groups: [], routinesOpen: false })).not.toBeNull();
+  });
+
   it("stays unread when the open chat is not the one with news", () => {
     expect(readWhenBack({ selectedId: "pepper", bots: [pepper(false)], groups: [] })).toBeNull();
     expect(readWhenBack({ selectedId: null, bots: [pepper(true)], groups: [] })).toBeNull();

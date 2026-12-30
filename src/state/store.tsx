@@ -15,7 +15,7 @@ import { flushSync } from "react-dom";
 import { liveScreenAction, withLiveScreen, type LiveScreen, type LiveScreenAction } from "@/lib/live-screens";
 import { StoreChannelContext, createStoreFeed, type StoreChannel, type StoreFeed } from "./store-channel";
 import { followsTaskView, followTaskView, reduceTaskView, type TaskView, type TaskViewAction } from "./task-view";
-import type { BotVisibility, CardAnswerer, CloudBackend, ConnectorToolGrant, EffortLevel, InstalledPackageMetadata, LiveCallState, LiveSettings, ServerFrame, GroupThreadUsage, SteerQueueReason, WireAccountRoute, WireWaitingOn } from "../../shared/wire";
+import type { BotVisibility, CardAnswerer, CloudBackend, ConnectorToolGrant, EffortLevel, InstalledPackageMetadata, LiveCallState, LiveSettings, ServerFrame, GroupThreadUsage, SteerQueueReason, WireAccountRoute, WireWaitingOn, WireSaid } from "../../shared/wire";
 import type { TurnDigest } from "../../shared/digest";
 import type { DamagedData } from "../../shared/damaged-data";
 import { mainDogId } from "../../shared/main-dog";
@@ -277,6 +277,7 @@ export interface ModelSelection {
 }
 
 export interface Task {
+  said?: WireSaid;
   waitingForTeammates?: boolean;
   waitingOn?: WireWaitingOn[];
   work?: import("../../shared/work-state").WorkState;
@@ -1212,7 +1213,7 @@ function dismissOnboardingCard(state: AppState, botId: string): AppState {
   return quiz ? patchCard(state, botId, quiz.id, { dismissed: true }) : state;
 }
 
-const optimisticMessageId = (sendId: string): string => `optimistic-${sendId}`;
+export const optimisticMessageId = (sendId: string): string => `optimistic-${sendId}`;
 
 function optimisticUserMessage(
   text: string,
@@ -3579,7 +3580,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         }
         case "group": {
           const group = frame.group as Partial<Group> & { id: string };
-          if (group.unread && group.id === stateRef.current.selectedId && personIsLooking()) {
+          if (group.unread && group.id === stateRef.current.selectedId && !stateRef.current.routinesOpen && personIsLooking()) {
             group.unread = false;
             fetch(`/api/groups/${group.id}/read`, { method: "POST" }).catch(() => {});
           }
