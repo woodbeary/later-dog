@@ -262,12 +262,12 @@ describe("Claude Haiku first", () => {
   it("leaves a chosen Cloudflare model on Workers AI even when Claude or Grok would go first", async () => {
     for (const flag of [{ ANTHROPIC_FIRST: "1" }, { TRIAL_AI_FIRST: "xai", XAI_API_KEY: "xai-test" }] as Record<string, string>[]) {
       const { w, key, run, claudeCalls, gatewayRun } = await service(flag);
-      const response = await w.fetch(apiRequest("POST", "/v1/ai/chat/completions", key, { body: ask(false, { model: "glm-5.3" }) }));
+      const response = await w.fetch(apiRequest("POST", "/v1/ai/chat/completions", key, { body: ask(false, { model: "gpt-oss-120b" }) }));
       expect((await body(response)).choices[0].message.content).toBe("Kimi");
       expect(claudeCalls()).toHaveLength(0);
       expect(gatewayRun).not.toHaveBeenCalled();
       expect(run).toHaveBeenCalledTimes(1);
-      expect((run.mock.calls[0] as unknown[])[0]).toBe("@cf/zai-org/glm-5.3");
+      expect((run.mock.calls[0] as unknown[])[0]).toBe("@cf/openai/gpt-oss-120b");
     }
   });
 

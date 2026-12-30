@@ -1,6 +1,7 @@
 import { rmSync } from "node:fs";
 import { beforeEach, expect, it } from "vitest";
 import { DATA_DIR } from "./config.ts";
+import { onFreeAccount } from "./laterdog/free-account.ts";
 import { Store } from "./store.ts";
 
 beforeEach(() => { rmSync(DATA_DIR, { recursive: true, force: true }); });
@@ -48,4 +49,19 @@ it("moves a dog's fallback models and a task's owner choice too", () => {
   expect(moved.modelSelection).toEqual({ instanceId: "laterdogAi", model: "grok-4.3" });
   expect(moved.fallback).toEqual([{ instanceId: "laterdogAi", model: "grok-4.3" }, { instanceId: "claude", model: "claude-opus-5-5" }]);
   expect(reloaded.taskByThread(bot.id, task.threadId)?.ownerModelSelection).toEqual({ instanceId: "laterdogAi", model: "grok-4.3" });
+});
+
+it("moves saved dog, fallback and task choices off the removed GLM 5.3", () => {
+  const store = new Store(() => ({ instanceId: "personal", model: "claude-sonnet-5" }));
+  const glm = { instanceId: "laterdogAi", model: "glm-5.3" }, standing = { instanceId: "laterdogAi", model: "kimi-k2.6" };
+  const bot = store.createBot({ modelSelection: glm }, { seedMessages: false });
+  store.patchBot(bot.id, { fallback: [glm] });
+  const task = store.createTask(bot.id, "Second", false)!;
+  store.patchTask(bot.id, task.threadId, { modelSelection: glm, ownerModelSelection: glm });
+  expect(store.reselect(onFreeAccount)).toBe(1);
+  const reloaded = new Store(() => ({ instanceId: "personal", model: "claude-sonnet-5" }));
+  expect(reloaded.bot(bot.id)?.modelSelection).toEqual(standing);
+  expect(reloaded.bot(bot.id)?.fallback).toEqual([standing]);
+  expect(reloaded.taskByThread(bot.id, task.threadId)).toMatchObject({ modelSelection: standing, ownerModelSelection: standing });
+  expect(reloaded.reselect(onFreeAccount)).toBe(0);
 });

@@ -377,7 +377,6 @@ export type ChatFailure = { failed: string; busy: boolean };
 type WorkersChoice = Exclude<keyof typeof FREE_MODEL_EFFORT, typeof STANDING_FREE_MODEL>;
 
 export const WORKERS_CHOICES: Readonly<Record<WorkersChoice, string>> = {
-  "glm-5.3": "@cf/zai-org/glm-5.3",
   [GPT_OSS]: "@cf/openai/gpt-oss-120b",
   [QWEN]: "@cf/qwen/qwen3.8-27b",
 };

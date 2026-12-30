@@ -4326,7 +4326,7 @@ function checkedModelSelection(
     model: value.model.trim(),
   });
   if (hostedModels && !hostedModels.allows(selection)) return { ok: false, status: 400, error: hostedModels.error() };
-  if (value.effort !== undefined) {
+  if (value.effort !== undefined && selection.model === value.model.trim()) {
     if (!isEffortLevel(value.effort)) {
       return { ok: false, status: 400, error: `effort "${String(value.effort)}" is not recognized` };
     }
@@ -4680,6 +4680,7 @@ const teamComputers = new TeamComputers(join(DATA_DIR, "team-computers.json"), E
 let followupsReady = false;
 const sendSequencer = new SendSequencer();
 store.renameInstances(MERGED_FREE_INSTANCES);
+store.reselect(onFreeAccount);
 const freeAccountChoices = freeAccountConfigPatch(cfg);
 if (freeAccountChoices) {
   saveConfig(freeAccountChoices);
