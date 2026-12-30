@@ -829,6 +829,7 @@ it("does not hand the model a queued follow-up that a restart recovered with an 
 
   f.plan[f.chief.id] = { reply: "Answered" };
   await f.send("Anything new?", other);
+  await expect.poll(() => f.turns().some((turn: any) => f.prompt(turn).includes("Anything new?")), { timeout: 30_000 }).toBe(true);
   await f.wait(other);
   const next = f.turns().filter((turn: any) => f.prompt(turn).includes("Anything new?")).at(-1);
   expect(next).toBeDefined();
