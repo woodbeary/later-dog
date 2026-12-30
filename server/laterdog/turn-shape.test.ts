@@ -124,6 +124,28 @@ describe("the shape of a turn the person started", () => {
     expect(shape.afterTool("t", started)).toBeNull();
   });
 
+  it("keeps the turn going after a follow-up while the person's newest message has no answer", () => {
+    const shape = new TurnShape();
+    shape.begin("t", { replyFirst: true, handOff: true });
+    const followUp = post({ tool_name: "SendMessage", tool_input: { to: "helper-1", message: "make it blue" }, tool_response: { success: true } });
+    shape.replied("t");
+    shape.personWrote("t");
+    expect(shape.afterTool("t", followUp)).toBeNull();
+    shape.replied("t");
+    expect(shape.afterTool("t", followUp)?.stopReason).toBe(HELPER_WORKING_STOP);
+    shape.personWrote("t");
+    expect(shape.afterTool("t", post({ tool_name: "mcp__agents__attach_file" }))).toBeNull();
+    expect(shape.afterTool("t", followUp)?.stopReason).toBe(HELPER_WORKING_STOP);
+  });
+
+  it("keeps the turn going when the follow-up never reached the helper", () => {
+    const shape = new TurnShape();
+    shape.begin("t", { replyFirst: true, handOff: true });
+    shape.replied("t");
+    const lost = post({ tool_name: "SendMessage", tool_input: { to: "gone", message: "stop at ten" }, tool_response: { success: false, message: "not delivered" } });
+    expect(shape.afterTool("t", lost)).toBeNull();
+  });
+
   it("keeps a turn a dog wrote going once a helper has the work, so its opening line is not the whole answer", () => {
     const shape = new TurnShape();
     shape.begin("task", { replyFirst: false, handOff: false, questions: false, dogWrote: true });

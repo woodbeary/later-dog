@@ -770,7 +770,7 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     const notice = "PostToolUse:SendMessage hook stopped continuation: Your helper has the work; this turn ended so the person hears from you once.";
     const reply = "Post the release notes first.";
     const plan = join(scratch, "stream.json");
-    writeFileSync(plan, JSON.stringify({ everyMs: 0, chars: 7 }));
+    writeFileSync(plan, JSON.stringify({ everyMs: 0, chars: 4 }));
     await create("happy", { FAKE_CLAUDE_REPLIES: JSON.stringify([notice, reply]), FAKE_CLAUDE_STREAM_FILE: plan });
     const words = () => recorder.events.flatMap((event) => event.type === "content.delta" && event.streamKind === "assistant_text" ? [event.delta] : []).join("");
     const kept = () => recorder.events.flatMap((event) => event.type === "item.completed" && event.itemType === "assistant_text" ? [event.text] : []);

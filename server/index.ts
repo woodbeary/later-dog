@@ -10110,6 +10110,7 @@ async function acceptDirectSend(
         });
         if (busyAdmission.action === "steer" && instance?.adapter.steer) {
           recordAcceptedSend(botId, threadId, { text, prompt: directPrompt(text, replyTo), replyToId: replyTo?.id, sendId, sender, trigger, via });
+          turnShape.personWrote(threadId);
           const words = steerWords(withSteerNote(directPrompt(currentAtStart.computer === "cloud" ? computerAttachmentNote(text, ATTACHMENTS_DIR) : text, replyTo)));
           const adapter = instance.adapter;
           steered = await steerWhileRunning(
@@ -19438,6 +19439,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise
       }
       if (words.images && !instance?.adapter.capabilities.steerImages) return json(res, 200, await sendNow());
       const receipt = steerReceipt(targetThreadId);
+      turnShape.personWrote(targetThreadId);
       const steered: SteerOutcome = instance?.adapter.steer
         ? await steerWhileRunning(
             () => instance.adapter.steer!(targetThreadId, words.text, words.images, receipt.onRead),
@@ -20941,6 +20943,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise
       }
       const steerTarget = handoffs.current(bot.threadId);
       const receipt = steerReceipt(bot.threadId);
+      turnShape.personWrote(bot.threadId);
       let steered: SteerOutcome = "refused";
       if (
         currentAtStart?.busy &&
