@@ -101,7 +101,7 @@ describe("picking a channel message up after a restart", () => {
   it("tells the dog whose reply was cut to check first, and lets the next dog just reply", () => {
     const { rows, resumes, settled } = resumed([ask(), said("scout", { text: "Looking now." })], cut());
     expect(rows).toEqual(["recovery: later.dog restarted while Scout was working on this, so Scout is picking it up again."]);
-    expect(resumes).toEqual([expect.objectContaining({ groupId: "room", threadId: "room-thread", botIds: ["scout", "rex"], carried: expect.objectContaining({ tries: 1 }) })]);
+    expect(resumes).toEqual([expect.objectContaining({ groupId: "room", threadId: "room-thread", botIds: ["scout", "rex"], carried: expect.objectContaining({ tries: { scout: 1 } }) })]);
     expect([...resumes[0]!.prompts.keys()]).toEqual(["scout"]);
     expect(resumes[0]!.prompts.get("scout")).toMatch(/Check the current state[\s\S]*Draft the plan\./);
     expect(settled).toEqual(["round"]);
@@ -125,10 +125,45 @@ describe("picking a channel message up after a restart", () => {
   it("asks the person to send again when it must not run by itself", () => {
     expect(resumed([ask()], cut(), { owner: () => false }).rows[0]).toMatch(/while Scout was replying here/);
     expect(resumed([ask({ at: 1 })], cut()).rows[0]).toMatch(/was off for a while/);
-    expect(resumed([ask()], cut({ planned: false, tries: 1 })).rows[0]).toMatch(/restarted again before Scout/);
-    for (const plan of [resumed([ask()], cut(), { owner: () => false }), resumed([ask()], cut({ planned: false, tries: 1 }))]) {
+    const twice = resumed([ask()], cut({ planned: false, botIds: ["scout"], tries: { scout: 1 } }));
+    expect(twice.rows).toEqual([expect.stringMatching(/restarted again before Scout/)]);
+    for (const plan of [resumed([ask()], cut(), { owner: () => false }), twice]) {
       expect(plan.resumes).toEqual([]);
     }
+  });
+
+  const pickedUp = (botId: string, at: number): WireMessage =>
+    ({ id: `again-${botId}-${at}`, at, role: "bot", kind: "activity", from: { botId, name: botId, color: "blue" }, tool: { name: "recovery: picking it up again.", ok: true, pickup: "restart" } });
+
+  it("gives up only on the dog that was cut too often, says which, and still asks the dog behind it", () => {
+    const rows = [ask(), pickedUp("scout", NOW - 50_000), pickedUp("scout", NOW - 40_000), pickedUp("scout", NOW - 30_000)];
+    const plan = resumed(rows, cut({ tries: { scout: 3 } }));
+    expect(plan.rows).toEqual([expect.stringMatching(/restarted again before Scout finished this/)]);
+    expect(plan.resumes).toEqual([expect.objectContaining({ botIds: ["rex"], carried: { tries: { scout: 3 }, cut: [], spoke: ["scout"] } })]);
+    expect(plan.resumes[0]!.prompts.size).toBe(0);
+  });
+
+  it("does not count the restarts that cut one dog against the next one", () => {
+    const rows = [ask(), pickedUp("scout", NOW - 50_000), pickedUp("scout", NOW - 45_000), said("scout", { at: NOW - 35_000, turnTerminal: true }), pickedUp("rex", NOW - 25_000)];
+    const plan = resumed(rows, cut({ botIds: ["rex", "pip"], speaking: { botId: "rex", since: NOW - 24_000 }, spoke: ["scout"], tries: { scout: 2, rex: 1 } }), {
+      members: () => [{ botId: "scout", name: "Scout", color: "blue" }, { botId: "rex", name: "Rex", color: "green" }, { botId: "pip", name: "Pip", color: "red" }],
+    });
+    expect(plan.rows).toEqual(["recovery: later.dog restarted while Rex was working on this, so Rex is picking it up again."]);
+    expect(plan.resumes).toEqual([expect.objectContaining({ botIds: ["rex", "pip"] })]);
+    expect(plan.resumes[0]!.carried.tries).toEqual({ scout: 2, rex: 2 });
+    const crashed = resumed([ask(), pickedUp("scout", NOW - 50_000)], cut({ planned: false, speaking: { botId: "rex", since: NOW - 20_000 }, botIds: ["rex"], tries: { scout: 1 } }));
+    expect(crashed.resumes).toEqual([expect.objectContaining({ botIds: ["rex"] })]);
+  });
+
+  it("stops a crash that keeps happening before a dog starts, one dog at a time", () => {
+    const waiting = cut({ planned: false, speaking: undefined });
+    const first = resumed([ask()], waiting).resumes[0]!;
+    expect(first.carried.tries).toEqual({ scout: 1 });
+    const second = resumed([ask()], { ...waiting, tries: first.carried.tries });
+    expect(second.rows).toEqual([expect.stringMatching(/restarted again before Scout/)]);
+    expect(second.resumes).toEqual([expect.objectContaining({ botIds: ["rex"] })]);
+    const planned = resumed([ask()], cut({ speaking: undefined, tries: { scout: 1 } })).resumes[0]!;
+    expect(planned.carried.tries).toEqual({ scout: 1 });
   });
 
   it("says why when the round cannot start", () => {
@@ -146,7 +181,7 @@ describe("picking a channel message up after a restart", () => {
 
   it("says a scheduled call it cannot resume was cut, without asking for it to be sent again", () => {
     const call = ask({ sendId: "calendar_standup_1" });
-    for (const plan of [resumed([call], cut(), { owner: () => false }), resumed([call], cut({ planned: false, tries: 1 }))]) {
+    for (const plan of [resumed([call], cut(), { owner: () => false }), resumed([call], cut({ planned: false, botIds: ["scout"], tries: { scout: 1 } }))]) {
       expect(plan.resumes).toEqual([]);
       expect(plan.rows).toEqual([expect.stringMatching(/during this scheduled call, so Scout did not finish it\. Some of it may already be done/)]);
       expect(plan.rows[0]).not.toMatch(/Send/);

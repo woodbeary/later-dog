@@ -382,3 +382,46 @@ it.skipIf(process.platform === "win32")("runs a routine a release cut once more,
     await fixture.close();
   }
 }, 240_000);
+
+it.skipIf(process.platform === "win32")("counts each channel dog's cuts on its own, and asks the dog behind one it gives up on", async () => {
+  const prompts = join(process.env.TMPDIR ?? "/tmp", `cut-channel-tries-${process.pid}-${Date.now()}.log`);
+  const fixture = await restartable({ FAKE_CLAUDE_PROMPTS: prompts }, true);
+  try {
+    const scout = (await fixture.api("POST", "/api/bots", { name: "Scout" })).bot;
+    const rex = (await fixture.api("POST", "/api/bots", { name: "Rex" })).bot;
+    const pip = (await fixture.api("POST", "/api/bots", { name: "Pip" })).bot;
+    const scoutGate = join(fixture.dataDir, "scout.gate");
+    writeFileSync(join(fixture.dataDir, "room-plan.json"), JSON.stringify({
+      [scout.id]: { reply: "SCOUT-DONE", gateFile: scoutGate },
+      [rex.id]: { reply: "REX-DONE", gateFile: join(fixture.dataDir, "never.gate") },
+      [pip.id]: { reply: "PIP-DONE" },
+    }));
+    const channel = (await fixture.api("POST", "/api/groups", { name: "Planning", memberIds: [scout.id, rex.id, pip.id] })).group;
+    const turns = (name: string) => lines(prompts).filter((prompt) => asked(prompt).startsWith(`Reply to the conversation above as ${name}`)).length;
+    const startsTurn = (name: string, count: number) => expect.poll(() => turns(name), { timeout: 60_000, interval: 250 }).toBe(count);
+    const release = () => fixture.restart({ FAKE_CLAUDE_PROMPTS: prompts });
+
+    await fixture.api("POST", `/api/groups/${channel.id}/messages`, { text: "@Scout @Rex @Pip Draft the plan." });
+    await startsTurn("Scout", 1);
+    await release();
+    await startsTurn("Scout", 2);
+    await release();
+    await startsTurn("Scout", 3);
+    writeFileSync(scoutGate, "release");
+    await release();
+    await startsTurn("Rex", 1);
+    for (const count of [2, 3, 4]) {
+      await release();
+      await startsTurn("Rex", count);
+    }
+    await release();
+
+    const replies = async () => (await fixture.messages(channel.threadId)).filter((row) => row.kind === "text" && row.role === "bot" && row.turnTerminal).map((row) => row.text);
+    await expect.poll(replies, { timeout: 60_000, interval: 500 }).toEqual(["SCOUT-DONE", "PIP-DONE"]);
+    expect([turns("Rex"), turns("Pip")]).toEqual([4, 1]);
+    const rows = await fixture.messages(channel.threadId);
+    expect(rows.filter((row) => JSON.stringify(row).includes("restarted again before")).map((row) => JSON.stringify(row).match(/before (\w+) finished/)?.[1])).toEqual(["Rex"]);
+  } finally {
+    await fixture.close();
+  }
+}, 240_000);

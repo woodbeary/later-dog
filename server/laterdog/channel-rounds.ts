@@ -24,7 +24,7 @@ export interface ChannelRound {
   cut?: ChannelTurn[];
   spoke?: string[];
   planned?: boolean;
-  tries?: number;
+  tries?: Record<string, number>;
 }
 
 export type ChannelRoundLedger = ListLedger<ChannelRound>;
@@ -178,32 +178,41 @@ function resumeRound(host: ChannelRoundHost, round: ChannelRound, ahead: Map<str
   const cut = members.filter((member) => interrupted.has(member.botId) && !over(member.botId));
   const fresh = cut.find((member) => member.botId === round.speaking?.botId);
   const name = (fresh ?? cut[0] ?? members.find((member) => member.botId === botIds?.[0]))?.name ?? "a dog";
-  const explain = (line: string) => {
-    const shown = fromCalendar(source) ? scheduledCallCutLine(name) : line;
+  const explain = (line: string, who = name) => {
+    const shown = fromCalendar(source) ? scheduledCallCutLine(who) : line;
     host.append(round.threadId, { role: "bot", kind: "activity", tool: { ...failedTurnTool(shown, { written: true }), pickup: "restart" } });
   };
   if (!host.owner(round.threadId)) return explain(cut.length ? channelReplyCutLine(name) : notOwnerLine(name));
   const lastSeen = Math.max(source.at, ...after.map((message) => message.at));
   if ((host.now?.() ?? Date.now()) - lastSeen > PICKUP_MAX_AGE_MS) return explain(tooOldLine(name));
-  const tries = round.tries ?? 0;
-  const spent = tries >= (round.planned ? PLANNED_PICKUP_CEILING : 1) || (fresh !== undefined && triedTooOften(after, round.planned === true));
-  if (spent) return explain(restartedAgainLine(name));
-  if (fresh) {
+  const tries = round.tries ?? {};
+  const atRisk = fresh?.botId ?? (round.planned ? undefined : botIds?.[0] ?? "");
+  const spent = atRisk !== undefined && ((tries[atRisk] ?? 0) >= (round.planned ? PLANNED_PICKUP_CEILING : 1) ||
+    triedTooOften(after.filter((message) => message.from?.botId === atRisk), round.planned === true));
+  const givenUp = spent ? atRisk : undefined;
+  if (spent) {
+    const dropped = members.find((member) => member.botId === givenUp)?.name ?? name;
+    explain(restartedAgainLine(dropped), dropped);
+  }
+  const waiting = botIds?.filter((id) => id !== givenUp);
+  if (spent && !waiting?.length) return;
+  const stillCut = cut.filter((member) => member.botId !== givenUp);
+  if (fresh && !spent) {
     host.append(round.threadId, {
       role: "bot", kind: "activity", from: { botId: fresh.botId, name: fresh.name, color: fresh.color },
       tool: { name: `recovery: ${pickingUpNotice(fresh.name)}`, ok: true, pickup: "restart" },
     });
   }
-  const dogs = botIds ?? members.map((member) => member.botId);
+  const dogs = waiting ?? members.map((member) => member.botId);
   try {
     const finished = host.resume({
       groupId: round.groupId, threadId: round.threadId, message: source,
-      ...(botIds ? { botIds } : {}),
-      prompts: new Map(cut.map((member) => [member.botId, restartPickupPrompt(source.text ?? "")])),
+      ...(waiting ? { botIds: waiting } : {}),
+      prompts: new Map(stillCut.map((member) => [member.botId, restartPickupPrompt(source.text ?? "")])),
       carried: {
-        tries: tries + 1,
-        cut: cut.map((member) => ({ botId: member.botId, since: interrupted.get(member.botId)! })),
-        spoke: [...new Set([...(round.spoke ?? []), ...done, ...(round.botIds ?? []).filter(over)])],
+        tries: atRisk === undefined || spent ? tries : { ...tries, [atRisk]: (tries[atRisk] ?? 0) + 1 },
+        cut: stillCut.map((member) => ({ botId: member.botId, since: interrupted.get(member.botId)! })),
+        spoke: [...new Set([...(round.spoke ?? []), ...done, ...(round.botIds ?? []).filter(over), ...(givenUp ? [givenUp] : [])])],
       },
       turnsAhead: Promise.all(dogs.flatMap((id) => ahead.get(id) ?? [])),
     });
