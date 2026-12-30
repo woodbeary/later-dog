@@ -39,7 +39,7 @@ interface BatteryFixture {
 }
 
 async function withBatteryFixture(
-  options: { enabled?: boolean; secondOutOfUsage?: boolean; secondGated?: boolean; afterTool?: boolean; resetsIn?: number; gated?: boolean; scripted?: boolean; delegateBeforeLimit?: boolean; crossProvider?: boolean; signedOut?: boolean; defaultEnabled?: boolean; synthetic?: "grokAgent"; signInEnds?: boolean; slowFirst?: boolean; chiefHappy?: boolean; sessions?: boolean; secondRateLimit?: Record<string, unknown>; firstRateLimit?: unknown; helperAtLimit?: boolean; planOn?: string; retryScale?: number; secondCalls?: unknown[] },
+  options: { enabled?: boolean; secondOutOfUsage?: boolean; secondGated?: boolean; afterTool?: boolean; resetsIn?: number; gated?: boolean; scripted?: boolean; delegateBeforeLimit?: boolean; crossProvider?: boolean; signedOut?: boolean; defaultEnabled?: boolean; synthetic?: "grokAgent"; signInEnds?: boolean; slowFirst?: boolean; chiefHappy?: boolean; chiefPlanOn?: string; sessions?: boolean; secondRateLimit?: Record<string, unknown>; firstRateLimit?: unknown; helperAtLimit?: boolean; planOn?: string; retryScale?: number; secondCalls?: unknown[] },
   check: (fixture: BatteryFixture) => Promise<void>,
 ) {
   const fixture = await launchVerificationServer({});
@@ -109,10 +109,11 @@ async function withBatteryFixture(
         } : {}),
       },
     };
-    if (options.scripted) config.instances["chief-account"] = {
+    if (options.scripted || options.chiefPlanOn) config.instances["chief-account"] = {
       ...config.instances["claude-two"], displayName: "Chief account",
       config: { cli, configDir: join(dataDir, "providers", "chief-account") },
-      ...(options.chiefHappy ? { access: "custom", environment: { ...roomPlan, FAKE_CLAUDE_MODE: "happy", FAKE_CLAUDE_TOOL_CALLS: "[]" } } : {}),
+      ...(options.chiefHappy || options.chiefPlanOn ? { access: "custom", environment: { ...roomPlan, FAKE_CLAUDE_MODE: "happy", FAKE_CLAUDE_TOOL_CALLS: "[]",
+        ...(options.chiefPlanOn ? { FAKE_CLAUDE_PLAN_ON: options.chiefPlanOn } : {}) } } : {}),
     };
     if (options.crossProvider) config.instances["codex-last"] = {
       driver: "codex", displayName: "Codex final account",
@@ -1051,7 +1052,7 @@ it("finishes every request to a dog whose first request waits for a usage limit,
 }, 150_000);
 
 it.each([false, true])("continues a room member automatically, including an all-resting wait: %s", async (resting) => {
-  await withBatteryFixture({ secondOutOfUsage: resting, resetsIn: resting ? 5 : 3_600, planOn: "ROOM_CARRY_REQUEST" }, async (fixture) => {
+  await withBatteryFixture({ secondOutOfUsage: resting, resetsIn: resting ? 5 : 3_600 }, async (fixture) => {
     const chat = await batteryBot(fixture, "Room battery member");
     const { group } = await fixture.api("POST", "/api/groups", {
       name: "Battery room", memberIds: [chat.bot.id], setup: { bulletin: "", defaultResponder: { kind: "member", botId: chat.bot.id } },
@@ -1071,7 +1072,26 @@ it.each([false, true])("continues a room member automatically, including an all-
       .findLast((row) => row.threadId === group.threadId && row.instanceId === "claude-two")?.execution, { timeout: 10_000 })
       .toMatchObject({ selected: FIRST, dispatched: { instanceId: "claude-two", model: FIRST.model }, verification: "unverified" });
     expect(promptText(fixture.secondPrompts()[0])).toContain("without redoing finished work");
-    expect(promptText(fixture.secondPrompts()[0])).toContain(PLAN_HANDED);
+  });
+}, 90_000);
+
+it("hands a room member moved by a limit no plan list, so never another dog's", async () => {
+  await withBatteryFixture({ chiefPlanOn: "SPLIT_ROOM_REQUEST" }, async (fixture) => {
+    const ada = await batteryBot(fixture, "Ada");
+    const bo = await batteryBot(fixture, "Bo");
+    await fixture.api("PATCH", `/api/bots/${ada.bot.id}/tasks/${ada.threadId}`, { modelSelection: { ...FIRST, instanceId: "chief-account" }, updateBotDefault: true });
+    const { group } = await fixture.api("POST", "/api/groups", {
+      name: "Split room", memberIds: [ada.bot.id, bo.bot.id], setup: { bulletin: "", defaultResponder: { kind: "member", botId: ada.bot.id } },
+    });
+    writeFileSync(fixture.gate, "limited");
+    await fixture.api("POST", `/api/groups/${group.id}/messages`, { text: "@Ada @Bo Ada writes and sends the report. Bo only checks the prices. SPLIT_ROOM_REQUEST" });
+    await expect.poll(() => fixture.secondPrompts().length, { timeout: 30_000 }).toBe(1);
+    expect(readFileSync(join(fixture.dataDir, "dog-plans.json"), "utf8")).toContain("write the report");
+    const moved = promptText(fixture.secondPrompts()[0]);
+    expect(moved).toContain("SPLIT_ROOM_REQUEST");
+    expect(moved).toContain("without redoing finished work");
+    expect(moved).not.toContain("plan list");
+    expect(moved).not.toContain("write the report");
   });
 }, 90_000);
 

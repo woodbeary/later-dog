@@ -13791,7 +13791,7 @@ async function runGroupMemberTurn(
     console.info(`token battery: room ${threadId} carrying on from ${from.instanceId} to ${to.instanceId}`);
     if (operation && await waitForChatRoomMember(operation, threadId, store.bot(botId)!) !== "run") return false;
     roomHandoffSourceSucceeded = await runGroupMemberTurn(groupId, threadId, botId, hop, spoken,
-      [waited ? CONTINUE_AFTER_RESET : CONTINUE_AFTER_SWITCH, from.instanceId === to.instanceId ? "" : carriedPlanNote(threadId), cardContinuation].filter(Boolean).join("\n\n"),
+      [waited ? CONTINUE_AFTER_RESET : CONTINUE_AFTER_SWITCH, cardContinuation].filter(Boolean).join("\n\n"),
       onDispatchError, isCancelled, onProviderHandshakeStarted, onProviderHandshakeSettled, skillAuthoringClaim, orchestration, operation, setupRetry);
     return roomHandoffSourceSucceeded;
   }
