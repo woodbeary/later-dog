@@ -156,8 +156,9 @@ export interface JobWakeHost {
   handoffDone(threadId: string): boolean;
   request(threadId: string): string | undefined;
   append(threadId: string, message: NewMessage): WireMessage;
-  start(botId: string, threadId: string, prompt: string, requestMessageId: string): Promise<unknown>;
+  start(botId: string, threadId: string, prompt: string, requestMessageId: string, jobs: readonly string[]): Promise<unknown>;
   blocked(error: unknown): boolean;
+  halted?(): boolean;
   held?(job: EndedComputerJob): boolean;
   turn?(threadId: string): string | null;
   steer?(botId: string, threadId: string, prompt: string, onRead: () => void): Promise<SteerOutcome> | null;
@@ -255,11 +256,12 @@ export function createJobWake(jobs: ComputerJobs, host: JobWakeHost) {
         starting.add(threadId);
         woken.push(threadId);
         log(`job wake: ${threadId} carrying on after ${kept.map((job) => job.id).join(", ")}`);
-        void host.start(dog.botId, threadId, jobWakePrompt(kept), request ?? "").then(() => {
+        void host.start(dog.botId, threadId, jobWakePrompt(kept), request ?? "", kept.map((job) => job.id)).then(() => {
           for (const job of kept) keptFor.delete(job.id);
           jobs.announced(kept.map((job) => job.id));
           host.append(threadId, { role: "bot", kind: "activity", tool: { name: `recovery: ${jobWakeLine(dog.name, kept)}`, ok: true, pickup: "computer" } });
         }, (error: unknown) => {
+          if (host.halted?.()) return;
           if (host.blocked(error)) {
             log(`job wake: ${threadId} waits for a free slot`);
             return;

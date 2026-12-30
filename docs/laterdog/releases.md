@@ -17,6 +17,14 @@ while. One marked `when: "hand-over"` does not wait for running turns: the serve
 starts them again there. `pnpm release now` and `rollback` mark their pointer this way. A bundle
 that stops before it first answers is not started again, and the home goes back to the code it ran before.
 
+A routine run a restart cuts, in a dog's chat or a channel, or from a webhook, is queued again in the same chat and runs
+once more, told to check what is already done before repeating anything (`server/routines.ts`). It does not run its wake
+check or check command again. It is not run again after a second cut; while it waited for its person, a teammate's
+question to them included; when it started more than six hours ago; when it has since been deleted, or its schedule
+turned off (a run the person started still runs); or when its webhook has since been paused or removed. The run's card,
+chat or channel says which (`server/laterdog/cut-routine.ts`). While later.dog is stopping for a release, what an engine
+reports does not end a run unless the run finished.
+
 A home whose dogs work around the clock never has that quiet moment, so its owner can take the release when they
 choose. While a release waits, the runtime asks the server every 3 s whether dogs are working, and the server reads
 that steady asking as a waiting release (`server/laterdog/home-update.ts`). The owner's window then shows an

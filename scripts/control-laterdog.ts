@@ -365,6 +365,7 @@ export function verificationServerEnvironment(parentEnv: NodeJS.ProcessEnv, data
   if (parentEnv.LATERDOG_TEST_VAULT_KEY) childEnv.LATERDOG_TEST_VAULT_KEY = parentEnv.LATERDOG_TEST_VAULT_KEY;
   if (/^[1-9]\d{0,8}$/.test(parentEnv.LATERDOG_COMPUTER_JOB_CHECK_MS ?? "")) childEnv.LATERDOG_COMPUTER_JOB_CHECK_MS = parentEnv.LATERDOG_COMPUTER_JOB_CHECK_MS;
   if (/^[1-9]\d{0,8}$/.test(parentEnv.LATERDOG_COMPUTER_RUN_POLL_MS ?? "")) childEnv.LATERDOG_COMPUTER_RUN_POLL_MS = parentEnv.LATERDOG_COMPUTER_RUN_POLL_MS;
+  if (/^[1-9]\d{0,8}$/.test(parentEnv.LATERDOG_GROUP_WAIT_MAX_MS ?? "")) childEnv.LATERDOG_GROUP_WAIT_MAX_MS = parentEnv.LATERDOG_GROUP_WAIT_MAX_MS;
   if (parentEnv.NODE_COMPILE_CACHE) childEnv.NODE_COMPILE_CACHE = parentEnv.NODE_COMPILE_CACHE;
   const liveUrl = parentEnv.LATERDOG_OPENAI_LIVE_URL?.trim() ?? "";
   if (/^http:\/\/127\.0\.0\.1:\d{1,5}$/.test(liveUrl)) {
