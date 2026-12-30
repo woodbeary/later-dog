@@ -20,6 +20,7 @@ export interface InflightTurn {
   since: number;
   planned?: boolean;
   channel?: boolean;
+  helpers?: readonly string[];
 }
 
 export interface InflightLedger {
@@ -79,25 +80,27 @@ export function stoppedPickupLine(name: string): string {
   return `later.dog restarted while ${name} was working on this. You stopped it, so ${name} did not pick it up again.`;
 }
 
+const MAY_BE_DONE = "Some of it may already be done, so check first.";
+
 export function restartedAgainLine(name: string): string {
-  return `later.dog restarted again before ${name} finished this. Send it again to try once more.`;
+  return `later.dog restarted again before ${name} finished this. ${MAY_BE_DONE} Send it again to try once more.`;
 }
 
 export function notOwnerLine(name: string): string {
-  return `later.dog restarted before ${name} replied. Send your message again to retry.`;
+  return `later.dog restarted before ${name} replied. ${MAY_BE_DONE} Send your message again to retry.`;
 }
 
 export function tooOldLine(name: string): string {
-  return `later.dog was off for a while, so ${name} did not pick this up again. Send it again to carry on.`;
+  return `later.dog was off for a while, so ${name} did not pick this up again. ${MAY_BE_DONE} Send it again to carry on.`;
 }
 
 export function channelReplyCutLine(name: string): string {
-  return `later.dog restarted while ${name} was replying here, so that reply was cut. Send your message again to retry.`;
+  return `later.dog restarted while ${name} was replying here, so that reply was cut. ${MAY_BE_DONE} Send your message again to retry.`;
 }
 
 export function couldNotLine(name: string, reason: string): string {
   const why = reason.replace(/\s+/g, " ").trim().replace(/[.\s]+$/, "") || "it could not start";
-  return `later.dog restarted before ${name} replied and could not pick it up again: ${why}. Send it again to retry.`;
+  return `later.dog restarted before ${name} replied and could not pick it up again: ${why}. ${MAY_BE_DONE} Send it again to retry.`;
 }
 
 export function inFlight(task: InflightTask): boolean {
@@ -303,6 +306,17 @@ export function createInflightTurns(ledger: InflightLedger, options: { now?: () 
       if (changed) save();
     },
 
+    keepHelpers(labels: ReadonlyMap<string, readonly string[]>): void {
+      let changed = false;
+      leftovers = leftovers.map((turn) => {
+        const cut = labels.get(turn.threadId);
+        if (!cut?.length) return turn;
+        changed = true;
+        return { ...turn, helpers: [...new Set([...(turn.helpers ?? []), ...cut])] };
+      });
+      if (changed) save();
+    },
+
     markPlanned(): void {
       if (!open.size && !taken.size) return;
       for (const [threadId, turn] of open) open.set(threadId, { ...turn, planned: true });
@@ -455,7 +469,7 @@ export async function pickUpAfterRestart(host: RestartPickupHost, turns: readonl
         busy: host.busy(dog.botId, turn.threadId),
         routine: (at) => host.routine(turn.threadId, at),
         carriesOnAfterLimit: host.carriesOnAfterLimit(),
-        cutHelpers: host.cutHelpers?.(turn.threadId),
+        cutHelpers: [...new Set([...(turn.helpers ?? []), ...(host.cutHelpers?.(turn.threadId) ?? [])])],
         planned: turn.planned === true,
         since: turn.since,
         coordinated: host.coordinated?.(turn.threadId, turn.since),

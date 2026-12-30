@@ -111,6 +111,7 @@ export class RoomHandoffs {
   private readonly budget: HandoffBudget;
   private readonly longCache = new Map<string, { at: number; long: boolean }>();
   private restartPending = false;
+  private readonly cutAndLost = new Set<string>();
 
   constructor(file: string, hooks: RoomHandoffHooks, now: () => number = Date.now,
     limits: Partial<typeof ROOM_HANDOFF_LIMITS> = {}) {
@@ -202,6 +203,7 @@ export class RoomHandoffs {
   }
 
   private lostToRestart(n: RoomHandoff): void {
+    if (n.groupId && (n.status === "source" || (n.status === "running" && !n.joined))) this.cutAndLost.add(JSON.stringify([n.groupId, n.threadId, n.botId]));
     n.status = "failed"; n.result = endWords("restart", this.limits); n.endedBy = "restart";
   }
   private longTree(rootId: string): boolean {
@@ -508,6 +510,9 @@ export class RoomHandoffs {
   }
   runsAgain(groupId: string, threadId: string, botId: string, since = 0) {
     return [...this.nodes.values()].some(n => n.groupId === groupId && n.threadId === threadId && n.botId === botId && this.rerunsCutTurn(n, since));
+  }
+  lostAtStart(groupId: string, threadId: string, botId: string) {
+    return this.cutAndLost.has(JSON.stringify([groupId, threadId, botId]));
   }
   settleAfterRestart() {
     this.settleRestart();

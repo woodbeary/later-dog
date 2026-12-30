@@ -27,8 +27,8 @@ async function restartable(before: Record<string, string>, scripted = false) {
     const file = join(dataDir, "turns-running.json");
     return existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : [];
   };
-  const restart = async (after: Record<string, string>) => {
-    await waitForExit(server ?? fixture.child, { signal: "SIGTERM" });
+  const restart = async (after: Record<string, string>, signal: "SIGTERM" | "SIGKILL" = "SIGTERM") => {
+    await waitForExit(server ?? fixture.child, { signal });
     const log = openSync(logPath, "a", 0o600);
     server = spawn(process.execPath, ["--experimental-strip-types", fileURLToPath(new URL("../index.ts", import.meta.url))], {
       cwd: fileURLToPath(new URL("../..", import.meta.url)),
@@ -128,7 +128,12 @@ it.skipIf(process.platform === "win32")("answers a channel message a restart cut
   }
 }, 180_000);
 
-it.skipIf(process.platform === "win32")("finishes a teammate's request a restart cut, and the dog that asked hears back", async () => {
+const stops = [
+  ["SIGTERM", "finishes a teammate's request a release cut, and the dog that asked hears back"],
+  ["SIGKILL", "does not ask the person to send again a teammate's request that a crash ended"],
+] as const;
+
+for (const [signal, title] of stops) it.skipIf(process.platform === "win32")(title, async () => {
   const fixture = await restartable({}, true);
   try {
     const cli = (...args: string[]) => runControlLaterDog(args, { env: { LATERDOG_URL: fixture.url } }) as Promise<any>;
@@ -148,12 +153,15 @@ it.skipIf(process.platform === "win32")("finishes a teammate's request a restart
     await fixture.api("POST", `/api/groups/${planning.id}/messages`, { text: "@Director Start the assignment" });
     await expect.poll(() => [nodes().find((node) => !node.parentId)?.status, nodes().find((node) => node.parentId)?.status], { timeout: 30_000 }).toEqual(["waiting", "running"]);
 
-    await fixture.restart({});
+    await fixture.restart({}, signal);
     writeFileSync(gateFile, "release");
 
-    await expect.poll(() => nodes().map((node) => node.status), { timeout: 60_000, interval: 500 }).toEqual(["completed", "completed"]);
-    await expect.poll(async () => (await fixture.messages(planning.threadId)).some((row) => row.text === "Reviewed downstream outcome"), { timeout: 30_000 }).toBe(true);
-    expect((await fixture.messages(engineering.threadId)).some((row) => row.text === "Built CSV")).toBe(true);
+    const ended = signal === "SIGTERM" ? "completed" : "failed";
+    await expect.poll(() => nodes().map((node) => node.status), { timeout: 60_000, interval: 500 }).toEqual([ended, ended]);
+    if (signal === "SIGTERM") {
+      await expect.poll(async () => (await fixture.messages(planning.threadId)).some((row) => row.text === "Reviewed downstream outcome"), { timeout: 30_000 }).toBe(true);
+      expect((await fixture.messages(engineering.threadId)).some((row) => row.text === "Built CSV")).toBe(true);
+    }
     expect((await fixture.messages(engineering.threadId)).filter((row) => /Send (it|your message) again/.test(row.tool?.name ?? ""))).toEqual([]);
   } finally {
     await fixture.close();

@@ -1063,6 +1063,23 @@ describe("long work for the owner's auto dogs", () => {
     expect(after.run).not.toHaveBeenCalled();
   }));
 
+  it("remembers, for this start only, which channel turns the restart ended for good", () => fixture(async (engine, hooks, file) => {
+    hooks.run = () => new Promise(() => {});
+    hooks.busy = node => node.botId === "scout-bot";
+    const builderRoom = { groupId: "room", threadId: "room-thread", botId: "builder-bot" };
+    const scoutRoom = { groupId: "room", threadId: "room-thread", botId: "scout-bot" };
+    engine.enqueue(chief, "turn", undefined, builderRoom, "build", "Build it");
+    engine.enqueue(chief, "turn", undefined, scoutRoom, "scout", "Find it");
+    engine.tick(); await flush();
+    const after: RoomHandoffHooks = { ...hooks, longWork: () => false, report: vi.fn(), run: vi.fn() };
+    const restarted = new RoomHandoffs(file, after);
+    restarted.settleAfterRestart();
+    expect(["builder-bot", "scout-bot"].map(botId => restarted.lostAtStart("room", "room-thread", botId))).toEqual([true, false]);
+    const later = new RoomHandoffs(file, after);
+    later.settleAfterRestart();
+    expect(later.lostAtStart("room", "room-thread", "builder-bot")).toBe(false);
+  }));
+
   it("ends a routine's work with its run on restart, even when it would otherwise be picked back up", () => fixture(async (engine, hooks, file) => {
     hooks.run = () => new Promise(() => {});
     const { node } = engine.enqueue(chief, "turn", undefined, builder, "build", "Build it", false, false, "", undefined, undefined, "routine-run");

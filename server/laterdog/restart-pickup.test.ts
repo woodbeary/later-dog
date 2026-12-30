@@ -11,6 +11,7 @@ import {
   PLANNED_PICKUP_TRIES,
   answeredSince,
   answersPerson,
+  channelReplyCutLine,
   couldNotLine,
   createInflightTurns,
   fileInflightLedger,
@@ -180,13 +181,27 @@ describe("planning what to do with a message left without a reply", () => {
     expect(plan([source, step()], { now: NOW + PICKUP_MAX_AGE_MS })).toEqual({ kind: "explain", source, line: tooOldLine("Scout") });
   });
 
+  it("warns that part of the job may be done in every line that asks to send it again after giving up", async () => {
+    const source = ask();
+    const notice = message({ role: "bot", kind: "activity", tool: { name: "recovery: picked up", ok: true, pickup: "restart" } });
+    const lines = [
+      plan([source, step()], { now: NOW + PICKUP_MAX_AGE_MS }),
+      plan([source, step(), notice]),
+      plan([source], { owner: false }),
+    ].map((outcome) => outcome.kind === "explain" ? outcome.line : outcome.kind);
+    const paths = { t1: [ask()] };
+    const { host } = pickupHost(paths, { start: async () => { throw new Error("Claude is signed out"); } });
+    const [failed] = await pickUpAfterRestart(host, [turn("t1")]);
+    for (const line of [...lines, failed?.kind === "explained" ? failed.line : "", channelReplyCutLine("Scout")]) expect(line).toMatch(/may already be done/);
+  });
+
   it("writes plain one-line reasons", () => {
     for (const line of [restartedAgainLine("Scout"), notOwnerLine("Scout"), tooOldLine("Scout"), couldNotLine("Scout", "the engine is signed out.")]) {
       expect(line).not.toMatch(/\n/);
       expect(line).toMatch(/Scout/);
       expect(line).toMatch(/Send (it|your message) again/);
     }
-    expect(couldNotLine("Scout", "the engine is signed out.")).toBe("later.dog restarted before Scout replied and could not pick it up again: the engine is signed out. Send it again to retry.");
+    expect(couldNotLine("Scout", "the engine is signed out.")).toBe("later.dog restarted before Scout replied and could not pick it up again: the engine is signed out. Some of it may already be done, so check first. Send it again to retry.");
   });
 
   it("gives the dog the person's words and tells it to check before repeating anything", () => {
@@ -463,6 +478,29 @@ describe("helpers a restart cut off after the reply was sent", () => {
     expect(plan([...replied(), tried(), tried()], { cutHelpers: helpers, planned: true })).toMatchObject({ kind: "helpers" });
     expect(plan([...replied(), tried(), tried(), tried()], { cutHelpers: helpers, planned: true })).toMatchObject({ kind: "explain", line: helpersStoppedLine("Scout") });
     expect(plan([...replied(), tried()], { cutHelpers: helpers })).toMatchObject({ kind: "explain" });
+  });
+
+  it("still carries them on when later.dog restarts again before the pickup could start", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "laterdog-helpers-"));
+    try {
+      const file = join(dir, "turns-running.json");
+      createInflightTurns(fileInflightLedger(file)).sync("bot-1", [{ threadId: "t1", busy: true }]);
+      const first = createInflightTurns(fileInflightLedger(file));
+      first.keepHelpers(new Map([["t1", helpers], ["elsewhere", ["Other"]]]));
+      first.takeLeftovers();
+      first.markPlanned();
+
+      const second = createInflightTurns(fileInflightLedger(file));
+      second.keepHelpers(new Map());
+      const [left] = second.takeLeftovers();
+      expect(left).toMatchObject({ helpers, planned: true });
+      const paths = { t1: [ask(), say("Two helpers are on it.")] };
+      const { host, started } = pickupHost(paths, { cutHelpers: () => [] });
+      await pickUpAfterRestart(host, [left!]);
+      expect(started.map((turn) => turn.prompt)).toEqual([restartHelpersPrompt(paths.t1[0]!.text!, helpers, true)]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("starts a turn that names them and tells the dog to resume them, even once it waited for a free slot", async () => {

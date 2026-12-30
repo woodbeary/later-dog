@@ -6986,6 +6986,7 @@ statusLines.foldLeftovers();
 compactionLive.foldLeftovers();
 let companyShutdown = false;
 const inflightTurns = createInflightTurns(objectSlotsLedger(fileInflightLedger(join(DATA_DIR, "turns-running.json"))), { stopping: () => companyShutdown });
+inflightTurns.keepHelpers(helpersCutByRestart);
 const channelRounds = createChannelRounds(fileChannelRounds(join(DATA_DIR, "channel-rounds.json")), { stopping: () => companyShutdown });
 let pickingUpAfterRestart = true;
 const awaitingPickup = new Set<string>();
@@ -24051,7 +24052,7 @@ function channelRoundHost(ready: Promise<unknown>): ChannelRoundHost {
 
 function sayChannelReplyCut({ threadId, botId, since }: InflightTurn): void {
   const group = store.groupByThread(threadId);
-  if (group && !warnedAtBoot.has(threadId) && !roomHandoffs.runsAgain(group.id, threadId, botId, since) && !routines?.runDuring(threadId, since)) {
+  if (group && !warnedAtBoot.has(threadId) && !roomHandoffs.runsAgain(group.id, threadId, botId, since) && !roomHandoffs.lostAtStart(group.id, threadId, botId) && !routines?.runDuring(threadId, since)) {
     store.appendMessage(threadId, { role: "bot", kind: "activity", tool: { name: `notice: ${channelReplyCutLine(store.bot(botId)?.name ?? "a dog")}`, ok: true } });
   }
   inflightTurns.settle(threadId);
