@@ -789,8 +789,20 @@ const playTurn = async (prompt: JsonValue, late = false) => {
       out({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: planId, is_error: false, content: [{ type: "text", text: "noted" }] }] } });
       const id = `tu-${process.pid}-${++toolUseCount}`;
       out({ type: "assistant", message: { content: [{ type: "tool_use", id, name: "Bash", input: { command: "echo started" } }] } });
-      out({ type: "rate_limit_event", rate_limit_info: JSON.parse(process.env.FAKE_CLAUDE_STEP_THEN_HANG), uuid: `fake-rate-step-${process.pid}`, session_id: sessionId });
-      out({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, is_error: false, content: [{ type: "text", text: "started" }] }] } });
+      const info = JSON.parse(process.env.FAKE_CLAUDE_STEP_THEN_HANG);
+      const finishStep = () => {
+        out({ type: "rate_limit_event", rate_limit_info: info, uuid: `fake-rate-step-${process.pid}`, session_id: sessionId });
+        out({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, is_error: false, content: [{ type: "text", text: "started" }] }] } });
+      };
+      const stepGate = process.env.FAKE_CLAUDE_STEP_GATE;
+      if (!stepGate) finishStep();
+      else {
+        const waiting = setInterval(() => {
+          if (!existsSync(stepGate)) return;
+          clearInterval(waiting);
+          finishStep();
+        }, 20);
+      }
     }
     const release = process.env.FAKE_CLAUDE_RELEASE;
     const finishGate = process.env.FAKE_CLAUDE_FINISH_GATE;

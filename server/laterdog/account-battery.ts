@@ -121,6 +121,7 @@ export interface BatteryTurn {
   generation: string;
   instanceId: string;
   requestMessageId?: string;
+  chosen?: ModelSelection;
   rerun?: (continuation: string | null) => Promise<unknown>;
   pending?: boolean;
 }

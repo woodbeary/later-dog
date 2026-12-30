@@ -35,9 +35,14 @@ describe("between two steps of a turn", () => {
   });
 });
 
-it("asks for new usage readings at most once per window", () => {
+it("asks for new usage readings at most once per window, and hands every caller the same wait", () => {
   const steps = new BetweenSteps();
-  expect([0, 1_000, 119_999, 120_000].map((now) => steps.refreshDue(now, 120_000))).toEqual([true, false, false, true]);
+  let asked = 0;
+  const waits = [0, 1_000, 119_999, 120_000].map((now) => steps.readings(now, 120_000, async () => ++asked));
+  expect(asked).toBe(2);
+  expect(waits[1]).toBe(waits[0]);
+  expect(waits[2]).toBe(waits[0]);
+  expect(waits[3]).not.toBe(waits[0]);
 });
 
 describe("the note of where things stand", () => {

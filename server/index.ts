@@ -942,6 +942,7 @@ import {
   type BatteryAccount, type BatteryRerun, type BatteryTurn,
 } from "./laterdog/account-battery.ts";
 import { BetweenSteps, standingNote } from "./laterdog/between-steps.ts";
+import { sameModelSelection } from "../shared/thread-model.ts";
 import { carriesOn, carryOnAfterReset, type CarryOnInput, type CarryOnRows } from "./laterdog/carry-on.ts";
 import { carryStartRetryName, CarryStarts, untouchedSinceWait, type SavedCarry } from "./laterdog/carry-start.ts";
 import { accountNeedsYou, switchedOff, waitsOnPerson } from "./laterdog/account-needs-you.ts";
@@ -8472,24 +8473,33 @@ bus.subscribe((event: RuntimeEvent) => {
 });
 
 function leaveBeforeLimit(threadId: string): void {
+  if (!turnBetweenSteps(threadId)) return;
+  void betweenSteps.readings(Date.now(), USAGE_FRESH_MS, () => accountBattery.freshenUsage(batteryAccounts()))
+    .then(() => cutBeforeLimit(threadId));
+}
+
+function turnBetweenSteps(threadId: string) {
   const generation = directTurnGenerationByThread.get(threadId);
   const turn = accountBattery.keptTurn(threadId, generation);
-  const owner = store.botByThread(threadId);
   const request = directRequestOwners.get(threadId);
-  const selection = owner ? chatSelection(threadId) : undefined;
-  if (!accountBattery.enabled || !generation || !turn?.rerun || !selection || !request || request.stopped || request.generation !== generation) return;
-  if (helperBoard.running(threadId) || nativeRuns.running(threadId) || watchdog.snapshot(threadId)?.waitingOnHuman || unreadSteers.pending(threadId)) return;
-  const accounts = batteryAccounts();
-  if (betweenSteps.refreshDue(Date.now(), USAGE_FRESH_MS)) void accountBattery.freshenUsage(accounts);
-  if (!accountBattery.leavesBetweenSteps(threadId, selection, turn.instanceId, accounts)) return;
-  if (!betweenSteps.cut(threadId, generation, turn.instanceId, turn.requestMessageId)) return;
-  console.info(`token battery: ${threadId} leaving ${turn.instanceId} between steps, before it runs out`);
-  void (runningTurnEngines.get(threadId) ?? registry.get(turn.instanceId))?.adapter.interruptTurn(threadId)
-    .catch(() => betweenSteps.take(threadId, generation));
+  const selection = store.botByThread(threadId) ? chatSelection(threadId) : undefined;
+  if (!accountBattery.enabled || !generation || !turn?.rerun || !selection || !sameModelSelection(turn.chosen, selection)) return undefined;
+  if (!request || request.stopped || request.generation !== generation || !runningTurnEngines.has(threadId) || !betweenSteps.quiet(threadId)) return undefined;
+  if (helperBoard.running(threadId) || nativeRuns.running(threadId) || watchdog.snapshot(threadId)?.waitingOnHuman || unreadSteers.pending(threadId)) return undefined;
+  return { generation, turn, selection };
+}
+
+function cutBeforeLimit(threadId: string): void {
+  const at = turnBetweenSteps(threadId);
+  if (!at || !accountBattery.leavesBetweenSteps(threadId, at.selection, at.turn.instanceId, batteryAccounts())) return;
+  if (!betweenSteps.cut(threadId, at.generation, at.turn.instanceId, at.turn.requestMessageId)) return;
+  console.info(`token battery: ${threadId} leaving ${at.turn.instanceId} between steps, before it runs out`);
+  void runningTurnEngines.get(threadId)!.adapter.interruptTurn(threadId)
+    .catch(() => betweenSteps.take(threadId, at.generation));
 }
 
 function continueBeforeLimit(threadId: string, generation: string | undefined): void {
-  void accountBattery.freshenUsage(batteryAccounts()).then(() => {
+  void Promise.resolve().then(() => {
     const owner = store.botByThread(threadId);
     if (!owner || directTurnGenerationByThread.get(threadId) !== generation || directRequestOwners.get(threadId)?.stopped) return;
     if (threadBusy(owner.id, threadId) || botAtThreadCapacity(owner.id) || activeGroupTurnForBot(owner.id)) {
@@ -10665,7 +10675,7 @@ async function startTurn(
     const asked = userMessage;
     const request = opts?.cardContinuation ? opts.requestMessageId : asked.id;
     const once = opts?.compactOnly;
-    accountBattery.trackTurn(threadId, { generation: dispatchClaimId, instanceId, requestMessageId: request, ...(once ? {} : {
+    accountBattery.trackTurn(threadId, { generation: dispatchClaimId, instanceId, requestMessageId: request, chosen: chatSelection(threadId), ...(once ? {} : {
       rerun: async (continuation: string | null) => {
         const result = await startTurn(bot.id, continuation ? request ? continuation : `${continuation}\n\n${text}` : text, {
           ...opts, threadId, editedMessageId: undefined, accountBatteryReruns: (opts?.accountBatteryReruns ?? 0) + 1,

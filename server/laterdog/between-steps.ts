@@ -29,11 +29,18 @@ export class BetweenSteps {
   private readonly open = new Map<string, Set<string>>();
   private readonly cuts = new Map<string, Cut>();
   private refreshedAt = Number.NEGATIVE_INFINITY;
+  private refreshed: Promise<unknown> = Promise.resolve();
 
-  refreshDue(now: number, every: number): boolean {
-    if (now - this.refreshedAt < every) return false;
-    this.refreshedAt = now;
-    return true;
+  readings(now: number, every: number, refresh: () => Promise<unknown>): Promise<unknown> {
+    if (now - this.refreshedAt >= every) {
+      this.refreshedAt = now;
+      this.refreshed = refresh();
+    }
+    return this.refreshed;
+  }
+
+  quiet(threadId: string): boolean {
+    return !this.open.has(threadId);
   }
 
   finished(event: RuntimeEvent): boolean {

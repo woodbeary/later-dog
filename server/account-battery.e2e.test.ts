@@ -1,7 +1,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { expect, it } from "vitest";
 import { launchVerificationServer, runControlLaterDog, verificationServerEnvironment } from "../scripts/control-laterdog.ts";
 import { waitForExit } from "./testing/cleanup.ts";
@@ -24,6 +24,8 @@ interface BatteryFixture {
   gate: string;
   release: string;
   slowGate: string;
+  stepGate: string;
+  usageAsked: () => string;
   dataDir: string;
   thirdPrompts: () => any[];
   secondHookAnswers: () => any[];
@@ -36,7 +38,7 @@ interface BatteryFixture {
 }
 
 async function withBatteryFixture(
-  options: { enabled?: boolean; secondOutOfUsage?: boolean; secondGated?: boolean; afterTool?: boolean; resetsIn?: number; gated?: boolean; scripted?: boolean; delegateBeforeLimit?: boolean; crossProvider?: boolean; signedOut?: boolean; defaultEnabled?: boolean; synthetic?: "grokAgent"; signInEnds?: boolean; slowFirst?: boolean; chiefHappy?: boolean; sessions?: boolean; firstRateLimit?: unknown; helperAtLimit?: boolean; stepThenHang?: unknown; secondRateLimit?: unknown; retryScale?: number; secondCalls?: unknown[] },
+  options: { enabled?: boolean; secondOutOfUsage?: boolean; secondGated?: boolean; afterTool?: boolean; resetsIn?: number; gated?: boolean; scripted?: boolean; delegateBeforeLimit?: boolean; crossProvider?: boolean; signedOut?: boolean; defaultEnabled?: boolean; synthetic?: "grokAgent"; signInEnds?: boolean; slowFirst?: boolean; chiefHappy?: boolean; sessions?: boolean; firstRateLimit?: unknown; helperAtLimit?: boolean; stepThenHang?: unknown; secondRateLimit?: unknown; retryScale?: number; secondCalls?: unknown[]; stepGated?: boolean; secondCodex?: boolean; planUsage?: Record<string, unknown> },
   check: (fixture: BatteryFixture) => Promise<void>,
 ) {
   const fixture = await launchVerificationServer({});
@@ -47,6 +49,9 @@ async function withBatteryFixture(
   const codexLog = join(dataDir, "codex-calls.jsonl");
   const release = join(dataDir, "usage-limit-release");
   const slowGate = join(dataDir, "slow-finish");
+  const stepGate = join(dataDir, "step-finish");
+  const usageStub = join(dataDir, "plan-usage-stub.mjs");
+  const usageLog = join(dataDir, "plan-usage-asked.txt");
   const roomPlan = options.scripted ? { FAKE_CLAUDE_ROOM_PLAN: join(dataDir, "room-plan.json") } : {};
   const secondFile = join(dataDir, "account-2-prompts.jsonl");
   const sessions = options.sessions ? { FAKE_CLAUDE_SESSION_WRITE: "1", FAKE_CLAUDE_SESSION_PROBE: join(dataDir, "session-probe.ndjson") } : {};
@@ -85,7 +90,8 @@ async function withBatteryFixture(
         FAKE_CLAUDE_PROMPTS: firstFile, FAKE_CLAUDE_TOOL_CALLS: "[]",
         ...(options.signedOut ? { FAKE_CLAUDE_AUTH: "out" } : {}),
         ...(options.afterTool ? { FAKE_CLAUDE_USAGE_LIMIT_AFTER_TOOL: "1" } : {}),
-        ...(options.stepThenHang ? { FAKE_CLAUDE_STEP_THEN_HANG: JSON.stringify(options.stepThenHang) } : {}),
+        ...(options.stepThenHang ? { FAKE_CLAUDE_STEP_THEN_HANG: JSON.stringify(options.stepThenHang), FAKE_CLAUDE_RELEASE: release } : {}),
+        ...(options.stepGated ? { FAKE_CLAUDE_STEP_GATE: stepGate } : {}),
         ...(options.helperAtLimit ? { FAKE_CLAUDE_USAGE_LIMIT_WITH_HELPER: "1", FAKE_CLAUDE_STAYS_AFTER_INPUT: "1", FAKE_CLAUDE_EXIT_DELAY_MS: "1500" } : {}),
       },
     };
@@ -116,6 +122,29 @@ async function withBatteryFixture(
       config: { cli: fileURLToPath(new URL("./testing/fake-codex-app-server.ts", import.meta.url)) },
       environment: { FAKE_CODEX_MODE: "resume", FAKE_CODEX_PROMPTS: thirdFile, FAKE_CODEX_CALLS_LOG: codexLog, FAKE_CODEX_REPLY: "Finished on Codex", FAKE_CODEX_ACCOUNT_EMAIL: "codex@example.test" },
     };
+    if (options.secondCodex) config.instances["codex-two"] = {
+      ...config.instances["codex-last"], displayName: "Codex second account",
+      environment: { ...config.instances["codex-last"].environment, CODEX_HOME: join(dataDir, "providers", "codex-two"), FAKE_CODEX_ACCOUNT_EMAIL: "second@example.test" },
+    };
+    for (const account of Object.keys(options.planUsage ?? {})) {
+      const claude = account.startsWith("claude");
+      const folder = account === "codex-last" ? join(dataDir, ".codex") : join(dataDir, "providers", account);
+      mkdirSync(folder, { recursive: true });
+      writeFileSync(join(folder, claude ? ".credentials.json" : "auth.json"), JSON.stringify(claude
+        ? { claudeAiOauth: { accessToken: account, expiresAt: Date.now() + 86_400_000 } } : { tokens: { access_token: account } }));
+    }
+    if (options.planUsage) writeFileSync(usageStub, `import { appendFileSync } from "node:fs";
+const real = globalThis.fetch;
+const readings = ${JSON.stringify(options.planUsage)};
+globalThis.fetch = async (input, init) => {
+  const url = String(input?.url ?? input);
+  if (url !== "https://api.anthropic.com/api/oauth/usage" && url !== "https://chatgpt.com/backend-api/wham/usage") return real(input, init);
+  const account = new Headers(init?.headers).get("authorization")?.slice("Bearer ".length);
+  appendFileSync(${JSON.stringify(usageLog)}, account + "\\n");
+  await new Promise((resolve) => setTimeout(resolve, 1_000));
+  return readings[account] ? Response.json(readings[account]) : new Response("{}", { status: 401 });
+};
+`);
     config.accountBattery = { enabled: options.enabled !== false, order: { claudeAgent: ["claude", "claude-two"] } };
     if (options.defaultEnabled) delete config.accountBattery;
     if (options.synthetic) config.instances.synthetic = {
@@ -128,7 +157,7 @@ async function withBatteryFixture(
       await waitForExit(server, { signal: "SIGTERM" });
       beforeStart?.();
       const log = openSync(logPath, "a", 0o600);
-      server = spawn(process.execPath, ["--experimental-strip-types", fileURLToPath(new URL("./index.ts", import.meta.url))], {
+      server = spawn(process.execPath, ["--experimental-strip-types", ...(options.planUsage ? ["--import", pathToFileURL(usageStub).href] : []), fileURLToPath(new URL("./index.ts", import.meta.url))], {
         cwd: fileURLToPath(new URL("..", import.meta.url)),
         env: { ...verificationServerEnvironment({}, dataDir, Number(new URL(url).port)), LATERDOG_CARRY_START_RETRY_SCALE: String(options.retryScale ?? 1) }, stdio: ["ignore", log, log],
       });
@@ -141,7 +170,7 @@ async function withBatteryFixture(
     const bookedTo = (threadId: string) => readUsage(dataDir, { from: new Date(Date.now() - 86_400_000), to: new Date(Date.now() + 86_400_000) })
       .filter((row) => row.threadId === threadId).map((row) => row.instanceId);
     const codexCalls = () => jsonLines(codexLog);
-    await check({ url, api, control, release, slowGate, dataDir, thirdPrompts: () => jsonLines(thirdFile), codexCalls, firstPrompts: () => jsonLines(firstFile), secondPrompts: () => jsonLines(secondFile), gate, bookedTo, evidence, restart,
+    await check({ url, api, control, release, slowGate, stepGate, usageAsked: () => existsSync(usageLog) ? readFileSync(usageLog, "utf8") : "", dataDir, thirdPrompts: () => jsonLines(thirdFile), codexCalls, firstPrompts: () => jsonLines(firstFile), secondPrompts: () => jsonLines(secondFile), gate, bookedTo, evidence, restart,
       secondHookAnswers: () => jsonLines(join(dataDir, "account-2-post-tool.jsonl")), secondDenials: () => jsonLines(join(dataDir, "account-2-denied.jsonl")) });
   } finally {
     evidence.push({ firstPrompts: jsonLines(firstFile), secondPrompts: jsonLines(secondFile) });
@@ -526,6 +555,61 @@ it("leaves a nearly empty account a dog was given by default, and stays on one t
     expect(sent(fixture.firstPrompts())).toContain("PICKED_BY_HAND_14D");
     expect(sent(fixture.secondPrompts())).not.toContain("PICKED_BY_HAND_14D");
     expect((await picked.messages()).filter((row) => row.tool?.name?.includes("nearly out of usage"))).toEqual([]);
+  });
+}, 120_000);
+
+const planRoom = (used: number) => ({ rate_limit: {
+  primary_window: { used_percent: used, limit_window_seconds: 18_000, reset_at: Math.ceil(Date.now() / 1000) + 7_200 },
+  secondary_window: { used_percent: used, limit_window_seconds: 604_800, reset_at: Math.ceil(Date.now() / 1000) + 86_400 },
+} });
+const claudeUsed = (used: number) => ({ five_hour: { utilization: used, resets_at: new Date(Date.now() + 7_200_000).toISOString() },
+  seven_day: { utilization: 20, resets_at: new Date(Date.now() + 86_400_000).toISOString() } });
+const nearlyOut = () => {
+  const resetsAt = Math.ceil(Date.now() / 1000) + 7_200;
+  return (used: number) => ({ status: "allowed", rateLimitType: "five_hour", resetsAt,
+    unifiedWindows: { five_hour: { utilization: used, resetsAt }, seven_day: { utilization: 0.2, resetsAt: resetsAt + 86_400 } } });
+};
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+it("does not stop a turn for an account that a refreshed reading shows is nearly out too", async () => {
+  const reading = nearlyOut();
+  await withBatteryFixture({ stepThenHang: reading(0.97), secondRateLimit: reading(0.2), planUsage: { "claude-two": claudeUsed(97) } }, async (fixture) => {
+    const seed = await batteryBot(fixture, "Battery seed", { instanceId: "claude-two", model: MODEL });
+    await seed.send("SEEDS_THE_READING_15A");
+    await seed.settled((rows) => lastReply(rows)?.text === "hello from account 2");
+    const chat = await batteryBot(fixture, "Battery refreshed");
+    await chat.send("REFRESH_SAYS_FULL_15B");
+    await expect.poll(() => fixture.firstPrompts().length, { timeout: 30_000 }).toBe(1);
+    await expect.poll(fixture.usageAsked, { timeout: 30_000 }).toContain("claude-two");
+    await pause(2_500);
+    writeFileSync(fixture.release, "finish");
+    await chat.settled((rows) => lastReply(rows)?.text === "released");
+    const rows = await chat.messages();
+    fixture.evidence.push({ refreshed: rows });
+    expect(fixture.firstPrompts()).toHaveLength(1);
+    expect(fixture.secondPrompts()).toHaveLength(1);
+    expect(rows.filter((row) => row.tool?.name?.includes("nearly out of usage"))).toEqual([]);
+  });
+}, 120_000);
+
+it("leaves the running turn alone once the chat has been switched to another model", async () => {
+  const reading = nearlyOut();
+  await withBatteryFixture({ crossProvider: true, secondCodex: true, stepGated: true, stepThenHang: reading(0.97), planUsage: { "codex-last": planRoom(20), "codex-two": planRoom(20) } }, async (fixture) => {
+    const chat = await batteryBot(fixture, "Battery switched");
+    await fixture.api("GET", "/api/plan-usage?refresh=1");
+    const model = (await fixture.api("GET", "/api/instances")).instances.find((entry: any) => entry.instanceId === "codex-last").models.default;
+    await chat.send("SWITCHED_MID_TURN_16A");
+    await expect.poll(() => fixture.firstPrompts().length, { timeout: 30_000 }).toBe(1);
+    await fixture.api("PATCH", `/api/bots/${chat.bot.id}/tasks/${chat.threadId}`, { modelSelection: { instanceId: "codex-last", model }, updateBotDefault: true });
+    writeFileSync(fixture.stepGate, "finish the step");
+    await pause(2_500);
+    writeFileSync(fixture.release, "finish");
+    await chat.settled((rows) => lastReply(rows)?.role === "bot");
+    const rows = await chat.messages();
+    fixture.evidence.push({ switched: rows });
+    expect(fixture.thirdPrompts()).toEqual([]);
+    expect(lastReply(rows)?.text).toBe("released");
+    expect(fixture.firstPrompts()).toHaveLength(1);
   });
 }, 120_000);
 
