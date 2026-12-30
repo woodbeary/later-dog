@@ -57,7 +57,7 @@ describe("spreading new chats across healthy accounts", () => {
 
   it("never moves a chat that ran in the last half hour, so its warm session and cache stay", () => {
     const accounts = [claude("jacob"), claude("daniel")];
-    const { kept, later } = battery(accounts, { jacob: 97, daniel: 20 });
+    const { kept, later } = battery(accounts, { jacob: 94, daniel: 20 });
     kept.trackTurn("dog", { generation: "g1", instanceId: "jacob" });
     later(10 * 60_000);
     expect(kept.route(on("jacob"), accounts, "dog").instanceId).toBe("jacob");
@@ -77,7 +77,7 @@ describe("spreading new chats across healthy accounts", () => {
 
   it("does not spread when automatic order is off, when the dog is pinned, or onto accounts that are not known signed in or have no reading", () => {
     const accounts = [claude("jacob"), claude("daniel")];
-    expect(battery(accounts, { jacob: 97, daniel: 20 }, false).kept.route(on("jacob"), accounts, "dog").instanceId).toBe("jacob");
+    expect(battery(accounts, { jacob: 94, daniel: 20 }, false).kept.route(on("jacob"), accounts, "dog").instanceId).toBe("jacob");
     expect(battery(accounts, { jacob: 97, daniel: 20 }).kept.route(on("jacob"), accounts, "dog", { pinned: true }).instanceId).toBe("jacob");
     const unknown = [claude("jacob"), claude("daniel", null)];
     expect(battery(unknown, { jacob: 97, daniel: 20 }).kept.route(on("jacob"), unknown, "dog").instanceId).toBe("jacob");

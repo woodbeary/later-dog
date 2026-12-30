@@ -740,9 +740,10 @@ export function switchNotice(input: { to: string; from: string; rest?: Rest; now
   return `Switched to ${to} — ${outOfUsage(from, rest, now, timeZone)}.`;
 }
 
-export function routedNotice(input: { to: string; from: string; rest?: Rest; why?: "signedOut" | "off" | "room"; now: number; timeZone?: string }): string {
+export function routedNotice(input: { to: string; from: string; rest?: Rest; why?: "signedOut" | "off" | "room" | "low"; now: number; timeZone?: string }): string {
   const { to, from, rest, now, timeZone } = input;
   if (input.why === "room") return `Running on ${to} — it has more usage left than ${from}, so work is spread across your accounts.`;
+  if (input.why === "low") return `Running on ${to} — ${from} is nearly out of usage, so this moved before it could stop partway.`;
   if (input.why === "off") return `Running on ${to} — ${from} is turned off.`;
   if (input.why === "signedOut") return `Running on ${to} — ${from} isn't signed in.`;
   if (rest?.kind === SETUP_STOP && Date.parse(rest.until) > now) return `Running on ${to} — ${from} needs signing in again.`;
@@ -1239,7 +1240,8 @@ export class AccountBattery {
     if (away?.on === ranOn) return paying;
     const from = find(selection.instanceId);
     const rest = from ? this.restOf(from, accounts, selection.model) : undefined;
-    const roomier = !rest && this.decide(selection, accounts, threadId).kind === "spreading";
+    const spreading = !rest ? this.decide(selection, accounts, threadId) : undefined;
+    const roomier = spreading?.kind === "spreading" ? (spreading.early ? "low" as const : "room" as const) : undefined;
     const why: Blocked = from && !from.enabled ? "off" : from?.signedIn === false ? "signedOut" : rest?.kind === SETUP_STOP ? "signIn" : "limit";
     this.state.away[threadId] = away?.from === selection.instanceId
       ? { ...away, on: ranOn, why: away.why ?? why }
@@ -1248,7 +1250,7 @@ export class AccountBattery {
     const engines = rest && Date.parse(rest.until) > this.now() && recharges(from, rest) ? crossEngineNotice(from, find(ranOn), "Running") : undefined;
     return joined(engines ?? routedNotice({
       to: name(ranOn), from: name(selection.instanceId), rest,
-      why: from && !from.enabled ? "off" : from?.signedIn === false ? "signedOut" : roomier ? "room" : undefined, now: this.now(),
+      why: from && !from.enabled ? "off" : from?.signedIn === false ? "signedOut" : roomier, now: this.now(),
     }), paying);
   }
 
