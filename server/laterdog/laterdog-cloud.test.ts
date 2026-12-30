@@ -27,7 +27,7 @@ const profile: Profile = { id: "cloud", label: "later.dog Cloud", backend: "late
 const DEFAULT_CLAUDE = [
   'cat > "$HOME/task/prompt.seen"',
   'printf \'%s\\n\' "$@" > "$HOME/task/claude.args"',
-  'printf \'oauth=%s gh=%s sandbox=%s traffic=%s\\n\' "${CLAUDE_CODE_OAUTH_TOKEN:+set}" "${GH_TOKEN:+set}" "${IS_SANDBOX:-}" "${CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC:-}" > "$HOME/task/claude.env"',
+  'printf \'oauth=%s gh=%s sandbox=%s traffic=%s notes-off=%s\\n\' "${CLAUDE_CODE_OAUTH_TOKEN:+set}" "${GH_TOKEN:+set}" "${IS_SANDBOX:-}" "${CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC:-}" "${CLAUDE_CODE_DISABLE_AUTO_MEMORY:-}" > "$HOME/task/claude.env"',
   "mkdir -p src && printf 'new\\n' > src/a.ts",
   "echo '{\"type\":\"result\"}'",
 ].join("\n");
@@ -193,7 +193,7 @@ describe("later.dog Cloud adapter", () => {
     expect(await settle(adapter, taskId)).toBe("ready");
     expect(api.file(taskId, "task/prompt.seen")).toBe("Change src/a.ts");
     expect(api.file(taskId, "task/claude.args").split("\n")).toEqual(expect.arrayContaining(["-p", "--dangerously-skip-permissions", "--output-format", "stream-json", "--verbose"]));
-    expect(api.file(taskId, "task/claude.env").trim()).toBe("oauth=set gh= sandbox=1 traffic=1");
+    expect(api.file(taskId, "task/claude.env").trim()).toBe("oauth=set gh= sandbox=1 traffic=1 notes-off=1");
     expect(api.file(taskId, "task/setup.out").trim()).toBe("ran");
     expect(api.file(taskId, "task/base").trim()).toBe(api.baseSha);
     const patch = await adapter.collect(taskId);

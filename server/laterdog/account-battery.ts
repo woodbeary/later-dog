@@ -49,6 +49,13 @@ export const CONTINUE_AFTER_RESET =
   `${STOPPED_HELPERS_NOTE} ` +
   "There is no need to mention the pause.]";
 
+const UNSURE_RESULTS = /(?:but|though) its tool results (?:are not|may not be) in this session\./;
+
+export function noteForResumedSession(text: string): string {
+  return [CONTINUE_AFTER_SWITCH, CONTINUE_AFTER_RESET].reduce((next, note) => next.replace(note, () =>
+    note.replace(UNSURE_RESULTS, "and its tool results are in this session, so use them instead of running or reading the same things again.")), text);
+}
+
 export interface AccountBatteryConfig {
   enabled: boolean;
   order: Record<string, string[]>;
@@ -288,6 +295,7 @@ const stateSchema = z.object({
     why: z.enum(["limit", "signIn", "signedOut", "off"]).optional(),
   })).default({}),
   placed: z.record(z.string(), z.object({ on: z.string(), at: z.string(), from: z.string().optional(), picked: z.string().optional() })).default({}),
+  hand: z.record(z.string(), z.string()).default({}),
   ran: z.record(z.string(), z.object({ on: z.string(), model: z.string(), at: z.string(), picked: z.object({ instanceId: z.string(), model: z.string() }).optional() })).default({}),
   chose: z.record(z.string(), z.string()).default({}),
   credited: z.record(z.string(), z.object({ on: z.string(), until: z.string() })).default({}),
@@ -302,7 +310,7 @@ export interface PickedModel {
 const samePick = (a: PickedModel, b: PickedModel): boolean =>
   a.instanceId === b.instanceId && sameModelId(a.model, b.model);
 
-const emptyState = (): BatteryState => ({ version: 1, resting: {}, away: {}, placed: {}, ran: {}, chose: {}, credited: {} });
+const emptyState = (): BatteryState => ({ version: 1, resting: {}, away: {}, placed: {}, hand: {}, ran: {}, chose: {}, credited: {} });
 
 function readState(file: string | undefined): BatteryState {
   if (!file || !existsSync(file)) return emptyState();
@@ -733,9 +741,10 @@ export function switchNotice(input: { to: string; from: string; rest?: Rest; now
   return `Switched to ${to} — ${outOfUsage(from, rest, now, timeZone)}.`;
 }
 
-export function routedNotice(input: { to: string; from: string; rest?: Rest; why?: "signedOut" | "off" | "room"; now: number; timeZone?: string }): string {
+export function routedNotice(input: { to: string; from: string; rest?: Rest; why?: "signedOut" | "off" | "room" | "low"; now: number; timeZone?: string }): string {
   const { to, from, rest, now, timeZone } = input;
   if (input.why === "room") return `Running on ${to} — it has more usage left than ${from}, so work is spread across your accounts.`;
+  if (input.why === "low") return `Running on ${to} — ${from} is nearly out of usage, so this moved before it could stop partway.`;
   if (input.why === "off") return `Running on ${to} — ${from} is turned off.`;
   if (input.why === "signedOut") return `Running on ${to} — ${from} isn't signed in.`;
   if (rest?.kind === SETUP_STOP && Date.parse(rest.until) > now) return `Running on ${to} — ${from} needs signing in again.`;
@@ -783,6 +792,7 @@ function joined(first: string | undefined, second: string | undefined): string |
 }
 
 export interface BatteryDog {
+  id?: string;
   preferred?: readonly ModelSelection[];
   pinned?: boolean;
 }
@@ -792,6 +802,7 @@ export interface AccountBatteryOptions {
   accounts?: () => readonly BatteryAccount[];
   preferred?: (threadId: string | undefined) => readonly ModelSelection[] | undefined;
   pinned?: (threadId: string) => boolean;
+  owner?: (threadId: string) => string | undefined;
   file?: string;
   now?: () => number;
   planReset?: (instanceId: string, kind: string | undefined) => Promise<string | undefined>;
@@ -865,6 +876,9 @@ export class AccountBattery {
     const pinned = dog ? dog.pinned === true : threadId ? this.options.pinned?.(threadId) === true : false;
     const stay = threadId ? this.stayOn(threadId, selection, accounts) : undefined;
     const pastPlan = threadId ? this.picksPastPlan(threadId, selection, accounts) : false;
+    const personPicked = threadId
+      ? [this.state.hand[threadId], this.state.hand[dog?.id ?? this.options.owner?.(threadId) ?? ""], this.state.away[threadId]?.to].filter((id) => id !== undefined)
+      : [];
     const spread = threadId && this.enabled && this.options.config()?.auto === true && !handPicked ? threadId : undefined;
     const warm = spread !== undefined && this.now() - (this.lastTurn.get(spread) ?? Number.NEGATIVE_INFINITY) < SPREAD_WARM_MS;
     return {
@@ -873,6 +887,7 @@ export class AccountBattery {
       ...(this.options.usage ? { usage: this.options.usage } : {}), ...(current ? { current } : {}),
       ...(handPicked ? { handPicked } : {}), ...(preferred ? { preferred } : {}), ...(pinned ? { pinned } : {}),
       ...(stay ? { stay } : {}), ...(pastPlan ? { pastPlan } : {}), ...(spread ? { spread } : {}), ...(warm ? { warm } : {}),
+      ...(personPicked.length ? { personPicked } : {}),
     };
   }
 
@@ -1238,7 +1253,8 @@ export class AccountBattery {
     if (away?.on === ranOn) return paying;
     const from = find(selection.instanceId);
     const rest = from ? this.restOf(from, accounts, selection.model) : undefined;
-    const roomier = !rest && this.decide(selection, accounts, threadId).kind === "spreading";
+    const spreading = !rest ? this.decide(selection, accounts, threadId) : undefined;
+    const roomier = spreading?.kind === "spreading" ? (spreading.early ? "low" as const : "room" as const) : undefined;
     const why: Blocked = from && !from.enabled ? "off" : from?.signedIn === false ? "signedOut" : rest?.kind === SETUP_STOP ? "signIn" : "limit";
     this.state.away[threadId] = away?.from === selection.instanceId
       ? { ...away, on: ranOn, why: away.why ?? why }
@@ -1247,7 +1263,7 @@ export class AccountBattery {
     const engines = rest && Date.parse(rest.until) > this.now() && recharges(from, rest) ? crossEngineNotice(from, find(ranOn), "Running") : undefined;
     return joined(engines ?? routedNotice({
       to: name(ranOn), from: name(selection.instanceId), rest,
-      why: from && !from.enabled ? "off" : from?.signedIn === false ? "signedOut" : roomier ? "room" : undefined, now: this.now(),
+      why: from && !from.enabled ? "off" : from?.signedIn === false ? "signedOut" : roomier, now: this.now(),
     }), paying);
   }
 
@@ -1329,6 +1345,16 @@ export class AccountBattery {
       for (const [oldest] of chosen.slice(0, chosen.length - MAX_RAN)) delete this.state.chose[oldest];
     }
     this.place(threadId, instanceId, instanceId, this.pastPlanUntil(instanceId));
+    this.save();
+  }
+
+  notePick(keys: readonly string[], instanceId: string): void {
+    for (const key of keys) {
+      delete this.state.hand[key];
+      this.state.hand[key] = instanceId;
+    }
+    const held = Object.keys(this.state.hand);
+    for (const key of held.slice(0, Math.max(0, held.length - MAX_PLACED))) delete this.state.hand[key];
     this.save();
   }
 

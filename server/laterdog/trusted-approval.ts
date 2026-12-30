@@ -56,7 +56,7 @@ export interface DesktopTrustedApprovalDeps {
     allowSameSelection: boolean,
   ): { ok: true; selection: ModelSelection } | { ok: false; error: string };
   resetHostedTask?(current: ModelSelection, next: ModelSelection): Record<string, unknown>;
-  followAccountPick(threadId: string, selection: ModelSelection): void;
+  followAccountPick(threadId: string, selection: ModelSelection, person?: { from: ModelSelection; sent: unknown; dogId?: string }): void;
   broadcastBot(bot: object): void;
 }
 
@@ -378,10 +378,11 @@ export function createDesktopTrustedApprovalHandler(deps: DesktopTrustedApproval
       }
       const checked = deps.checkedTaskModelSwitch(target, message.modelSelection, message.updateBotDefault, true, false, true);
       if (!checked.ok) { respond({ ok: false, error: checked.error }); return true; }
+      const from = target.modelSelection;
       try {
         store.switchTaskModel(botId, threadId as string, checked.selection, message.updateBotDefault, true,
           { ...deps.resetHostedTask?.(target.modelSelection, checked.selection), ownerModelSelection: checked.selection });
-        deps.followAccountPick(threadId as string, checked.selection);
+        deps.followAccountPick(threadId as string, checked.selection, { from, sent: message.modelSelection, ...(message.updateBotDefault ? { dogId: botId } : {}) });
         const fresh = { ...deps.wireBot(store.bot(botId)!), approvalMode: approvalModeFor(store.bot(botId)!) };
         deps.broadcastBot(fresh);
         respond({ ok: true, bot: fresh });
