@@ -110,12 +110,12 @@ describe("the engine a new dog gets", () => {
 
 describe("when later.dog AI can't answer", () => {
   it("says what happened and what to do next, never a raw HTTP error", () => {
-    expect(includedAiError(429, JSON.stringify({ error: { code: "daily_limit", message: "x" } }))).toContain("used today's free messages");
+    expect(includedAiError(429, JSON.stringify({ error: { code: "daily_limit", message: "x" } }))).toContain("used today's included messages");
     expect(includedAiError(503, JSON.stringify({ error: { code: "busy_today", message: "x" } }))).toContain("at today's limit for everyone");
     expect(includedAiError(401, "{}")).toBe("Your free trial has ended. Sign in to Claude, ChatGPT, Grok or Cursor to keep going.");
     expect(includedAiError(503, "{}")).toContain("busy right now");
-    expect(includedAiError(413, JSON.stringify({ error: { code: "too_large" } }))).toContain("too much for the free model");
-    expect(includedAiError(413, JSON.stringify({ error: { code: "prompt_too_large" } }))).toBe("This chat is now too long for the free model. Start a new chat, or sign in to Claude, ChatGPT, Grok or Cursor to keep going here.");
+    expect(includedAiError(413, JSON.stringify({ error: { code: "too_large" } }))).toContain("too much for the included model");
+    expect(includedAiError(413, JSON.stringify({ error: { code: "prompt_too_large" } }))).toBe("This chat is now too long for the included model. Start a new chat, or sign in to Claude, ChatGPT, Grok or Cursor to keep going here.");
     expect(includedAiError(400, "{}")).toBeUndefined();
     expect(includedAiError(403, JSON.stringify({ error: { code: "own_key_required", message: "x" } }))).toBe(NO_FREE_AI);
   });
@@ -124,7 +124,7 @@ describe("when later.dog AI can't answer", () => {
     const failed = includedAiError(502, JSON.stringify({ error: { code: "upstream_failed", message: "The free models did not answer: Cloudflare retired @cf/moonshotai/kimi-k2.6 on 2026-11-20 (5028); Grok refused the request (400)." } }));
     expect(failed).toBe("The free models did not answer: Cloudflare retired @cf/moonshotai/kimi-k2.6 on 2026-11-20 (5028); Grok refused the request (400). Try again in a few minutes, or sign in to Claude, ChatGPT, Grok or Cursor.");
     expect(failed).not.toMatch(/busy/i);
-    expect(includedAiError(502, "<html>Bad gateway</html>")).toBe("The free models' service answered 502. Try again in a few minutes, or sign in to Claude, ChatGPT, Grok or Cursor.");
+    expect(includedAiError(502, "<html>Bad gateway</html>")).toBe("The included model service answered 502. Try again in a few minutes, or sign in to Claude, ChatGPT, Grok or Cursor.");
     expect(includedAiError(500, "")).not.toMatch(/busy/i);
     expect(includedAiError(503, JSON.stringify({ error: { code: "busy", message: "The free models are busy: Grok is at capacity (429)." } }))).toBe("The free models are busy: Grok is at capacity (429). Try again in a few minutes, or sign in to Claude, ChatGPT, Grok or Cursor.");
     expect(includedAiError(429, "{}")).toContain("busy right now");
@@ -134,10 +134,10 @@ describe("when later.dog AI can't answer", () => {
     const role = process.env.LATERDOG_CLOUD_ROLE;
     process.env.LATERDOG_CLOUD_ROLE = "home";
     try {
-      expect(includedAiError(401, "{}")).toBe("The free models on your later.dog Cloud are renewing. Try again a little later, or sign in to Claude, ChatGPT, Grok or Cursor.");
+      expect(includedAiError(401, "{}")).toBe("Your later.dog Cloud is renewing. Try again a little later, or sign in to Claude, ChatGPT, Grok or Cursor, or add your own API key.");
       const instance = await create();
       const { reason } = await instance.snapshot();
-      expect(reason).toBe("The free models are still being set up on your later.dog Cloud. Try again in a minute, or sign in to Claude, ChatGPT, Grok or Cursor.");
+      expect(reason).toBe("Your later.dog Cloud is still being set up. Try again in a minute, or sign in to Claude, ChatGPT, Grok or Cursor, or add your own API key.");
       await instance.dispose();
     } finally {
       if (role === undefined) delete process.env.LATERDOG_CLOUD_ROLE;
@@ -213,7 +213,7 @@ describe("the free models' daily limits", () => {
     const done = await recorder.until((event) => event.type === "turn.completed");
     recorder.stop();
     const failed = recorder.events.find((event) => event.type === "runtime.error");
-    expect(failed).toMatchObject({ message: expect.stringContaining("used today's free messages"), quota: { kind: "daily", resetsAt: expect.stringMatching(/T00:00:00\.000Z$/) } });
+    expect(failed).toMatchObject({ message: expect.stringContaining("used today's included messages"), quota: { kind: "daily", resetsAt: expect.stringMatching(/T00:00:00\.000Z$/) } });
     expect(Date.parse((failed as { quota: { resetsAt: string } }).quota.resetsAt) - Date.now()).toBeLessThanOrEqual(24 * 60 * 60_000);
     expect(done).toMatchObject({ ok: false });
     expect(recorder.events.some((event) => event.type === "turn.retrying")).toBe(false);
@@ -234,15 +234,15 @@ describe("which model answered a free turn", () => {
   const GROK = "grok-4-1-fast-reasoning";
   const DEEPSEEK = "@cf/deepseek-ai/deepseek-v4.1-flash-1017";
   const HAIKU = "claude-haiku-5-5";
-  const USED_UP = "Today's free Grok is used up or unavailable, so DeepSeek V4.1 Flash is answering.";
-  const GROK_BACK = { back: "Free Grok is answering again." };
+  const USED_UP = "Today's included Grok is used up or unavailable, so DeepSeek V4.1 Flash is answering.";
+  const GROK_BACK = { back: "Grok is answering again." };
 
   it.each([
     ["grok-4.3", { engine: "grok", model: GROK }, GROK_BACK],
     ["grok-4.3", { engine: "workers", model: DEEPSEEK }, { label: "DeepSeek V4.1 Flash", notice: USED_UP }],
     ["grok-4.3", { engine: "workers" }, { label: "DeepSeek V4.1 Flash", notice: USED_UP }],
-    ["grok-4.3", { engine: "workers", model: "@cf/some-lab/other-model" }, { label: "@cf/some-lab/other-model", notice: "Today's free Grok is used up or unavailable, so another free model is answering." }],
-    ["grok-4.3", { engine: "anthropic", model: HAIKU }, { label: "Claude Haiku 5.5", notice: "Claude Haiku 5.5 is answering instead of free Grok." }],
+    ["grok-4.3", { engine: "workers", model: "@cf/some-lab/other-model" }, { label: "@cf/some-lab/other-model", notice: "Today's included Grok is used up or unavailable, so another included model is answering." }],
+    ["grok-4.3", { engine: "anthropic", model: HAIKU }, { label: "Claude Haiku 5.5", notice: "Claude Haiku 5.5 is answering instead of Grok." }],
     ["grok-4.3", { model: GROK }, undefined],
     ["grok-4.3", {}, undefined],
     ["kimi-k2.6", { engine: "workers", model: DEEPSEEK }, { back: "DeepSeek V4.1 Flash is answering again." }],
@@ -251,7 +251,7 @@ describe("which model answered a free turn", () => {
     ["gpt-oss-120b", { engine: "workers", model: "@cf/some-lab/other-model" }, undefined],
     ["gpt-oss-120b", { engine: "workers", model: DEEPSEEK }, { label: "DeepSeek V4.1 Flash", notice: "DeepSeek V4.1 Flash is answering instead of GPT-OSS 120B." }],
     ["kimi-k2.6", { engine: "grok", model: GROK }, { label: "Grok", notice: "Grok is answering instead of DeepSeek V4.1 Flash." }],
-    ["someday-model", { engine: "grok", model: GROK }, { label: "Grok", notice: "Grok is answering instead of the free model." }],
+    ["someday-model", { engine: "grok", model: GROK }, { label: "Grok", notice: "Grok is answering instead of the included model." }],
     ["kimi-k2.6", { engine: "anthropic", model: HAIKU }, { label: "Claude Haiku 5.5", notice: "Claude Haiku 5.5 is answering instead of DeepSeek V4.1 Flash." }],
     ["kimi-k2.6", { engine: "anthropic" }, { label: "Claude", notice: "Claude is answering instead of DeepSeek V4.1 Flash." }],
     ["kimi-k2.6", { model: DEEPSEEK }, undefined],
@@ -278,7 +278,7 @@ describe("which model answered a free turn", () => {
     ["laterdogAi", "grok-4.3", "grok", GROK, false, undefined, { engine: "grok", model: GROK }],
     ["laterdogAi", "grok-4.3", "workers", DEEPSEEK, false, USED_UP, { engine: "workers", model: DEEPSEEK, label: "DeepSeek V4.1 Flash" }],
     ["laterdogAi", "grok-4.3", "workers", DEEPSEEK, true, USED_UP, { engine: "workers", model: DEEPSEEK, label: "DeepSeek V4.1 Flash" }],
-    ["laterdogAi", "grok-4.3", "anthropic", HAIKU, false, "Claude Haiku 5.5 is answering instead of free Grok.", { engine: "anthropic", model: HAIKU, label: "Claude Haiku 5.5" }],
+    ["laterdogAi", "grok-4.3", "anthropic", HAIKU, false, "Claude Haiku 5.5 is answering instead of Grok.", { engine: "anthropic", model: HAIKU, label: "Claude Haiku 5.5" }],
     ["laterdogAi", "grok-4.3", undefined, GROK, false, undefined, { model: GROK }],
     ["laterdogAi", "kimi-k2.6", "workers", DEEPSEEK, false, undefined, { engine: "workers", model: DEEPSEEK }],
     ["laterdogAi", "gpt-oss-120b", "grok", GROK, false, "Grok is answering instead of GPT-OSS 120B.", { engine: "grok", model: GROK, label: "Grok" }],
