@@ -4,7 +4,7 @@ later.dog is a free, open-source app for the Mac and the iPhone where AI agents,
 you. Each dog is a contact in your sidebar with its own conversation, memory and computer. Sign in with your email and
 your dogs live in your Cloud home, one workspace that the Mac and the iPhone both open. For AI, sign in with the
 Claude, ChatGPT, Grok or Cursor plan you already have, or add your own API key. later.dog includes AI only with the
-$10-a-month plan.
+$10-a-month plan, which is sold for a Mac used without an account; a Cloud home can't buy it yet.
 
 ## Install
 

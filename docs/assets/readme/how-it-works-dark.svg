@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="-2 -2 484 530" width="484" height="530" role="img" aria-labelledby="title desc">
   <title id="title">How later.dog works</title>
-  <desc id="desc">The Mac app and the iPhone app sign in once with your email and a code. They open your Cloud home, which keeps your dogs, chats, routines and memory and stays on when your Mac is closed. Each dog gets its own computer in the cloud. For AI, your dogs use the Claude, ChatGPT, Grok or Cursor plan you already have, or your own API key. Voice lets you talk to a dog and hear it answer.</desc>
+  <desc id="desc">The Mac app and the iPhone app sign in once with your email and a code. They open your Cloud home, which keeps your dogs, chats, routines and memory and stays on when your Mac is closed. Each dog gets its own computer in the cloud. For AI, your dogs use the Claude, ChatGPT, Grok or Cursor plan you already have, or your own API key. With your own voice key, you can talk to a dog and hear it answer.</desc>
   <style>
     .title { font: 600 16px -apple-system, BlinkMacSystemFont, &quot;Segoe UI&quot;, &quot;Noto Sans&quot;, Helvetica, Arial, sans-serif; fill: #f0f6fc; }
     .text { font: 400 14px -apple-system, BlinkMacSystemFont, &quot;Segoe UI&quot;, &quot;Noto Sans&quot;, Helvetica, Arial, sans-serif; fill: #9198a1; }
@@ -20,7 +20,7 @@
   <path d="M114 72V88H366V72M240 88V106" class="line" marker-end="url(#arrow)"/>
   <rect x="90.5" y="110.5" width="299" height="63" rx="14" fill="#0d1117" stroke="#f0f6fc" stroke-opacity="0.28" stroke-width="1"/>
   <text x="240" y="138" class="title" text-anchor="middle">Sign in once</text>
-  <text x="240" y="159" class="text" text-anchor="middle">Your email and a code. No keys.</text>
+  <text x="240" y="159" class="text" text-anchor="middle">Your email and a code</text>
   <path d="M240 174V196" class="line" marker-end="url(#arrow)"/>
   <rect x="0.5" y="200.5" width="479" height="71" rx="14" fill="#151b23" stroke="#f0f6fc" stroke-opacity="0.6" stroke-width="1.5"/>
   <text x="240" y="232" class="title" text-anchor="middle">Your Cloud home</text>
@@ -37,5 +37,5 @@
   <text x="70" y="429" class="text">Your Claude, ChatGPT, Grok or Cursor plan, or your API key</text>
   <rect x="52.5" y="460.5" width="427" height="63" rx="14" fill="#0d1117" stroke="#f0f6fc" stroke-opacity="0.28" stroke-width="1"/>
   <text x="70" y="488" class="title">Voice</text>
-  <text x="70" y="509" class="text">Talk to a dog and hear it answer</text>
+  <text x="70" y="509" class="text">Talk and listen with your own voice key</text>
 </svg>

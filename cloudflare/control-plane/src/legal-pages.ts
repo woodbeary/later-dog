@@ -45,7 +45,7 @@ export const PRIVACY_PAGE = legalPage("Privacy Policy", `
 export const TERMS_PAGE = legalPage("Terms of Service", `
 <p>These terms are between you and The Interpreting App, LLC, which makes later.dog.</p>
 <h2>The beta</h2>
-<p>later.dog Cloud is free during the beta. It has fair limits, such as a number of emails each day. Things may change or break while we build it, and the beta may end; we'll tell you in the app before it does.</p>
+<p>Your Cloud home is free during the beta. It has fair limits, such as a number of emails each day. Things may change or break while we build it, and the beta may end; we'll tell you in the app before it does.</p>
 <h2>Your stuff</h2>
 <p>What you and your dogs make is yours. You give us permission to store and process it only to run later.dog for you.</p>
 <h2>Using it well</h2>

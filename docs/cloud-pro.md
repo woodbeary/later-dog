@@ -15,7 +15,7 @@ stays free.
   gets its own computer (`PLAN_HOURS` of computer time, granted for 90 days at
   a time). No AI beyond small checks: dogs use the person's own.
 - **plan**: the $10-a-month later.dog Cloud plan through Square
-  (`PLAN_PRICE_CENTS`). A home's computer allowance plus included AI and voice:
+  (`PLAN_PRICE_CENTS`). A computer allowance that resets each billing month, plus included AI and voice:
   the app offers it when a trial runs low or ends. Whether the website shows
   the price is an open launch decision.
 
