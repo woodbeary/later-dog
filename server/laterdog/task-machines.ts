@@ -112,6 +112,7 @@ export interface TaskMachineOptions {
   onWait?: (botId: string, threadId: string, wait: MachineWait) => void;
   onLost?: (botId: string, threadId: string, machineId: string, why: string) => void;
   machineGone?: (machineId: string) => Promise<boolean>;
+  stillWorking?: (botId: string, threadId: string) => boolean;
 }
 
 export const LOST_EXIT_LINE = JSON.stringify({ type: "native_exit", code: null, signal: "SIGKILL" });
@@ -177,8 +178,9 @@ export function turnStarts(frame: string): boolean {
 
 export interface LeaseTurn { thread: string; dog: string; size: MachineSize; class: TicketClass; machineId: string }
 
-function holdLease(line: TaskLineService, first: string, link: EngineLink, turn: LeaseTurn, renewMs: number, note: (text: string) => void, lost: (why: string) => void, gone?: (machineId: string) => Promise<boolean>): void {
+function holdLease(line: TaskLineService, first: string, link: EngineLink, turn: LeaseTurn, renewMs: number, note: (text: string) => void, lost: (why: string) => void, gone?: (machineId: string) => Promise<boolean>, stillWorking?: () => boolean): void {
   let ticketId: string | null = first;
+  let replyEnded = false;
   let taking = false;
   const tail = { text: "" };
   const renew = () => {
@@ -193,10 +195,12 @@ function holdLease(line: TaskLineService, first: string, link: EngineLink, turn:
     if (!ticketId) return;
     const id = ticketId;
     ticketId = null;
+    replyEnded = false;
     tail.text = "";
     note(`turn ended on ${turn.machineId} (${why}); its slot is free and the machine idles out unless the chat comes back`);
     void line.drop(id);
   };
+  const releaseOnceIdle = () => { if (replyEnded && !stillWorking?.()) release("reply finished"); };
   const retake = () => {
     if (ticketId || taking) return;
     taking = true;
@@ -233,11 +237,19 @@ function holdLease(line: TaskLineService, first: string, link: EngineLink, turn:
   link.close = () => { closedHere = true; close(); };
   const send = link.send.bind(link);
   link.send = (frame: string) => {
-    if (!ticketId && turnStarts(frame)) retake();
+    if (turnStarts(frame)) {
+      replyEnded = false;
+      if (!ticketId) retake();
+    }
     send(frame);
   };
-  link.on("line", (frame: string) => { if (ticketId && turnEnded(frame, tail)) release(frame.includes("native_exit") ? "engine exited" : "reply finished"); });
-  const timer = setInterval(renew, renewMs);
+  link.on("line", (frame: string) => {
+    if (!ticketId || !turnEnded(frame, tail)) return;
+    if (frame.includes("native_exit")) return release("engine exited");
+    replyEnded = true;
+    setImmediate(releaseOnceIdle);
+  });
+  const timer = setInterval(() => { releaseOnceIdle(); renew(); }, renewMs);
   timer.unref?.();
   link.once("close", (why: unknown) => {
     clearInterval(timer);
@@ -297,7 +309,7 @@ export function taskMachineOpener(inner: EngineOpener, options: TaskMachineOptio
         const machineId = ticket.machine!.id;
         const waited = Date.now() - began;
         const link = await options.openOn(machineId, botId, plan, signal);
-        holdLease(line, ticket.id, link, { thread: plan.threadId, dog: botId, size, class: ticketClass, machineId }, options.renewMs ?? TASK_LEASE_RENEW_MS, note, (why) => options.onLost?.(botId, plan.threadId, machineId, why), options.machineGone);
+        holdLease(line, ticket.id, link, { thread: plan.threadId, dog: botId, size, class: ticketClass, machineId }, options.renewMs ?? TASK_LEASE_RENEW_MS, note, (why) => options.onLost?.(botId, plan.threadId, machineId, why), options.machineGone, options.stillWorking && (() => options.stillWorking!(botId, plan.threadId)));
         note(`engine opened on task machine ${machineId} (${size}) in ${Date.now() - began} ms, ${waited} ms of it in line`);
         return link;
       } catch (error) {

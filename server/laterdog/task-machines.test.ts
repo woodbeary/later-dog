@@ -179,6 +179,36 @@ describe("task machine opener", () => {
     expect(line.running()).toBe(0);
   });
 
+  it("keeps the machine when the engine reports an ending while the chat is still working, and frees it once the chat is idle", async () => {
+    const line = fakeLine(1);
+    let working = true;
+    const opener = taskMachineOpener(inner(), { dataDir: dataDir(), ticketClass: () => "task", size: () => "small", service: () => line.service, openOn: async () => link(), stillWorking: () => working, renewMs: 2 });
+    const engine = await opener.open("dog-1", plan("t1"));
+    const leftover = JSON.stringify({ type: "stdout", data: Buffer.from('{"type":"result","origin":{"kind":"task-notification"}}\n').toString("base64") });
+    engine.emit("line", leftover);
+    await settled();
+    expect(line.running()).toBe(1);
+    expect(line.dropped).toEqual([]);
+    working = false;
+    await settled();
+    expect(line.running()).toBe(0);
+  });
+
+  it("does not free the machine under a turn that started after the last ending", async () => {
+    const line = fakeLine(1);
+    let working = true;
+    const opener = taskMachineOpener(inner(), { dataDir: dataDir(), ticketClass: () => "task", size: () => "small", service: () => line.service, openOn: async () => link(), stillWorking: () => working, renewMs: 2 });
+    const engine = await opener.open("dog-1", plan("t1"));
+    engine.emit("line", JSON.stringify({ type: "stdout", data: Buffer.from('{"type":"result"}\n').toString("base64") }));
+    engine.send(JSON.stringify({ type: "stdin", data: Buffer.from('{"type":"user","message":{"role":"user","content":"next"}}\n').toString("base64") }));
+    working = false;
+    await settled();
+    expect(line.running()).toBe(1);
+    engine.close();
+    await settled();
+    expect(line.running()).toBe(0);
+  });
+
   it("sees a turn end even when the marker is split across two output frames", () => {
     const tail = { text: "" };
     const frame = (text: string) => JSON.stringify({ type: "stdout", data: Buffer.from(text).toString("base64") });
