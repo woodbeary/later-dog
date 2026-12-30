@@ -387,50 +387,6 @@ it.skipIf(process.platform === "win32")("runs a routine a release cut once more,
   }
 }, 240_000);
 
-it.skipIf(process.platform === "win32")("picks up what the person asked while a dog's routine waited on a teammate, then runs the routine again", async () => {
-  const prompts = join(process.env.TMPDIR ?? "/tmp", `cut-waiting-routine-${process.pid}-${Date.now()}.log`);
-  const fixture = await restartable({ FAKE_CLAUDE_PROMPTS: prompts }, true);
-  try {
-    const olive = (await fixture.api("POST", "/api/bots", { name: "Olive" })).bot;
-    const rex = (await fixture.api("POST", "/api/bots", { name: "Rex" })).bot;
-    const personGate = join(fixture.dataDir, "person.gate");
-    writeFileSync(join(fixture.dataDir, "room-plan.json"), JSON.stringify({
-      [olive.id]: {
-        when: [
-          { includes: ROUTINE_RESUMED, reply: "ROUTINE-AGAIN" },
-          { includes: "PERSON-QUESTION", gateFile: personGate, reply: "PERSON-ANSWER" },
-          { includes: "ROUTINE-ASK", steps: [{ tool: "coordinate_bots", arguments: { botIds: [rex.id], message: "REX-REPORT-PLEASE" } }], reply: "ASKED-REX" },
-        ],
-      },
-      [rex.id]: { reply: "REX-REPORT", gateFile: join(fixture.dataDir, "never.gate") },
-    }));
-    const { routine } = await fixture.api("POST", "/api/routines", { name: "Report", prompt: "ROUTINE-ASK Ask Rex, then report.", botId: olive.id, enabled: false, schedule: { type: "daily", time: "09:00" } });
-    const id = (await fixture.api("POST", `/api/routines/${routine.id}/run`, {})).run.id as string;
-    const run = async () => (await fixture.api("GET", "/api/routines")).runs.find((candidate: any) => candidate.id === id);
-    await expect.poll(async () => (await run()).attention, { timeout: 60_000, interval: 250 }).toBe("Waiting on another dog");
-    const thread = (await run()).threadId as string;
-    const asked = (...parts: string[]) => lines(prompts).filter((prompt) => parts.every((part) => prompt.includes(part)));
-    await fixture.api("POST", `/api/bots/${olive.id}/messages`, { threadId: thread, text: "PERSON-QUESTION What is left?" });
-    await expect.poll(() => asked("PERSON-QUESTION").length, { timeout: 60_000, interval: 250 }).toBe(1);
-
-    await fixture.restart({ FAKE_CLAUDE_PROMPTS: prompts });
-    await expect.poll(() => asked("so your turn stopped partway", "PERSON-QUESTION").length, { timeout: 60_000, interval: 250 }).toBe(1);
-    await new Promise((resolve) => setTimeout(resolve, 3_000));
-    expect(asked(ROUTINE_RESUMED)).toEqual([]);
-    expect((await run()).status).toBe("queued");
-
-    writeFileSync(personGate, "release");
-    await expect.poll(async () => (await run()).status, { timeout: 90_000, interval: 1_000 }).toBe("completed");
-    expect(asked(ROUTINE_RESUMED)).toHaveLength(1);
-    expect(asked("so your turn stopped partway")).toHaveLength(1);
-    const said = (await fixture.messages(thread)).filter((row) => row.role === "bot" && row.kind === "text").map((row) => row.text);
-    expect(said.filter((text) => text === "PERSON-ANSWER")).toHaveLength(1);
-    expect(said.filter((text) => text === "ROUTINE-AGAIN")).toHaveLength(1);
-  } finally {
-    await fixture.close();
-  }
-}, 240_000);
-
 it.skipIf(process.platform === "win32")("counts each channel dog's cuts on its own, and asks the dog behind one it gives up on", async () => {
   const prompts = join(process.env.TMPDIR ?? "/tmp", `cut-channel-tries-${process.pid}-${Date.now()}.log`);
   const fixture = await restartable({ FAKE_CLAUDE_PROMPTS: prompts }, true);

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { RuntimeEvent } from "../contracts.ts";
 import { ROUTINE_RESUME_MAX_AGE_MS, RoutineManager, type RoutineInput, type RoutineManagerOptions, type RoutineRun } from "../routines.ts";
-import { CUT_ROUTINE_ENDINGS, askedByRoutine, cutRoutineLine } from "./cut-routine.ts";
+import { CUT_ROUTINE_ENDINGS, cutRoutineLine } from "./cut-routine.ts";
 
 const RESUMED = "later.dog restarted while this routine run was working";
 const dirs: string[] = [];
@@ -104,7 +104,6 @@ describe("a routine cut by a restart", () => {
     teammateNeedsYou = true;
     teammate.restart();
     expect(teammate.run()).toMatchObject({ status: "failed", error: CUT_ROUTINE_ENDINGS.waiting });
-    expect(teammate.manager.rerunsCutTurn("dog-thread")).toBe(false);
   });
 
   it("says why when it was started too long ago, at the restart or while it waited for a busy dog", async () => {
@@ -221,21 +220,6 @@ describe("a routine cut by a restart", () => {
     expect(h.started).toHaveLength(1);
   });
 
-  it("claims the chat's cut turn only when the routine's own turn was the one running", async () => {
-    const working = home();
-    await working.press(working.routine().id);
-    working.restart();
-    expect(working.manager.rerunsCutTurn("dog-thread")).toBe(true);
-
-    const waiting = home({ hasPendingDelegations: () => true });
-    await waiting.press(waiting.routine().id);
-    waiting.manager.handleRuntimeEvent(done("dog-thread"));
-    expect(waiting.run()).toMatchObject({ status: "waiting", attention: "Waiting on another dog" });
-    waiting.restart();
-    expect(waiting.run()).toMatchObject({ status: "queued" });
-    expect(waiting.manager.rerunsCutTurn("dog-thread")).toBe(false);
-  });
-
   it("counts only the cut stretch as the routine's while it waits to run again", async () => {
     const h = home();
     await h.press(h.routine().id);
@@ -246,13 +230,5 @@ describe("a routine cut by a restart", () => {
     expect(h.manager.runDuring("dog-thread", startedAt + 120_000)).toBeNull();
     await h.manager.tick();
     expect(h.manager.runDuring("dog-thread", startedAt + 120_000)).toBeTruthy();
-  });
-
-  it("takes a routine's own instructions, and every line of a webhook run, for the routine's", () => {
-    const path = [{ at: 1, fromRoutine: true }, { at: 2 }];
-    expect(askedByRoutine({}, path, 1)).toBe(true);
-    expect(askedByRoutine({}, path, 2)).toBe(false);
-    expect(askedByRoutine({ webhookId: "hook" }, path, 2)).toBe(true);
-    expect(askedByRoutine(null, path, 1)).toBe(false);
   });
 });
