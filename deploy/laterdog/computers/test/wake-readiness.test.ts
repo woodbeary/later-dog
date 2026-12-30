@@ -180,6 +180,8 @@ describe("working folders before computer sleep",()=>{
   it("stops a sleep-time save that keeps reporting progress past its time limit and leaves the computer running",{timeout:20_000},async()=>{
     const w=await world();
     const id=await created(w),container=w.containers.get(id)!;
+    await w.advance(MINUTE);
+    expect((await read(w,id)).state).toBe("running");
     const exec=container.exec.bind(container);
     let killed=0;
     vi.spyOn(container,"exec").mockImplementation(async(cmd,options)=>{
@@ -204,6 +206,8 @@ describe("working folders before computer sleep",()=>{
   it("gives up a sleep whose snapshot never finishes, so a reset of the same computer can still run",{timeout:20_000},async()=>{
     const w=await world();
     const id=await created(w),container=w.containers.get(id)!;
+    await w.advance(MINUTE);
+    expect((await read(w,id)).state).toBe("running");
     vi.spyOn(container,"snapshotContainer").mockImplementation(()=>new Promise(()=>{}));
     vi.useFakeTimers({toFake:["setTimeout","clearTimeout","Date"]});
     try{
@@ -216,6 +220,7 @@ describe("working folders before computer sleep",()=>{
       expect(refused.status).toBe(502);
       expect((await body(refused)).error.message).toContain("time limit");
     }finally{vi.useRealTimers();}
+    expect(container.snapshotContainer).toHaveBeenCalledTimes(1);
     vi.mocked(container.snapshotContainer).mockRestore();
     const reset=await w.fetch(apiRequest("POST",`/v1/computers/${id}/reset`,OWNER_KEY));
     expect(reset.status).toBe(200);
