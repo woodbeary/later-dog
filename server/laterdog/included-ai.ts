@@ -40,18 +40,18 @@ const FREE_MODELS: IncludedModels = {
 const asksGrok = (model: string) => model.toLowerCase().startsWith("grok");
 const ACCOUNTS = "Claude, ChatGPT, Grok or Cursor";
 const onCloudHome = () => process.env.LATERDOG_CLOUD_ROLE === "home";
-const HOME_SETTING_UP = `The free models are still being set up on your later.dog Cloud. Try again in a minute, or sign in to ${ACCOUNTS}.`;
+const HOME_SETTING_UP = `Your later.dog Cloud is still being set up. Try again in a minute, or sign in to ${ACCOUNTS}, or add your own API key.`;
 const ENDED = `Your free trial has ended. Sign in to ${ACCOUNTS} to keep going.`;
 const ENDED_WITH_PLAN = `Your free trial has ended. Sign in to ${ACCOUNTS}, or keep going on later.dog Cloud in Settings → Computer.`;
-const HOME_LAPSED = `The free models on your later.dog Cloud are renewing. Try again a little later, or sign in to ${ACCOUNTS}.`;
+const HOME_LAPSED = `Your later.dog Cloud is renewing. Try again a little later, or sign in to ${ACCOUNTS}, or add your own API key.`;
 const ended = () => (onCloudHome() ? HOME_LAPSED : planOfferedNow() ? ENDED_WITH_PLAN : ENDED);
-const DAILY = `You've used today's free messages. They come back tomorrow, or sign in to ${ACCOUNTS} to keep going now.`;
-const BUSY = `The free model is busy right now. Try again in a minute, or sign in to ${ACCOUNTS}.`;
+const DAILY = `You've used today's included messages. They come back tomorrow, or sign in to ${ACCOUNTS} to keep going now.`;
+const BUSY = `The included model is busy right now. Try again in a minute, or sign in to ${ACCOUNTS}.`;
 const FAILED = (what: string) => `${what} Try again in a few minutes, or sign in to ${ACCOUNTS}.`;
 const sentence = (text: string) => (/[.!?]$/.test(text) ? text : `${text}.`);
-const FULL_TODAY = `The free models are at today's limit for everyone. They're back tomorrow, or sign in to ${ACCOUNTS} to keep going now.`;
-const TOO_LARGE = "That was too much for the free model to take in at once, most likely a large screenshot. Try again, or start a new chat.";
-const CHAT_TOO_LONG = `This chat is now too long for the free model. Start a new chat, or sign in to ${ACCOUNTS} to keep going here.`;
+const FULL_TODAY = `The included models are at today's limit for everyone. They're back tomorrow, or sign in to ${ACCOUNTS} to keep going now.`;
+const TOO_LARGE = "That was too much for the included model to take in at once, most likely a large screenshot. Try again, or start a new chat.";
+const CHAT_TOO_LONG = `This chat is now too long for the included model. Start a new chat, or sign in to ${ACCOUNTS} to keep going here.`;
 
 function serviceError(body: string): { code: string; message: string } {
   try {
@@ -77,7 +77,7 @@ export function includedAiError(status: number, body: string): string | undefine
   if (code === "busy_today") return FULL_TODAY;
   if (status === 429 || (status === 503 && !code)) return BUSY;
   if (status === 503 && code === "busy" && message) return FAILED(sentence(message));
-  if (status >= 500) return FAILED(code === "upstream_failed" && message ? sentence(message) : `The free models' service answered ${status}.`);
+  if (status >= 500) return FAILED(code === "upstream_failed" && message ? sentence(message) : `The included model service answered ${status}.`);
   return undefined;
 }
 
@@ -104,15 +104,15 @@ export function servedNote(served: ChatServedBy, asked: string): ChatServedNote 
   const engine = served.engine;
   if (!engine || !SERVING_ENGINES.has(engine)) return undefined;
   const grokChosen = asksGrok(asked);
-  const chosen = grokChosen ? "free Grok" : FREE_CHOICES.find((choice) => choice.id === asked)?.label ?? "the free model";
+  const chosen = grokChosen ? "Grok" : FREE_CHOICES.find((choice) => choice.id === asked)?.label ?? "the included model";
   const name = servedName(served, asked);
   const label = name ?? served.model;
   const note = (notice: string): ChatServedNote => ({ ...(label ? { label } : {}), notice });
   const back: ChatServedNote = { back: modelBackNotice(capitalized(chosen)) };
   if (grokChosen) {
     if (engine === "grok") return back;
-    if (engine === "workers") return note(`Today's free Grok is used up or unavailable, so ${name ?? "another free model"} is answering.`);
-    return note(`${name ?? "Another model"} is answering instead of free Grok.`);
+    if (engine === "workers") return note(`Today's included Grok is used up or unavailable, so ${name ?? "another included model"} is answering.`);
+    return note(`${name ?? "Another model"} is answering instead of Grok.`);
   }
   if (engine === "workers") return !name ? undefined : name === chosen ? back : note(`${name} is answering instead of ${chosen}.`);
   if (engine === "grok") return note(`Grok is answering instead of ${chosen}.`);
