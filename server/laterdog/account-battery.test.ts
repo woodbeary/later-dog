@@ -698,8 +698,8 @@ describe("AccountBattery", () => {
   it("moves an idle chat's label off a stand-in the next message will not use", () => {
     const row = (used: number, credits?: PlanProviderRow["credits"]): PlanProviderRow => ({
       id: "stand-in", name: "stand-in", driver: "claude", plan: null, ok: true, error: null, extra: [], models: [], ...(credits ? { credits } : {}),
-      fiveHour: { available: true, usedPercent: used, resetsAt: at(HOUR) },
-      weekly: { available: true, usedPercent: used, resetsAt: at(24 * HOUR) },
+      fiveHour: { available: true, usedPercent: used, remainingPercent: 100 - used, resetsAt: at(HOUR) },
+      weekly: { available: true, usedPercent: used, remainingPercent: 100 - used, resetsAt: at(24 * HOUR) },
     });
     for (const standIn of [row(97), row(100, { unlimited: false, balance: "25" })]) {
       const rows = new Map([["claude-b", row(20)], ["claude-c", row(20)]]);
