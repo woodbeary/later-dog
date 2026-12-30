@@ -49,6 +49,13 @@ export const CONTINUE_AFTER_RESET =
   `${STOPPED_HELPERS_NOTE} ` +
   "There is no need to mention the pause.]";
 
+const UNSURE_RESULTS = /(?:but|though) its tool results (?:are not|may not be) in this session\./;
+
+export function noteForResumedSession(text: string): string {
+  return [CONTINUE_AFTER_SWITCH, CONTINUE_AFTER_RESET].reduce((next, note) => next.replace(note, () =>
+    note.replace(UNSURE_RESULTS, "and its tool results are in this session, so use them instead of running or reading the same things again.")), text);
+}
+
 export interface AccountBatteryConfig {
   enabled: boolean;
   order: Record<string, string[]>;

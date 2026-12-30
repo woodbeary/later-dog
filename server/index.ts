@@ -938,7 +938,7 @@ import { forgetAccountFolder } from "./laterdog/account-folder.ts";
 import { newChatGptAccount } from "./laterdog/chatgpt-accounts.ts";
 import { createGeminiKeyAccountSchema, newAntigravityAccount, newGeminiKeyAccount } from "./laterdog/google-accounts.ts";
 import {
-  AccountBattery, BATTERY_DRIVERS, SETUP_STOP, earlierTrouble, foldedTroubleTool, troubleKind, percentLeft, CONTINUE_AFTER_SWITCH, CONTINUE_AFTER_RESET, carryOnNotice, checkBatteryConfig, crossEngineNotice, googleKeyUse, limitRowToReplace, planResetAt, recharges, selectionOnAccount, switchNotice, withoutAccount,
+  AccountBattery, BATTERY_DRIVERS, SETUP_STOP, earlierTrouble, foldedTroubleTool, troubleKind, percentLeft, CONTINUE_AFTER_SWITCH, CONTINUE_AFTER_RESET, noteForResumedSession, carryOnNotice, checkBatteryConfig, crossEngineNotice, googleKeyUse, limitRowToReplace, planResetAt, recharges, selectionOnAccount, switchNotice, withoutAccount,
   type BatteryAccount, type BatteryRerun, type BatteryTurn,
 } from "./laterdog/account-battery.ts";
 import { carriesOn, carryOnAfterReset, type CarryOnInput, type CarryOnRows } from "./laterdog/carry-on.ts";
@@ -10779,7 +10779,7 @@ async function startTurn(
         const windowIds = forking ? contextOrder.filter((id) => !skipTranscript.has(id)) : selection.representedIds;
         return {
           rebuilt: !forking && replayed.turnText !== userTurnText,
-          turnText: withUnseenMessages(unseenBlock, contextTurnText),
+          turnText: withUnseenMessages(unseenBlock, resumeCursor === undefined ? contextTurnText : noteForResumedSession(contextTurnText)),
           resumeCursor, sessionReset: !resume, recoveryText, recoveryIsReplay, fork: forking,
           handoff: strictResume ? {
             botId: bot.id, instanceId, config, resumeCursor: typeof resumeCursor === "string" ? resumeCursor : undefined,

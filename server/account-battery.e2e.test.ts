@@ -447,6 +447,7 @@ it("tells account 2 to continue, not redo, when a tool already ran on account 1"
     expect(secondPrompts()).toHaveLength(1);
     const sent = promptText(secondPrompts()[0]);
     expect(sent).toContain("without redoing finished work");
+    expect(sent).toContain("its tool results are not in this session");
     expect(sent.split(text)).toHaveLength(2);
     const rows = await chat.messages();
     evidence.push({ rows });
@@ -454,6 +455,18 @@ it("tells account 2 to continue, not redo, when a tool already ran on account 1"
     expect(rows.some((row) => row.tool?.name === "Bash")).toBe(true);
     expect(switches(rows)).toHaveLength(1);
     expect(rows.find((row) => row.role === "user" && row.text === text).requestPending).toBe(false);
+  });
+}, 120_000);
+
+it("tells account 2 its tool results came across when the session was carried over", async () => {
+  await withBatteryFixture({ afterTool: true, sessions: true }, async (fixture) => {
+    const chat = await batteryBot(fixture, "Battery carried results");
+    writeFileSync(fixture.gate, "out of usage");
+    await chat.send("CARRIED_RESULTS_2B");
+    await chat.settled((rows) => lastReply(rows)?.text === "hello from account 2");
+    const sent = promptText(fixture.secondPrompts()[0]);
+    expect(sent).toContain("its tool results are in this session, so use them instead of running or reading the same things again.");
+    expect(sent).not.toContain("tool results are not in this session");
   });
 }, 120_000);
 
