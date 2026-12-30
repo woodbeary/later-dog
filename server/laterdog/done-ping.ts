@@ -3,7 +3,7 @@ import { foldsAway } from "../../shared/folded-answer.ts";
 
 type Attachment = NonNullable<Message["attachments"]>[number];
 
-function sentFiles(attachments: readonly Attachment[]): string {
+export function sentFiles(attachments: readonly Attachment[]): string {
   if (!attachments.length) return "";
   if (attachments.length === 1) {
     const only = attachments[0]!;

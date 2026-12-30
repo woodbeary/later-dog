@@ -999,6 +999,8 @@ import { carriedYes, createMacScreens } from "./laterdog/mac-exact.ts";
 import { whyNotPushed } from "./laterdog/push-gate.ts";
 import { createNotifier } from "./laterdog/push-decisions.ts";
 import { postedOnlyFiles, turnOutput } from "./laterdog/done-ping.ts";
+import { markRead, noteNews } from "./laterdog/read-state.ts";
+import { saidOf } from "./laterdog/said.ts";
 import { createMacPromptGate, macPromptOf, macPromptWords } from "./laterdog/mac-prompt.ts";
 import { createStatusLines, fileStatusLineLedger, statusLineTimingFromEnv, threadWork } from "./laterdog/status-lines.ts";
 import { createCompactionLive, fileCompactionLedger } from "./laterdog/compaction-live.ts";
@@ -4941,6 +4943,11 @@ const botBroadcasts = coalescedBroadcasts(BOT_BROADCAST_MS, (botId) => {
   if (bot) broadcast({ kind: "bot", bot: { ...wireBot(bot), ...pageIfThreadChanged(bot.id, bot.threadId) } });
 });
 
+const relist = (threadId: string) => {
+  const bot = store.botByThread(threadId);
+  if (bot) botBroadcasts.soon(bot.id);
+};
+
 function toolScopeForTurn(botId: string) {
   const bot = store.bot(botId);
   if (!bot) throw Object.assign(new Error("no such bot"), { status: 404 });
@@ -6292,6 +6299,10 @@ const groupWithThread = (group: GroupRecord) => ({
 });
 
 store.onChange((change) => {
+  if (change.type === "message") noteNews(store, change.threadId, change.message);
+});
+
+store.onChange((change) => {
   if (change.type !== "message" && change.type !== "message.patch" && change.type !== "thread" && change.type !== "sections") forgetVisibility();
   switch (change.type) {
     case "sections":
@@ -6299,12 +6310,15 @@ store.onChange((change) => {
       break;
     case "message":
       broadcast({ kind: "message", threadId: change.threadId, message: slimMessage(change.message) });
+      if (saidOf(change.message)) relist(change.threadId);
       break;
     case "message.patch":
       broadcast({ kind: "message.patch", threadId: change.threadId, message: slimMessage(change.message) });
+      if (saidOf(change.message)) relist(change.threadId);
       break;
     case "thread":
       broadcast({ kind: "thread", threadId: change.threadId, activeLeafId: change.activeLeafId });
+      relist(change.threadId);
       break;
     case "thread.deleted":
       directRequestOwners.delete(change.threadId);
@@ -6850,6 +6864,7 @@ const watchdog = new TurnWatchdog({
       tool: failedTurnTool(detail, { who: bot?.name }),
     });
     if (bot && routineRun?.target !== "bot") {
+      if (store.taskByThread(turn.botId, turn.threadId) && !isInternalTurn(turn.threadId)) store.patchTask(turn.botId, turn.threadId, { unread: true });
       reportIncident({ kind: "stalled", bot, threadId: turn.threadId, detail });
     }
     settleDirectFollowup(stalledGeneration, stalledTurnOutcome(detail));
@@ -9269,7 +9284,7 @@ bus.subscribe(guardTurnEnd((event: RuntimeEvent) => {
             : attachment,
         );
         if (response) {
-          store.patchMessage(event.threadId, response.id, {
+          const sent = store.patchMessage(event.threadId, response.id, {
             attachments: [...(response.attachments ?? []), ...staged],
             ...(transcript
               ? {
@@ -9279,6 +9294,7 @@ bus.subscribe(guardTurnEnd((event: RuntimeEvent) => {
                 }
               : {}),
           });
+          if (sent) noteNews(store, event.threadId, sent);
         } else {
           pushMessage({
             role: "bot",
@@ -9431,7 +9447,8 @@ bus.subscribe(guardTurnEnd((event: RuntimeEvent) => {
         if (resourceOwner) settlingResourceOwners.set(resourceOwner.threadId, resourceOwner.generation);
         liveTurnByThread.delete(event.threadId);
         const routineReportThread = routineRun ? routineSourceThread(routineRun) : null;
-        if (!routineReportThread && !quiet) store.patchTask(bot.id, event.threadId, { unread: true });
+        const turnFailed = !event.ok && event.stopReason !== "interrupted" && !carryingOn && !computerParked;
+        if (turnFailed && !routineReportThread && !quiet) store.patchTask(bot.id, event.threadId, { unread: true });
         const planSteps = carryingOn ? undefined : finishedPlans.take(event.threadId);
         if (!carryingOn && (!routineRun || routineRun.status === "completed") && !quiet && !computerSelectionTurns.get(event.threadId)?.selected) {
           const output = turnOutput(store.messagesFor(event.threadId), completedTurnId, reply);
@@ -9505,7 +9522,8 @@ bus.subscribe(guardTurnEnd((event: RuntimeEvent) => {
       if (speaker && group?.busyBotId === speaker.botId) {
         releaseTurnResources(turnResourceOwners.get(event.threadId));
         groupSpeakers.delete(event.threadId);
-        store.patchGroup(group.id, { busyBotId: null, unread: true });
+        const roomTurnFailed = !event.ok && event.stopReason !== "interrupted" && !carryingOn;
+        store.patchGroup(group.id, { busyBotId: null, ...(roomTurnFailed ? { unread: true } : {}) });
         const speakingBot = store.bot(speaker.botId);
         if (speakingBot?.busy) {
           store.setActivity(speakingBot.id, "idle");
@@ -9848,9 +9866,8 @@ const idleCompactions = new IdleCompactions({
     && !activeGroupTurnForBot(botId) && !botAtThreadCapacity(botId) && !batteryContinuationPending(threadId) && !limitHold.holds(threadId)
     && (store.taskByThread(botId, threadId)?.activity ?? "idle") === "idle",
   compact: (botId, threadId) => new Promise<void>((resolve, reject) => {
-    const unread = store.taskByThread(botId, threadId)?.unread === true;
     startTurn(botId, "Summarize conversation context", { threadId, compactOnly: "idle", cardContinuation: true, onTurnSettled: () => resolve() })
-      .then(() => { if (unread) store.patchTask(botId, threadId, { unread: true }); }, reject);
+      .catch(reject);
   }),
   log: (line) => console.info(line),
 });
@@ -10186,6 +10203,7 @@ async function deliverLateQuestionAnswer(
     throw Object.assign(new Error("the question's conversation no longer exists"), { status: 409 });
   }
 
+  markRead(store, threadId);
   const text = group ? `@${owner.name}: ${answer}` : answer;
   const sendId = `late-question-${createHash("sha256").update(`${threadId}:${requestId}`).digest("hex").slice(0, 32)}`;
   const key = group
@@ -10636,7 +10654,6 @@ async function startTurn(
   store.setTaskActivity(bot.id, threadId, "working");
   if (!logArchive) watchdog.watch(threadId, bot.id);
   store.setTaskClosedBy(bot.id, threadId, null);
-  if (commsDepth === 0) store.patchTask(bot.id, threadId, { unread: false });
   turnUsage.delete(threadId);
   turnContext.delete(threadId);
 
@@ -13477,7 +13494,7 @@ async function runGroupMemberTurn(
   ) {
     if (store.group(group.id)?.busyBotId === bot.id) {
       groupSpeakers.delete(threadId);
-      store.patchGroup(group.id, { busyBotId: null, unread: true });
+      store.patchGroup(group.id, { busyBotId: null });
     }
     if (store.bot(bot.id)?.busy) {
       store.setActivity(bot.id, "idle");
@@ -13682,7 +13699,7 @@ async function runGroupMemberTurn(
     const currentGroup = store.group(group.id);
     if (currentGroup?.busyBotId === bot.id) {
       groupSpeakers.delete(threadId);
-      store.patchGroup(currentGroup.id, { busyBotId: null, unread: true });
+      store.patchGroup(currentGroup.id, { busyBotId: null });
     }
     const currentBot = store.bot(bot.id);
     if (currentBot?.busy) {
@@ -13723,7 +13740,7 @@ async function runGroupMemberTurn(
   if (outcome === "stalled") return false;
   if (store.group(group.id)?.busyBotId === bot.id) {
     groupSpeakers.delete(threadId);
-    store.patchGroup(group.id, { busyBotId: null, unread: true });
+    store.patchGroup(group.id, { busyBotId: null, ...(outcome === "settled" ? {} : { unread: true }) });
     if (store.bot(bot.id)?.busy) {
       store.setActivity(bot.id, "idle");
     }
@@ -15235,11 +15252,14 @@ const rewindRouteDeps: RewindRouteDeps = {
     if (!instance) return `provider instance "${selection.instanceId}" is unavailable — pick another model in settings`;
     return policyModelRefusal(instance) ?? null;
   },
-  send: (auth, bot, source, text, sendId) => startTurn(bot.id, text, {
-    threadId: bot.threadId, editedMessageId: source.id, replyTo: resolveReplyTarget(bot.threadId, source.replyToId), sendId, trigger: usageTriggerFor(auth),
-    ...(fromLocalTools(auth) ? { via: "api" as const } : {}),
-    ...(CLOUD_HOME ? { sender: messageSender(auth) } : {}),
-  }),
+  send: (auth, bot, source, text, sendId) => {
+    if (!fromLocalTools(auth)) markRead(store, bot.threadId);
+    return startTurn(bot.id, text, {
+      threadId: bot.threadId, editedMessageId: source.id, replyTo: resolveReplyTarget(bot.threadId, source.replyToId), sendId, trigger: usageTriggerFor(auth),
+      ...(fromLocalTools(auth) ? { via: "api" as const } : {}),
+      ...(CLOUD_HOME ? { sender: messageSender(auth) } : {}),
+    });
+  },
 };
 ROUTES.push(createRewindRoutes(rewindRouteDeps));
 ROUTES.push(createUsageResetRoutes({
@@ -15967,6 +15987,7 @@ const liveCalls = new LiveCallController({
   store,
   send: async ({ auth, botId, threadId, text }) => {
     if (!liveSignedIn(auth)) throw new LiveCallSignedOutError();
+    markRead(store, threadId);
     const receipt = await acceptDirectSend({
       botId, threadId, text,
       sendId: randomUUID().replaceAll("-", ""),
@@ -19279,6 +19300,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise
       if (!ownsThread) {
         return json(res, 409, { error: "the channel switched tasks before it could receive the message" });
       }
+      if (!fromLocalTools(auth)) markRead(store, threadId);
       const sendId = parseSendId(body.sendId);
       const replyToId = requestedReplyId(body.replyToId);
       const replyTo = resolveReplyTarget(threadId, replyToId);
@@ -20756,6 +20778,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise
       if (existing.card.firstTasks && body.answered !== undefined) {
         const notYours = cloudGuestSendRefusal(auth, bot.threadId);
         if (notYours) return json(res, 403, { error: notYours });
+        markRead(store, bot.threadId);
         try {
           await firstTasks.answer(bot.threadId, existing.id, body.answered, (text, sendId) => acceptDirectSend({
             botId: bot.id, threadId: bot.threadId, text, sendId, sender: messageSender(auth), trigger: usageTriggerFor(auth),
@@ -20843,6 +20866,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise
       const replyTo = resolveReplyTarget(threadId, replyToId);
       const sender = messageSender(auth);
       if (auth.kind === "session") personAround.heard();
+      if (!fromLocalTools(auth)) markRead(store, threadId);
       const specialized = expanded || guarded ? null : specializeExchange(auth, bot.id, { threadId, text, sendId, replyToId: replyTo?.id, sender });
       if (specialized) return json(res, specialized.status, specialized.body);
       const deskReply = deskVerify && !guarded && !expanded ? deskReplyFrom({ verify: deskVerify, headers: req.headers, path, sendId, reply: body.deskReply }) : null;

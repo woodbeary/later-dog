@@ -1,7 +1,7 @@
 import type { SteerOutcome } from "../contracts.ts";
 import { failedTurnTool } from "../../shared/failed-turn.ts";
 import type { WireMessage } from "../../shared/wire.ts";
-import type { ComputerJobs, EndedComputerJob } from "./computer-jobs.ts";
+import { commandWords, type ComputerJobs, type EndedComputerJob } from "./computer-jobs.ts";
 import { MAX_RUN_MS, type RunStop } from "./computer-runs.ts";
 
 type NewMessage = Omit<WireMessage, "id" | "at">;
@@ -27,13 +27,23 @@ function sameWords(jobs: readonly EndedComputerJob[]): EndedComputerJob[][] {
   return [...groups.values()];
 }
 
-function overduePhrase(name: string, stop: RunStop, count: number): string {
-  if (count > 1) {
-    if (stop === "alive") return `${name}'s ${count} commands ran past 2 hours and later.dog could not stop them. later.dog is no longer watching them; they end when ${name}'s computer next goes to sleep`;
-    return `${name}'s ${count} commands were stopped after 2 hours${stop === "partial" ? ", but part of them may still be running" : ""}`;
+const COMMANDS_NAMED = 2;
+
+function theCommands(jobs: readonly EndedComputerJob[]): string {
+  const named = jobs.slice(0, COMMANDS_NAMED).map((job) => `“${commandWords(job.command)}”`).join(", ");
+  if (jobs.length === 1) return `command ${named}`;
+  const more = jobs.length - COMMANDS_NAMED;
+  return `${jobs.length} commands (${named}${more > 0 ? ` and ${more} more` : ""})`;
+}
+
+function overduePhrase(name: string, stop: RunStop, jobs: readonly EndedComputerJob[]): string {
+  const commands = theCommands(jobs);
+  if (jobs.length > 1) {
+    if (stop === "alive") return `${name}'s ${commands} ran past 2 hours and later.dog could not stop them. later.dog is no longer watching them; they end when ${name}'s computer next goes to sleep`;
+    return `${name}'s ${commands} were stopped after 2 hours${stop === "partial" ? ", but part of them may still be running" : ""}`;
   }
-  if (stop === "alive") return `${name}'s command ran past 2 hours and later.dog could not stop it. later.dog is no longer watching it; it ends when ${name}'s computer next goes to sleep`;
-  return `${name}'s command was stopped after 2 hours${stop === "partial" ? ", but part of it may still be running" : ""}`;
+  if (stop === "alive") return `${name}'s ${commands} ran past 2 hours and later.dog could not stop it. later.dog is no longer watching it; it ends when ${name}'s computer next goes to sleep`;
+  return `${name}'s ${commands} was stopped after 2 hours${stop === "partial" ? ", but part of it may still be running" : ""}`;
 }
 
 function overdueGroup(jobs: readonly EndedComputerJob[]): RunStop | null {
@@ -43,16 +53,14 @@ function overdueGroup(jobs: readonly EndedComputerJob[]): RunStop | null {
 
 function endedPhrase(name: string, jobs: readonly EndedComputerJob[]): string {
   const stop = overdueGroup(jobs);
-  if (stop) return overduePhrase(name, stop, jobs.length);
+  if (stop) return overduePhrase(name, stop, jobs);
+  const commands = theCommands(jobs);
   const cut = jobs.filter(restarted).length;
-  if (cut) {
-    const commands = jobs.length > 1 ? `${jobs.length} commands` : "command";
-    return `${name}'s ${RESTARTED_WORDS} ${cut === jobs.length ? `during its ${commands}` : `and its ${commands} ended`}`;
-  }
-  if (jobs.length > 1) return `${name}'s ${jobs.length} commands ended`;
+  if (cut) return `${name}'s ${RESTARTED_WORDS} ${cut === jobs.length ? `during its ${commands}` : `and its ${commands} ended`}`;
+  if (jobs.length > 1) return `${name}'s ${commands} ended`;
   const how = jobs[0]!.end.how;
   const unread = UNREAD[how];
-  return unread ? `${name}'s computer ${unread} before later.dog could read the result of its command` : `${name}'s command ${ENDED_WORDS[how]}`;
+  return unread ? `${name}'s computer ${unread} before later.dog could read the result of its ${commands}` : `${name}'s ${commands} ${ENDED_WORDS[how]}`;
 }
 
 export function jobWakeLine(name: string, jobs: readonly EndedComputerJob[]): string {
@@ -64,7 +72,7 @@ export function jobNotWokenLine(name: string, jobs: readonly EndedComputerJob[])
 }
 
 export function jobLostLine(name: string, jobs: readonly EndedComputerJob[]): string {
-  return jobs.length === 1 ? `${name}'s command on its computer ended without a result.` : `${name}'s ${jobs.length} commands on its computer ended without a result.`;
+  return `${name}'s ${theCommands(jobs)} on its computer ended without a result.`;
 }
 
 export function jobWakeFailedLine(name: string): string {
