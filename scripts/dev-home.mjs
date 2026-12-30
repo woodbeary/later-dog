@@ -23,7 +23,8 @@ const WATCHED = ["server", "shared"];
 const SETTLE_MS = 800;
 export const HOME_SETTLE_MS = 120_000;
 export const READY_AFTER_DRAIN_MS = 90_000;
-export const READY_TIMEOUT_MS = DEV_CODE_HAND_OVER_MS + READY_AFTER_DRAIN_MS;
+export const OLDER_IMAGE_WAIT_MS = 300_000;
+export const READY_TIMEOUT_MS = DEV_CODE_HAND_OVER_MS + READY_AFTER_DRAIN_MS + OLDER_IMAGE_WAIT_MS;
 
 export function bundleKey(hash) {
   return `dev-code/${hash}.tgz`;

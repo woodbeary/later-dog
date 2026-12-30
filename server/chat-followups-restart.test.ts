@@ -209,8 +209,9 @@ it("survives a real server crash: queued sends keep receipts, cancellation and u
     expect(await runControlLaterDog(["wait", "--channel", lost.id, "--url", url])).toMatchObject({ status: "settled" });
     expect((await messages(lost.threadId)).some((message) => message.tool?.name?.includes("could not start"))).toBe(false);
     expect((await api("POST", `/api/bots/${bot.id}/messages`, cancelledBody, 409)).error).toContain("cancelled");
-    expect(prompts(bot.threadId)).toHaveLength(2);
-    expect(prompts(bot.threadId)[1].message.content).toEqual(expect.arrayContaining([expect.objectContaining({ type: "image" })]));
+    expect(prompts(bot.threadId)).toHaveLength(3);
+    expect(JSON.stringify(prompts(bot.threadId)[1])).toContain("later.dog restarted while you were working");
+    expect(prompts(bot.threadId)[2].message.content).toEqual(expect.arrayContaining([expect.objectContaining({ type: "image" })]));
 
     await expect.poll(async () => (await messages(channel.threadId)).filter((message) => message.sendId === channelBody.sendId).length, { timeout: 15_000 }).toBe(1);
     expect((await api("POST", `/api/groups/${channel.id}/messages`, channelBody, 202)).message).toMatchObject({
