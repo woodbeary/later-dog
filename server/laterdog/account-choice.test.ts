@@ -32,8 +32,8 @@ const decide = (overrides: Partial<AccountChoiceInput> = {}) => decideAccount({
 const readings = (left: Record<string, number>) => (id: string) => left[id] === undefined ? undefined : reading(id, 100 - left[id]!);
 
 describe("the person's choice is a pin", () => {
-  it("runs on the chosen account while it can run, whatever the others have left", () => {
-    const usage = readings({ daniel: 3, adam: 90, anthony: 80, jacob: 70 });
+  it("runs on the chosen account while it has more than a few percent left, whatever the others have", () => {
+    const usage = readings({ daniel: 6, adam: 90, anthony: 80, jacob: 70 });
     const choice = decide({ usage });
     expect(choice).toEqual({ kind: "chosen", run: ON_DANIEL });
     expect(choice.run).toBe(ON_DANIEL);
@@ -46,6 +46,63 @@ describe("the person's choice is a pin", () => {
 
   it("keeps the chosen account when it has no reading yet or its sign-in is not checked yet", () => {
     expect(decide({ accounts: [claude("daniel", { signedIn: undefined }), claude("adam")] }).run.instanceId).toBe("daniel");
+  });
+});
+
+describe("an account that is nearly empty when a turn is about to start", () => {
+  const usage = readings({ daniel: 3, adam: 90, anthony: 80 });
+  const early = (instanceId: string) => ({ kind: "spreading", run: { ...ON_DANIEL, instanceId }, chosen: "daniel", early: true });
+
+  it("moves to the same-engine account with the most plan left", () => {
+    expect(decide({ usage })).toEqual(early("adam"));
+  });
+
+  it("moves even though the chat ran a moment ago", () => {
+    expect(decide({ usage, warm: true, spread: "thread" })).toEqual(early("adam"));
+  });
+
+  it("stays where it last moved while that still has plan room", () => {
+    expect(decide({ usage, current: "anthony" })).toEqual(early("anthony"));
+  });
+
+  it("leaves a stand-in that is running out too", () => {
+    expect(decide({ usage: readings({ daniel: 3, adam: 2, anthony: 80 }), stay: "adam", current: "adam" })).toEqual(early("anthony"));
+  });
+
+  it("stays on an account the person picked by hand", () => {
+    expect(decide({ usage, personPicked: ["daniel"] })).toEqual({ kind: "chosen", run: ON_DANIEL });
+  });
+
+  it("still leaves an account the app moved the chat to, though the person picked another", () => {
+    const low = readings({ daniel: 3, adam: 2, anthony: 80 });
+    expect(decide({ usage: low, stay: "adam", current: "adam", personPicked: ["daniel"] })).toEqual(early("anthony"));
+  });
+
+  it("does not place an idle chat away from an account the person picked", () => {
+    const usage = readings({ daniel: 40, adam: 90 });
+    const spread = ["a", "b", "c", "d", "e", "f", "g", "h"].find((thread) => decide({ usage, spread: thread }).kind === "spreading")!;
+    expect(spread).toBeDefined();
+    expect(decide({ usage, spread, personPicked: ["daniel"] })).toEqual({ kind: "chosen", run: ON_DANIEL });
+  });
+
+  it.each([
+    ["the dog is pinned", { pinned: true }],
+    ["the person picked running past the plan", { pastPlan: true }],
+    ["keep going is off", { keepGoing: false }],
+  ] as const)("stays when %s", (_why, extra) => {
+    expect(decide({ usage, ...extra })).toEqual({ kind: "chosen", run: ON_DANIEL });
+  });
+
+  it("stays when no account of its engine has plan room", () => {
+    expect(decide({ usage: readings({ daniel: 3, adam: 2, anthony: 1, jacob: 4, chatgpt: 90 }) })).toEqual({ kind: "chosen", run: ON_DANIEL });
+  });
+
+  it("stays while paid credits would let the turn finish", () => {
+    const rows: Record<string, PlanProviderRow> = {
+      daniel: reading("daniel", 97, 10, { unlimited: false, balance: "20" }),
+      adam: reading("adam", 10),
+    };
+    expect(decide({ usage: (id) => rows[id] })).toEqual({ kind: "chosen", run: ON_DANIEL });
   });
 });
 

@@ -470,6 +470,7 @@ export function ModelPicker({
   const rootRef = useRef<HTMLDivElement>(null);
   const [placement, setPlacement] = useState<{ left: number; maxHeight: number }>();
   const refreshingRef = useRef(false);
+  const tappedAccountRef = useRef<string | undefined>(undefined);
   const lastClaudeIdRef = useRef<string | null>(null);
   const lastOpenaiIdRef = useRef<string | null>(null);
 
@@ -615,6 +616,11 @@ export function ModelPicker({
     lookForLocal(instance);
   };
 
+  const tapAccount = (instance: InstanceInfo) => {
+    tappedAccountRef.current = instance.instanceId;
+    selectRail(instance);
+  };
+
   const selectRail = (instance: InstanceInfo) => {
     if (isClaudeAccount(instance)) lastClaudeIdRef.current = instance.instanceId;
     if (signInFamily(instance) === "openai") lastOpenaiIdRef.current = instance.instanceId;
@@ -624,9 +630,12 @@ export function ModelPicker({
     resetList();
   };
 
-  const pick = (instance: InstanceInfo, model: string, keepOpen = false) => {
+  const pick = (instance: InstanceInfo, model: string, keepOpen = false, tapped = false) => {
     if (instance.policy) return;
-    const nextSelection = modelSelectionForPick(selection, instance, model);
+    const byHand = tapped || tappedAccountRef.current === instance.instanceId;
+    const nextSelection: ModelSelection & { accountByHand?: boolean } = {
+      ...modelSelectionForPick(selection, instance, model), ...(byHand ? { accountByHand: true } : {}),
+    };
     const updateBotDefault = !threadId || simpleUpdatesBotDefault;
     const targets = updateBotDefault ? [currentTaskBot(profile, threadId ?? bot.threadId), profile] : [bot];
     if (targets.some((target) => modelSwitchNeedsAsk(approvalModeFor(target),
@@ -716,7 +725,7 @@ export function ModelPicker({
     if (account.instanceId === selection.instanceId || needsCli(account) || needsSignIn(account)) return;
     const model = [selection.model, account.models.default].find((id) => account.models.options.some((option) => option.id === id))
       ?? account.models.options.find((option) => !option.custom)?.id;
-    if (model) pick(account, model, true);
+    if (model) pick(account, model, true, true);
   };
   const signedInNow = (instance: InstanceInfo) => !instance.policy && !needsCli(instance) && !needsSignIn(instance);
   const signsInFromPicker = (instance: InstanceInfo) => Boolean(instance.authentication) && !instance.policy && (!signedInNow(instance) || lostSignIn(instance));
@@ -747,7 +756,7 @@ export function ModelPicker({
     }
     if (account.instanceId === selection.instanceId) return;
     const model = modelForAccount(selection, account);
-    if (model) pick(account, model, true);
+    if (model) pick(account, model, true, true);
   };
   const menuModels = (instance: InstanceInfo) => {
     const own = instance.models.options.filter((option) => !option.custom);
@@ -1137,10 +1146,10 @@ export function ModelPicker({
                     </div>
                   </div>
                   {isClaudeAccount(railInstance) && claudeAccounts.length > 1 && (
-                    <ClaudeAccountSelect accounts={claudeAccounts} selectedId={railInstance.instanceId} onSelect={selectRail} />
+                    <ClaudeAccountSelect accounts={claudeAccounts} selectedId={railInstance.instanceId} onSelect={tapAccount} />
                   )}
                   {signInFamily(railInstance) === "openai" && openaiAccounts.length > 1 && (
-                    <ClaudeAccountSelect accounts={openaiAccounts} selectedId={railInstance.instanceId} onSelect={selectRail} />
+                    <ClaudeAccountSelect accounts={openaiAccounts} selectedId={railInstance.instanceId} onSelect={tapAccount} />
                   )}
                   {railInstance.snapshot.authenticated && railInstance.snapshot.account && (
                     <p className="mt-1 truncate text-[11px] text-ink-secondary" title={[railInstance.snapshot.account.email, railInstance.snapshot.account.organization].filter(Boolean).join(" · ")}>
