@@ -20,11 +20,10 @@ const INCLUDED_CONTEXT_WINDOW = 100_000;
 export const FREE_MODEL_ID = STANDING_FREE_MODEL;
 const FREE_CHOICES = [
   { id: FREE_MODEL_ID, label: "DeepSeek V4.1 Flash", servedAs: "deepseek-v4.1-flash" },
-  { id: "glm-5.3", label: "GLM 5.3", servedAs: "glm-5.3" },
   { id: "gpt-oss-120b", label: "GPT-OSS 120B", servedAs: "gpt-oss-120b" },
   { id: "qwen3.8-27b", label: "Qwen 3.8 27B", servedAs: "qwen3.8-27b" },
 ] as const;
-const TEXT_ONLY_CHOICES: ReadonlySet<string> = new Set(["glm-5.3", "gpt-oss-120b"]);
+const TEXT_ONLY_CHOICES: ReadonlySet<string> = new Set(["gpt-oss-120b"]);
 interface IncludedModels {
   default: string;
   options: Array<{ id: string; label: string; contextWindow: number; effortLevels: readonly EffortLevel[]; defaultEffort?: EffortLevel }>;

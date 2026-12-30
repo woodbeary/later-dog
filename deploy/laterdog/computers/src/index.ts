@@ -5,6 +5,7 @@ import { BROWSER_ORIGIN, type Refusal, bearerToken, refuseApiRequest, sha256Hex 
 import type { DogComputer, Result } from "./computer";
 import { TooLarge, apiError, json, readLimited } from "./http";
 import { AI_DEFAULT_MODEL, WORKERS_MAX_OUTPUT_TOKENS, NO_USAGE, AI_MAX_BODY_BYTES, AI_MAX_PROMPT_TOKENS, AI_TOKENS_PER_DAY, AI_TRIAL_TOKENS_PER_DAY, AI_WORKERS_MODEL, GROK_TOKENS_PER_DAY, WORKERS_CHOICES, choosesWorkersModel, workersModelFor, catalogStatuses, chatFailed, chatRequest, grokRequest, openAiStream, plainErrors, providerFailure, streamedUsage, usableStream, usageOf, workersFailure, workersInput, type ChatFailure, type ChatRequest, type ModelCatalog, type TokenUsage } from "./ai";
+import { RETIRED_FREE_MODELS, STANDING_FREE_MODEL } from "../../../../shared/free-models";
 import { AI_BUDGET, GROK_BUDGET, type Reservation, type TokenBudget, chatEstimate, jointReservation, reserveTokens } from "./usage-reserve";
 import { DECIDE_MAX_IMAGE_BODY_BYTES, DECIDE_MODELS, DECISIONS_PER_DAY, DECISIONS_TOTAL_PER_DAY, SCREEN_CHECKS_PER_DAY, SCREEN_CHECKS_TOTAL_PER_DAY, TOOL_DECISIONS_PER_DAY, TOOL_DECISIONS_TOTAL_PER_DAY, type Decision, type UsageKind, VOICE_CHARS_TOTAL_PER_DAY, clefInput, clefModelId, decisionFrom, toolDecisionFrom } from "./decide";
 import { COMPLETE_DEFAULT_MODEL, COMPLETE_MAX_BODY_BYTES, COMPLETIONS_PER_DAY, COMPLETIONS_TOTAL_PER_DAY, completeInput, completeRequest, completionFrom } from "./complete";
@@ -1105,7 +1106,10 @@ async function chatRequestHandler(request: Request, env: Env, waitUntil: (work: 
   const estimate = chatEstimate(parsed.request);
   if (estimate.prompt > AI_MAX_PROMPT_TOKENS) return apiError(PROMPT_TOO_LARGE);
   const registry = trials(env);
-  const asked = body.value && typeof body.value === "object" ? String((body.value as { model?: unknown }).model ?? "") : "";
+  const named = body.value && typeof body.value === "object" ? String((body.value as { model?: unknown }).model ?? "") : "";
+  const retired = RETIRED_FREE_MODELS.has(named);
+  const asked = retired ? STANDING_FREE_MODEL : named;
+  if (retired) delete parsed.request.reasoning_effort;
   const tried = new Set<ChatAttempt["provider"]>();
   const failures: ChatFailure[] = [];
   let refusal: Refusal | null = null;

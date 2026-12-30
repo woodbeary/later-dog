@@ -145,7 +145,7 @@ describe("when later.dog AI can't answer", () => {
 
   it("offers every free model in one later.dog account, naming Grok without a version the service may not run", () => {
     expect(IncludedAiDriver.metadata.displayName).toBe("later.dog");
-    expect(IncludedAiDriver.models.options.map((option) => option.label)).toEqual(["DeepSeek V4.1 Flash", "GLM 5.3", "GPT-OSS 120B", "Qwen 3.8 27B", "Grok"]);
+    expect(IncludedAiDriver.models.options.map((option) => option.label)).toEqual(["DeepSeek V4.1 Flash", "GPT-OSS 120B", "Qwen 3.8 27B", "Grok"]);
   });
 
   it("offers each free model the thinking it takes, keeps today's as the default, and offers none for Grok", async () => {
@@ -154,7 +154,6 @@ describe("when later.dog AI can't answer", () => {
     const offered = Object.fromEntries(instance.models.options.map((option) => [option.label, { levels: offeredEffortLevels(instance, option.id), start: option.defaultEffort }]));
     expect(offered).toEqual({
       "DeepSeek V4.1 Flash": { levels: ["none", "low", "high", "max"], start: "none" },
-      "GLM 5.3": { levels: ["low", "high", "max"], start: "max" },
       "GPT-OSS 120B": { levels: ["low", "medium", "high"], start: "medium" },
       "Qwen 3.8 27B": { levels: ["none", "low", "medium", "xhigh"], start: "xhigh" },
       Grok: { levels: [], start: undefined },
@@ -240,10 +239,10 @@ describe("which model answered a free turn", () => {
     ["grok-4.3", { model: GROK }, undefined],
     ["grok-4.3", {}, undefined],
     ["kimi-k2.6", { engine: "workers", model: DEEPSEEK }, { back: "DeepSeek V4.1 Flash is answering again." }],
-    ["glm-5.3", { engine: "workers", model: "@cf/zai-org/glm-5.3" }, { back: "GLM 5.3 is answering again." }],
-    ["glm-5.3", { engine: "workers" }, { back: "GLM 5.3 is answering again." }],
-    ["glm-5.3", { engine: "workers", model: "@cf/some-lab/other-model" }, undefined],
-    ["glm-5.3", { engine: "workers", model: DEEPSEEK }, { label: "DeepSeek V4.1 Flash", notice: "DeepSeek V4.1 Flash is answering instead of GLM 5.3." }],
+    ["gpt-oss-120b", { engine: "workers", model: "@cf/openai/gpt-oss-120b" }, { back: "GPT-OSS 120B is answering again." }],
+    ["gpt-oss-120b", { engine: "workers" }, { back: "GPT-OSS 120B is answering again." }],
+    ["gpt-oss-120b", { engine: "workers", model: "@cf/some-lab/other-model" }, undefined],
+    ["gpt-oss-120b", { engine: "workers", model: DEEPSEEK }, { label: "DeepSeek V4.1 Flash", notice: "DeepSeek V4.1 Flash is answering instead of GPT-OSS 120B." }],
     ["kimi-k2.6", { engine: "grok", model: GROK }, { label: "Grok", notice: "Grok is answering instead of DeepSeek V4.1 Flash." }],
     ["someday-model", { engine: "grok", model: GROK }, { label: "Grok", notice: "Grok is answering instead of the free model." }],
     ["kimi-k2.6", { engine: "anthropic", model: HAIKU }, { label: "Claude Haiku 5.5", notice: "Claude Haiku 5.5 is answering instead of DeepSeek V4.1 Flash." }],
@@ -275,7 +274,7 @@ describe("which model answered a free turn", () => {
     ["laterdogAi", "grok-4.3", "anthropic", HAIKU, false, "Claude Haiku 5.5 is answering instead of free Grok.", { engine: "anthropic", model: HAIKU, label: "Claude Haiku 5.5" }],
     ["laterdogAi", "grok-4.3", undefined, GROK, false, undefined, { model: GROK }],
     ["laterdogAi", "kimi-k2.6", "workers", DEEPSEEK, false, undefined, { engine: "workers", model: DEEPSEEK }],
-    ["laterdogAi", "glm-5.3", "grok", GROK, false, "Grok is answering instead of GLM 5.3.", { engine: "grok", model: GROK, label: "Grok" }],
+    ["laterdogAi", "gpt-oss-120b", "grok", GROK, false, "Grok is answering instead of GPT-OSS 120B.", { engine: "grok", model: GROK, label: "Grok" }],
     ["laterdogAi", "kimi-k2.6", "anthropic", HAIKU, true, "Claude Haiku 5.5 is answering instead of DeepSeek V4.1 Flash.", { engine: "anthropic", model: HAIKU, label: "Claude Haiku 5.5" }],
     ["laterdogAi", "kimi-k2.6", undefined, undefined, false, undefined, undefined],
   ] as const)("%s asked for %s and answered by %s says so on the turn and in the log", async (driverKind, model, engine, served, json, notice, servedBy) => {

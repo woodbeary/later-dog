@@ -2138,6 +2138,28 @@ export class Store {
     return changed.length;
   }
 
+  reselect(current: <T extends Pick<ModelSelection, "instanceId">>(selection: T) => T): number {
+    const changed: BotRecord[] = [];
+    for (const bot of this.bots) {
+      let dirty = false;
+      const next = <T extends ModelSelection>(selection: T): T => {
+        const moved = current(selection);
+        if (moved !== selection) dirty = true;
+        return moved;
+      };
+      bot.modelSelection = next(bot.modelSelection);
+      if (bot.fallback) bot.fallback = bot.fallback.map(next);
+      for (const task of bot.tasks ?? []) {
+        if (task.modelSelection) task.modelSelection = next(task.modelSelection);
+        if (task.ownerModelSelection) task.ownerModelSelection = next(task.ownerModelSelection);
+      }
+      if (dirty) changed.push(bot);
+    }
+    if (changed.length) this.saveBots();
+    for (const bot of changed) this.emit({ type: "bot", botId: bot.id });
+    return changed.length;
+  }
+
   retireInstances(ids: ReadonlySet<string>, replacement: ModelSelection, options: {
     driverKind?: string;
     canWorkOnCloud: boolean;
