@@ -147,7 +147,7 @@ describe("switching and taking it back", () => {
     const result = await switchPointer({ open: opener(bucket), read, next: withRule(seen.pointer, "hand-over"), seen, limitMs: 60_000, name: "home", log: (line: string) => lines.push(line), ...quick() });
     expect(result.switched).toBe(true);
     expect(stored(bucket)).toEqual({ ...B, when: "hand-over", replaces: A });
-    expect(lines[0]).toMatch(/^home keeps rel-bbbbbbbbbbbb \(\w{12}\) and now switches once the turns already running finish, at most \d+ min, then hands the rest over to start again$/);
+    expect(lines[0]).toMatch(/^home keeps rel-bbbbbbbbbbbb \(\w{12}\) and now switches at once and starts the running turns again on the new code$/);
   });
 
   it("puts the previous pointer back and fails when the home went back to the code it ran before", async () => {
@@ -265,7 +265,7 @@ describe("what the home says it runs", () => {
       "home has not taken rel-bbbbbbbbbbbb (222222222222, once its person is away) yet; it switches once its person has been away a while and no dog is working",
     ]);
     expect(statusLines({ name: "home", pointer: { ...B, replaces: A }, seen: older }).at(-1)).toBe("home has not taken rel-bbbbbbbbbbbb (222222222222) yet; it switches as soon as no dog is working, never cutting work already running");
-    expect(statusLines({ name: "home", pointer: { ...B, when: "hand-over", replaces: A }, seen: older }).at(-1)).toBe("home has not taken rel-bbbbbbbbbbbb (222222222222) yet; it switches once the turns already running finish, at most 5 min, then hands the rest over to start again");
+    expect(statusLines({ name: "home", pointer: { ...B, when: "hand-over", replaces: A }, seen: older }).at(-1)).toBe("home has not taken rel-bbbbbbbbbbbb (222222222222) yet; it switches at once and starts the running turns again on the new code");
   });
 
   it("states when the home has no health checks to run instead of passing them", () => {
@@ -279,7 +279,9 @@ describe("what the home says it runs", () => {
     expect(parseArgs(["ship"])).toMatch(/not a release command/);
     expect(parseArgs(["now", "--hand-over"])).toMatchObject({ command: "now", handOver: true });
     expect(parseArgs(["rollback", "--hand-over"])).toMatchObject({ command: "rollback", handOver: true });
-    expect(parseArgs(["now"])).toMatchObject({ handOver: false });
+    expect(parseArgs(["now"])).toMatchObject({ handOver: true });
+    expect(parseArgs(["rollback"])).toMatchObject({ handOver: true });
+    expect(parseArgs(["when-quiet"])).toMatchObject({ handOver: false });
     expect(parseArgs(["when-quiet", "--hand-over"])).toMatch(/--hand-over goes with now or rollback, not when-quiet/);
     expect(parseArgs(["now", "--home", "test-desk4", "--session", "x"])).toMatch(/not both/);
   });

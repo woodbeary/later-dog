@@ -775,7 +775,7 @@ import { cloudRefusal, type PlaceRow } from "../shared/place-view.ts";
 import { cloudComputerStartBudgetMs, passingCloudFailure, remainingStartMs, startRetryingPassingFailures, stillStarting } from "./laterdog/cloud-start.ts";
 import { SCREEN_DID_NOT_START_TEXT, START_RAN_OUT, carryingOnRow, cloudDidNotStart, startRanOutOfTime } from "./laterdog/computer-start.ts";
 import { createIdleReload } from "./laterdog/idle-reload.ts";
-import { switchDrain } from "./laterdog/switch-drain.ts";
+import { CODE_SWITCH_HOLDER, switchDrain } from "./laterdog/switch-drain.ts";
 import { reasonSaid, saidAsUpdating } from "./laterdog/update-wait.ts";
 import { saveHeldFollowUps, takeHeldFollowUps } from "./laterdog/held-follow-ups.ts";
 import {
@@ -1338,6 +1338,7 @@ const cloudPairing = CLOUD_HOME ? createCloudPairing({ secret: CLOUD_HOME.bootst
 const personAround = createPersonAround({ awayMs: personAwayMs(process.env.LATERDOG_PERSON_AWAY_MS) });
 const homeUpdate = createHomeUpdate({
   hold: (holder, forMs) => switchDrain.hold(holder, forMs),
+  switching: () => switchDrain.holders().includes(CODE_SWITCH_HOLDER),
   log: (line) => console.log(`[update] ${line}`),
   noted: (event, fields) => noteDiagnostic(`home.update.${event}`, { fields }),
 });

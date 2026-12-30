@@ -5,7 +5,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { DEV_CODE_HAND_OVER_MS, HANDS_OVER, switchRule } from "../deploy/laterdog/home/runtime/dev-code.mjs";
+import { HANDS_OVER, switchRule } from "../deploy/laterdog/home/runtime/dev-code.mjs";
 import { MY_HOME_SESSION } from "./dev-connect.mjs";
 import { bucketFor, HOME_BUCKET, holdsLiveCode, packServer, POINTER_KEY, READY_TIMEOUT_MS, readSessionFile, uploadBundle } from "./dev-home.mjs";
 import { describePointer, pointerStore } from "./home-pointer.mjs";
@@ -28,7 +28,7 @@ const COMMANDS = new Set(["now", "when-quiet", "status", "rollback"]);
 
 export const USAGE = `usage: pnpm release <now|when-quiet|status|rollback> [options]
 
-  now          build origin/main in a clean checkout and switch the home as soon as no dog is working, never cutting work already running
+  now          build origin/main in a clean checkout and switch the home at once; running turns start again on the new code
   when-quiet   the same, switching only once its person has been away a while and no dog is working
   status       which release the pointer names and which one the home runs
   rollback     put back the release the current one replaced
@@ -39,7 +39,7 @@ export const USAGE = `usage: pnpm release <now|when-quiet|status|rollback> [opti
   --state <id>       a test home's 64-hex state id: its release goes on its own pointer
   --wait <minutes>   how long to wait for the switch
   --over-local       release over code saved from a checkout with edits in no commit
-  --hand-over        with now or rollback: switch once running turns finish, at most ${DEV_CODE_HAND_OVER_MS / 60_000} min, then hand the rest over to start again (a fix that cannot wait)`;
+  --hand-over        with now or rollback, which do this anyway: never wait for running turns`;
 
 export function releaseId(commit) {
   return `rel-${commit.slice(0, 12)}`;
@@ -78,7 +78,7 @@ export function parseArgs(argv) {
   }
   if (options.home && options.session) return "choose --home or --session, not both";
   if (options.handOver && command !== "now" && command !== "rollback") return `--hand-over goes with now or rollback, not ${command}`;
-  return options;
+  return { ...options, handOver: command === "now" || command === "rollback" };
 }
 
 export function targetFrom({ session, home, state }) {
@@ -135,7 +135,7 @@ export function statusLines({ name, pointer, seen }) {
 
 export function switchesWhen(pointer) {
   if (pointer.when === "away") return "switches once its person has been away a while and no dog is working";
-  if (pointer.when === HANDS_OVER) return `switches once the turns already running finish, at most ${minutes(DEV_CODE_HAND_OVER_MS)}, then hands the rest over to start again`;
+  if (pointer.when === HANDS_OVER) return "switches at once and starts the running turns again on the new code";
   return "switches as soon as no dog is working, never cutting work already running";
 }
 
