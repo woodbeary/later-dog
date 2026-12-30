@@ -13,6 +13,7 @@ export interface ChildRow {
   kind?: string;
   text?: string;
   at?: number;
+  turnId?: string;
   turnTerminal?: boolean;
   turnSucceeded?: boolean;
   tool?: { name: string; ok?: boolean; itemId?: string };

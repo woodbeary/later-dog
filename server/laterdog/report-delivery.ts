@@ -5,14 +5,22 @@ export const REPORT_UNHEARD_MS = 6 * 60_000;
 const CHAT_BUSY = new Set(["thread_busy", "thread_limit"]);
 const NO_ANSWER = "its turn ended without an answer";
 
+export const CUT_REPORT_NOTE = "[These results were already being passed on when that turn was cut off, so the person may have seen part of it. Check what you already said or did before you repeat any of it.]\n";
+
 export interface ReportRow {
   role: string;
   kind?: string;
   at?: number;
+  turnId?: string;
+  turnTerminal?: boolean;
 }
 
 export function reportAnswered(rows: readonly ReportRow[], since: number): boolean {
   return rows.find((row) => (row.at ?? 0) >= since && (row.role === "user" || (row.role === "bot" && row.kind === "text")))?.role === "bot";
+}
+
+export function reportHeard(rows: readonly ReportRow[], since: number): boolean {
+  return reportAnswered(rows.filter((row) => row.role !== "bot" || row.turnId === undefined || row.turnTerminal === true), since);
 }
 
 export interface ReportTurn {
@@ -31,6 +39,7 @@ export interface ReportSenderOptions {
   now(): number;
   rows(threadId: string): readonly ReportRow[];
   stopped?(threadId: string): boolean;
+  cut?(): boolean;
   note(line: string): void;
 }
 
@@ -50,7 +59,7 @@ export function reportSender(options: ReportSenderOptions) {
 
   const ready = (parent: string, batch: string) => !flights.has(parent) && (retries.get(batch)?.at ?? 0) <= options.now();
 
-  const answered = (flight: Flight) => reportAnswered(options.rows(flight.threadId), flight.since);
+  const heard = (flight: Flight) => reportHeard(options.rows(flight.threadId), flight.since);
 
   const deliver = (parent: string, flight: Flight) => {
     const current = flights.get(parent);
@@ -75,9 +84,11 @@ export function reportSender(options: ReportSenderOptions) {
     flight.steps.notStarted();
   };
 
-  const over = (parent: string, flight: Flight, why: string) => {
+  const over = (parent: string, flight: Flight, why: string, answered: typeof reportAnswered) => {
     if (flights.get(parent) !== flight) return;
-    if (options.stopped?.(flight.threadId) || answered(flight)) deliver(parent, flight);
+    if (options.stopped?.(flight.threadId)) deliver(parent, flight);
+    else if (options.cut?.()) flights.delete(parent);
+    else if (answered(options.rows(flight.threadId), flight.since)) deliver(parent, flight);
     else fail(parent, flight, new Error(why));
   };
 
@@ -85,18 +96,19 @@ export function reportSender(options: ReportSenderOptions) {
     const flight: Flight = { batch, threadId, since: options.now(), steps };
     flights.set(parent, flight);
     void start({
-      settled: (ran) => { if (ran) deliver(parent, flight); else over(parent, flight, NO_ANSWER); },
-      failed: (message) => over(parent, flight, message),
+      settled: (ran) => { if (ran) deliver(parent, flight); else over(parent, flight, NO_ANSWER, reportAnswered); },
+      failed: (message) => over(parent, flight, message, reportAnswered),
     }).catch((error: StartFailure) => fail(parent, flight, error));
   };
 
   const check = (): void => {
+    if (options.cut?.()) return;
     for (const [parent, flight] of flights) {
-      if (answered(flight)) deliver(parent, flight);
+      if (heard(flight)) deliver(parent, flight);
       else if (flight.steps.busy()) delete flight.unheardSince;
       else {
         flight.unheardSince ??= options.now();
-        if (options.now() - flight.unheardSince >= REPORT_UNHEARD_MS) over(parent, flight, NO_ANSWER);
+        if (options.now() - flight.unheardSince >= REPORT_UNHEARD_MS) over(parent, flight, NO_ANSWER, reportHeard);
       }
     }
   };

@@ -27,6 +27,7 @@ import { ROUTINE_PARTS, type PartPair, type RoutinePart } from "./package-parts.
 import { readOwnedJson } from "./laterdog/owned-file.ts";
 import { ROUTINE_CHECK_NOT_HERE, ROUTINE_CHECK_STAYS, checkOutputBlock, cleanRoutineCheck, loadRoutineCheck, type RoutineCheck, type RoutineCheckResult } from "./laterdog/routine-check.ts";
 import type { DamagedData } from "../shared/damaged-data.ts";
+import { CUT_ROUTINE_ENDINGS, WAITING_ON_DOG, cutRunEnding } from "./laterdog/cut-routine.ts";
 
 export {
   RoutineScheduleError,
@@ -262,6 +263,9 @@ export interface RoutineManagerOptions {
   onRunChanged?: (run: RoutineRun) => void;
   onRunFailed?: (run: RoutineRun) => void;
   onRunDeferred?: (run: RoutineRun) => void;
+  onRunCut?: (run: RoutineRun) => void;
+  heldForPerson?: (run: RoutineRun) => boolean;
+  webhookOn?: (webhookId: string) => boolean;
   hasPendingDelegations?: (threadId: string, runId: string) => boolean;
   turnBelongsToRun?: (run: RoutineRun) => boolean;
   objectOwned?: (botId: string) => boolean;
@@ -287,8 +291,6 @@ const WAKE_HORIZON_MS = 60 * 60_000;
 
 export const ROUTINE_DEFERRAL_NOTICE_MS = 30 * 60_000;
 export const ROUTINE_RESUME_MAX_AGE_MS = 6 * 60 * 60_000;
-const RESTARTED_MID_RUN = "later.dog restarted while this routine was running";
-const WAITING_ON_DOG = "Waiting on another dog";
 const RESUME_NOTE = "[later.dog restarted while this routine run was working, so it stopped partway. This note is from later.dog, not typed by the person. " +
   "What it already did is still in place, but helpers, background commands and requests to other dogs may have been stopped. " +
   "Check what is already done, sent or changed before repeating anything, then carry on and finish the run.]\n\n";
@@ -534,6 +536,8 @@ export class RoutineManager {
   private ticking = false;
   private readonly checks = new Map<string, AbortController>();
   private readonly checkNews = new Map<string, string>();
+  private readonly cutTurns = new Set<string>();
+  private restarting = false;
   damaged: DamagedData | null = null;
 
   constructor(options: RoutineManagerOptions) {
@@ -635,7 +639,9 @@ export class RoutineManager {
     const resumed: RoutineRun[] = [];
     for (const run of this.runs) {
       if (run.status === "running" || run.status === "waiting") {
-        if (this.mayResume(run)) {
+        const ending = this.cutEnding(run);
+        if (ending === null) {
+          if (run.threadId) this.cutTurns.add(run.threadId);
           run.status = "queued";
           run.interruptedAt = this.now();
           run.cutStartedAt = run.startedAt;
@@ -647,7 +653,7 @@ export class RoutineManager {
         }
         run.status = "failed";
         if (run.target === "room-goal") run.goalStatus = "failed";
-        run.error = RESTARTED_MID_RUN;
+        run.error = ending;
         run.attention = undefined;
         run.finishedAt = this.now();
         recovered.push(cloneRun(run));
@@ -659,15 +665,38 @@ export class RoutineManager {
       for (const run of recovered) {
         this.notifyRunChanged(run);
         this.options.onRunFailed?.(run);
+        this.sayCut(run);
       }
     }
   }
 
-  private mayResume(run: RoutineRun): boolean {
-    return run.target !== "room-goal" && run.interruptedAt === undefined && run.threadId !== undefined &&
-      run.startedAt !== undefined && this.now() - run.startedAt <= ROUTINE_RESUME_MAX_AGE_MS &&
-      (run.status === "running" || run.attention === WAITING_ON_DOG) &&
-      this.routines.some((routine) => routine.id === run.routineId);
+  private cutEnding(run: RoutineRun): string | null {
+    return cutRunEnding(run, {
+      routine: this.routines.find((routine) => routine.id === run.routineId),
+      heldForPerson: this.options.heldForPerson?.(cloneRun(run)) === true,
+      startedSince: this.now() - ROUTINE_RESUME_MAX_AGE_MS,
+    });
+  }
+
+  private sayCut(run: RoutineRun) {
+    try {
+      this.options.onRunCut?.(cloneRun(run));
+    } catch (error) {
+      console.error("routine: the line for a run cut by a restart could not be posted", error);
+    }
+  }
+
+  private dropCutRun(run: RoutineRun, ending: string) {
+    this.failRun(run, ending);
+    this.sayCut(run);
+  }
+
+  cutForRestart(): void {
+    this.restarting = true;
+  }
+
+  rerunsCutTurn(threadId: string): boolean {
+    return this.cutTurns.has(threadId);
   }
 
   listRoutines(): Routine[] {
@@ -827,7 +856,7 @@ export class RoutineManager {
   runDuring(threadId: string, at: number): RoutineRun | null {
     const run = this.threadRuns(threadId).findLast((candidate) => candidate.threadId === threadId &&
       (candidate.cutStartedAt ?? candidate.startedAt ?? candidate.createdAt) <= at &&
-      (candidate.finishedAt === undefined || at <= candidate.finishedAt));
+      at <= (candidate.finishedAt ?? (candidate.status === "queued" ? candidate.interruptedAt : undefined) ?? Infinity));
     return run ? cloneRun(run) : null;
   }
 
@@ -1267,7 +1296,7 @@ export class RoutineManager {
         const run = this.runs.find((candidate) => candidate.id === id);
         if (!run || run.status !== "queued" || this.checks.has(run.id)) continue;
         if (run.cutStartedAt !== undefined && now - run.cutStartedAt > ROUTINE_RESUME_MAX_AGE_MS) {
-          this.failRun(run, RESTARTED_MID_RUN);
+          this.dropCutRun(run, CUT_ROUTINE_ENDINGS.old);
           continue;
         }
         const triggerSource = run.triggerSource ?? (run.manual ? "manual" : "schedule");
@@ -1296,6 +1325,10 @@ export class RoutineManager {
             }
             continue;
           }
+        }
+        if (run.interruptedAt !== undefined && run.webhookId && this.options.webhookOn?.(run.webhookId) === false) {
+          this.dropCutRun(run, CUT_ROUTINE_ENDINGS.webhookOff);
+          continue;
         }
         const sameRoutineWorking = triggerSource === "schedule" && this.runs.some(other =>
           other.id !== run.id && other.routineId === run.routineId && (["running", "waiting"].includes(other.status) || this.checks.has(other.id)));
@@ -1355,7 +1388,7 @@ export class RoutineManager {
             await this.options.startGoal(
               run.groupId,
               threadId,
-              prompt,
+              (resuming ? RESUME_NOTE : "") + prompt,
               run.botId,
               run.id,
               (message) => this.failStartedRun(run.id, message),
@@ -1423,6 +1456,7 @@ export class RoutineManager {
   }
 
   handleRuntimeEvent(event: RuntimeEvent): RoutineRun | null {
+    if (this.restarting && !(event.type === "turn.completed" && event.ok)) return null;
     const run = this.activeRunForTurn(event.threadId);
     if (!run) return null;
     if (
@@ -1497,6 +1531,7 @@ export class RoutineManager {
         ["running", "waiting"].includes(candidate.status),
     );
     if (!run) return null;
+    if (this.restarting && (status === "failed" || status === "stopped")) return null;
     const safeDetail = redactSecretsInText(detail).trim();
     run.goalStatus = status;
     if (status === "failed" || status === "blocked" || status === "limit-reached") {
@@ -1525,6 +1560,7 @@ export class RoutineManager {
   }
 
   private failRun(run: RoutineRun, message: string) {
+    if (this.restarting && (run.status === "running" || run.status === "waiting")) return;
     run.status = "failed";
     run.attention = undefined;
     run.error = redactSecretsInText(message).slice(0, 500);

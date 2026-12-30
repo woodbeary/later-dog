@@ -201,6 +201,11 @@ function takeFailures(
   return { messages, since: since ?? earliest };
 }
 
+function repeatsPickup(earlier: QuietTranscriptItem | undefined, row: Message): boolean {
+  const said = earlier?.kind === "message" ? earlier.message : earlier?.kind === "recovered" ? earlier.recovery : undefined;
+  return row.tool?.pickup === "restart" && said?.tool?.pickup === "restart" && said.tool.name === row.tool.name;
+}
+
 export function foldedRuns<R extends { id: string; startedAt: number }>(item: Pick<RecoveredItem, "since" | "recovery">, runs: readonly R[]): R[] {
   return runs.filter((run) => run.startedAt >= item.since && run.startedAt < item.recovery.at);
 }
@@ -216,8 +221,13 @@ export function foldExchanges<T extends TranscriptItem>(
   for (const item of items) {
     if (item.kind === "message" && carriesOnByItself(item.message)) {
       const { messages: failures, since } = takeFailures(folded, renders);
-      if (failures.length) {
-        folded.push({ kind: "recovered", id: `recovered:${item.message.id}`, recovery: item.message, messages: [...failures, item.message], folded: failures, since });
+      const earlier = lastRendered(folded, renders);
+      const repeated = repeatsPickup(earlier, item.message) ? earlier : undefined;
+      if (repeated) folded.splice(folded.findIndex((candidate) => candidate === repeated), 1);
+      const before = repeated?.kind === "recovered" ? repeated : undefined;
+      const under = [...before?.folded ?? [], ...failures];
+      if (under.length) {
+        folded.push({ kind: "recovered", id: `recovered:${item.message.id}`, recovery: item.message, messages: [...under, item.message], folded: under, since: before?.since ?? since });
         continue;
       }
     }

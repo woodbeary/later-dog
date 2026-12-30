@@ -467,7 +467,7 @@ const resultAcrossRestart = async (f: any, stripRecord: boolean) => {
     }
     if (!stripRecord) return;
     for (const task of bots.find((b: any) => b.id === f.chief.id).tasks) { delete task.handedMessages; delete task.handedWatermarks; }
-  }, "SIGTERM", { FAKE_CLAUDE_START_DELAY: "1" });
+  }, "SIGKILL", { FAKE_CLAUDE_START_DELAY: "1" });
   await expect.poll(async () => (await f.messages()).some((m: any) => m.roomRequest?.phase === "result"), { timeout: 20_000 }).toBe(true);
   f.plan[f.chief.id] = { reply: "Engineering was interrupted" };
   await f.send("What happened to the Engineering work?");
@@ -829,6 +829,7 @@ it("does not hand the model a queued follow-up that a restart recovered with an 
 
   f.plan[f.chief.id] = { reply: "Answered" };
   await f.send("Anything new?", other);
+  await expect.poll(() => f.turns().some((turn: any) => f.prompt(turn).includes("Anything new?")), { timeout: 30_000 }).toBe(true);
   await f.wait(other);
   const next = f.turns().filter((turn: any) => f.prompt(turn).includes("Anything new?")).at(-1);
   expect(next).toBeDefined();
