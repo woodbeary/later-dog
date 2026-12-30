@@ -606,6 +606,11 @@ const playTurn = async (prompt: JsonValue, late = false) => {
 
   out({ type: "system", subtype: "init", session_id: sessionId, model, permissionMode, tools,
     ...(process.env.FAKE_CLAUDE_MCP_SERVERS ? { mcp_servers: JSON.parse(process.env.FAKE_CLAUDE_MCP_SERVERS) } : {}) });
+  if (process.env.FAKE_CLAUDE_PLAN_ON && JSON.stringify(prompt).includes(process.env.FAKE_CLAUDE_PLAN_ON)) {
+    const id = `tu-${process.pid}-${++toolUseCount}`;
+    out({ type: "assistant", message: { content: [{ type: "tool_use", id, name: "TodoWrite", input: { todos: [{ content: "read the notes", status: "completed" }, { content: "write the report", status: "in_progress" }, { content: "send it", status: "pending" }] } }] } });
+    out({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, is_error: false, content: [{ type: "text", text: "noted" }] }] } });
+  }
   if (process.env.FAKE_CLAUDE_RATE_LIMIT_INFO) {
     out({ type: "rate_limit_event", rate_limit_info: JSON.parse(process.env.FAKE_CLAUDE_RATE_LIMIT_INFO), uuid: `fake-rate-${process.pid}`, session_id: sessionId });
   }

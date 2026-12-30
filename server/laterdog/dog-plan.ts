@@ -68,6 +68,29 @@ export const codexPlanSteps = (plan: unknown): PlanItem[] | null => engineSteps(
 const PLAN_SEEN = " The person sees it in the app.";
 const PLAN_OUT_OF_VIEW = " A finished plan leaves the chat, which is expected. Add items only for new work.";
 
+const NOTE_ITEMS = 5;
+const NOTE_ITEM_TEXT = 120;
+const NOTE_GROUPS = [["done", "Done"], ["in_progress", "Doing now"], ["pending", "Not started"]] as const;
+
+export function planNote(items: readonly PlanItem[] | undefined, anchorId: string | undefined, personIds: readonly string[], requestId: string | undefined): string {
+  if (!items?.some((item) => item.status !== "done")) return "";
+  const at = anchorId === undefined ? -1 : personIds.indexOf(anchorId);
+  const request = requestId === undefined ? -1 : personIds.indexOf(requestId);
+  const latest = request < 0 ? personIds.length - 1 : request;
+  if (at < 0 || at < latest - 1) return "";
+  const lines = NOTE_GROUPS.flatMap(([status, label]) => {
+    const texts = items.filter((item) => item.status === status).map((item) => cutToFit(item.text.replaceAll("[", "(").replaceAll("]", ")"), NOTE_ITEM_TEXT));
+    if (!texts.length) return [];
+    const kept = status === "done" ? texts.slice(-NOTE_ITEMS) : texts.slice(0, NOTE_ITEMS);
+    const more = texts.length - kept.length;
+    return [`${label}: ${kept.join("; ")}${more ? ` (and ${more} more)` : ""}`];
+  });
+  const intro = at < latest
+    ? "This plan list was made for the person's previous message, not their latest one, so check it still applies:"
+    : "Where the plan list stood:";
+  return `[later.dog note, not typed by the person: this chat is now on another account. ${intro}\n${lines.join("\n")}]`;
+}
+
 export function planRecorded(items: readonly PlanItem[], shown = true): string {
   if (!items.length) return `Plan cleared.${shown ? PLAN_SEEN : ""}`;
   const count = (status: PlanStatus) => items.filter((item) => item.status === status).length;
@@ -148,6 +171,11 @@ export class PlanStore {
     const plans = this.plans.get(threadId);
     const plan = plans && plans.current !== null ? plans.versions[plans.current] : undefined;
     return plan ? { items: plan.items.map((item) => ({ ...item })), updatedAt: plan.updatedAt } : undefined;
+  }
+
+  anchorOf(threadId: string): string | undefined {
+    const plans = this.plans.get(threadId);
+    return plans && plans.current !== null ? plans.versions[plans.current]?.anchorId : undefined;
   }
 
   set(threadId: string, items: readonly PlanItem[], botId?: string, anchorId?: string): WirePlan {

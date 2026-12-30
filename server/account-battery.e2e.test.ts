@@ -15,6 +15,9 @@ const FIRST = { instanceId: "claude", model: MODEL };
 const jsonLines = (path: string): any[] => existsSync(path)
   ? readJsonLines(path) : [];
 const promptText = (prompt: any): string => JSON.stringify(prompt?.message?.content ?? prompt);
+const PLAN_LINES = "Done: read the notes\\nDoing now: write the report\\nNot started: send it]";
+const PLAN_HANDED = `this chat is now on another account. Where the plan list stood:\\n${PLAN_LINES}`;
+const PLAN_EARLIER = `this chat is now on another account. This plan list was made for the person's previous message, not their latest one, so check it still applies:\\n${PLAN_LINES}`;
 
 interface BatteryFixture {
   api: (method: string, path: string, body?: unknown, expectedStatus?: number) => Promise<any>;
@@ -36,7 +39,7 @@ interface BatteryFixture {
 }
 
 async function withBatteryFixture(
-  options: { enabled?: boolean; secondOutOfUsage?: boolean; secondGated?: boolean; afterTool?: boolean; resetsIn?: number; gated?: boolean; scripted?: boolean; delegateBeforeLimit?: boolean; crossProvider?: boolean; signedOut?: boolean; defaultEnabled?: boolean; synthetic?: "grokAgent"; signInEnds?: boolean; slowFirst?: boolean; chiefHappy?: boolean; sessions?: boolean; secondRateLimit?: Record<string, unknown>; firstRateLimit?: unknown; helperAtLimit?: boolean; retryScale?: number; secondCalls?: unknown[] },
+  options: { enabled?: boolean; secondOutOfUsage?: boolean; secondGated?: boolean; afterTool?: boolean; resetsIn?: number; gated?: boolean; scripted?: boolean; delegateBeforeLimit?: boolean; crossProvider?: boolean; signedOut?: boolean; defaultEnabled?: boolean; synthetic?: "grokAgent"; signInEnds?: boolean; slowFirst?: boolean; chiefHappy?: boolean; sessions?: boolean; secondRateLimit?: Record<string, unknown>; firstRateLimit?: unknown; helperAtLimit?: boolean; planOn?: string; retryScale?: number; secondCalls?: unknown[] },
   check: (fixture: BatteryFixture) => Promise<void>,
 ) {
   const fixture = await launchVerificationServer({});
@@ -79,6 +82,7 @@ async function withBatteryFixture(
         ...roomPlan,
         ...sessions,
         ...(options.firstRateLimit ? { FAKE_CLAUDE_RATE_LIMIT_INFO: JSON.stringify(options.firstRateLimit) } : {}),
+        ...(options.planOn ? { FAKE_CLAUDE_PLAN_ON: options.planOn } : {}),
         ...(options.delegateBeforeLimit ? { FAKE_CLAUDE_USAGE_LIMIT_ROOM_PLAN: join(dataDir, "room-plan.json") } : {}),
         ...(options.gated ? { FAKE_CLAUDE_USAGE_LIMIT_RELEASE: release } : {}),
         FAKE_CLAUDE_MODE: options.signInEnds ? "not-logged-in" : options.slowFirst ? "slow" : "usage-limit", FAKE_CLAUDE_SLOW_FINISH_GATE: slowGate, FAKE_CLAUDE_USAGE_LIMIT_GATE: gate, FAKE_CLAUDE_USAGE_RESETS_IN: String(options.resetsIn ?? 3_600),
@@ -470,6 +474,73 @@ it("tells account 2 its tool results came across when the session was carried ov
     expect(sent).not.toContain("tool results are not in this session");
   });
 }, 120_000);
+
+it.each([true, false])("hands account 2 the plan list when a limit moves the chat, after a tool ran or before: %s", async (afterTool) => {
+  await withBatteryFixture({ sessions: true, planOn: "MAKES_A_PLAN", afterTool }, async (fixture) => {
+    const chat = await batteryBot(fixture, "Battery planner");
+    await chat.send("MAKES_A_PLAN_15A");
+    await chat.settled((rows) => lastReply(rows)?.role === "bot");
+    writeFileSync(fixture.gate, "limited");
+    await chat.send("CARRIES_ON_15B");
+    await chat.settled((rows) => lastReply(rows)?.text === "hello from account 2");
+    fixture.evidence.push({ planned: await chat.messages() });
+    expect(fixture.secondPrompts()).toHaveLength(1);
+    expect(promptText(fixture.secondPrompts()[0])).toContain(PLAN_EARLIER);
+    expect(fixture.firstPrompts().map(promptText).join()).not.toContain("Where the plan list stood");
+  });
+}, 90_000);
+
+it("hands account 2 the plan list when a nearly empty account 1 is left before a turn", async () => {
+  const resetsAt = Math.ceil(Date.now() / 1000) + 7_200;
+  const reading = (used: number) => ({ status: "allowed", rateLimitType: "five_hour", resetsAt,
+    unifiedWindows: { five_hour: { utilization: used, resetsAt }, seven_day: { utilization: 0.2, resetsAt: resetsAt + 86_400 } } });
+  await withBatteryFixture({ sessions: true, planOn: "MAKES_A_PLAN", firstRateLimit: reading(0.97), secondRateLimit: reading(0.2) }, async (fixture) => {
+    const seed = await batteryBot(fixture, "Battery seed");
+    await fixture.api("PATCH", `/api/bots/${seed.bot.id}/tasks/${seed.threadId}`, { modelSelection: { ...FIRST, instanceId: "claude-two" }, updateBotDefault: true });
+    await seed.send("SEEDS_ACCOUNT_TWO_15C");
+    await seed.settled((rows) => lastReply(rows)?.text === "hello from account 2");
+    const chat = await batteryBot(fixture, "Battery planner");
+    await chat.send("MAKES_A_PLAN_15D");
+    await chat.settled((rows) => lastReply(rows)?.role === "bot");
+    await chat.send("NEXT_REQUEST_15E");
+    await chat.settled((rows) => lastReply(rows)?.text === "hello from account 2");
+    const moved = promptText(fixture.secondPrompts()[1]);
+    expect(moved).toContain("NEXT_REQUEST_15E");
+    expect(moved).toContain(PLAN_EARLIER);
+  });
+}, 90_000);
+
+it("leaves out a plan from two messages ago when a limit moves the chat", async () => {
+  await withBatteryFixture({ sessions: true, planOn: "MAKES_A_PLAN" }, async (fixture) => {
+    const chat = await batteryBot(fixture, "Battery old plan");
+    await chat.send("MAKES_A_PLAN_15F");
+    await chat.settled((rows) => lastReply(rows)?.role === "bot");
+    await chat.send("SOMETHING_ELSE_15G");
+    await chat.settled((rows) => repliesAfter(rows, "SOMETHING_ELSE_15G").length > 0);
+    writeFileSync(fixture.gate, "limited");
+    await chat.send("AND_ANOTHER_15H");
+    await chat.settled((rows) => lastReply(rows)?.text === "hello from account 2");
+    expect(fixture.secondPrompts()).toHaveLength(1);
+    expect(promptText(fixture.secondPrompts()[0])).not.toContain("plan list");
+  });
+}, 90_000);
+
+it("hands account 2 the plan list after a restart, when the move was already recorded", async () => {
+  await withBatteryFixture({ sessions: true, gated: true, retryScale: 4, planOn: "CARRY_THIS_ON_2M" }, async (fixture) => {
+    const chat = await unstartable(fixture, "Battery restart plan");
+    await expect.poll(async () => waitingRows(await chat.messages()).length, { timeout: 30_000, interval: 100 }).toBe(1);
+    await fixture.api("PATCH", `/api/bots/${chat.bot.id}`, { computer: "off" });
+    await fixture.restart(() => {
+      const file = join(fixture.dataDir, "bots.json");
+      const bots = JSON.parse(readFileSync(file, "utf8"));
+      for (const task of bots.find((bot: any) => bot.id === chat.bot.id).tasks) task.lastInstanceId = "claude-two";
+      writeFileSync(file, JSON.stringify(bots));
+    });
+    await chat.settled((rows) => lastReply(rows)?.text === "hello from account 2");
+    expect(fixture.secondPrompts()).toHaveLength(1);
+    expect(promptText(fixture.secondPrompts()[0])).toContain(PLAN_HANDED);
+  });
+}, 90_000);
 
 it("leaves a nearly empty account a dog was given by default, and stays on one the person switched to", async () => {
   const resetsAt = Math.ceil(Date.now() / 1000) + 7_200;
@@ -980,7 +1051,7 @@ it("finishes every request to a dog whose first request waits for a usage limit,
 }, 150_000);
 
 it.each([false, true])("continues a room member automatically, including an all-resting wait: %s", async (resting) => {
-  await withBatteryFixture({ secondOutOfUsage: resting, resetsIn: resting ? 5 : 3_600 }, async (fixture) => {
+  await withBatteryFixture({ secondOutOfUsage: resting, resetsIn: resting ? 5 : 3_600, planOn: "ROOM_CARRY_REQUEST" }, async (fixture) => {
     const chat = await batteryBot(fixture, "Room battery member");
     const { group } = await fixture.api("POST", "/api/groups", {
       name: "Battery room", memberIds: [chat.bot.id], setup: { bulletin: "", defaultResponder: { kind: "member", botId: chat.bot.id } },
@@ -1000,6 +1071,7 @@ it.each([false, true])("continues a room member automatically, including an all-
       .findLast((row) => row.threadId === group.threadId && row.instanceId === "claude-two")?.execution, { timeout: 10_000 })
       .toMatchObject({ selected: FIRST, dispatched: { instanceId: "claude-two", model: FIRST.model }, verification: "unverified" });
     expect(promptText(fixture.secondPrompts()[0])).toContain("without redoing finished work");
+    expect(promptText(fixture.secondPrompts()[0])).toContain(PLAN_HANDED);
   });
 }, 90_000);
 

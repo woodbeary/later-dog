@@ -862,7 +862,7 @@ import { createStreamWatchRoutes } from "./routes/stream-watch.ts";
 import { createReactRoute } from "./routes/react.ts";
 import { createSendMessageRoute } from "./routes/send-message.ts";
 import { createPlanRoute, PLAN_CALLER_WAIT_MS } from "./routes/dog-plan.ts";
-import { enginePlans, forgetDeletedChats, PlanStore } from "./laterdog/dog-plan.ts";
+import { enginePlans, forgetDeletedChats, planNote, PlanStore } from "./laterdog/dog-plan.ts";
 import { FinishedPlans, planDoneDetail, planJustFinished } from "./laterdog/plan-finish.ts";
 import type { PlanItem } from "../shared/dog-plan.ts";
 import {
@@ -4909,6 +4909,12 @@ const recordPlan = (threadId: string, items: PlanItem[], botId?: string) => {
 };
 const engineForks = new EngineForks(join(DATA_DIR, "engine-forks.json"));
 const planAnchor = (threadId: string) => store.activePath(threadId).findLast(isPersonText)?.id;
+const carriedPlanNote = (threadId: string, requestId?: string, sameTurn: readonly string[] = []) => {
+  const anchorId = dogPlans.anchorOf(threadId);
+  const personIds = store.activePath(threadId).filter(isPersonText).map((message) => message.id)
+    .filter((id) => id === requestId || id === anchorId || !sameTurn.includes(id));
+  return planNote(dogPlans.get(threadId)?.items, anchorId, personIds, requestId);
+};
 const markRewound = (botId: string, threadId: string) => {
   store.patchTask(botId, threadId, { rewound: true });
   const kept = new Set(store.activePath(threadId).map((message) => message.id));
@@ -10762,6 +10768,7 @@ async function startTurn(
         if (!readiness.ready) throw new Error(readiness.reason ?? "The cloud computer is not ready");
       }
       turnPhases.mark(threadId, "saved logs");
+      const lastRanOn = store.taskByThread(bot.id, threadId)?.lastInstanceId;
       await carrySessionAcross(bot.id, threadId, instance);
       await compactConversation({ bot, threadId, generation: dispatchClaimId, instance, model,
         excludedIds: new Set([userMessage.id, ...(opts?.excludeMessageIds ?? [])]), manual: opts?.compactOnly === true, idle: opts?.compactOnly === "idle" });
@@ -10833,11 +10840,12 @@ async function startTurn(
       const skillAuthoring = skillAuthoringEnabled(cfg) && agentsMounted;
       const heldFyis = unreadFyis(activeMessages);
       for (const note of heldFyis) store.patchMessage(threadId, note.id, { fyi: { ...note.fyi!, read: Date.now() } });
-      const userTurnText = withFyis(heldFyis, (name, text) => peerMessageText(name, text), promptWithReply(
+      const movedAccount = text.startsWith(CONTINUE_AFTER_SWITCH) || Boolean(lastRanOn) && !externalContextMarker && lastRanOn !== instanceId;
+      const userTurnText = [withFyis(heldFyis, (name, text) => peerMessageText(name, text), promptWithReply(
         bot.computer === "cloud" ? computerAttachmentNote(providerText, ATTACHMENTS_DIR) : providerText,
         opts?.replyTo,
         cfg.profile?.name?.trim() || "User",
-      ));
+      )), movedAccount ? carriedPlanNote(threadId, requestMessageId, opts?.excludeMessageIds) : ""].filter(Boolean).join("\n\n");
       const keptForFork = rewound && !contextReset && !externalContextMarker
         ? engineForks.pointFor(threadId, instanceId, activeMessages.filter((m) => !skipTranscript.has(m.id))) : undefined;
       const forking = keptForFork && await instance.adapter.forksAtPoint?.().catch(() => false) === true ? keptForFork : undefined;
@@ -13783,7 +13791,7 @@ async function runGroupMemberTurn(
     console.info(`token battery: room ${threadId} carrying on from ${from.instanceId} to ${to.instanceId}`);
     if (operation && await waitForChatRoomMember(operation, threadId, store.bot(botId)!) !== "run") return false;
     roomHandoffSourceSucceeded = await runGroupMemberTurn(groupId, threadId, botId, hop, spoken,
-      [waited ? CONTINUE_AFTER_RESET : CONTINUE_AFTER_SWITCH, cardContinuation].filter(Boolean).join("\n\n"),
+      [waited ? CONTINUE_AFTER_RESET : CONTINUE_AFTER_SWITCH, from.instanceId === to.instanceId ? "" : carriedPlanNote(threadId), cardContinuation].filter(Boolean).join("\n\n"),
       onDispatchError, isCancelled, onProviderHandshakeStarted, onProviderHandshakeSettled, skillAuthoringClaim, orchestration, operation, setupRetry);
     return roomHandoffSourceSucceeded;
   }
