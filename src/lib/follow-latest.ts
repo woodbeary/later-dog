@@ -4,8 +4,14 @@ export const OWN_SEND_PREFIX = "optimistic-";
 
 const EDGE_SLACK_PX = 1;
 
-export function sendBringsToLatest(previousNewestId: string | null, newestId: string | null): boolean {
+export const FAR_FROM_LATEST_PX = 480;
+
+export function isNewOwnSend(previousNewestId: string | null, newestId: string | null): boolean {
   return newestId !== null && newestId !== previousNewestId && newestId.startsWith(OWN_SEND_PREFIX);
+}
+
+export function sentFromFarAbove(sentId: string, lastDrawn: NewestRow | null, visibleBottom: number): boolean {
+  return lastDrawn?.id !== sentId || lastDrawn.top - visibleBottom > FAR_FROM_LATEST_PX;
 }
 
 export interface NewestRow {
@@ -50,11 +56,15 @@ export function nextFollowStep({
   return { following: true, seen: { key, id: row.id, holdable: edge >= bottom - EDGE_SLACK_PX } };
 }
 
-export function topInsetOf(scroller: HTMLElement): number {
-  const padding = scroller.ownerDocument?.defaultView?.getComputedStyle?.(scroller).scrollPaddingTop;
-  const inset = Number.parseFloat(padding ?? "");
-  return Number.isFinite(inset) ? inset : 0;
+function paddingPx(element: HTMLElement | null, side: "scrollPaddingTop" | "paddingBottom"): number {
+  const padding = element?.ownerDocument?.defaultView?.getComputedStyle?.(element)[side];
+  const px = Number.parseFloat(padding ?? "");
+  return Number.isFinite(px) ? px : 0;
 }
+
+export const topInsetOf = (scroller: HTMLElement): number => paddingPx(scroller, "scrollPaddingTop");
+
+export const endPadOf = (transcript: HTMLElement | null): number => paddingPx(transcript, "paddingBottom");
 
 export function newestRowOf(
   scroller: HTMLElement,
