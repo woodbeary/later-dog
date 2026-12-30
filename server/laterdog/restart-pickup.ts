@@ -214,9 +214,10 @@ export function answeredSince(after: readonly Message[], carriesOnAfterLimit = f
   if (answeredBeforeADog(after, carriesOnAfterLimit, cutMidTurn)) return true;
   const own = withoutRepliesToTeammates(after);
   const lastTurnId = own.findLast((message) => message.turnId && !message.tool?.statusLine)?.turnId;
-  return own.some((message) => !arrivedFromADog(message) && (message.role === "bot" && message.kind === "text"
+  const lastToolCall = own.findLastIndex((message) => message.kind === "activity" && Boolean(message.tool?.itemId));
+  return own.some((message, index) => !arrivedFromADog(message) && (message.role === "bot" && message.kind === "text"
     ? finalWords(message, lastTurnId)
-    : answersPerson(message, carriesOnAfterLimit, cutMidTurn)));
+    : answersPerson(message, carriesOnAfterLimit, cutMidTurn) && !(message.tool?.ok === false && index < lastToolCall)));
 }
 
 const workedOn = (message: Message): boolean =>

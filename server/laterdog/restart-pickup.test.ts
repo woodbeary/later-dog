@@ -113,6 +113,20 @@ describe("whether the person got their answer before the restart", () => {
   });
 });
 
+describe("a failure line the dog worked past", () => {
+  const stopped = () => message({ role: "bot", kind: "activity", tool: { name: "error: Rex stopped before finishing", ok: false } });
+
+  it("is not the person's answer, so a restart picks the work up again", () => {
+    expect(answeredSince([step(), stopped(), step()])).toBe(false);
+    expect(plan([ask(), step(), stopped(), step()]).kind).toBe("resume");
+  });
+
+  it("is still the answer when nothing was done after it", () => {
+    expect(answeredSince([step(), stopped()])).toBe(true);
+    expect(plan([ask(), step(), stopped()])).toEqual({ kind: "none", why: "answered" });
+  });
+});
+
 describe("planning what to do with a message left without a reply", () => {
   it("picks the person's message up again when the restart cut the turn off", () => {
     const source = ask();
