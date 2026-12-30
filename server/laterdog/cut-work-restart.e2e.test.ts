@@ -167,3 +167,38 @@ for (const [signal, title] of stops) it.skipIf(process.platform === "win32")(tit
     await fixture.close();
   }
 }, 180_000);
+
+it.skipIf(process.platform === "win32")("does not bring back a channel message the person stopped just before a release", async () => {
+  const fixture = await restartable({});
+  try {
+    const home = fixture.dataDir;
+    const prompts = join(home, "all.prompts");
+    const wrapper = join(home, "slow-to-stop-claude.mjs");
+    writeFileSync(wrapper, [
+      "#!/usr/bin/env node",
+      'import { existsSync } from "node:fs";',
+      `if (!existsSync(${JSON.stringify(join(home, "restarted"))})) Object.assign(process.env, { FAKE_CLAUDE_MODE: "slow", FAKE_CLAUDE_EXIT_DELAY_MS: "4000", FAKE_CLAUDE_STAYS_AFTER_INPUT: "1" });`,
+      `process.env.FAKE_CLAUDE_SLOW_FINISH_GATE = ${JSON.stringify(join(home, "never.gate"))};`,
+      `process.env.FAKE_CLAUDE_PROMPTS = ${JSON.stringify(prompts)};`,
+      'process.stdin.on("end", () => { if (process.env.FAKE_CLAUDE_STAYS_AFTER_INPUT !== "1") process.exit(0); });',
+      `await import(${JSON.stringify(pathToFileURL(fileURLToPath(new URL("../testing/fake-claude-cli.ts", import.meta.url))).href)});`,
+    ].join("\n"), { mode: 0o700 });
+    await fixture.api("PATCH", "/api/instances/claude", { cli: wrapper });
+    const scout = (await fixture.api("POST", "/api/bots", { name: "Scout" })).bot;
+    const rex = (await fixture.api("POST", "/api/bots", { name: "Rex" })).bot;
+    const standup = (await fixture.api("POST", "/api/groups", { name: "Standup", memberIds: [scout.id, rex.id] })).group;
+
+    await fixture.api("POST", `/api/groups/${standup.id}/messages`, { text: "@Scout @Rex Draft the plan." });
+    await expect.poll(() => lines(prompts).length, { timeout: 30_000 }).toBe(1);
+    await fixture.api("POST", `/api/groups/${standup.id}/interrupt`, { threadId: standup.threadId });
+
+    writeFileSync(join(home, "restarted"), "finish every turn from here on");
+    await fixture.restart({});
+    await new Promise((resolve) => setTimeout(resolve, 5_000));
+
+    expect(lines(prompts)).toHaveLength(1);
+    expect((await fixture.messages(standup.threadId)).filter((row) => row.tool?.pickup === "restart")).toEqual([]);
+  } finally {
+    await fixture.close();
+  }
+}, 120_000);
