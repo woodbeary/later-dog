@@ -28,6 +28,8 @@ import {
   carryingHelpersNotice,
   helpersStoppedLine,
   restartHelpersPrompt,
+  channelHelpersStoppedLine,
+  sayUnpickedHelpers,
   restartNotePrompt,
   turnCause,
   wakeLeftLine,
@@ -642,6 +644,61 @@ describe("a restart that cut a turn serving a teammate", () => {
     await Promise.resolve();
     expect(prompts).toHaveLength(1);
     expect(prompts[0]).toContain('"Sort the photos"');
+  });
+});
+
+describe("helpers a restart stopped in a chat that is not picked up", () => {
+  const cut = () => [{ label: "Sort the photos", startedAt: NOW - 30_000 }];
+  const row = { role: "bot", kind: "activity", tool: { name: `notice: ${helpersStoppedLine("Scout")}`, ok: true } };
+  const leftAlone: Array<[string, Partial<RestartPickupHost>, WireMessage[]?]> = [
+    ["the person pressed Stop", { stopped: () => true }],
+    ["something is already queued", { queued: () => true }],
+    ["the chat is busy", { busy: () => true }],
+    ["the message was a routine's", { routine: () => true }],
+    ["the message came from another dog", {}, [{ ...ask(), peerAsk: { botId: "rex", name: "Rex" } } as WireMessage]],
+  ];
+
+  it("writes one line for them, whatever the reason", async () => {
+    for (const [why, overrides, path] of leftAlone) {
+      for (const kept of [false, true]) {
+        const paths = { t1: [...(path ?? [ask(), step()])] };
+        const before = paths.t1.length;
+        const { host, started } = pickupHost(paths, { ...overrides, ...(kept ? {} : { cutHelpers: cut }) });
+        const left = kept ? { ...turn("t1"), helpers: ["Sort the photos"] } : turn("t1");
+        expect(await pickUpAfterRestart(host, [left]), why).toEqual([{ threadId: "t1", kind: "explained", line: helpersStoppedLine("Scout") }]);
+        expect(paths.t1.slice(before), why).toMatchObject([row]);
+        expect(started, why).toEqual([]);
+      }
+    }
+  });
+
+  it("writes nothing where there were none of the person's to stop", async () => {
+    for (const [why, overrides, path] of leftAlone) {
+      const paths = { t1: [...(path ?? [ask(), step()])] };
+      const before = paths.t1.length;
+      const { host } = pickupHost(paths, { ...overrides, cutHelpers: cut, errandSince: () => NOW - 30_000 });
+      expect((await pickUpAfterRestart(host, [turn("t1")]))[0], why).toMatchObject({ kind: "none" });
+      expect(paths.t1.slice(before), why).toEqual([]);
+    }
+  });
+
+  it("writes one line in each chat no pickup will look at, naming the dog where it is known", () => {
+    const written: Array<[string, unknown]> = [];
+    const chats: Record<string, { channel: false; name: string } | { channel: true; name?: string }> = {
+      direct: { channel: false, name: "Scout" }, later: { channel: false, name: "Pip" }, room: { channel: true, name: "Rex" }, quiet: { channel: true },
+    };
+    sayUnpickedHelpers(["direct", "later", "room", "quiet", "gone"], {
+      pickedUp: (threadId) => threadId === "later",
+      chat: (threadId) => chats[threadId] ?? null,
+      append: (threadId, fields) => written.push([threadId, fields.tool?.name]),
+    });
+    expect(written).toEqual([
+      ["direct", `notice: ${helpersStoppedLine("Scout")}`],
+      ["room", `notice: ${channelHelpersStoppedLine("Rex")}`],
+      ["quiet", `notice: ${channelHelpersStoppedLine()}`],
+    ]);
+    expect(channelHelpersStoppedLine("Rex")).toBe("later.dog restarted and stopped Rex's helpers here. Send a message to carry them on.");
+    expect(channelHelpersStoppedLine()).toBe("later.dog restarted and stopped a dog's helpers here. Send a message to carry them on.");
   });
 });
 

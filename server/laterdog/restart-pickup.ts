@@ -4,7 +4,7 @@ import { isRepeatedCallLine } from "../repeat-detector.ts";
 import { fileListLedger } from "./list-ledger.ts";
 import type { CutHelper } from "./native-run-store.ts";
 import { endsOnPromise } from "./promise-nudge.ts";
-import { STOPPED_HELPERS_NOTE } from "./resume-helpers.ts";
+import { STOPPED_HELPERS_NOTE, namedHelpers } from "./resume-helpers.ts";
 
 type Message = WireMessage;
 type NewMessage = Omit<Message, "id" | "at">;
@@ -85,14 +85,10 @@ export function restartNotePrompt(note: string, open: string | undefined, cause:
     `${STOPPED_HELPERS_NOTE}]\n\n${note}` + (open ? `\n\n(The person's message it follows, still without a final reply:\n${open})` : "");
 }
 
-export const CUT_HELPERS_NAMED = 8;
-
 export function restartHelpersPrompt(text: string, helpers: readonly string[], wrote: boolean, cause: PickupCause = "restart"): string {
-  const named = helpers.slice(0, CUT_HELPERS_NAMED).map((label) => `"${label.replace(/\s+/g, " ").trim().slice(0, 80)}"`).join(", ");
-  const more = helpers.length > CUT_HELPERS_NAMED ? ` and ${helpers.length - CUT_HELPERS_NAMED} more` : "";
   const said = wrote ? "You had already written to them about it, so do not send that again." : "You had not replied to them yet.";
   return `[${STOPPED_BY[cause]} and stopped helpers that were still working on the person's message below. ${said} ` +
-    `This note is from later.dog, not typed by the person. Stopped: ${named}${more}. ` +
+    `This note is from later.dog, not typed by the person. Stopped: ${namedHelpers(helpers)}. ` +
     `${STOPPED_HELPERS_NOTE} Finish anything of your own that was still open, and speak up when there is news.]\n\n` + text;
 }
 
@@ -102,6 +98,37 @@ export function carryingHelpersNotice(name: string, cause: PickupCause = "restar
 
 export function helpersStoppedLine(name: string): string {
   return `later.dog restarted and stopped ${name}'s helpers. Send ${name} a message to carry them on.`;
+}
+
+export function channelHelpersStoppedLine(name?: string): string {
+  return `later.dog restarted and stopped ${name ? `${name}'s` : "a dog's"} helpers here. Send a message to carry them on.`;
+}
+
+export function helpersNotice(line: string): NewMessage {
+  return { role: "bot", kind: "activity", tool: { name: `notice: ${line}`, ok: true } };
+}
+
+export function personsHelpers(kept: readonly string[] | undefined, cut: readonly CutHelper[] | undefined, errandSince: number | undefined, cause?: TurnCause): string[] {
+  return [...new Set([
+    ...(kept ?? []),
+    ...(cut ?? []).filter((helper) => errandSince === undefined || helper.startedAt < errandSince).map((helper) => helper.label),
+    ...(cause?.kind === "helpers" ? cause.helpers : []),
+  ])];
+}
+
+export interface UnpickedHelpersHost {
+  pickedUp(threadId: string): boolean;
+  chat(threadId: string): { channel: false; name: string } | { channel: true; name?: string } | null;
+  append(threadId: string, message: NewMessage): unknown;
+}
+
+export function sayUnpickedHelpers(threadIds: Iterable<string>, host: UnpickedHelpersHost): void {
+  for (const threadId of threadIds) {
+    if (host.pickedUp(threadId)) continue;
+    const chat = host.chat(threadId);
+    if (!chat) continue;
+    host.append(threadId, helpersNotice(chat.channel ? channelHelpersStoppedLine(chat.name) : helpersStoppedLine(chat.name)));
+  }
 }
 
 export function helpersCouldNotLine(name: string, reason: string): string {
@@ -274,11 +301,7 @@ export function planPickup(input: PickupInput): PickupPlan {
   const fromADog = Boolean(source.peerAsk || source.aside);
   if (!note && fromADog) return { kind: "none", why: "from-a-dog" };
   if (source.requestCancelled) return { kind: "none", why: "stopped" };
-  const theirs = [...new Set([
-    ...(input.keptHelpers ?? []),
-    ...(input.cutHelpers ?? []).filter((helper) => errandSince === undefined || helper.startedAt < errandSince).map((helper) => helper.label),
-    ...(cause?.kind === "helpers" ? cause.helpers : []),
-  ])];
+  const theirs = personsHelpers(input.keptHelpers, input.cutHelpers, errandSince, cause);
   const owedBehindErrand = errandTookTheTurn && theirs.length > 0;
   if (input.queued || source.queued) return { kind: "none", why: "queued" };
   if (input.busy && !owedBehindErrand) return { kind: "none", why: "busy" };
@@ -567,8 +590,19 @@ export async function pickUpAfterRestart(host: RestartPickupHost, turns: readonl
         leftAlone(turn.threadId, { threadId: turn.threadId, kind: "none", why: "gone" });
         continue;
       }
+      const cutHelpers = host.cutHelpers?.(turn.threadId);
+      const errandSince = host.errandSince?.(turn.threadId);
+      const passOver = (why: string) => {
+        if (!personsHelpers(turn.helpers, cutHelpers, errandSince, turn.cause).length) {
+          leftAlone(turn.threadId, { threadId: turn.threadId, kind: "none", why });
+          return;
+        }
+        const line = helpersStoppedLine(dog.name);
+        host.append(turn.threadId, helpersNotice(line));
+        leftAlone(turn.threadId, { threadId: turn.threadId, kind: "explained", line });
+      };
       if (host.stopped?.(turn.threadId)) {
-        leftAlone(turn.threadId, { threadId: turn.threadId, kind: "none", why: "stopped" });
+        passOver("stopped");
         continue;
       }
       const plan = planPickup({
@@ -579,9 +613,9 @@ export async function pickUpAfterRestart(host: RestartPickupHost, turns: readonl
         busy: host.busy(dog.botId, turn.threadId),
         routine: (at) => host.routine(turn.threadId, at),
         carriesOnAfterLimit: host.carriesOnAfterLimit(),
-        cutHelpers: host.cutHelpers?.(turn.threadId),
+        cutHelpers,
         keptHelpers: turn.helpers,
-        errandSince: host.errandSince?.(turn.threadId),
+        errandSince,
         planned: turn.planned === true,
         since: turn.since,
         coordinated: host.coordinated?.(turn.threadId, turn.since),
@@ -590,7 +624,7 @@ export async function pickUpAfterRestart(host: RestartPickupHost, turns: readonl
         now: now(),
       });
       if (plan.kind === "none") {
-        leftAlone(turn.threadId, { threadId: turn.threadId, kind: "none", why: plan.why });
+        passOver(plan.why);
         continue;
       }
       if (plan.kind === "explain") {

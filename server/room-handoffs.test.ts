@@ -1660,3 +1660,69 @@ describe("room handoff limits saved while work runs", () => {
     }, () => nowMs);
   });
 });
+
+describe("helpers a restart stopped while a teammate's request was being served", () => {
+  const chief = { botId: "chief", threadId: "chief-chat" };
+  const lead = { botId: "lead", threadId: "lead-chat" };
+  const scout = { botId: "scout", threadId: "scout-chat" };
+  const long = (hooks: RoomHandoffHooks, more: Partial<RoomHandoffHooks> = {}): RoomHandoffHooks => ({ ...hooks, longWork: () => true, stopping: () => false, ...more });
+  const helper = (label: string, startedAt: number) => ({ label, startedAt });
+  const serving = async (engine: RoomHandoffs, hooks: RoomHandoffHooks) => {
+    hooks.run = () => new Promise(() => {});
+    const { node } = engine.enqueue(chief, "turn", undefined, lead, "build", "Build it");
+    engine.sourceSettled("turn", true);
+    engine.tick(); await flush();
+    return node;
+  };
+
+  it("keeps the ones started for the request on it, and hands back the person's own", () => fixture(async (engine, hooks, file) => {
+    const node = await serving(engine, hooks);
+    const started = node.startedAt!;
+    const helpersLost = vi.fn();
+    const restarted = new RoomHandoffs(file, long(hooks, { helpersLost }));
+    const others = restarted.keepCutHelpers(new Map([
+      [lead.threadId, [helper("Sort the mail", started - 1), helper("Count the boxes", started), helper("Read the log", started + 5)]],
+      [scout.threadId, [helper("Chart the sales", started + 5)]],
+    ]));
+    expect([...others]).toEqual([[lead.threadId, [helper("Sort the mail", started - 1)]], [scout.threadId, [helper("Chart the sales", started + 5)]]]);
+    expect(restarted.nodes.get(node.id)?.cutHelpers).toEqual(["Count the boxes", "Read the log"]);
+    expect(new RoomHandoffs(file, long(hooks)).nodes.get(node.id)?.cutHelpers).toEqual(["Count the boxes", "Read the log"]);
+    expect(helpersLost).not.toHaveBeenCalled();
+  }));
+
+  it("gives them to the run that does the request again, and drops them once it ends", () => fixture(async (engine, hooks, file) => {
+    const node = await serving(engine, hooks);
+    const seen: Array<readonly string[] | undefined> = [];
+    const helpersLost = vi.fn();
+    const restarted = new RoomHandoffs(file, long(hooks, { helpersLost, run: async (n) => { if (n.id === node.id) seen.push(n.cutHelpers && [...n.cutHelpers]); return { ok: true, text: "done" }; } }));
+    restarted.keepCutHelpers(new Map([[lead.threadId, [helper("Count the boxes", node.startedAt!)]]]));
+    restarted.settleAfterRestart();
+    await settle(restarted);
+    expect(seen).toEqual([["Count the boxes"]]);
+    expect(restarted.nodes.get(node.id)).toMatchObject({ status: "completed" });
+    expect(restarted.nodes.get(node.id)?.cutHelpers).toBeUndefined();
+    expect(helpersLost).not.toHaveBeenCalled();
+  }));
+
+  it("says once that they are gone when the request is lost instead of done again", () => fixture(async (engine, hooks, file) => {
+    const node = await serving(engine, hooks);
+    const saved = readFileSync(file);
+    const endings: Array<[string, Partial<RoomHandoffHooks>]> = [
+      ["not long work", { longWork: () => false }],
+      ["its run fails", { run: async () => ({ ok: false, text: "no engine" }) }],
+      ["its run throws", { run: async () => { throw new Error("no engine"); } }],
+    ];
+    for (const [name, more] of endings) {
+      const copy = `${file}.${endings.findIndex(([other]) => other === name)}`;
+      writeFileSync(copy, saved);
+      const helpersLost = vi.fn();
+      const restarted = new RoomHandoffs(copy, long(hooks, { helpersLost, ...more }));
+      restarted.keepCutHelpers(new Map([[lead.threadId, [helper("Count the boxes", node.startedAt!)]]]));
+      restarted.settleAfterRestart();
+      await settle(restarted);
+      expect(restarted.nodes.get(node.id)?.status, name).toBe("failed");
+      expect(helpersLost.mock.calls.map(([told, labels]) => [told.id, labels]), name).toEqual([[node.id, ["Count the boxes"]]]);
+      expect(new RoomHandoffs(copy, long(hooks)).nodes.get(node.id)?.cutHelpers, name).toBeUndefined();
+    }
+  }));
+});
