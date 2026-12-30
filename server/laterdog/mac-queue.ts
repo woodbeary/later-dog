@@ -25,7 +25,7 @@ export const MAC_LOAD_FRESH_MS = 2 * 60_000;
 export type MacCommandKind = "light" | "heavy" | "portable";
 
 const HEAVY = [
-  /\b(?:pnpm|npm|yarn|bun|npx)\s+(?:run\s+|-[\w-]+\s+\S+\s+)*(?:test|gate|verify|check|typecheck|lint|build|install|i|ci|e2e|bundle|dist|package|release|bench)\b/,
+  /\b(?:pnpm|npm|yarn|bun|npx)\s+(?:run\s+|-[\w-]+\s+\S+\s+)*(?:test|gate|verify|check|typecheck|lint|build|install|i|ci|e2e|bundle|dist|package|release|bench|train)\b/,
   /\b(?:vitest|jest|tsc|eslint|playwright|mocha|pytest)\b/,
   /\bnode\s+--test\b/,
   /\bcargo\s+(?:build|test|check|clippy)\b/,
@@ -52,9 +52,16 @@ const NEEDS_MAC = [
   /\basc\s/, /\bplutil\b/, /\bdefaults\s+(?:read|write)\b/,
 ];
 
+const RENDERER_APP = /[^\s"';&|]*\.app\/Contents\/MacOS\/(?=(?:blender|ffmpeg)\b)/gi;
+
+function needsMac(command: string): boolean {
+  const rest = command.replace(RENDERER_APP, "");
+  return NEEDS_MAC.some((pattern) => pattern.test(rest));
+}
+
 export function macCommandKind(command: string): MacCommandKind {
   if (!HEAVY.some((pattern) => pattern.test(command))) return "light";
-  return NEEDS_MAC.some((pattern) => pattern.test(command)) ? "heavy" : "portable";
+  return needsMac(command) ? "heavy" : "portable";
 }
 
 export interface MacAsker {
@@ -117,7 +124,7 @@ export function busyNote(why: string): string {
 }
 
 export function portableNote(): string {
-  return "Not run on the Mac: this looks like a build, test or check that does not need macOS, so it runs on your own cloud computer (run_on_computer) by default, which keeps the person's Mac free for what only it can do. If you have no computer of your own, or this step really needs this Mac (Xcode, simulators, publishing from the Mac, the person's apps, files or sign-ins), send the same command again and it runs here.";
+  return "Not run on the Mac: this looks like a build, test, render or release that does not need macOS, so it runs on your own cloud computer (run_on_computer) by default, which keeps the person's Mac free for what only it can do. A key your computer lacks may be saved in the vault (vault_secret list). If you have no computer of your own, or this step really needs this Mac (Xcode, simulators, its graphics chip, signing, the person's apps, files or sign-ins), send the same command again and it runs here.";
 }
 
 function shortCommand(command: string): string {
@@ -383,7 +390,7 @@ export function createMacQueue(options: MacQueueOptions = {}) {
           for (const [old, when] of sentAway) if (at - when > MAC_PORTABLE_REPEAT_MS) sentAway.delete(old);
           anyway = sentAway.has(key);
           const told = busyTold.get(asker.chat);
-          const busy = anyway || NEEDS_MAC.some((pattern) => pattern.test(operation.command!)) || (told !== undefined && at - told < MAC_BUSY_NOTICE_MS)
+          const busy = anyway || needsMac(operation.command) || (told !== undefined && at - told < MAC_BUSY_NOTICE_MS)
             ? null
             : busyReason(computer);
           if (!anyway && (busy !== null || kind === "portable")) {

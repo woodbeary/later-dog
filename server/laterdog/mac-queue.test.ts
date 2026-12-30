@@ -27,10 +27,12 @@ describe("which Mac commands need the Mac", () => {
     expect(macCommandKind("git status && git log -1")).toBe("light");
     expect(macCommandKind("echo 'make sure it works'")).toBe("light");
     expect(macCommandKind("cd repo && make")).toBe("portable");
+    expect(macCommandKind("cd ~/code/dog && pnpm train 12")).toBe("portable");
+    expect(macCommandKind("/Applications/Xcode.app/Contents/Developer/usr/bin/xcodebuild build")).toBe("heavy");
   });
 
   it("counts renders as long work by the program run, not by a mention", () => {
-    expect(macCommandKind('cd ~/film && "/Applications/Blender.app/Contents/MacOS/Blender" -b shot.blend -a')).toBe("heavy");
+    expect(macCommandKind('cd ~/film && "/Applications/Blender.app/Contents/MacOS/Blender" -b shot.blend -a')).toBe("portable");
     expect(macCommandKind("ffmpeg -i in.mov out.mp4")).toBe("portable");
     expect(macCommandKind("ls ~/blender && cat ffmpeg.log")).toBe("light");
   });
