@@ -1047,6 +1047,32 @@ describe("long work for the owner's auto dogs", () => {
   }));
 });
 
+describe("the teammate request a restart cut off", () => {
+  const chief = { botId: "chief", threadId: "chief-chat" };
+  const lead = { botId: "lead", threadId: "lead-chat" };
+  const patch = { botId: "patch", threadId: "patch-chat" };
+  const scout = { botId: "scout", threadId: "scout-chat" };
+
+  it("says when its turn began, for one served in its own turn and not one given into another turn", () => fixture(async (engine, hooks, file) => {
+    hooks.run = () => new Promise(() => {});
+    hooks.busy = (node) => node.botId !== "lead";
+    const own = engine.enqueue(chief, "turn", undefined, lead, "build", "Build it").node;
+    const joined = engine.enqueue(chief, "turn", undefined, patch, "tag", "Tag it").node;
+    const waiting = engine.enqueue(chief, "turn", undefined, scout, "check", "Check it").node;
+    engine.joinRunning(joined.id, () => new Promise(() => {}));
+    engine.tick(); await flush();
+    expect([own.status, joined.status, waiting.status]).toEqual(["running", "running", "queued"]);
+    expect(engine.errandSince(lead.threadId)).toBeUndefined();
+    for (const long of [true, false]) {
+      writeFileSync(`${file}.${long}`, readFileSync(file));
+      const reloaded = new RoomHandoffs(`${file}.${long}`, { ...hooks, longWork: () => long });
+      reloaded.settleAfterRestart();
+      expect(reloaded.nodes.get(own.id)?.status).not.toBe("running");
+      expect([lead, patch, scout, chief].map((address) => reloaded.errandSince(address.threadId))).toEqual([own.startedAt, undefined, undefined, undefined]);
+    }
+  }));
+});
+
 describe("managing a dog's queue for the owner", () => {
   const patch = { botId: "patch", threadId: "patch-chat" };
   const clover = { botId: "clover", threadId: "clover-chat" };

@@ -7042,6 +7042,7 @@ const restartPickupHost: RestartPickupHost = {
   },
   halted: () => companyShutdown,
   coordinated: (threadId) => roomHandoffs.resumesItself(threadId),
+  errandSince: (threadId) => roomHandoffs.errandSince(threadId),
   path: (threadId) => store.activePath(threadId),
   dog: (threadId) => {
     const bot = store.botByThread(threadId);
@@ -14850,7 +14851,7 @@ async function reloadProviders() {
   drainSecretResumes();
   drainTakeoverResumes();
   if (direct.length) {
-    void pickUpTurnsAfterRestart({ ...restartPickupHost, coordinated: undefined }, direct.map(({ botId, threadId }) => ({ botId, threadId, since: startedAt.get(threadId) ?? 0 })), "settings")
+    void pickUpTurnsAfterRestart({ ...restartPickupHost, coordinated: undefined, errandSince: undefined }, direct.map(({ botId, threadId }) => ({ botId, threadId, since: startedAt.get(threadId) ?? 0 })), "settings")
       .catch((error) => console.error("[settings pickup]", error));
   }
 }

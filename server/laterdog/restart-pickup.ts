@@ -2,6 +2,7 @@ import { failedTurnTool } from "../../shared/failed-turn.ts";
 import type { WireMessage } from "../../shared/wire.ts";
 import { isRepeatedCallLine } from "../repeat-detector.ts";
 import { fileListLedger } from "./list-ledger.ts";
+import type { CutHelper } from "./native-run-store.ts";
 import { endsOnPromise } from "./promise-nudge.ts";
 import { STOPPED_HELPERS_NOTE } from "./resume-helpers.ts";
 
@@ -152,6 +153,8 @@ export function arrivedFromADog(message: Message): boolean {
 const saidByThisDog = (message: Message): boolean =>
   message.role === "bot" && message.kind === "text" && Boolean(message.text?.trim()) && !arrivedFromADog(message);
 
+const toldThePerson = (message: Message): boolean => saidByThisDog(message) && message.roomRequest?.phase !== "reply";
+
 export function answeredBeforeADog(after: readonly Message[], carriesOnAfterLimit = false, cutMidTurn = false): boolean {
   const from = after.findIndex(arrivedFromADog);
   return from > 0 && answeredSince(after.slice(0, from), carriesOnAfterLimit, cutMidTurn);
@@ -192,7 +195,8 @@ export interface PickupInput {
   busy?: boolean;
   routine: (at: number) => boolean;
   carriesOnAfterLimit?: boolean;
-  cutHelpers?: readonly string[];
+  cutHelpers?: readonly CutHelper[];
+  errandSince?: number;
   planned?: boolean;
   since?: number;
   coordinated?: boolean;
@@ -206,12 +210,18 @@ export function planPickup(input: PickupInput): PickupPlan {
   const source = path[at]!;
   if (source.peerAsk || source.aside) return { kind: "none", why: "from-a-dog" };
   if (source.requestCancelled) return { kind: "none", why: "stopped" };
+  const { errandSince } = input;
+  const theirs = (input.cutHelpers ?? []).filter((helper) => errandSince === undefined || helper.startedAt < errandSince);
+  const errandTookTheTurn = errandSince !== undefined && source.at < errandSince;
+  const owedBehindErrand = errandTookTheTurn && theirs.length > 0;
   if (input.queued || source.queued) return { kind: "none", why: "queued" };
-  if (input.busy) return { kind: "none", why: "busy" };
+  if (input.busy && !owedBehindErrand) return { kind: "none", why: "busy" };
   if (input.routine(source.at)) return { kind: "none", why: "routine" };
+  if (errandTookTheTurn && !theirs.length) return { kind: "none", why: "from-a-dog" };
+  if (!input.owner && theirs.length) return { kind: "explain", source, line: helpersStoppedLine(name) };
   const after = path.slice(at + 1);
-  if (answeredBeforeADog(after, input.carriesOnAfterLimit, true)) return { kind: "none", why: "answered" };
-  const helpers = input.owner ? input.cutHelpers ?? [] : [];
+  if (!owedBehindErrand && answeredBeforeADog(after, input.carriesOnAfterLimit, true)) return { kind: "none", why: "answered" };
+  const helpers = input.owner ? [...new Set(theirs.map((helper) => helper.label))] : [];
   const carrying = helpers.length > 0;
   if (!carrying && input.coordinated) return { kind: "none", why: "coordinated" };
   if (!carrying && answeredSince(writtenSince(after, input.since), input.carriesOnAfterLimit, true)) return { kind: "none", why: "answered" };
@@ -219,7 +229,7 @@ export function planPickup(input: PickupInput): PickupPlan {
   if (!input.owner) return { kind: "explain", source, line: notOwnerLine(name) };
   const lastSeen = Math.max(source.at, ...after.map((message) => message.at));
   if (input.now - lastSeen > PICKUP_MAX_AGE_MS) return { kind: "explain", source, line: carrying ? helpersStoppedLine(name) : tooOldLine(name) };
-  return carrying ? { kind: "helpers", source, helpers, wrote: after.some(saidByThisDog) } : { kind: "resume", source };
+  return carrying ? { kind: "helpers", source, helpers, wrote: after.some(toldThePerson) } : { kind: "resume", source };
 }
 
 function isInflightTurn(value: unknown): value is InflightTurn {
@@ -343,7 +353,8 @@ export interface RestartPickupHost {
   busy(botId: string, threadId: string): boolean;
   routine(threadId: string, at: number): boolean;
   carriesOnAfterLimit(): boolean;
-  cutHelpers?(threadId: string): readonly string[];
+  cutHelpers?(threadId: string): readonly CutHelper[];
+  errandSince?(threadId: string): number | undefined;
   append(threadId: string, message: NewMessage): Message;
   patch(threadId: string, messageId: string, patch: Partial<Message>): unknown;
   start(botId: string, threadId: string, prompt: string, requestMessageId: string): Promise<unknown>;
@@ -381,7 +392,7 @@ export async function pickUpAfterRestart(host: RestartPickupHost, turns: readonl
     const at = path.findLastIndex((message) => message.role === "user");
     if (at === -1 || path[at]!.id !== sourceId) return false;
     return helpers
-      ? !path.slice(path.findIndex((message) => message.id === noticeId) + 1).some(saidByThisDog)
+      ? !path.slice(path.findIndex((message) => message.id === noticeId) + 1).some(toldThePerson)
       : !answeredSince(writtenSince(path.slice(at + 1), since), host.carriesOnAfterLimit(), true);
   };
 
@@ -450,6 +461,7 @@ export async function pickUpAfterRestart(host: RestartPickupHost, turns: readonl
         routine: (at) => host.routine(turn.threadId, at),
         carriesOnAfterLimit: host.carriesOnAfterLimit(),
         cutHelpers: host.cutHelpers?.(turn.threadId),
+        errandSince: host.errandSince?.(turn.threadId),
         planned: turn.planned === true,
         since: turn.since,
         coordinated: host.coordinated?.(turn.threadId),

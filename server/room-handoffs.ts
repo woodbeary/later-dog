@@ -109,6 +109,7 @@ export class RoomHandoffs {
   private readonly budget: HandoffBudget;
   private readonly longCache = new Map<string, { at: number; long: boolean }>();
   private restartPending = false;
+  private readonly cutErrands = new Map<string, number>();
 
   constructor(file: string, hooks: RoomHandoffHooks, now: () => number = Date.now,
     limits: Partial<typeof ROOM_HANDOFF_LIMITS> = {}) {
@@ -121,6 +122,7 @@ export class RoomHandoffs {
       if (ids.size !== saved.length || saved.some(n => !ids.has(n.rootId) || ids.get(n.rootId)?.parentId ||
         (n.parentId && (!ids.has(n.parentId) || ids.get(n.parentId)?.rootId !== n.rootId)))) throw new Error("Invalid room handoff tree");
       for (const n of saved) this.nodes.set(n.id, readEnd(n));
+      for (const n of saved) if (servedInItsOwnTurn(n) && n.startedAt !== undefined) this.cutErrands.set(n.threadId, n.startedAt);
       givenBeforeUpdate(this.nodes);
       if (hooks.longWork) this.restartPending = saved.some(n => !terminal(n));
       else {
@@ -492,6 +494,9 @@ export class RoomHandoffs {
   }
   settleAfterRestart() {
     this.settleRestart();
+  }
+  errandSince(threadId: string): number | undefined {
+    return this.cutErrands.get(threadId);
   }
   assignerOf(threadId: string): RoomHandoff | undefined {
     for (const node of this.nodes.values()) {
