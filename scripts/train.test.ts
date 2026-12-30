@@ -89,6 +89,19 @@ describe("the second look before a train", () => {
     expect(why[0]).toContain(`statuses/${unlooked} -f state=success -f context=second-look`);
   });
 
+  it("finds a pass that a hundred newer statuses pushed onto the next page", async () => {
+    const all = [...Array.from({ length: 100 }, (_, n) => ({ context: `ci-${n}`, state: "success" })), { context: "second-look", state: "success" }];
+    const github = gitHub({
+      token: "t",
+      repository: "o/r",
+      fetcher: (async (url: string) => {
+        const page = Number(new URL(url).searchParams.get("page") ?? 1);
+        return new Response(JSON.stringify(all.slice((page - 1) * 100, page * 100)));
+      }) as typeof fetch,
+    });
+    expect(await judgeSecondLooks(github, [{ number: 5, headRefOid: looked }])).toEqual([]);
+  });
+
   it("refuses a head whose newest look showed a failure", async () => {
     const github = api({ [looked]: [{ context: "second-look", state: "failure", description: "crashes on reload" }, { context: "second-look", state: "success" }] });
     const why = await judgeSecondLooks(github, [{ number: 5, headRefOid: looked }]);

@@ -38,8 +38,11 @@ export function gitHub({ token, repository, fetcher = fetch, api = GITHUB_API })
     return text ? JSON.parse(text) : null;
   };
   const latestStatus = async (sha, context) => {
-    const statuses = await call("GET", `/commits/${sha}/statuses?per_page=100`);
-    return statuses.find((status) => status.context === context) ?? null;
+    for (let page = 1; ; page += 1) {
+      const statuses = await call("GET", `/commits/${sha}/statuses?per_page=100&page=${page}`);
+      const newest = statuses.find((status) => status.context === context);
+      if (newest || statuses.length < 100) return newest ?? null;
+    }
   };
   return {
     async pull(number) {

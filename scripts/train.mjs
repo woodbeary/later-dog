@@ -122,6 +122,11 @@ export async function judgeSecondLooks(github, pulls) {
   return why;
 }
 
+async function refuseUnlooked(github, pulls) {
+  const why = await judgeSecondLooks(github, pulls);
+  if (why.length) throw new Error(`not merged: ${why.join("; ")}`);
+}
+
 function gate(cwd, branch, logs) {
   return new Promise((resolve) => {
     const child = spawn(process.execPath, [join(cwd, "scripts", "merge-gate.mjs"), "--remote", branch], { cwd, stdio: "inherit", env: { ...process.env, LATERDOG_GATE_LOGS: logs } });
@@ -151,8 +156,7 @@ export async function train({ prs, trailers = [], log, github = trainGitHub() })
   const main = await git("rev-parse", "origin/main");
   const pulls = [];
   for (const number of prs) pulls.push(await pullRequest(git, github, number));
-  const unseen = await judgeSecondLooks(github, pulls);
-  if (unseen.length) throw new Error(`not merged: ${unseen.join("\n")}`);
+  await refuseUnlooked(github, pulls);
   const branch = trainBranch(prs);
   const base = join(process.env[BUILD_DIR_ENV] ?? DEFAULT_BUILD_DIR, "trains");
   const dir = join(base, branch.replace(/\//g, "-"));
@@ -186,6 +190,7 @@ export async function train({ prs, trailers = [], log, github = trainGitHub() })
     if (!judged.ok) throw new Error(`not merged: ${judged.why.join("; ")}`);
     const unmarked = judgeStatus(await github.gateStatus(head), head);
     if (unmarked) throw new Error(`not merged: ${unmarked}; main moves only to a commit the gate marked`);
+    await refuseUnlooked(github, pulls);
     const { merge } = await land({ git: inTrain, head, main: now, log });
     for (const pr of pulls) {
       if (!await mergedOnGitHub(github, pr.number)) {

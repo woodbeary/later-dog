@@ -114,7 +114,8 @@ To find it, list `homes/` in `laterdog-homes-test` and pick the one whose `manif
 `pnpm train <pull request numbers>`
 
 1. Fetches each pull request's head (`pull/<n>/head`) and checks it is the head GitHub names. Before building anything it
-   refuses a head without a `second-look` status of `success` ([The second look](#the-second-look)).
+   refuses a head without a `second-look` status of `success` ([The second look](#the-second-look)), and reads it again
+   before it moves main.
 2. Builds `claude/train-<time>-<numbers>` from `origin/main` in a worktree under `LATERDOG_BUILD_DIR/trains`, merging
    the heads in order; a conflict stops it and names the pull request.
 3. Typechecks there (`tsc -b`, then the server with a 4 GB heap), pushes the branch and runs `pnpm gate --remote` on
