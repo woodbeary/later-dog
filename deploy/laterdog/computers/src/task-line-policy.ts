@@ -223,14 +223,6 @@ export function settle(snapshot: Snapshot, nameMachine: MachineNamer): Settlemen
     }
   }
 
-  const idleMs = settings.idleMinutes * MINUTE;
-  for (const machine of machines.values()) {
-    if (machine.ticketId === undefined && machine.idleSince !== undefined && now - machine.idleSince >= idleMs) {
-      machines.delete(machine.id);
-      out.stop.push(machine.id);
-    }
-  }
-
   const byThread = (ticket: Ticket) => [...machines.values()].find((machine) => machine.thread === ticket.thread && machine.dog === ticket.dog);
   const idleMachines = () =>
     [...machines.values()].filter((machine) => machine.ticketId === undefined).sort((a, b) => (a.idleSince ?? a.startedAt) - (b.idleSince ?? b.startedAt) || a.startedAt - b.startedAt);
@@ -246,6 +238,14 @@ export function settle(snapshot: Snapshot, nameMachine: MachineNamer): Settlemen
   for (const ticket of waiting) {
     const own = byThread(ticket);
     if (own && own.ticketId === undefined && own.size === ticket.size) admitOn(ticket, own, true);
+  }
+
+  const idleMs = settings.idleMinutes * MINUTE;
+  for (const machine of machines.values()) {
+    if (machine.ticketId === undefined && machine.idleSince !== undefined && now - machine.idleSince >= idleMs) {
+      machines.delete(machine.id);
+      out.stop.push(machine.id);
+    }
   }
   const wanted = (machine: Machine) => waiting.some((ticket) => ticket.state === "queued" && ticket.thread === machine.thread && ticket.dog === machine.dog);
   for (const ticket of waiting) {
