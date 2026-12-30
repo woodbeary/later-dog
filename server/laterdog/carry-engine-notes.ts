@@ -4,7 +4,7 @@ import { writeFileAtomic } from "../atomic.ts";
 import { journalMemoryWrite } from "../memory-journal.ts";
 import { readMemoryDoc } from "../memory-store.ts";
 import { redactSecretsInText } from "../redact.ts";
-import { ensureWorkspaceReady, MEMORY_MAX_BYTES, MEMORY_MAX_LINES } from "../workspace.ts";
+import { ensureWorkspaceReady, MEMORY_MAX_BYTES, MEMORY_MAX_LINES, memoryFilesReady } from "../workspace.ts";
 import { claudeProjectSlug } from "./claude-project.ts";
 
 const NOTE_MAX_BYTES = 200 * 1024;
@@ -194,6 +194,7 @@ async function keep(botId: string, engines: Map<Engine, Note[]>): Promise<void> 
     const saved = await saveTopics(botId, engine, notes);
     await addToIndex(botId, engine, saved, engine === "Claude" ? notes.filter((note) => note.name === "MEMORY.md") : []);
   }
+  await memoryFilesReady(botId);
 }
 
 export async function carryEngineNotes(sources: EngineNoteSources): Promise<void> {

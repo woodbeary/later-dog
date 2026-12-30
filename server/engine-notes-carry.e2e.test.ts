@@ -35,6 +35,10 @@ it("gives a dog the notes Claude already kept for it, after an upgrade", async (
   try {
     const scout = (await api("/api/bots", { name: "Scout" })).bot;
     const other = (await api("/api/bots", { name: "Other" })).bot;
+    const busy = async () => (await api("/api/bots")).bots.find((bot: any) => bot.id === scout.id).busy;
+    await runControlLaterDog(["send", "--bot", scout.id, "--text", "before the upgrade", "--url", url]);
+    await expect.poll(() => existsSync(dump), { timeout: 30_000, interval: 200 }).toBe(true);
+    await expect.poll(busy, { timeout: 30_000, interval: 200 }).toBe(false);
     await waitForExit(fixture.child, { signal: "SIGTERM" });
     const seed = (botId: string, note: string) => {
       const workspace = join(realpathSync(dataDir), "task-workspaces", botId, "0f0f0f0f-0000-4000-8000-000000000001");
@@ -52,6 +56,7 @@ it("gives a dog the notes Claude already kept for it, after an upgrade", async (
     await runControlLaterDog(["send", "--bot", scout.id, "--text", "hello", "--url", url]);
     await expect.poll(() => existsSync(dump), { timeout: 30_000, interval: 200 }).toBe(true);
     await expect.poll(() => readFileSync(dump, "utf8"), { timeout: 10_000, interval: 200 }).toContain("PLUMTART-77");
+    expect(readFileSync(dump, "utf8")).toContain("The full notes are in memory/claude-notes.md.");
     expect(readFileSync(dump, "utf8")).not.toContain("FIGCAKE-12");
     expect(readFileSync(join(dataDir, "workspaces", other.id, "MEMORY.md"), "utf8")).not.toContain("PLUMTART-77");
     expect(readFileSync(original, "utf8")).toBe("- The bakery order code is PLUMTART-77\n");
