@@ -4687,7 +4687,6 @@ if (freeAccountChoices) {
   Object.assign(cfg, freeAccountChoices);
 }
 await retryRemovedEngineMove();
-if (!safeMode.active) await carryOldEngineNotes().catch((error) => console.warn(`[engine notes] ${error instanceof Error ? error.message : String(error)}`));
 if (store.needsSeed()) bootSelection = await defaultSelection();
 else enginesRead = defaultSelection().then(
   (selection) => { bootSelection = selection; },
@@ -9721,13 +9720,29 @@ async function carryOldEngineNotes(): Promise<void> {
       if (home) codexHomes.push(home);
     }
   }
+  const audiences = [...store.bots.map((bot) => bot.visibility), ...store.groups.map((group) => group.audienceFloor)];
+  const roomsAreOwners = !CLOUD_HOME || store.groups.every((group) =>
+    [group.threadId, ...(group.tasks ?? []).map((task) => task.threadId)].every(cloudOwnerOnlyThread));
+  const sharedFolders = store.groups.flatMap((group) => [group.cwd, group.pinnedCwd, ...(group.tasks ?? []).map((task) => task.pinnedCwd)]);
+  const dogs = store.bots.map((bot) => {
+    const tasks = store.tasks(bot.id);
+    const owners = CLOUD_HOME ? tasks.filter((task) => cloudOwnerOnlyThread(task.threadId)) : null;
+    if (owners) sharedFolders.push(...tasks.filter((task) => !owners.includes(task)).map((task) => task.cwd ?? bot.cwd));
+    return {
+      id: bot.id,
+      keepsMemory: bot.memoryEnabled !== false,
+      folders: [bot.cwd, ...tasks.map((task) => task.cwd)],
+      roomNotes: roomsAreOwners && roomFeeds(audiences, bot.visibility),
+      chats: owners?.map((task) => task.threadId) ?? null,
+    };
+  });
   await carryEngineNotes({
     dataDir: DATA_DIR,
     home: process.env.HOME || homedir(),
     claudeDirs,
     codexHomes,
-    dogs: store.bots.map((bot) => ({ id: bot.id, keepsMemory: bot.memoryEnabled !== false, folders: [bot.cwd, ...store.tasks(bot.id).map((task) => task.cwd)] })),
-    roomFolders: store.groups.flatMap((group) => [group.cwd, group.pinnedCwd, ...(group.tasks ?? []).map((task) => task.pinnedCwd)]),
+    dogs,
+    sharedFolders,
     ready: async (botId) => !mountedFoldersActive() || Boolean(await mountedFolderGate.answers(workspaceDir(botId))),
   });
 }
@@ -23948,6 +23963,7 @@ try {
   if (movedAutoPins) console.log(`Works on: moved ${movedAutoPins} auto-pinned thread(s) to their bot's current Works on`);
 }
 
+if (!safeMode.active) await carryOldEngineNotes().catch((error) => console.warn(`[engine notes] ${error instanceof Error ? error.message : String(error)}`));
 startPhases.mark("boot", "interrupted work restored");
 server.listen(PORT, "127.0.0.1", async () => {
   startPhases.end("boot", "listening");

@@ -23,6 +23,8 @@ export interface NotesDog {
   id: string;
   keepsMemory: boolean;
   folders: ReadonlyArray<string | null | undefined>;
+  roomNotes: boolean;
+  chats: readonly string[] | null;
 }
 
 export interface EngineNoteSources {
@@ -31,7 +33,7 @@ export interface EngineNoteSources {
   claudeDirs: readonly string[];
   codexHomes: readonly string[];
   dogs: readonly NotesDog[];
-  roomFolders: ReadonlyArray<string | null | undefined>;
+  sharedFolders: ReadonlyArray<string | null | undefined>;
   ready?: (botId: string) => Promise<boolean>;
 }
 
@@ -68,17 +70,24 @@ async function folderOwners(sources: EngineNoteSources) {
     }
   };
   for (const dog of sources.dogs) for (const folder of dog.folders) await claim(folder, dog.id);
-  for (const folder of sources.roomFolders) await claim(folder, NOBODY);
+  for (const folder of sources.sharedFolders) await claim(folder, NOBODY);
 
   const dataSlugs = dataDirs.map(claudeProjectSlug);
   const ownFolderOf = (slug: string) => sources.dogs.filter((dog) => {
     const id = claudeProjectSlug(dog.id);
     return dataSlugs.some((data) => slug.endsWith(`${data}-workspaces-${id}`) || slug.includes(`${data}-task-workspaces-${id}-`));
   }).map((dog) => dog.id);
+  const mayCarry = (slug: string, dog: NotesDog) => dataSlugs.every((data) => {
+    const id = claudeProjectSlug(dog.id);
+    if (!dog.roomNotes && slug.endsWith(`${data}-workspaces-${id}`)) return false;
+    const chats = `${data}-task-workspaces-${id}-`;
+    return dog.chats === null || !slug.includes(chats) || dog.chats.some((chat) => slug.endsWith(`${chats}${claudeProjectSlug(chat)}`));
+  });
   const onlyDog = (slug: string) => {
     const owners = new Set([...used.get(slug) ?? [], ...ownFolderOf(slug)]);
     const [only] = owners;
-    return owners.size === 1 && only !== NOBODY ? only : undefined;
+    const dog = owners.size === 1 ? sources.dogs.find((candidate) => candidate.id === only) : undefined;
+    return dog && mayCarry(slug, dog) ? dog.id : undefined;
   };
   return { onlyDog, ownFolderOf };
 }

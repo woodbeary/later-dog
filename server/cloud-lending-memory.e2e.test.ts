@@ -778,3 +778,26 @@ it("keeping a Mac command's output in the vault on a Mac set to Always runs with
   rmSync(join(macHome, "..", outside));
   await stop(bot, bot.threadId);
 }, 60_000);
+
+it("carries old engine notes only from conversations only the owner has written in", async () => {
+  const bot = await newBot("Carried", "done");
+  const mine = await newThread(bot);
+  const guests = await newThread(bot, owner, "Guest's");
+  const room = (await api("POST", "/api/groups", { token: owner, body: { memberIds: [bot.id], name: "Shared room", setup: { bulletin: "", defaultResponder: { kind: "everyone" } } } })).body.group as { threadId: string };
+  const seed = (note: string, ...at: string[]) => {
+    const cwd = join(realpathSync(home), ...at);
+    mkdirSync(cwd, { recursive: true });
+    const file = join(home, ".claude", "projects", cwd.replace(/[^a-zA-Z0-9]/g, "-"), "memory", `${note}.md`);
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, note);
+  };
+  seed("OWNER-CHAT-NOTE", ".laterdog", "task-workspaces", bot.id, mine);
+  seed("GUEST-CHAT-NOTE", ".laterdog", "task-workspaces", bot.id, guests);
+  seed("ROOM-NOTE", ".laterdog", "workspaces", bot.id);
+  rmSync(join(home, ".laterdog", "engine-notes-carried.json"), { force: true });
+  await leftBehind({ threadIds: [guests, room.threadId] });
+  const read = (dir: string): string => readdirSync(dir, { withFileTypes: true })
+    .map((entry) => entry.isDirectory() ? read(join(dir, entry.name)) : readFileSync(join(dir, entry.name), "utf8")).join("\n");
+  expect(read(ws(bot))).toContain("OWNER-CHAT-NOTE");
+  expect(read(ws(bot))).not.toMatch(/GUEST-CHAT-NOTE|ROOM-NOTE/);
+}, 60_000);

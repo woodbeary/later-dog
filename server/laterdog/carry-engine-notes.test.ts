@@ -29,14 +29,14 @@ const folder = (...parts: string[]) => {
 const notesDir = (cwd: string) => join(root, "claude", "projects", claudeProjectSlug(cwd), "memory");
 const note = (cwd: string, text: string, name = "MEMORY.md") => write(join(notesDir(cwd), name), text);
 const chatFolder = (dog: NotesDog) => join(DATA_DIR, "task-workspaces", dog.id, randomUUID());
-const newDog = (folders: string[] = [], keepsMemory = true): NotesDog => ({ id: randomUUID(), keepsMemory, folders });
+const newDog = (folders: string[] = [], keepsMemory = true): NotesDog => ({ id: randomUUID(), keepsMemory, folders, roomNotes: true, chats: null });
 const remembered = (dog: NotesDog): string => {
   const read = (dir: string): string => !existsSync(dir) ? "" : readdirSync(dir, { withFileTypes: true })
     .map((entry) => entry.isDirectory() ? read(join(dir, entry.name)) : readFileSync(join(dir, entry.name), "utf8")).join("\n");
   return read(workspaceDir(dog.id));
 };
-const carry = (dogs: NotesDog[], roomFolders: string[] = []) => carryEngineNotes({
-  dataDir: DATA_DIR, home: process.env.HOME!, claudeDirs: [join(root, "claude")], codexHomes: [join(root, "codex")], dogs, roomFolders,
+const carry = (dogs: NotesDog[], sharedFolders: string[] = []) => carryEngineNotes({
+  dataDir: DATA_DIR, home: process.env.HOME!, claudeDirs: [join(root, "claude")], codexHomes: [join(root, "codex")], dogs, sharedFolders,
 });
 
 it("gives a dog only the notes of folders it alone has worked in", async () => {
@@ -111,4 +111,23 @@ it("copies a Codex chat summary only from a dog's own folder, never the merged n
 
   expect(remembered(scout)).toContain("codex-own");
   expect(remembered(scout)).not.toMatch(/codex-project|codex-merged/);
+});
+
+it("leaves notes from rooms and chats the dog may not save from", async () => {
+  const owners = randomUUID();
+  const guests = randomUUID();
+  const scout: NotesDog = { ...newDog(), roomNotes: false, chats: [owners] };
+  const chat = (threadId: string) => join(DATA_DIR, "task-workspaces", scout.id, threadId);
+  const rooms = join(DATA_DIR, "workspaces", scout.id);
+  note(rooms, "- room-turn");
+  note(chat(owners), "- owners-chat");
+  note(chat(guests), "- guests-chat");
+  for (const [name, cwd] of [["room", rooms], ["guest", chat(guests)]]) {
+    write(join(root, "codex", "memories", "rollout_summaries", `${name}.md`), `thread_id: ${randomUUID()}\ncwd: ${cwd}\n\n- ${name}-summary`);
+  }
+
+  await carry([scout]);
+
+  expect(remembered(scout)).toContain("owners-chat");
+  expect(remembered(scout)).not.toMatch(/room-turn|guests-chat|-summary/);
 });
