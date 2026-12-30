@@ -73,7 +73,7 @@ import type { AlwaysAllowedItem, AlwaysAllowedList } from "../shared/lasting-all
 import { VAULT_ALLOW_PREFIX } from "../shared/vault.ts";
 import type { CommandAllowlistResponse } from "../shared/command-allowlist.ts";
 import { updateClaudeCli } from "./claude-update.ts";
-import { configuredAccountDirectory, assertSeparateClaudeAccount, claudeAccountInfo, createClaudeAccountSchema, instanceSettingsSchema, newClaudeAccount } from "./claude-accounts.ts";
+import { accountDirectory, configuredAccountDirectory, assertSeparateClaudeAccount, claudeAccountInfo, createClaudeAccountSchema, instanceSettingsSchema, newClaudeAccount } from "./claude-accounts.ts";
 import { providerIconPatchSchema, withInstanceIcon } from "./provider-icon.ts";
 import { providerIconError } from "../shared/provider-icon.ts";
 import {
@@ -496,7 +496,7 @@ import { CloudHold } from "./laterdog/cloud-hold.ts";
 import { createCloudHoldRoutes } from "./laterdog/cloud-hold-http.ts";
 import { RESTART_EXIT_CODE } from "./restart.ts";
 import { holdIncludedServices, voiceCredential } from "./included-services.ts";
-import type { ProviderInstance } from "./contracts.ts";
+import type { InstanceConfig, ProviderInstance } from "./contracts.ts";
 import { readyToRun, selectDefaultModelSelection, withNewBotEffort } from "./default-model-selection.ts";
 import type { ThreadEngine } from "./thread-model.ts";
 import { threadGivesWay, turnSelectionFor, type TurnSelectionInput } from "./laterdog/turn-selection.ts";
@@ -591,6 +591,7 @@ import { keepSkillsPrompts, skillsCall, skillsPromptReady } from "./skills-threa
 import type { SkillPackageStamp } from "./skills.ts";
 import { prepareTurnFolders } from "./laterdog/turn-folders.ts";
 import { homeAvailableBytes } from "./laterdog/home-memory.ts";
+import { carryEngineNotes } from "./laterdog/carry-engine-notes.ts";
 import { warmRecipeKey, warmRecipes } from "./laterdog/warm-recipes.ts";
 import { knownMemory, promptMemory } from "./laterdog/memory-prompt-snapshot.ts";
 import { SearchUnavailable } from "./message-search-worker.ts";
@@ -4686,6 +4687,7 @@ if (freeAccountChoices) {
   Object.assign(cfg, freeAccountChoices);
 }
 await retryRemovedEngineMove();
+if (!safeMode.active) await carryOldEngineNotes().catch((error) => console.warn(`[engine notes] ${error instanceof Error ? error.message : String(error)}`));
 if (store.needsSeed()) bootSelection = await defaultSelection();
 else enginesRead = defaultSelection().then(
   (selection) => { bootSelection = selection; },
@@ -9705,6 +9707,29 @@ function directContext(bot: BotRecord, threadId: string, messages: Message[]): C
     ...(m.roomRequest?.phase === "result" || Boolean(m.peerAsk) || (m.role !== "user" && Boolean(m.from)) ? { peer: true } : {}),
     ...(m.steered ? { steered: true } : {}),
   }));
+}
+
+async function carryOldEngineNotes(): Promise<void> {
+  const claudeDirs: string[] = [];
+  const codexHomes: string[] = [];
+  const entries: InstanceConfig[] = [{ driver: "claudeAgent" }, { driver: "codex" }, ...Object.values(instanceConfigs(cfg))];
+  for (const entry of entries) {
+    if (entry.driver === "claudeAgent") {
+      try { claudeDirs.push(accountDirectory(entry)); } catch {}
+    } else if (entry.driver === "codex") {
+      const home = codexHome({ ...process.env, ...entry.environment });
+      if (home) codexHomes.push(home);
+    }
+  }
+  await carryEngineNotes({
+    dataDir: DATA_DIR,
+    home: process.env.HOME || homedir(),
+    claudeDirs,
+    codexHomes,
+    dogs: store.bots.map((bot) => ({ id: bot.id, keepsMemory: bot.memoryEnabled !== false, folders: [bot.cwd, ...store.tasks(bot.id).map((task) => task.cwd)] })),
+    roomFolders: store.groups.flatMap((group) => [group.cwd, group.pinnedCwd, ...(group.tasks ?? []).map((task) => task.pinnedCwd)]),
+    ready: async (botId) => !mountedFoldersActive() || Boolean(await mountedFolderGate.answers(workspaceDir(botId))),
+  });
 }
 
 function claudeConfigDirOf(instanceId: string): string | undefined {
