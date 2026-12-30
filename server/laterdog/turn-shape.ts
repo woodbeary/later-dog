@@ -10,7 +10,7 @@ export type TurnHold = { why: HoldReason; output: PreToolDenial };
 
 export type PostToolNote = { hookEventName: "PostToolUse"; additionalContext: string };
 
-export type PostToolStop = { why: "helper-working"; output: PostToolNote; stopReason?: string };
+export type PostToolStop = { why: "helper-working"; output: PostToolNote; stopReason: string };
 
 export const REPLY_FIRST_HELD =
   "Not run yet: the person has not heard from you in this turn. Send them one short line now, the answer or what you are doing, then call this tool again.";
@@ -61,7 +61,7 @@ const OPENING_TOOLS = /(?:^|__)(?:react|send_message|attach_file)$/;
 const REPLYING_TOOLS = /(?:^|__)attach_file$/;
 const FREE_TOOLS = /(?:^|__)(?:react|send_message|attach_file|AskUserQuestion|TodoWrite|set_plan|coordinate_bots|start_tasks|start_swarm|stop_all|check_helpers|list_bots|memory_update|memory_log|request_[a-z_]+|propose_[a-z_]+)$/;
 
-type Turn = TurnShapeStart & { replied: boolean; rounds: number; resultSince: boolean; handedOff: boolean; held: number };
+type Turn = TurnShapeStart & { replied: boolean; answerDue: boolean; rounds: number; resultSince: boolean; handedOff: boolean; held: number };
 
 const record = (value: unknown): Record<string, unknown> => value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
 
@@ -88,7 +88,7 @@ export class TurnShape {
       return;
     }
     const handOff = start.handOff && !start.resumesHelpers;
-    this.#turns.set(threadId, { ...start, handOff, replied: false, rounds: 0, resultSince: false, handedOff: false, held: 0 });
+    this.#turns.set(threadId, { ...start, handOff, replied: false, answerDue: false, rounds: 0, resultSince: false, handedOff: false, held: 0 });
   }
 
   end(threadId: string): void {
@@ -97,7 +97,14 @@ export class TurnShape {
 
   replied(threadId: string): void {
     const turn = this.#turns.get(threadId);
-    if (turn) turn.replied = true;
+    if (!turn) return;
+    turn.replied = true;
+    turn.answerDue = false;
+  }
+
+  personWrote(threadId: string): void {
+    const turn = this.#turns.get(threadId);
+    if (turn) turn.answerDue = true;
   }
 
   facts(threadId: string): { replied: boolean; rounds: number; handedOff: boolean; held: number } | null {
@@ -145,11 +152,10 @@ export class TurnShape {
     if (fromHelper(payload)) return null;
     turn.resultSince = true;
     const name = toolName(payload);
-    if (REPLYING_TOOLS.test(name)) turn.replied = true;
+    if (REPLYING_TOOLS.test(name)) this.replied(threadId);
     if (startsWork(name)) turn.handedOff = true;
-    const helperWorking = handsWorkToHelper(name, payload.tool_input);
-    if (!helperWorking || !turn.replied || turn.dogWrote || turn.resumesHelpers) return null;
-    const output: PostToolNote = { hookEventName: "PostToolUse", additionalContext: HELPER_WORKING_AFTER_REPLY };
-    return HELPER_FOLLOW_UPS.has(name) ? { why: "helper-working", output } : { why: "helper-working", output, stopReason: HELPER_WORKING_STOP };
+    const helperWorking = handsWorkToHelper(name, payload.tool_input) && record(payload.tool_response).success !== false;
+    if (!helperWorking || !turn.replied || turn.answerDue || turn.dogWrote || turn.resumesHelpers) return null;
+    return { why: "helper-working", output: { hookEventName: "PostToolUse", additionalContext: HELPER_WORKING_AFTER_REPLY }, stopReason: HELPER_WORKING_STOP };
   }
 }
