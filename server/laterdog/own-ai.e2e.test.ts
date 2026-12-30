@@ -114,10 +114,12 @@ it("moves a dog as soon as the service refuses the free model, without waiting f
 
     withdrawn = true;
     await control("send", "--bot", bot.id, "--text", "ASKED_WHILE_STILL_FREE_2M");
+    await control("wait", "--bot", bot.id, "--timeout", "30");
     await expect.poll(async () => (await bots()).find((entry) => entry.id === bot.id)?.modelSelection?.instanceId, { timeout: 30_000 }).toBe(own);
     await control("send", "--bot", bot.id, "--text", "Are you still there?");
     expect((await control("wait", "--bot", bot.id, "--timeout", "30")).status).toBe("settled");
     const messages = (await control("messages", "--bot", bot.id, "--limit", "50")).messages as any[];
+    expect(messages.some((message) => message.tool?.name?.includes("later.dog doesn't include a free model."))).toBe(true);
     expect(messages.some((message) => message.kind === "activity" && message.tool?.name?.includes("later.dog no longer includes a free model."))).toBe(true);
   } finally {
     await waitForExit(server, { signal: "SIGTERM" });

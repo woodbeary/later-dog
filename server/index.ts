@@ -1066,7 +1066,7 @@ import { createComputerCopiesRoutes } from "./routes/computer-copies.ts";
 import { createCloudTrialRoutes } from "./routes/cloud-trial.ts";
 import { createIncludedUsageRoutes } from "./routes/included-usage.ts";
 import { autoStartTrial, refreshIncluded } from "./laterdog/cloud-trial.ts";
-import { includedAiWithheld, keepIncludedCurrent, NO_FREE_AI, onIncludedAiRefused, ownEngineMoveText, ownEnginePick } from "./laterdog/own-ai.ts";
+import { includedAiWithheld, keepIncludedCurrent, NO_FREE_AI, onIncludedAiRefused, ownEngineMoveText, ownEnginePick, untilNotRunning } from "./laterdog/own-ai.ts";
 import { newDogComputer } from "./laterdog/new-dog-computer.ts";
 import { cloudComputerNotReady, homeCloudPlan, type HomeCloudReadiness } from "./laterdog/home-cloud-computer.ts";
 import { isStorageFailure, plainFailure, saidBy, tooBigMessage } from "./laterdog/plain-error.ts";
@@ -15976,7 +15976,13 @@ if (!process.env.VITEST) setTimeout(() => {
   })().catch((error) => console.warn(`[free-trial] automatic start failed: ${(error as Error).message}`));
 }, 1_500).unref?.();
 
+function includedAiTurnRunning(): boolean {
+  return [...runningTurnEngines].some(([threadId, instance]) => INCLUDED_AI_INSTANCES.includes(instance.instanceId)
+    && (Boolean(store.groupByThread(threadId)?.busyBotId) || store.bots.some((bot) => threadBusy(bot.id, threadId))));
+}
+
 async function reloadIncludedAi() {
+  await untilNotRunning(includedAiTurnRunning);
   const configs = instanceConfigs(cfg);
   for (const instanceId of INCLUDED_AI_INSTANCES) {
     const entry = configs[instanceId];

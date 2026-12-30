@@ -20,6 +20,10 @@ export function includedAiRefused(): void {
   whenRefused();
 }
 
+export async function untilNotRunning(running: () => boolean, everyMs = 1_000): Promise<void> {
+  while (running()) await new Promise<void>((resolve) => { setTimeout(resolve, everyMs).unref?.(); });
+}
+
 export function ownEnginePick(pick: ModelSelection, instances: readonly SelectableInstance[], included: readonly string[]): ModelSelection {
   const instance = instances.find((candidate) => candidate.instanceId === pick.instanceId);
   return instance && !included.includes(instance.instanceId) && readyToRun(instance) ? pick : { instanceId: "", model: "" };
