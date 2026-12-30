@@ -3,10 +3,10 @@
 ## 0.3.54 — 2026-12-30
 
 - **Your dogs use your own AI.** later.dog no longer includes a free model for trial and free accounts. Sign in to Claude, ChatGPT, Grok or Cursor, or add your own API key, and a dog on the old free model moves over and says so.
-- **Long work finishes more often.** A reply no longer dies when its task machine is taken mid-way, helpers survive restarts, and a routine cut off by a restart carries on.
+- **Long work finishes more often.** On later.dog Cloud, a dog keeps its task machine while its chat is still working. A dog carries on the helpers a restart stopped, and a routine cut off by a restart runs on.
 - **Quieter chats.** Answers between dogs fold into one line, and the note that ends a hand-off is never shown as a reply.
 - **A dog gets the answer to the question it asked,** and is never handed another dog's words.
-- **Post files from your Mac.** A dog can put a file from your Mac straight into the chat.
+- **Post files from your Mac.** With later.dog Cloud, a dog can put a file from your Mac straight into the chat.
 - **Typing suggestions are off.**
 
 ## 0.3.53 — 2026-12-23
