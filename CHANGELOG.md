@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.55 — 2026-12-30
+
+- **A hard restart no longer locks later.dog out,** from this version on. If your Mac restarted without quitting the app and had taken another network name, later.dog said its data folder belonged to another machine and would not start. If that message is already showing, delete the file it names and start again. It may then name a second file; delete that one too.
+
 ## 0.3.54 — 2026-12-30
 
 - **Your dogs use your own AI.** later.dog no longer includes a free model for trial and free accounts. Sign in to Claude, ChatGPT, Grok or Cursor, or add your own API key, and a dog on the old free model moves over and says so.
