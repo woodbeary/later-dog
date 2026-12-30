@@ -104,7 +104,7 @@ export function taskScript(input: TaskInput): string {
     "  watch",
     '  export NPM_CONFIG_PREFIX="$HOME/.npm-global"',
     '  export PATH="$HOME/.npm-global/bin:$PATH"',
-    "  export IS_SANDBOX=1 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1",
+    "  export IS_SANDBOX=1 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 CLAUDE_CODE_DISABLE_AUTO_MEMORY=1",
     "  stage install",
     "  command -v claude >/dev/null 2>&1 || npm i -g @anthropic-ai/claude-code",
     "  stage clone",
