@@ -214,6 +214,7 @@ export interface Message {
   mime?: string;
   at: number;
   parentId?: string | null;
+  gapParentId?: string;
   replyToId?: string;
   sendId?: string;
   held?: boolean;
@@ -501,7 +502,7 @@ export function visibleMessages(bot: Pick<Bot, "messages" | "activeLeafId">): Me
   let cur = byId.get(leafId);
   while (cur) {
     path.push(cur);
-    cur = cur.parentId ? byId.get(cur.parentId) : undefined;
+    cur = cur.parentId ? byId.get(cur.parentId) ?? byId.get(cur.gapParentId ?? "") : undefined;
   }
   return path.reverse();
 }

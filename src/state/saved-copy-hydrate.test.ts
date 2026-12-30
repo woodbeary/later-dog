@@ -10,6 +10,8 @@ import {
   SNAPSHOT_PATH,
   StoreProvider,
   useStore,
+  visibleMessages,
+  type Action,
   type AppState,
   type Bot,
   type Message,
@@ -44,11 +46,15 @@ const dog = (id: string, messages: Message[], extra: Partial<Bot> = {}): Bot => 
 
 const all = [line("m1", 1, null), line("m2", 2, "m1"), line("m3", 3, "m2"), line("m4", 4, "m3")];
 const threadPath = `/api/threads/t-fern/messages?limit=${MESSAGE_PAGE_SIZE}`;
+const longer = Array.from({ length: 8 }, (_, index) => line(`r${index + 1}`, index + 11, index ? `r${index}` : null));
+const reedPath = `/api/threads/t-reed/messages?limit=${MESSAGE_PAGE_SIZE}`;
 const settle = async () => { for (let i = 0; i < 12; i++) await new Promise((resolve) => setTimeout(resolve, 0)); };
 
 let root: Root | null = null;
 let seen!: AppState;
+let dispatch!: (action: Action) => void;
 let restarting = false;
+let reedHeldAsPreview = false;
 
 const answer = (body: unknown, saved: boolean) =>
   new Response(JSON.stringify(body), { headers: saved ? { [EDGE_SAVED_COPY_HEADER]: "2026-01-01T00:00:00.000Z" } : {} });
@@ -69,9 +75,15 @@ async function openWindow() {
   vi.stubGlobal("EventSource", FixtureEventSource);
   vi.stubGlobal("fetch", vi.fn(async (path: string) => {
     if (path === SNAPSHOT_PATH) {
+      const fern = dog("fern", all.slice(2), { name: "Fern", chiefOfStaff: true, hasMore: true });
+      const reed = (rows: Message[]) => (reedHeldAsPreview ? [dog("reed", rows, { hasMore: true })] : []);
       return restarting
-        ? answer(savedChats, true)
-        : answer({ bots: [dog("fern", all.slice(2), { name: "Fern", chiefOfStaff: true, hasMore: true })], groups: [], sections: [], computerControl: {}, botQueuedMessages: {} }, false);
+        ? answer({ ...savedChats, bots: [...savedChats.bots, ...reed(longer.slice(2, 4))] }, true)
+        : answer({ bots: [fern, ...reed(longer.slice(6))], groups: [], sections: [], computerControl: {}, botQueuedMessages: {} }, false);
+    }
+    if (path === reedPath) {
+      const messages = restarting ? longer.slice(0, 4) : longer;
+      return answer({ messages, hasMore: false, activeLeafId: messages.at(-1)!.id }, restarting);
     }
     if (path === threadPath) {
       return answer({ messages: restarting ? all.slice(0, 2) : all, hasMore: false, activeLeafId: restarting ? "m2" : "m4" }, restarting);
@@ -81,7 +93,9 @@ async function openWindow() {
     return answer({}, false);
   }));
   function Probe() {
-    seen = useStore().state;
+    const store = useStore();
+    seen = store.state;
+    dispatch = store.dispatch;
     return null;
   }
   const container = document.createElement("div");
@@ -103,6 +117,7 @@ afterEach(() => {
   root?.unmount();
   root = null;
   restarting = false;
+  reedHeldAsPreview = false;
   initialState.bots = [];
   initialState.groups = [];
   initialState.selectedId = "";
@@ -135,6 +150,27 @@ describe("a saved copy of the chats while the home restarts", () => {
     expect(rows("fern")).toEqual(["m1", "m2"]);
     expect(seen.sections).toEqual(["Saved section"]);
     expect(seen.hydrated).toBe(true);
+  });
+
+  it("keeps the saved history on screen for a chat the window held only as a preview", async () => {
+    reedHeldAsPreview = true;
+    await openWindow();
+    const reed = () => seen.bots.find((bot) => bot.id === "reed")!;
+    const drawn = () => visibleMessages(reed()).map((message) => message.id);
+    expect(drawn()).toEqual(["r7", "r8"]);
+
+    restarting = true;
+    await hello();
+    flushSync(() => dispatch({ type: "select", id: "reed" }));
+    await settle();
+
+    expect(drawn()).toEqual(["r1", "r2", "r3", "r4", "r7", "r8"]);
+    expect(reed().activeLeafId).toBe("r8");
+
+    restarting = false;
+    await hello();
+
+    expect(drawn()).toEqual(longer.map((message) => message.id));
   });
 
   it("takes the home's own answer again once it is back", async () => {

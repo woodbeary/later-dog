@@ -35,9 +35,17 @@ export function withSavedCopyRows<Chat extends ChatRows>(held: Chat, copy: ChatR
     messages.splice(later < 0 ? messages.length : later, 0, row);
     added.push(row);
   }
+  const byId = new Map(messages.map((message) => [message.id, message]));
+  const carried = new Set(copy.messages.map((message) => message.id));
+  const copyTip = byId.get(copy.activeLeafId ?? "");
+  const acrossGap = (row: Message): Message => {
+    if (!copyTip || copyTip.at >= row.at || carried.has(row.id) || !row.parentId || byId.has(row.parentId)) return row;
+    const standIn = byId.get(row.gapParentId ?? "");
+    return standIn && standIn.at >= copyTip.at ? row : { ...row, gapParentId: copyTip.id };
+  };
   return {
     ...held,
-    messages,
+    messages: messages.map(acrossGap),
     hasMore: added.includes(messages[0]!) ? copy.hasMore : held.hasMore,
     ...(leaf ? { activeLeafId: newestTip(added, leaf) } : {}),
   };

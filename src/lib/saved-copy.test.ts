@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { Message } from "@/state/store";
+import { visibleMessages, type Message } from "@/state/store";
 import { chatsOverSavedCopy, queuesOverSavedCopy, withSavedCopyRows } from "./saved-copy";
 
 const line = (id: string, at: number, parentId: string | null = null, extra: Partial<Message> = {}): Message => ({
@@ -66,6 +66,30 @@ describe("a saved copy of one conversation over the rows the window holds", () =
     });
     expect(merged.messages).toEqual(held.messages);
     expect(merged.activeLeafId).toBe("m4");
+  });
+});
+
+describe("a saved copy that stops short of the rows the window holds", () => {
+  const rows = Array.from({ length: 9 }, (_, index) => line(`g${index + 1}`, index + 1, index ? `g${index}` : null));
+  const page = (from: number, to: number) => ({ messages: rows.slice(from - 1, to), activeLeafId: `g${to}`, hasMore: from > 1 });
+  const preview = { messages: rows.slice(7), activeLeafId: "g9", hasMore: true };
+
+  it("draws the saved history under the newer rows", () => {
+    const merged = withSavedCopyRows(preview, page(1, 5));
+    expect(ids(visibleMessages(merged))).toEqual(["g1", "g2", "g3", "g4", "g5", "g8", "g9"]);
+    expect(merged.activeLeafId).toBe("g9");
+    expect(merged.hasMore).toBe(false);
+    expect(merged.messages.map((message) => message.parentId)).toEqual([null, "g1", "g2", "g3", "g4", "g7", "g8"]);
+  });
+
+  it("draws every saved stretch when an older page arrives after a newer one", () => {
+    const merged = withSavedCopyRows(withSavedCopyRows(preview, page(4, 5)), page(1, 2));
+    expect(ids(visibleMessages(merged))).toEqual(["g1", "g2", "g4", "g5", "g8", "g9"]);
+  });
+
+  it("follows the real rows once they are held", () => {
+    const merged = withSavedCopyRows(withSavedCopyRows(preview, page(1, 5)), page(1, 7));
+    expect(ids(visibleMessages(merged))).toEqual(ids(rows));
   });
 });
 
