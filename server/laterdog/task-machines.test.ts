@@ -241,6 +241,42 @@ describe("task machine opener", () => {
     expect(lost).toEqual(["t1"]);
   });
 
+  it("keeps trying for a working chat's slot, and reports a loss, after an ending came early", async () => {
+    const dir = dataDir();
+    const line = fakeLine(1);
+    const lost: string[] = [];
+    let failing = false;
+    const service: TaskLineService = { ...line.service, take: async (input) => { if (failing) throw new Error("no answer"); return line.service.take(input); } };
+    const opener = taskMachineOpener(inner(), { dataDir: dir, ticketClass: () => "task", size: () => "small", service: () => service, openOn: async () => link(), stillWorking: () => true, renewMs: 2, onLost: (_bot, thread) => lost.push(thread) });
+    const engine = await opener.open("dog-1", plan("t1"));
+    engine.emit("line", JSON.stringify({ type: "stdout", data: Buffer.from('{"type":"result","origin":{"kind":"task-notification"}}\n').toString("base64") }));
+    failing = true;
+    line.rows[0]!.state = "expired";
+    await settled();
+    expect(line.running()).toBe(0);
+    failing = false;
+    await settled();
+    expect(line.running()).toBe(1);
+    failing = true;
+    line.rows.at(-1)!.state = "expired";
+    await settled();
+    engine.emit("close", "relay exited 137");
+    await settled();
+    expect(lost).toEqual(["t1"]);
+  });
+
+  it("gives an ended reply's slot to the chat's next engine instead of leaving it waiting behind itself", async () => {
+    const line = fakeLine(1);
+    const opener = taskMachineOpener(inner(), { dataDir: dataDir(), ticketClass: () => "task", size: () => "small", service: () => line.service, openOn: async () => link(), stillWorking: () => true, queueBudgetMs: 200 });
+    const first = await opener.open("dog-1", plan("t1"));
+    first.emit("line", JSON.stringify({ type: "stdout", data: Buffer.from('{"type":"result"}\n').toString("base64") }));
+    await settled();
+    expect(line.running()).toBe(1);
+    await opener.open("dog-1", plan("t1"));
+    expect(line.dropped).toEqual(["tkt_1"]);
+    expect(line.rows.map((row) => row.state)).toEqual(["released", "admitted"]);
+  });
+
   it("sees a turn end even when the marker is split across two output frames", () => {
     const tail = { text: "" };
     const frame = (text: string) => JSON.stringify({ type: "stdout", data: Buffer.from(text).toString("base64") });

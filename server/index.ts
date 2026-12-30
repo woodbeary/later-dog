@@ -1197,7 +1197,7 @@ setEngineOpener(taskMachineOpener(poolEngineOpener(computerEngineOpener({ ...eng
   dataDir: DATA_DIR,
   ticketClass: (botId, threadId) => startedFromTask(store.taskByThread(botId, threadId)?.openedBy, botId) ? "task" : null,
   size: (botId, threadId) => machineSizes.choose(botId, threadId, undefined).size,
-  stillWorking: (botId, threadId) => threadBusy(botId, threadId) && store.taskByThread(botId, threadId)?.activity !== "waiting-on-you",
+  stillWorking: (botId, threadId) => threadBusy(botId, threadId),
   openOn: async (machineId, botId, plan, signal) => openEngineOnMachine(await boat.taskMachineComputer(machineId, signal), botId, plan, { ...taskMachineFolderOptions(plan.threadId), egress: engineEgress }),
   onWait: (botId, threadId, wait) => {
     if (wait.waiting) {

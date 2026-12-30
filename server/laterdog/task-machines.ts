@@ -178,14 +178,15 @@ export function turnStarts(frame: string): boolean {
 
 export interface LeaseTurn { thread: string; dog: string; size: MachineSize; class: TicketClass; machineId: string }
 
-function holdLease(line: TaskLineService, first: string, link: EngineLink, turn: LeaseTurn, renewMs: number, note: (text: string) => void, lost: (why: string) => void, gone?: (machineId: string) => Promise<boolean>, stillWorking?: () => boolean): void {
+function holdLease(line: TaskLineService, first: string, link: EngineLink, turn: LeaseTurn, renewMs: number, note: (text: string) => void, lost: (why: string) => void, gone?: (machineId: string) => Promise<boolean>, stillWorking?: () => boolean): () => Promise<void> {
   let ticketId: string | null = first;
   let replyEnded = false;
   let taking = false;
   let closed = false;
+  let wanted = true;
   const tail = { text: "" };
   const working = () => stillWorking?.() === true;
-  const unfinished = () => ticketId ? !replyEnded || working() : !replyEnded && working();
+  const unfinished = () => wanted && (working() || (ticketId !== null && !replyEnded));
   const renew = () => {
     if (!ticketId) return;
     const id = ticketId;
@@ -195,20 +196,29 @@ function holdLease(line: TaskLineService, first: string, link: EngineLink, turn:
         note(`lease on ${id} ended (${ticket?.state ?? "gone"})`);
         if (ticketId !== id) return;
         ticketId = null;
-        if (working()) retake();
+        if (wanted && working()) retake();
       },
       () => undefined,
     );
   };
-  const release = (why: string) => {
+  const release = async (why: string) => {
     if (!ticketId) return;
     const id = ticketId;
     ticketId = null;
     tail.text = "";
     note(`turn ended on ${turn.machineId} (${why}); its slot is free and the machine idles out unless the chat comes back`);
-    void line.drop(id);
+    await line.drop(id).catch(() => undefined);
   };
-  const releaseOnceIdle = () => { if (replyEnded && !working()) release("reply finished"); };
+  const releaseOnceIdle = () => {
+    if (!replyEnded || working()) return;
+    wanted = false;
+    void release("reply finished");
+  };
+  const handOver = async () => {
+    if (!replyEnded) return;
+    wanted = false;
+    await release("another engine took over this chat");
+  };
   const retake = () => {
     if (ticketId || taking) return;
     taking = true;
@@ -246,6 +256,7 @@ function holdLease(line: TaskLineService, first: string, link: EngineLink, turn:
   const send = link.send.bind(link);
   link.send = (frame: string) => {
     if (turnStarts(frame)) {
+      wanted = true;
       replyEnded = false;
       if (!ticketId) retake();
     }
@@ -254,12 +265,13 @@ function holdLease(line: TaskLineService, first: string, link: EngineLink, turn:
   link.on("line", (frame: string) => {
     if (!turnEnded(frame, tail)) return;
     replyEnded = true;
-    if (frame.includes("native_exit")) return release("engine exited");
-    setImmediate(releaseOnceIdle);
+    if (!frame.includes("native_exit")) return void setImmediate(releaseOnceIdle);
+    wanted = false;
+    void release("engine exited");
   });
   const timer = setInterval(() => {
     releaseOnceIdle();
-    if (!replyEnded && working()) retake();
+    if (wanted && working()) retake();
     renew();
   }, renewMs);
   timer.unref?.();
@@ -276,11 +288,13 @@ function holdLease(line: TaskLineService, first: string, link: EngineLink, turn:
       lost(words);
     }
   });
+  return handOver;
 }
 
 export function taskMachineOpener(inner: EngineOpener, options: TaskMachineOptions): EngineOpener {
   const service = options.service ?? taskLineService;
   const queueBudgetMs = options.queueBudgetMs ?? TASK_QUEUE_BUDGET_MS;
+  const handOvers = new Map<string, () => Promise<void>>();
   return {
     get proxyPath() { return inner.proxyPath; },
     get guestProvider() { return inner.guestProvider; },
@@ -298,6 +312,8 @@ export function taskMachineOpener(inner: EngineOpener, options: TaskMachineOptio
         return inner.open(botId, plan, signal);
       }
       const size = options.size(botId, plan.threadId);
+      const chat = `${botId}:${plan.threadId}`;
+      await handOvers.get(chat)?.();
       let ticketId: string | undefined;
       let waitedSince: number | undefined;
       const endWait = (outcome: "acquired" | "gave_up" | "stopped") => {
@@ -322,7 +338,9 @@ export function taskMachineOpener(inner: EngineOpener, options: TaskMachineOptio
         const machineId = ticket.machine!.id;
         const waited = Date.now() - began;
         const link = await options.openOn(machineId, botId, plan, signal);
-        holdLease(line, ticket.id, link, { thread: plan.threadId, dog: botId, size, class: ticketClass, machineId }, options.renewMs ?? TASK_LEASE_RENEW_MS, note, (why) => options.onLost?.(botId, plan.threadId, machineId, why), options.machineGone, options.stillWorking && (() => options.stillWorking!(botId, plan.threadId)));
+        const handOver = holdLease(line, ticket.id, link, { thread: plan.threadId, dog: botId, size, class: ticketClass, machineId }, options.renewMs ?? TASK_LEASE_RENEW_MS, note, (why) => options.onLost?.(botId, plan.threadId, machineId, why), options.machineGone, options.stillWorking && (() => options.stillWorking!(botId, plan.threadId)));
+        handOvers.set(chat, handOver);
+        link.once("close", () => { if (handOvers.get(chat) === handOver) handOvers.delete(chat); });
         note(`engine opened on task machine ${machineId} (${size}) in ${Date.now() - began} ms, ${waited} ms of it in line`);
         return link;
       } catch (error) {
