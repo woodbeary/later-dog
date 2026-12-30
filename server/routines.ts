@@ -144,6 +144,7 @@ export interface RoutineRun {
   denials?: string[];
   createdAt: number;
   seenAt?: number;
+  interruptedAt?: number;
 }
 
 interface RoutineContinuityCarry {
@@ -284,6 +285,11 @@ export function isObjectRun(run: Pick<RoutineRun, "id" | "routineId" | "schedule
 const WAKE_HORIZON_MS = 60 * 60_000;
 
 export const ROUTINE_DEFERRAL_NOTICE_MS = 30 * 60_000;
+export const ROUTINE_RESUME_MAX_AGE_MS = 6 * 60 * 60_000;
+const WAITING_ON_DOG = "Waiting on another dog";
+const RESUME_NOTE = "[later.dog restarted while this routine run was working, so it stopped partway. This note is from later.dog, not typed by the person. " +
+  "What it already did is still in place, but helpers, background commands and requests to other dogs may have been stopped. " +
+  "Check what is already done, sent or changed before repeating anything, then carry on and finish the run.]\n\n";
 const MAX_RUNS = 2_000;
 const MAX_ATTACHMENTS = 50;
 const attachmentSchema = z.object({
@@ -620,8 +626,18 @@ export class RoutineManager {
       this.webhookRunReceipts = [];
     }
     const recovered: RoutineRun[] = [];
+    const resumed: RoutineRun[] = [];
     for (const run of this.runs) {
       if (run.status === "running" || run.status === "waiting") {
+        if (this.mayResume(run)) {
+          run.status = "queued";
+          run.interruptedAt = this.now();
+          run.attention = undefined;
+          run.deferredAt = undefined;
+          run.deferredNoticeAt = undefined;
+          resumed.push(cloneRun(run));
+          continue;
+        }
         run.status = "failed";
         if (run.target === "room-goal") run.goalStatus = "failed";
         run.error = "later.dog restarted while this routine was running";
@@ -630,13 +646,21 @@ export class RoutineManager {
         recovered.push(cloneRun(run));
       }
     }
-    if (recovered.length > 0) {
+    if (recovered.length > 0 || resumed.length > 0) {
       this.save();
+      for (const run of resumed) this.notifyRunChanged(run);
       for (const run of recovered) {
         this.notifyRunChanged(run);
         this.options.onRunFailed?.(run);
       }
     }
+  }
+
+  private mayResume(run: RoutineRun): boolean {
+    return run.target !== "room-goal" && run.interruptedAt === undefined && run.threadId !== undefined &&
+      run.startedAt !== undefined && this.now() - run.startedAt <= ROUTINE_RESUME_MAX_AGE_MS &&
+      (run.status === "running" || run.attention === WAITING_ON_DOG) &&
+      this.routines.some((routine) => routine.id === run.routineId);
   }
 
   listRoutines(): Routine[] {
@@ -1283,7 +1307,8 @@ export class RoutineManager {
           this.failRun(run, this.missingTargetMessage(run.target));
           continue;
         }
-        if (this.options.beforeStart && isObjectRun(run)) {
+        const resuming = run.interruptedAt !== undefined;
+        if (this.options.beforeStart && isObjectRun(run) && !resuming) {
           const cleared = await this.options.beforeStart(cloneRun(run)).catch(() => false);
           if (!cleared || run.status !== "queued") continue;
         }
@@ -1295,10 +1320,10 @@ export class RoutineManager {
             : "Could not find this dog's conversation"));
           continue;
         }
-        const threadId = conversation;
+        const threadId = resuming && run.threadId ? run.threadId : conversation;
         if (triggerSource === "schedule") scheduledStarts += 1;
         const checked = this.checkNews.get(run.id);
-        if (run.check && checked === undefined && this.startCheck(run, run.check.command, threadId)) continue;
+        if (run.check && checked === undefined && !resuming && this.startCheck(run, run.check.command, threadId)) continue;
         run.threadId = threadId;
         run.startedAt = startedAt;
         run.status = "running";
@@ -1329,7 +1354,7 @@ export class RoutineManager {
             await this.options.startTurn(
               run.botId,
               threadId,
-              composeExecutionPrompt(prompt, run.attachments, this.continuityCarry(run), checked),
+              (resuming ? RESUME_NOTE : "") + composeExecutionPrompt(prompt, run.attachments, this.continuityCarry(run), checked),
               run.runOn ?? "dog",
               triggerSource,
               (message) => this.failStartedRun(run.id, message),
@@ -1429,7 +1454,7 @@ export class RoutineManager {
       }
       const pending = this.options.hasPendingDelegations?.(event.threadId, run.id) === true;
       run.status = pending ? "waiting" : "completed";
-      run.attention = pending ? "Waiting on another dog" : undefined;
+      run.attention = pending ? WAITING_ON_DOG : undefined;
       if (!pending) run.finishedAt = this.now();
       run.error = undefined;
     } else {
