@@ -5477,7 +5477,7 @@ function postPeerRequest(letter: RoomHandoff, bot: BotRecord, group: GroupRecord
   const earlier = store.messagesFor(letter.threadId).findLast(m => m.roomRequest?.id === asked.id && m.roomRequest.phase === "request");
   if (earlier && (steered || !earlier.steered)) return undefined;
   const exchange = !group && from ? store.dmGroup(from.id, bot.id) : undefined;
-  if (exchange && from) store.appendMessage(letter.threadId, { role: "bot", kind: "activity",
+  if (exchange && from && !earlier) store.appendMessage(letter.threadId, { role: "bot", kind: "activity",
     tool: { name: `Message from ${from.name}`, ok: true },
     comm: { groupId: exchange.id, threadId: exchange.threadId, withBotId: from.id, withName: from.name, withColor: from.color, direction: "from" },
   });
