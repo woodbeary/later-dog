@@ -377,7 +377,7 @@
   "cloudSignIn.emailPlaceholder": "you@example.com",
   "cloudSignIn.agree": "Agree and continue",
   "cloudSignIn.sendingCode": "Sending code…",
-  "cloudSignIn.agreement": "You accept the {terms} and {privacy}, and that what you send your dogs goes to the AI that answers them: the Claude, ChatGPT, Grok or Cursor account or API key you add, or on a paid plan DeepSeek on Cloudflare or Grok by xAI. Cloudflare also runs small checks on it.",
+  "cloudSignIn.agreement": "You accept the {terms} and {privacy}, and that what you send your dogs goes to the AI that answers them: the AI account or API key you add, or on a paid plan DeepSeek on Cloudflare or Grok by xAI. Cloudflare also runs small checks on it.",
   "cloudSignIn.terms": "Terms",
   "cloudSignIn.privacy": "Privacy Policy",
   "cloudSignIn.codeTitle": "Check your email",
