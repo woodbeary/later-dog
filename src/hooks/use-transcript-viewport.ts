@@ -13,7 +13,7 @@ import {
 import { flushSync } from "react-dom";
 import { BOTTOM_FOLLOW_THRESHOLD, shouldResumeBottomFollow, useBottomFollowResize } from "@/lib/bottom-follow";
 import { useFocusMessage } from "@/lib/focus-message";
-import { newestRowOf, nextFollowStep, sendBringsToLatest, topInsetOf, type NewestRowSeen } from "@/lib/follow-latest";
+import { endPadOf, isNewOwnSend, newestRowOf, nextFollowStep, sentFromFarAbove, topInsetOf, type NewestRowSeen } from "@/lib/follow-latest";
 import {
   TRANSCRIPT_WINDOW_SIZE,
   countedBefore,
@@ -177,7 +177,7 @@ export function useTranscriptViewport<T extends { id: string; role?: string; sen
     appliedFocus.current = focus.nonce;
     const range = focusWindowRange(messages.length, targetIndex);
     setBottomFollow(false);
-    setTranscriptWindow({ key: transcriptKey, start: range.start, end: range.end, staged: null, empty: false, ownerId });
+    setTranscriptWindow({ key: transcriptKey, start: range.start, end: range.end < messages.length ? range.end : null, staged: null, empty: false, ownerId });
   }, [threadId, messages, setBottomFollow, focusMessage, transcriptKey, ownerId]);
   useFocusMessage(threadId, messages.length > 0);
 
@@ -187,11 +187,17 @@ export function useTranscriptViewport<T extends { id: string; role?: string; sen
   }, [ownerId, messages.length, ...pinOn]);
 
   const newestId = messages.at(-1)?.id ?? null;
-  const newestShown = useRef(newestId);
+  const newestShown = useRef({ key: transcriptKey, id: newestId });
   useLayoutEffect(() => {
     const previous = newestShown.current;
-    newestShown.current = newestId;
-    if (newestId === null || !sendBringsToLatest(previous, newestId)) return;
+    newestShown.current = { key: transcriptKey, id: newestId };
+    if (newestId === null || !isNewOwnSend(previous.id, newestId)) return;
+    const el = scrollRef.current;
+    if (el && previous.key === transcriptKey && !followRef.current && sentFromFarAbove(
+      newestId,
+      newestRowOf(el, transcriptRef.current, latest.current.messages),
+      el.scrollTop + el.clientHeight - endPadOf(transcriptRef.current),
+    )) return;
     setBottomFollow(true);
     setTranscriptWindow((current) =>
       current.key === transcriptKey && current.end === null
