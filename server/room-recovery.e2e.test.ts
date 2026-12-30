@@ -5,7 +5,6 @@ import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 import { launchVerificationServer, runControlLaterDog } from "../scripts/control-laterdog.ts";
 import { handleToolCall, request } from "../scripts/mcp-server.ts";
-import { CUT_ROUTINE_ENDINGS } from "./laterdog/cut-routine.ts";
 import { waitForExit } from "./testing/cleanup.ts";
 
 it("boots and reports an interrupted routine made in a room in the dog's one conversation, leaving the room idle", async () => {
@@ -45,7 +44,7 @@ it("boots and reports an interrupted routine made in a room in the dog's one con
       return fetch(url + "/api/health").then(r => r.ok).catch(() => false);
     }, { timeout: 10_000, interval: 150 }).toBe(true);
     const { runs } = await request("/api/routines", {}, url) as any;
-    expect(runs[0]).toMatchObject({ status: "failed", error: CUT_ROUTINE_ENDINGS.deleted });
+    expect(runs[0]).toMatchObject({ status: "failed", error: "later.dog restarted while this routine was running" });
     const { messages } = await request(`/api/threads/${bot.activeTaskId}/messages`, {}, url) as any;
     expect(messages.filter((m: any) => m.routineRun?.runId === "interrupted-room-run"))
       .toMatchObject([{ routineRun: { status: "failed" } }]);

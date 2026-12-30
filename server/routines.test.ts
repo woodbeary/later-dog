@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { RoutineGoalStatus } from "../shared/routines.ts";
 import {
   nextOccurrence,
+  ROUTINE_RESUME_MAX_AGE_MS,
   RoutineManager,
   RoutineScheduleError,
   type RoutineManagerOptions,
@@ -13,7 +14,6 @@ import {
   type RoutineSchedule,
 } from "./routines.ts";
 import { CUT_ROUTINE_ENDINGS } from "./laterdog/cut-routine.ts";
-import { PICKUP_MAX_AGE_MS } from "./laterdog/restart-pickup.ts";
 
 const dirs: string[] = [];
 
@@ -235,7 +235,7 @@ describe("bounded scheduled overlap and run health", () => {
     const disk = JSON.parse(readFileSync(h.options.file!, "utf8"));
     Object.assign(disk.routines[0], { failureStreak: 99, skippedRuns: -1, lastSkippedAt: 9e15, overlap: "invalid" });
     writeFileSync(h.options.file!, JSON.stringify(disk));
-    h.setNow(start + PICKUP_MAX_AGE_MS + 1);
+    h.setNow(start + ROUTINE_RESUME_MAX_AGE_MS + 1);
     for (let i = 0; i < 2; i++) {
       const saved = new RoutineManager(h.options).listRoutines()[0];
       expect(saved.failureStreak).toBe(1);
@@ -850,6 +850,84 @@ describe("RoutineManager", () => {
     }
   });
 
+  async function cutOffRun() {
+    const h = harness();
+    const at = new Date(2026, 7, 17, 8, 5).getTime();
+    h.manager.create({ name: "Nightly tidy", prompt: "Tidy up", botId: "dog-1", schedule: { type: "once", at } });
+    h.setNow(at);
+    await h.manager.tick();
+    return { h, at };
+  }
+
+  it("carries on a run a restart cut off, once and in the same conversation", async () => {
+    const { h, at } = await cutOffRun();
+    h.setNow(at + 2 * 60 * 60_000);
+
+    const afterRestart = new RoutineManager(h.options);
+    expect(afterRestart.listRuns()).toMatchObject([{ status: "queued", threadId: "thread-1" }]);
+    expect(h.failed).toEqual([]);
+    await afterRestart.tick();
+    expect(h.started).toHaveLength(2);
+    expect(h.started[1]!.threadId).toBe("thread-1");
+    expect(h.started[1]!.prompt).toContain("later.dog restarted while this routine run was working");
+    expect(h.started[1]!.prompt).toContain("Tidy up");
+
+    const afterSecondRestart = new RoutineManager(h.options);
+    expect(afterSecondRestart.listRuns()).toMatchObject([{ status: "failed", error: CUT_ROUTINE_ENDINGS.twice }]);
+    expect(h.failed).toHaveLength(1);
+  });
+
+  it("carries on a run that was waiting on another dog, but not one waiting on the person", async () => {
+    const waiting = await cutOffRun();
+    waiting.h.options.hasPendingDelegations = () => true;
+    const base = { eventId: "e1", provider: "claude" as const, threadId: "thread-1", createdAt: new Date(waiting.at).toISOString() };
+    waiting.h.manager.handleRuntimeEvent({ ...base, type: "turn.completed", ok: true });
+    expect(waiting.h.manager.listRuns()).toMatchObject([{ status: "waiting", attention: "Waiting on another dog" }]);
+    expect(new RoutineManager(waiting.h.options).listRuns()).toMatchObject([{ status: "queued" }]);
+
+    const asking = await cutOffRun();
+    asking.h.manager.handleRuntimeEvent({ ...base, type: "request.opened", requestType: "permission", tool: "Bash", requestId: "r1", summary: "Run the command?" } as Parameters<typeof asking.h.manager.handleRuntimeEvent>[0]);
+    expect(new RoutineManager(asking.h.options).listRuns()).toMatchObject([{ status: "failed" }]);
+  });
+
+  it("still counts a resumed run's earlier messages as the routine's own", async () => {
+    const { h, at } = await cutOffRun();
+    h.setNow(at + 60_000);
+    const afterRestart = new RoutineManager(h.options);
+    await afterRestart.tick();
+    expect(afterRestart.runDuring("thread-1", at + 1_000)).toMatchObject({ status: "running" });
+  });
+
+  it("carries on a run cut inside its time window after the window has closed", async () => {
+    const h = harness();
+    const at = new Date(2026, 7, 17, 17, 30).getTime();
+    h.manager.create({
+      name: "Inbox sweep", prompt: "Sweep", botId: "dog-1",
+      schedule: { type: "interval", everyMinutes: 60, anchorAt: at, window: { start: "09:00", end: "18:00" } },
+    });
+    h.setNow(at);
+    await h.manager.tick();
+    h.setNow(at + 35 * 60_000);
+
+    const afterRestart = new RoutineManager(h.options);
+    await afterRestart.tick();
+    expect(h.started).toHaveLength(2);
+    expect(h.started[1]!.threadId).toBe("thread-1");
+  });
+
+  it("gives up on a resumed run that a busy dog kept waiting past six hours", async () => {
+    const { h, at } = await cutOffRun();
+    h.setNow(at + 60_000);
+    h.setBot("busy");
+    const afterRestart = new RoutineManager(h.options);
+    await afterRestart.tick();
+    h.setNow(at + ROUTINE_RESUME_MAX_AGE_MS + 1);
+    h.setBot("ready");
+    await afterRestart.tick();
+    expect(h.started).toHaveLength(1);
+    expect(afterRestart.listRuns()).toMatchObject([{ status: "failed", error: CUT_ROUTINE_ENDINGS.old }]);
+  });
+
   it("persists definitions separately from permanent run receipts", async () => {
     const h = harness();
     const routine = h.manager.create({
@@ -869,10 +947,7 @@ describe("RoutineManager", () => {
       h.failed.push(run);
       failureWasPersistedBeforeCallback = readFileSync(routineFile, "utf8").includes('"status": "failed"');
     };
-    const again = new RoutineManager(h.options);
-    expect(again.listRuns()).toMatchObject([{ status: "queued", rerunAfterCut: true }]);
-    expect(h.failed).toEqual([]);
-    await again.tick();
+    h.setNow(routine.nextRunAt! + ROUTINE_RESUME_MAX_AGE_MS + 1);
     const reloaded = new RoutineManager(h.options);
     expect(reloaded.listRoutines()).toHaveLength(1);
     expect(reloaded.listRuns()).toMatchObject([
@@ -880,19 +955,19 @@ describe("RoutineManager", () => {
         routineId: routine.id,
         routineName: "Morning brief",
         status: "failed",
-        threadId: "thread-2",
+        threadId: "thread-1",
         timeoutMinutes: 15,
       },
     ]);
-    expect(reloaded.listRuns()[0]!.error).toContain("restarted again");
+    expect(reloaded.listRuns()[0]!.error).toContain("restarted");
     expect(failureWasPersistedBeforeCallback).toBe(true);
     expect(h.failed).toMatchObject([
       {
         routineId: routine.id,
         routineName: "Morning brief",
         status: "failed",
-        threadId: "thread-2",
-        error: CUT_ROUTINE_ENDINGS.twice,
+        threadId: "thread-1",
+        error: CUT_ROUTINE_ENDINGS.old,
       },
     ]);
   });

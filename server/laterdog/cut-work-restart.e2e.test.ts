@@ -8,9 +8,11 @@ import { launchVerificationServer, runControlLaterDog, verificationServerEnviron
 import { waitForExit } from "../testing/cleanup.ts";
 import { readJsonLines } from "../testing/json-lines.ts";
 import { pickingUpNotice } from "./restart-pickup.ts";
-import { CUT_ROUTINE_ENDINGS, CUT_ROUTINE_NOTE } from "./cut-routine.ts";
+import { CUT_ROUTINE_ENDINGS } from "./cut-routine.ts";
 import { CARRIED_NOTE } from "./late-approval.ts";
 import { RESTART_UNANSWERED_NOTE } from "./stale-approvals.ts";
+
+const ROUTINE_RESUMED = "later.dog restarted while this routine run was working";
 
 async function restartable(before: Record<string, string>, scripted = false) {
   const fixture = await launchVerificationServer({ ...process.env, ...before }, undefined, undefined, undefined, undefined, scripted ? { scripted } : undefined);
@@ -366,8 +368,8 @@ it.skipIf(process.platform === "win32")("runs a routine a release cut once more,
 
     await fixture.restart({ FAKE_CLAUDE_PROMPTS: prompts });
     await expect.poll(() => [asked("TIDY-DIGEST").length, asked("WEEKLY-PLAN").length], { timeout: 60_000, interval: 250 }).toEqual([2, 2]);
-    expect(asked("TIDY-DIGEST")[1]).toContain(CUT_ROUTINE_NOTE);
-    expect(asked("WEEKLY-PLAN")[1]).toContain(CUT_ROUTINE_NOTE);
+    expect(asked("TIDY-DIGEST")[1]).toContain(ROUTINE_RESUMED);
+    expect(asked("WEEKLY-PLAN")[1]).toContain(ROUTINE_RESUMED);
     writeFileSync(digestGate, "release");
     await expect.poll(async () => (await run(digest)).status, { timeout: 60_000, interval: 500 }).toBe("completed");
     expect((await run(plan)).status).toBe("running");

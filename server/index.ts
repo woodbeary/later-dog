@@ -1066,7 +1066,8 @@ import { createComputerChangeRoutes } from "./routes/computer-change.ts";
 import { createComputerCopiesRoutes } from "./routes/computer-copies.ts";
 import { createCloudTrialRoutes } from "./routes/cloud-trial.ts";
 import { createIncludedUsageRoutes } from "./routes/included-usage.ts";
-import { autoStartTrial } from "./laterdog/cloud-trial.ts";
+import { autoStartTrial, refreshIncluded } from "./laterdog/cloud-trial.ts";
+import { includedAiWithheld, keepIncludedCurrent, NO_FREE_AI, onIncludedAiRefused, ownEngineMoveText, ownEnginePick, untilNotRunning } from "./laterdog/own-ai.ts";
 import { newDogComputer } from "./laterdog/new-dog-computer.ts";
 import { cloudComputerNotReady, homeCloudPlan, type HomeCloudReadiness } from "./laterdog/home-cloud-computer.ts";
 import { isStorageFailure, plainFailure, saidBy, tooBigMessage } from "./laterdog/plain-error.ts";
@@ -4214,7 +4215,8 @@ function controlIntegration(
 
 async function defaultSelection(saved: ModelSelection | null = cfg.defaultModelSelection ?? null) {
   if (hostedModels) return hostedModels.select(saved ?? undefined);
-  return selectDefaultModelSelection(await registry.describe(), saved ?? undefined, {
+  const usable = saved && includedAiWithheld() && INCLUDED_AI_INSTANCES.includes(saved.instanceId) ? null : saved;
+  return selectDefaultModelSelection(await registry.describe(), usable ?? undefined, {
     company: (instanceId) => managedDesktop.owns(instanceId),
     refusal: (instance) => policyModelRefusal(instance),
   });
@@ -4225,6 +4227,7 @@ interface EngineRemoval {
   label: string;
   replacement: () => Promise<ModelSelection>;
   text: (move: ComputerEngineMove, botName: string, engine: string) => string;
+  quiet?: true;
 }
 
 async function computerEngineReplacement(): Promise<ModelSelection> {
@@ -4240,17 +4243,24 @@ async function includedAiReplacement(): Promise<ModelSelection> {
   if (included && readyToRun(included, { refusal: (instance) => policyModelRefusal(instance) })) return selection(included);
   const fallback = await defaultSelection(null);
   if (fallback.instanceId) return fallback;
-  return included?.models.default ? selection(included) : { instanceId: "", model: "" };
+  return included?.models.default && !includedAiWithheld() ? selection(included) : { instanceId: "", model: "" };
+}
+
+async function ownEngineReplacement(): Promise<ModelSelection> {
+  const instances = await registry.describe();
+  const chosen = ownEnginePick(await defaultSelection(), instances, INCLUDED_AI_INSTANCES);
+  return chosen.instanceId ? chosen : ownEnginePick(await defaultSelection(null), instances, INCLUDED_AI_INSTANCES);
 }
 
 function engineRemovals(): EngineRemoval[] {
   return [
     { removed: removedComputerInstanceIds(cfg.instances), label: "Computer engine", replacement: computerEngineReplacement, text: computerEngineMoveText },
     { removed: retiredInstanceIds(cfg.instances), label: "retired engines", replacement: includedAiReplacement, text: retiredEngineMoveText },
+    { removed: new Set(includedAiWithheld() ? INCLUDED_AI_INSTANCES : []), label: "free models", replacement: ownEngineReplacement, text: ownEngineMoveText, quiet: true },
   ];
 }
 
-async function moveOffRemovedEngine({ removed, label, replacement: pick, text }: EngineRemoval): Promise<void> {
+async function moveOffRemovedEngine({ removed, label, replacement: pick, text, quiet }: EngineRemoval): Promise<void> {
   const named = (selection?: { instanceId: string }) => namesRetiredInstance(removed, selection);
   if (named(cfg.automaticRecovery?.backup)) {
     saveConfig({ automaticRecovery: { enabled: false } });
@@ -4261,7 +4271,7 @@ async function moveOffRemovedEngine({ removed, label, replacement: pick, text }:
     store.tasks(bot.id).some(task => named(task.modelSelection)))) return;
   const replacement = await pick();
   if (!replacement.instanceId) {
-    console.warn(`[engines] the ${label} were removed and no other engine is available yet; their bots move when one is`);
+    if (!quiet) console.warn(`[engines] the ${label} were removed and no other engine is available yet; their bots move when one is`);
     return;
   }
   if (defaults) {
@@ -5920,7 +5930,7 @@ async function holdingThread<T>(botId: string, threadId: string, work: () => Pro
 
 async function routineWakeSkipped(botId: string, threadId: string, runId: string, trigger: "schedule" | "manual" | "webhook", prompt: string): Promise<boolean> {
   const run = routines?.findRun(runId);
-  if (!run || run.rerunAfterCut) return false;
+  if (!run || run.interruptedAt !== undefined) return false;
   const previous = routines!.listRuns()
     .filter((other) => other.routineId === run.routineId && other.id !== runId && other.finishedAt !== undefined)
     .sort((a, b) => b.finishedAt! - a.finishedAt!)[0];
@@ -11693,8 +11703,6 @@ function routineConversation(run: RoutineRun): string | { refusal: string } | nu
   if (run.target === "room-goal") return (run.groupId && store.group(run.groupId)?.threadId) || null;
   if (run.webhookId) return webhooks.updatesThread(run.webhookId) ?? null;
   if (cloudRoutineWrittenByOthers(run.routineId)) return { refusal: ROUTINE_WRITTEN_BY_OTHERS };
-  const before = run.rerunAfterCut && run.threadId ? store.taskByThread(run.botId, run.threadId) : undefined;
-  if (before && !before.archivedAt) return before.threadId;
   return store.bot(run.botId)?.threadId ?? null;
 }
 
@@ -11882,6 +11890,7 @@ const routineCheckHost: RoutineCheckHost = {
 };
 
 startPhases.mark("boot", "turn handling setup");
+const routinesToldNoModel = new Set<string>();
 routines = new RoutineManager({
   runCheck: (run, command, threadId, signal) => routineChecksEnabled(cfg)
     ? runRoutineCheck(routineCheckHost, run.botId, threadId, command, signal)
@@ -11957,6 +11966,10 @@ routines = new RoutineManager({
   onRunFailed: (run) => {
     const bot = store.bot(run.botId);
     if (!bot) return;
+    if (run.error?.includes(NO_FREE_AI)) {
+      if (routinesToldNoModel.has(run.routineId)) return;
+      routinesToldNoModel.add(run.routineId);
+    }
     const detail = run.error ? `${run.routineName}: ${run.error}` : run.routineName;
     const notificationBot = routineSourceOwner(run)?.bot ?? bot;
     notify(composeNotification("routine-failed", notificationBot, routineSourceThread(run) ?? run.threadId ?? bot.threadId, detail));
@@ -16005,24 +16018,41 @@ ROUTES.push(createCloudTrialRoutes({
   cloudHome: Boolean(CLOUD_HOME),
   changed: () => {
     broadcast({ kind: "config", ...configStatus() });
-    void reloadIncludedAi().catch((error) => console.warn(`[included-ai] reload failed: ${(error as Error).message}`));
+    void reloadIncludedAi().then(retryRemovedEngineMove).catch((error) => console.warn(`[included-ai] reload failed: ${(error as Error).message}`));
   },
 }));
 ROUTES.push(createIncludedUsageRoutes());
 
+const includedTrials = () => ({ otherComputers: () => boat.otherComputersConfigured(cfg), cloudHome: Boolean(CLOUD_HOME) });
+const rereadIncluded = () => refreshIncluded(includedTrials());
+async function includedChanged() {
+  await reloadIncludedAi();
+  await retryRemovedEngineMove();
+}
+onIncludedAiRefused(() => void rereadIncluded().then((differs) => (differs ? includedChanged() : undefined))
+  .catch((error) => console.warn(`[included-ai] could not re-read what is included: ${(error as Error).message}`)));
+
 if (!process.env.VITEST) setTimeout(() => {
   void (async () => {
+    const trials = includedTrials();
+    await keepIncludedCurrent(rereadIncluded, includedChanged);
     const own = (await describeInstances()).some((instance) => !INCLUDED_AI_INSTANCES.includes(instance.instanceId)
       && answeredReady(instance.snapshot));
     if (own) return;
-    if (await autoStartTrial({ otherComputers: () => boat.otherComputersConfigured(cfg), cloudHome: Boolean(CLOUD_HOME) })) {
+    if (await autoStartTrial(trials)) {
       broadcast({ kind: "config", ...configStatus() });
       await reloadIncludedAi();
     }
   })().catch((error) => console.warn(`[free-trial] automatic start failed: ${(error as Error).message}`));
 }, 1_500).unref?.();
 
+function includedAiTurnRunning(): boolean {
+  return [...runningTurnEngines].some(([threadId, instance]) => INCLUDED_AI_INSTANCES.includes(instance.instanceId)
+    && (Boolean(store.groupByThread(threadId)?.busyBotId) || store.bots.some((bot) => threadBusy(bot.id, threadId))));
+}
+
 async function reloadIncludedAi() {
+  await untilNotRunning(includedAiTurnRunning);
   const configs = instanceConfigs(cfg);
   for (const instanceId of INCLUDED_AI_INSTANCES) {
     const entry = configs[instanceId];
@@ -24015,8 +24045,8 @@ server.listen(PORT, "127.0.0.1", async () => {
   if (companyShutdown) return;
   roomHandoffs.settleAfterRestart();
   const leftover = safeMode.active ? [] : inflightTurns.takeLeftovers();
-  for (const turn of leftover) if (!turn.channel && routines!.rerunsThread(turn.threadId)) inflightTurns.settle(turn.threadId);
-  const leftoverTurns = leftover.filter((turn) => !turn.channel && !routines!.rerunsThread(turn.threadId));
+  for (const turn of leftover) if (!turn.channel && routines!.rerunsCutTurn(turn.threadId)) inflightTurns.settle(turn.threadId);
+  const leftoverTurns = leftover.filter((turn) => !turn.channel && !routines!.rerunsCutTurn(turn.threadId));
   for (const turn of leftoverTurns) awaitingPickup.add(turn.threadId);
   const rounds = safeMode.active ? [] : channelRounds.takeLeftovers();
   for (const turn of leftover) {

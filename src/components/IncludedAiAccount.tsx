@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Check, Loader2, Sparkles } from "lucide-react";
 import { useStore, type InstanceInfo } from "@/state/store";
 import { openExternalLink } from "@/lib/app-links";
@@ -57,21 +57,7 @@ export function FreeAiAction({ status, busy, start, primary = false }: { status:
   );
 }
 
-function TryFree({ primary }: { primary: boolean }) {
-  const { refreshInstances } = useStore();
-  const { status, busy, start: startTrial } = useCloudTrial();
-  const [started, setStarted] = useState(false);
-  const ready = freeAiReady(status);
-  useEffect(() => {
-    if (ready) void refreshInstances();
-  }, [ready, refreshInstances]);
-  if (!freeAiShown(status, started)) return null;
-  return <FreeAiAction status={status} busy={busy} primary={primary} start={() => { setStarted(true); startTrial(); }} />;
-}
-
-export function IncludedAiAccount({ instances, className, primary = false }: { instances: readonly InstanceInfo[]; className?: string; primary?: boolean }) {
-  const included = includedAi(instances);
-  if (!included) return null;
+function IncludedRow({ included, className, action }: { included: IncludedAi; className?: string; action: ReactNode }) {
   return (
     <div data-included-ai={included.ready ? "ready" : "off"} className={cn("flex min-h-16 items-center gap-3 px-4 py-3", className)}>
       <span aria-hidden="true" className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-control text-ink">
@@ -83,7 +69,30 @@ export function IncludedAiAccount({ instances, className, primary = false }: { i
           {included.ready ? t("accounts.included.allowance") : included.reason ?? t("accounts.included.off")}
         </p>
       </div>
-      {included.ready ? <span className="shrink-0 text-[12px] text-ink-secondary">{t("accounts.included.badge")}</span> : <TryFree primary={primary} />}
+      {action}
     </div>
   );
+}
+
+interface IncludedAiRowProps { included: IncludedAi; className?: string; primary: boolean; wrap: (row: ReactNode) => ReactNode }
+
+function OfferedRow({ included, className, primary, wrap }: IncludedAiRowProps) {
+  const { refreshInstances } = useStore();
+  const { status, busy, start: startTrial } = useCloudTrial();
+  const [started, setStarted] = useState(false);
+  const ready = freeAiReady(status);
+  useEffect(() => {
+    if (ready) void refreshInstances();
+  }, [ready, refreshInstances]);
+  if (!freeAiShown(status, started)) return null;
+  const action = <FreeAiAction status={status} busy={busy} primary={primary} start={() => { setStarted(true); startTrial(); }} />;
+  return wrap(<IncludedRow included={included} className={className} action={action} />);
+}
+
+export function IncludedAiAccount({ instances, className, primary = false, wrap = (row) => row }: { instances: readonly InstanceInfo[]; className?: string; primary?: boolean; wrap?: (row: ReactNode) => ReactNode }) {
+  const included = includedAi(instances);
+  if (!included) return null;
+  if (!included.ready) return <OfferedRow included={included} className={className} primary={primary} wrap={wrap} />;
+  const badge = <span className="shrink-0 text-[12px] text-ink-secondary">{t("accounts.included.badge")}</span>;
+  return wrap(<IncludedRow included={included} className={className} action={badge} />);
 }

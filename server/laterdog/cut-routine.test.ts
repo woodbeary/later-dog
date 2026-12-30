@@ -3,10 +3,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { RuntimeEvent } from "../contracts.ts";
-import { RoutineManager, type RoutineInput, type RoutineManagerOptions, type RoutineRun } from "../routines.ts";
-import { CUT_ROUTINE_ENDINGS, CUT_ROUTINE_NOTE, cutRoutineLine } from "./cut-routine.ts";
-import { PICKUP_MAX_AGE_MS } from "./restart-pickup.ts";
+import { ROUTINE_RESUME_MAX_AGE_MS, RoutineManager, type RoutineInput, type RoutineManagerOptions, type RoutineRun } from "../routines.ts";
+import { CUT_ROUTINE_ENDINGS, cutRoutineLine } from "./cut-routine.ts";
 
+const RESUMED = "later.dog restarted while this routine run was working";
 const dirs: string[] = [];
 
 afterEach(() => {
@@ -17,6 +17,7 @@ function home(extra: Partial<RoutineManagerOptions> = {}) {
   const dir = mkdtempSync(join(tmpdir(), "laterdog-cut-routine-"));
   dirs.push(dir);
   let now = new Date(2026, 7, 17, 8, 0, 0).getTime();
+  let dogBusy = false;
   const started: Array<{ threadId: string; prompt: string }> = [];
   const goals: Array<{ threadId: string; prompt: string }> = [];
   const failed: RoutineRun[] = [];
@@ -24,9 +25,9 @@ function home(extra: Partial<RoutineManagerOptions> = {}) {
   const options: RoutineManagerOptions = {
     file: join(dir, "routines.json"),
     now: () => now,
-    botState: () => "ready",
+    botState: () => dogBusy ? "busy" : "ready",
     goalState: () => "ready",
-    conversationFor: (run) => run.threadId ?? (run.target === "room-goal" ? "channel-thread" : "dog-thread"),
+    conversationFor: (run) => run.target === "room-goal" ? "channel-thread" : "dog-thread",
     startTurn: async (_botId, threadId, prompt) => { started.push({ threadId, prompt }); },
     startGoal: async (_groupId, threadId, prompt) => { goals.push({ threadId, prompt }); },
     onRunFailed: (run) => failed.push(run),
@@ -37,7 +38,9 @@ function home(extra: Partial<RoutineManagerOptions> = {}) {
   return {
     started, goals, failed, cut,
     get manager() { return manager; },
+    now: () => now,
     later: (ms: number) => { now += ms; },
+    busy: (value: boolean) => { dogBusy = value; },
     restart: () => { manager = new RoutineManager(options); return manager; },
     routine: (input: Partial<RoutineInput> = {}) => manager.create({
       name: "Digest", prompt: "Post the digest", botId: "dog-1", schedule: { type: "daily", time: "09:00", weekdays: [0, 1, 2, 3, 4, 5, 6] }, ...input,
@@ -57,51 +60,26 @@ const asked = (threadId: string) => event(threadId, { type: "request.opened", su
 const channel = { target: "room-goal" as const, groupId: "channel-1" };
 
 describe("a routine cut by a restart", () => {
-  it("runs again by itself once, told to check what it already did", async () => {
-    const h = home();
-    await h.press(h.routine().id);
-    const first = h.run();
-    h.restart();
-    expect(h.run()).toMatchObject({ id: first.id, status: "queued", rerunAfterCut: true });
-    expect(h.manager.rerunsThread("dog-thread")).toBe(true);
-    await h.manager.tick();
-    expect(h.started.map((turn) => turn.threadId)).toEqual(["dog-thread", "dog-thread"]);
-    expect(h.started[1]!.prompt).toBe(`${CUT_ROUTINE_NOTE}\n\n${h.started[0]!.prompt}`);
-    h.manager.handleRuntimeEvent(done("dog-thread"));
-    expect(h.run()).toMatchObject({ id: first.id, status: "completed" });
-    expect(h.failed).toEqual([]);
-    expect(h.cut).toEqual([]);
-  });
-
-  it("ends after a second cut with a plain line, and is not run a third time", async () => {
-    const h = home();
-    await h.press(h.routine().id);
-    h.restart();
-    await h.manager.tick();
-    h.restart();
-    await h.manager.tick();
-    expect(h.started).toHaveLength(2);
-    expect(h.run()).toMatchObject({ status: "failed", error: CUT_ROUTINE_ENDINGS.twice });
-    expect(h.cut.map((run) => [run.threadId, run.error])).toEqual([["dog-thread", CUT_ROUTINE_ENDINGS.twice]]);
-    expect(h.failed).toHaveLength(1);
-    expect(cutRoutineLine(h.run())).toBe(`Routine “Digest”: ${CUT_ROUTINE_ENDINGS.twice}`);
-    expect(h.manager.rerunsThread("dog-thread")).toBe(false);
-  });
-
-  it("does the same for a channel routine, with the line for its channel", async () => {
+  it("runs a channel routine again once, told to check, and ends it after a second cut with a line for its channel", async () => {
     const h = home();
     await h.press(h.routine(channel).id);
     h.restart();
+    expect(h.run()).toMatchObject({ status: "queued", threadId: "channel-thread" });
     await h.manager.tick();
-    expect(h.goals.map((turn) => turn.prompt)).toEqual(["Post the digest", `${CUT_ROUTINE_NOTE}\n\nPost the digest`]);
-    expect(h.run()).toMatchObject({ status: "running", threadId: "channel-thread" });
-    expect(h.run().goalStatus).toBeUndefined();
+    expect(h.goals).toHaveLength(2);
+    expect(h.goals[1]!.threadId).toBe("channel-thread");
+    expect(h.goals[1]!.prompt).toContain(RESUMED);
+    expect(h.goals[1]!.prompt.endsWith(h.goals[0]!.prompt)).toBe(true);
     h.restart();
+    await h.manager.tick();
+    expect(h.goals).toHaveLength(2);
+    expect(h.run()).toMatchObject({ status: "failed", goalStatus: "failed", error: CUT_ROUTINE_ENDINGS.twice });
     expect(h.cut.map((run) => [run.target, run.threadId, run.error])).toEqual([["room-goal", "channel-thread", CUT_ROUTINE_ENDINGS.twice]]);
-    expect(h.run()).toMatchObject({ status: "failed", goalStatus: "failed" });
+    expect(h.failed).toHaveLength(1);
+    expect(cutRoutineLine(h.run())).toBe(`Routine “Digest”: ${CUT_ROUTINE_ENDINGS.twice}`);
   });
 
-  it("is not run again while it only waited for the person", async () => {
+  it("is not run again while it only waited for the person, and says so", async () => {
     const card = home();
     await card.press(card.routine().id);
     card.manager.handleRuntimeEvent(asked("dog-thread"));
@@ -109,6 +87,7 @@ describe("a routine cut by a restart", () => {
     await card.manager.tick();
     expect(card.run()).toMatchObject({ status: "failed", error: CUT_ROUTINE_ENDINGS.waiting });
     expect(card.started).toHaveLength(1);
+    expect(card.cut).toHaveLength(1);
 
     const goal = home();
     await goal.press(goal.routine(channel).id);
@@ -118,42 +97,34 @@ describe("a routine cut by a restart", () => {
     expect(goal.run()).toMatchObject({ status: "failed", error: CUT_ROUTINE_ENDINGS.waiting });
     expect(goal.goals).toHaveLength(1);
 
-    const teammate = home({ heldForPerson: () => true });
+    let teammateNeedsYou = false;
+    const teammate = home({ hasPendingDelegations: () => true, heldForPerson: () => teammateNeedsYou });
     await teammate.press(teammate.routine().id);
+    teammate.manager.handleRuntimeEvent(done("dog-thread"));
+    teammateNeedsYou = true;
     teammate.restart();
     expect(teammate.run()).toMatchObject({ status: "failed", error: CUT_ROUTINE_ENDINGS.waiting });
   });
 
-  it("runs again when it waited on another dog, whose request the restart ended", async () => {
-    let pending = true;
-    const h = home({ hasPendingDelegations: () => pending });
-    await h.press(h.routine().id);
-    h.manager.handleRuntimeEvent(done("dog-thread"));
-    expect(h.run()).toMatchObject({ status: "waiting", attention: "Waiting on another dog" });
-    pending = false;
-    h.restart();
-    await h.manager.tick();
-    expect(h.started[1]!.prompt).toContain(CUT_ROUTINE_NOTE);
-  });
-
-  it("is not run again when it was cut too long ago", async () => {
-    const h = home();
-    await h.press(h.routine({ enabled: false }).id);
-    h.later(PICKUP_MAX_AGE_MS + 1);
-    h.restart();
-    await h.manager.tick();
-    expect(h.run()).toMatchObject({ status: "failed", error: CUT_ROUTINE_ENDINGS.old });
-    expect(h.started).toHaveLength(1);
-  });
-
-  it("counts the age from the release that cut it, not from when a long run started", async () => {
+  it("says why when it was started too long ago, at the restart or while it waited for a busy dog", async () => {
     const h = home();
     await h.press(h.routine({ timeoutMinutes: null }).id);
-    h.later(PICKUP_MAX_AGE_MS + 1);
-    h.manager.cutForRestart();
-    h.later(60_000);
+    h.later(ROUTINE_RESUME_MAX_AGE_MS + 1);
     h.restart();
-    expect(h.run()).toMatchObject({ status: "queued", rerunAfterCut: true });
+    expect(h.run()).toMatchObject({ status: "failed", error: CUT_ROUTINE_ENDINGS.old });
+    expect(h.cut.map((run) => run.error)).toEqual([CUT_ROUTINE_ENDINGS.old]);
+
+    const waited = home();
+    await waited.press(waited.routine().id);
+    waited.busy(true);
+    waited.restart();
+    await waited.manager.tick();
+    waited.later(ROUTINE_RESUME_MAX_AGE_MS + 1);
+    waited.busy(false);
+    await waited.manager.tick();
+    expect(waited.started).toHaveLength(1);
+    expect(waited.run()).toMatchObject({ status: "failed", error: CUT_ROUTINE_ENDINGS.old });
+    expect(waited.cut.map((run) => run.error)).toEqual([CUT_ROUTINE_ENDINGS.old]);
   });
 
   it("is not run again when its routine was deleted or its schedule turned off", async () => {
@@ -166,7 +137,7 @@ describe("a routine cut by a restart", () => {
 
     const off = home();
     const scheduled = off.routine();
-    off.later(scheduled.nextRunAt! - new Date(2026, 7, 17, 8, 0, 0).getTime());
+    off.later(scheduled.nextRunAt! - off.now());
     await off.manager.tick();
     off.manager.update(scheduled.id, { enabled: false });
     off.restart();
@@ -179,11 +150,11 @@ describe("a routine cut by a restart", () => {
     const pressed = home();
     await pressed.press(pressed.routine({ enabled: false }).id);
     pressed.restart();
-    expect(pressed.run()).toMatchObject({ status: "queued", rerunAfterCut: true });
+    expect(pressed.run()).toMatchObject({ status: "queued" });
 
     const once = home();
     const routine = once.routine({ schedule: { type: "once", at: new Date(2026, 7, 17, 8, 5).getTime() } });
-    once.later(routine.nextRunAt! - new Date(2026, 7, 17, 8, 0, 0).getTime());
+    once.later(routine.nextRunAt! - once.now());
     await once.manager.tick();
     expect(once.manager.listRoutines()[0]!.enabled).toBe(false);
     once.restart();
@@ -199,7 +170,7 @@ describe("a routine cut by a restart", () => {
     await h.manager.tick();
     h.restart();
     await h.manager.tick();
-    expect(h.started[1]!.prompt).toBe(`${CUT_ROUTINE_NOTE}\n\n${h.started[0]!.prompt}`);
+    expect(h.started[1]!.prompt).toContain(RESUMED);
     h.manager.handleRuntimeEvent(done("dog-thread"));
 
     h.manager.enqueueWebhook({ ...delivery, deliveryId: "two" });
@@ -219,8 +190,9 @@ describe("a routine cut by a restart", () => {
     working.manager.cutForRestart();
     working.manager.handleRuntimeEvent(done("dog-thread", false));
     working.manager.failThread("dog-thread", "The engine stopped");
+    expect(working.run().status).toBe("running");
     working.restart();
-    expect(working.run()).toMatchObject({ status: "queued", rerunAfterCut: true });
+    expect(working.run()).toMatchObject({ status: "queued" });
 
     const waiting = home();
     await waiting.press(waiting.routine().id);
@@ -248,30 +220,15 @@ describe("a routine cut by a restart", () => {
     expect(h.started).toHaveLength(1);
   });
 
-  it("treats only the cut stretch as the routine's while it waits to run again", async () => {
+  it("counts only the cut stretch as the routine's while it waits to run again", async () => {
     const h = home();
     await h.press(h.routine().id);
     const startedAt = h.run().startedAt!;
     h.later(60_000);
     h.restart();
     expect(h.manager.runDuring("dog-thread", startedAt)).toBeTruthy();
-    h.later(60_000);
     expect(h.manager.runDuring("dog-thread", startedAt + 120_000)).toBeNull();
-  });
-
-  it("does not ask a check again before running a cut run", async () => {
-    let checks = 0;
-    const h = home({ runCheck: async () => { checks += 1; return { kind: "news", output: "Two new orders" }; } });
-    await h.press(h.routine({ check: { command: "./orders.sh" } }).id);
-    await new Promise((resolve) => setTimeout(resolve, 20));
     await h.manager.tick();
-    h.manager.cutForRestart();
-    h.restart();
-    await h.manager.tick();
-    expect(h.started).toHaveLength(2);
-    expect(h.started[1]!.prompt).toContain("Two new orders");
-    h.manager.handleRuntimeEvent(done("dog-thread"));
-    expect(h.run().news).toBeUndefined();
-    expect(checks).toBeLessThanOrEqual(1);
+    expect(h.manager.runDuring("dog-thread", startedAt + 120_000)).toBeTruthy();
   });
 });

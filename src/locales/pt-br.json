@@ -1144,7 +1144,7 @@
   "chat.results.secureFillsOne": "1 preenchimento seguro",
   "billing.why.macOff": "O later.dog Cloud mantém seus cães trabalhando enquanto o Mac está desligado.",
   "billing.why.phone": "Você pode acessá-los pelo iPhone.",
-  "billing.why.computer": "Lá, cada cão ganha um computador na nuvem que dorme quando está ocioso, com voz, ditado e IA incluída dentro de uma cota diária.",
+  "billing.why.computer": "Lá, cada cão ganha um computador na nuvem que dorme quando está ocioso. Seus cães usam o seu próprio login de IA ou a sua chave de API.",
   "vm.plan.renews": "Renova em {date}",
   "vm.plan.meter.time": "Tempo de computador",
   "vm.plan.meter.week": "Esta semana",

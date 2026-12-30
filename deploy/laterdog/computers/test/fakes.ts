@@ -29,6 +29,7 @@ export const VARS: Record<string, string> = {
   IDLE_SLEEP_MINUTES: "15",
   MAX_AWAKE_HOURS: "8",
   TRIALS_ENABLED: "true",
+  AI_FOR_FREE_KEYS: "1",
   TRIAL_MINUTES: "30",
   TRIAL_DAYS: "7",
   TRIALS_PER_DAY: "20",
