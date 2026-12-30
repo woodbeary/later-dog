@@ -83,7 +83,7 @@ describe("an account that is nearly empty when a turn is about to start", () => 
 
   it("stays while paid credits would let the turn finish", () => {
     const rows: Record<string, PlanProviderRow> = {
-      daniel: reading("daniel", 97, 10, { available: true, unlimited: false, balance: 20 }),
+      daniel: reading("daniel", 97, 10, { unlimited: false, balance: "20" }),
       adam: reading("adam", 10),
     };
     expect(decide({ usage: (id) => rows[id] })).toEqual({ kind: "chosen", run: ON_DANIEL });
