@@ -10,7 +10,7 @@ type Tool = NonNullable<Message["tool"]>;
 type WireTool = NonNullable<WireMessage["tool"]>;
 
 const MESSAGE_FIELD_MAY_FOLD = {
-  id: true, role: true, kind: true, at: true, parentId: true, turnId: true, requestMessageId: true, tool: true, card: true,
+  id: true, role: true, kind: true, at: true, parentId: true, gapParentId: true, turnId: true, requestMessageId: true, tool: true, card: true,
   text: false, attachments: false, png: false, mime: false, hasImage: false, linkPreviews: false, reactions: false, replyToId: false,
   from: false, comm: false, threadRef: false, cloudTask: false, fyi: false, needsYou: false, roomRequest: false, answeringDogs: false,
   handoffId: false, exchange: false, exchanges: false, connector: false, secret: false, secureForm: false, routineRun: false,
