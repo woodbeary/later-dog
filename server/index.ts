@@ -9218,7 +9218,7 @@ bus.subscribe(guardTurnEnd((event: RuntimeEvent) => {
       if (messageId) {
         const existing = store.messagesFor(event.threadId).find((m) => m.id === messageId);
         if (existing?.card && !existing.card.answered) {
-          const resolution = requestCardResolution(existing.card, event);
+          const resolution = requestCardResolution(existing.card, event, companyShutdown);
           if (resolution || existing.card.autoAnswerAt) {
             store.patchMessage(event.threadId, messageId, { card: { ...existing.card, ...resolution, autoAnswerAt: undefined } });
           }

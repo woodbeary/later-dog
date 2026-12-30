@@ -16,3 +16,10 @@ it("keeps normal persistent questions waiting through system cancellation and pr
   expect(requestCardResolution(card, { ...event, behavior: "answer", source: "user" })).toEqual({ answered: "answer", dismissed: false });
   expect(requestCardResolution({ ...card, requestType: "permission" }, event)).toEqual({ answered: "deny", dismissed: true });
 });
+
+it("leaves an approval nobody answered open while later.dog stops, and still records what a person or a time limit decided", () => {
+  const approval: OptionCardData = { ...card, requestType: "permission" };
+  expect(requestCardResolution(approval, event, true)).toBeUndefined();
+  expect(requestCardResolution(approval, { ...event, behavior: "allow", source: "user" }, true)).toEqual({ answered: "allow", dismissed: false });
+  expect(requestCardResolution(approval, { ...event, source: "timeout" }, true)).toEqual({ answered: "deny", dismissed: true });
+});

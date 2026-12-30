@@ -9,6 +9,8 @@ import { waitForExit } from "../testing/cleanup.ts";
 import { readJsonLines } from "../testing/json-lines.ts";
 import { pickingUpNotice } from "./restart-pickup.ts";
 import { CUT_ROUTINE_ENDINGS, CUT_ROUTINE_NOTE } from "./cut-routine.ts";
+import { CARRIED_NOTE } from "./late-approval.ts";
+import { RESTART_UNANSWERED_NOTE } from "./stale-approvals.ts";
 
 async function restartable(before: Record<string, string>, scripted = false) {
   const fixture = await launchVerificationServer({ ...process.env, ...before }, undefined, undefined, undefined, undefined, scripted ? { scripted } : undefined);
@@ -425,3 +427,28 @@ it.skipIf(process.platform === "win32")("counts each channel dog's cuts on its o
     await fixture.close();
   }
 }, 240_000);
+
+it.skipIf(process.platform === "win32")("does not record an approval nobody answered as refused when a release cuts the wait", async () => {
+  const fixture = await restartable({ FAKE_CLAUDE_MODE: "asks" });
+  try {
+    const scout = (await fixture.api("POST", "/api/bots", { name: "Scout" })).bot;
+    const rex = (await fixture.api("POST", "/api/bots", { name: "Rex" })).bot;
+    for (const dog of [scout, rex]) await fixture.api("PATCH", `/api/bots/${dog.id}/tasks/${dog.threadId}`, { approvalMode: "ask" });
+    const channel = (await fixture.api("POST", "/api/groups", { name: "Builds", memberIds: [rex.id] })).group;
+    await fixture.api("POST", `/api/bots/${scout.id}/messages`, { threadId: scout.threadId, text: "Run the checks." });
+    await fixture.api("POST", `/api/groups/${channel.id}/messages`, { text: "@Rex Run the checks." });
+    const card = async (thread: string) => (await fixture.messages(thread)).find((row) => row.card?.requestType === "permission")?.card;
+    const waiting = async () => [Boolean(await card(scout.threadId)), Boolean(await card(channel.threadId))];
+    await expect.poll(waiting, { timeout: 60_000, interval: 500 }).toEqual([true, true]);
+
+    await fixture.restart({ FAKE_CLAUDE_MODE: "happy" });
+    const chat = await card(scout.threadId);
+    expect(chat.answered).toBeUndefined();
+    expect(chat.held).toBe(CARRIED_NOTE);
+    const room = await card(channel.threadId);
+    expect(room.answered).toBeUndefined();
+    expect(room).toMatchObject({ expired: true, held: RESTART_UNANSWERED_NOTE });
+  } finally {
+    await fixture.close();
+  }
+}, 180_000);
