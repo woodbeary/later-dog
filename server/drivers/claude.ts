@@ -2128,7 +2128,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
               emit({ ...base(threadId, currentTurnId()), type: "runtime.error", message: text.trim() });
               break;
             }
-            if (text.trim() && !o.parent_tool_use_id) session.repliedSinceResult = true;
+            if (text.trim() && !o.parent_tool_use_id && !enginePlaceholder(msg, text)) session.repliedSinceResult = true;
             if (text.trim() && !enginePlaceholder(msg, text)) {
               const synthetic = o.is_api_error_message === true || typeof o.error === "string" ? { synthetic: true } : {};
               if (!session.turn?.sawStreamDelta) {

@@ -30,6 +30,7 @@ export interface TakeoverRequestRouteDeps {
   messages: Pick<Store, "activePath" | "patchMessage" | "appendMessage">;
   waitFor(controlKey: string, wait: TakeoverWait): void;
   notify(sender: BotRecord, threadId: string, detail: string, room: Room | undefined): void;
+  first?(threadId: string, step: string): string | null;
 }
 
 export function createTakeoverRoutes(deps: TakeoverRouteDeps): RouteHandler {
@@ -66,6 +67,8 @@ export function createTakeoverRequestRoute(deps: TakeoverRequestRouteDeps): Inte
     if (!owner) return json(res, 403, { error: "source conversation does not belong to sender" });
     const input = parseTakeoverInput(body);
     if (!input) return json(res, 400, { error: "request_takeover needs step: what the person should do on your screen, in a few plain words." });
+    const covered = deps.first?.(threadId, input.step);
+    if (covered) return json(res, 409, { error: covered });
     const place = deps.place(sender, threadId);
     if (!place || place === "off") return json(res, 409, { error: takeoverNeedsComputerText(place === "off") });
     const controlKey = deps.controlKey(sender);

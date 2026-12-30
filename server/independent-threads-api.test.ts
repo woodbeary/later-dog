@@ -95,7 +95,7 @@ describe("independent bot tasks through the isolated control surface", () => {
     await session.close();
   });
 
-  it("queues coordinated work in the peer's one conversation behind its approval, and delivers it once without another user prompt", async () => {
+  it("queues coordinated work in the peer's one conversation behind its approval, and answers it once without another user prompt, naming the sender once", async () => {
     const chief = (await tool("create_bot", { name: "Mailbox Chief", instance_id: "claude", model: models[0] })).bot;
     const peer = (await tool("create_bot", { name: "Mailbox Peer", instance_id: "claude", model: models[1] })).bot;
     await api("PATCH", `/api/bots/${peer.id}/tasks/${peer.activeTaskId}`, { approvalMode: "ask" });
@@ -143,6 +143,7 @@ describe("independent bot tasks through the isolated control surface", () => {
     const allowed = await api("POST", `/api/threads/${peer.activeTaskId}/respond`, { requestId: "mailbox-approval", behavior: "allow" });
     expect(allowed.body.outcome).toBe("allowed-once");
     await expect.poll(() => answers.some((answer) => answer.id === "mailbox-approval")).toBe(true);
+    await expect.poll(() => handoff(), { timeout: 10_000 }).toMatchObject({ status: "running", joined: true });
     writeFileSync(modelFile(models[1], "gate"), "finish");
     await expect.poll(async () => {
       const bots = (await api("GET", "/api/bots")).body.bots;
@@ -155,7 +156,11 @@ describe("independent bot tasks through the isolated control surface", () => {
     expect(peerState.threadId).toBe(peer.activeTaskId);
     expect(peerState.tasks).toHaveLength(1);
     const targetMessages = (await api("GET", `/api/threads/${peerThread}/messages?limit=100`)).body.messages;
-    expect(targetMessages.filter((message: any) => message.roomRequest?.id === requestId && message.roomRequest.phase === "request")).toHaveLength(1);
+    expect(targetMessages.filter((message: any) => message.roomRequest?.id === requestId && message.roomRequest.phase === "request")
+      .map((message: any) => message.steered ?? false)).toEqual([true, false]);
+    expect(targetMessages.filter((message: any) => message.tool?.name === "Message from Mailbox Chief")).toHaveLength(1);
+    const chiefMessages = bots.find((bot: any) => bot.id === chief.id).messages;
+    expect(chiefMessages.filter((message: any) => message.roomRequest?.id === requestId && message.roomRequest.phase === "result")).toHaveLength(1);
     expect(targetMessages.some((message: any) => message.text?.includes("MAILBOX_REVIEW"))).toBe(true);
     await expect.poll(() => handoff()?.status, { timeout: 10_000 }).toBe("completed");
     expect((await control(["wait", "--bot", peer.id, "--timeout", "15"])).status).toBe("settled");

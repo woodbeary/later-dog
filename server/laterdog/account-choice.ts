@@ -210,6 +210,6 @@ export type ShownRoute = WireAccountRoute & { next?: true };
 
 export function shownRoute(choice: AccountChoice, chosen: ModelSelection, ran: Ran | undefined): ShownRoute | undefined {
   if (!ran || ran.on === chosen.instanceId) return undefined;
-  const next = choice.run.instanceId !== ran.on;
+  const next = choice.kind !== "waiting" && choice.run.instanceId === chosen.instanceId;
   return { from: chosen.instanceId, on: ran.on, model: ran.model, ...(next ? { next: true as const } : {}) };
 }
