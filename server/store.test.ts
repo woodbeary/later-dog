@@ -2501,6 +2501,7 @@ describe("soul", () => {
 
 describe("bookkeeping saves", () => {
   beforeEach(async () => {
+    mkdirSync(DATA_DIR, { recursive: true });
     await new Promise((resolve) => setTimeout(resolve, BOTS_FLUSH_MS + 200));
     rmSync(DATA_DIR, { recursive: true, force: true });
   });

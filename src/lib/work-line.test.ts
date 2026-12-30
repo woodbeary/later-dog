@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { NativeActor, NativeRun } from "../../shared/native-runs";
-import { helperNoteNow, sideJobCount, workLine } from "./work-line";
+import { helperNoteNow, sideJobCount, sideJobsGoing, workLine } from "./work-line";
 import { LINE_WORDS, linePhrase, stepLinePhrase, type LineKind } from "./line-words";
 import { en } from "@/locales";
 
@@ -12,6 +12,8 @@ const run = (fields: Partial<NativeRun> = {}): NativeRun => ({
   currentActivity: { id: "act-7", actorId: "parent", kind: "tool", label: "Bash", state: "running", startedAt: 1_000 },
   ...fields,
 });
+
+const command = (id: string) => ({ id, words: "pnpm build", startedAt: 0 });
 
 describe("the working line under the last message", () => {
   it("says the same phrase the panel's live row and the sidebar take from the live step", () => {
@@ -136,7 +138,17 @@ describe("the working line under the last message", () => {
   it("counts running background work and background computer jobs as side jobs", () => {
     const background: NativeActor = { id: "bg", parentId: "parent", kind: "task", label: "Check", state: "running", startedAt: 0, background: true };
     const done: NativeActor = { ...background, id: "bg2", state: "done" };
-    expect(sideJobCount(run({ actors: [parent, background, done] }), { kind: "running", computerBackground: 1 })).toBe(2);
+    expect(sideJobCount(run({ actors: [parent, background, done] }), [command("job-1")])).toBe(2);
     expect(sideJobCount(undefined, undefined)).toBe(0);
+  });
+
+  it("counts the helpers of the dog's newest run and every command still on its computer", () => {
+    const helper: NativeActor = { id: "bg", parentId: "parent", kind: "task", label: "Check", state: "running", startedAt: 0, background: true };
+    const older = run({ id: "run-1", botId: "juniper", actors: [parent, helper, { ...helper, id: "bg2" }] });
+    const newer = run({ id: "run-2", botId: "juniper", actors: [parent, helper] });
+    const other = run({ id: "run-3", botId: "otis", actors: [parent] });
+    expect(sideJobsGoing([other, newer, older], "juniper", [command("job-1"), command("job-2")])).toBe(3);
+    expect(sideJobsGoing([other, newer, older], "juniper", undefined)).toBe(1);
+    expect(sideJobsGoing([], "juniper", [command("job-1")])).toBe(1);
   });
 });

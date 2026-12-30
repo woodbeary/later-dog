@@ -61,7 +61,7 @@ describe("waking a dog when a job on its computer ends", () => {
     expect(turns[0]!.prompt).toContain('run_id "aaaa0001"');
     expect(turns[0]!.prompt).toContain("not typed by the person");
     expect(turns[0]!.request).toBe("user-1");
-    expect(lines()).toEqual(["recovery: Scout's command failed, so it is carrying on."]);
+    expect(lines()).toEqual(["recovery: Scout's command “pnpm test” failed, so it is carrying on."]);
   });
 
   it("writes no line and keeps the ending until the turn has really started", async () => {
@@ -95,7 +95,7 @@ describe("waking a dog when a job on its computer ends", () => {
     }
     expect(turns).toHaveLength(2);
     expect(lines().filter((line) => line.startsWith("recovery:"))).toHaveLength(2);
-    expect(lines().filter((line) => line === "notice: Scout's command finished. Scout was not woken for it.")).toHaveLength(3);
+    expect(lines().filter((line) => line === "notice: Scout's command “pnpm test” finished. Scout was not woken for it.")).toHaveLength(3);
     path.push({ id: "user-2", role: "user", kind: "text", text: "Again", at: "" } as unknown as WireMessage);
     ended(jobs, "c0000006");
     wake.deliver(); await flush();
@@ -124,7 +124,7 @@ describe("waking a dog when a job on its computer ends", () => {
     ended(jobs, "aaaa0001", "finished", "t1", NOW - 1_000, NOW - 1_000 - MAX_RUN_MS - 1);
     wake.deliver(); await flush();
     expect(turns).toEqual([]);
-    expect(lines()).toEqual(["notice: Scout's command finished. Scout was not woken for it."]);
+    expect(lines()).toEqual(["notice: Scout's command “pnpm test” finished. Scout was not woken for it."]);
   });
 
   it("does not wake for a job later.dog stopped at the longest a run may take, and says it was stopped after that time", async () => {
@@ -132,14 +132,14 @@ describe("waking a dog when a job on its computer ends", () => {
     ended(jobs, "aaaa0001", "overdue", "t1", NOW - 1_000, NOW - 1_000 - MAX_RUN_MS);
     wake.deliver(); await flush();
     expect(turns).toEqual([]);
-    expect(lines()).toEqual(["notice: Scout's command was stopped after 2 hours. Scout was not woken for it."]);
+    expect(lines()).toEqual(["notice: Scout's command “pnpm test” was stopped after 2 hours. Scout was not woken for it."]);
     expect(jobs.unannounced()).toEqual([]);
   });
 
   it.each([
-    ["gone", "notice: Scout's command was stopped after 2 hours. Scout was not woken for it."],
-    ["partial", "notice: Scout's command was stopped after 2 hours, but part of it may still be running. Scout was not woken for it."],
-    ["alive", "notice: Scout's command ran past 2 hours and later.dog could not stop it. later.dog is no longer watching it; it ends when Scout's computer next goes to sleep. Scout was not woken for it."],
+    ["gone", "notice: Scout's command “pnpm test” was stopped after 2 hours. Scout was not woken for it."],
+    ["partial", "notice: Scout's command “pnpm test” was stopped after 2 hours, but part of it may still be running. Scout was not woken for it."],
+    ["alive", "notice: Scout's command “pnpm test” ran past 2 hours and later.dog could not stop it. later.dog is no longer watching it; it ends when Scout's computer next goes to sleep. Scout was not woken for it."],
   ] as const)("says what happened when later.dog tried to stop a job at 2 hours and the stop answered %s", async (stop, line) => {
     const { jobs, lines, turns, wake } = setup();
     jobs.started(job("aaaa0001", "t1", NOW - 1_000 - MAX_RUN_MS));
@@ -155,10 +155,10 @@ describe("waking a dog when a job on its computer ends", () => {
     ended(jobs, "aaaa0001");
     wake.deliver(); await flush();
     expect(turns).toEqual([]);
-    expect(lines()).toEqual(["notice: Scout's command finished. Scout was not woken for it."]);
+    expect(lines()).toEqual(["notice: Scout's command “pnpm test” finished. Scout was not woken for it."]);
   });
 
-  const notStopped = "notice: Scout's command ran past 2 hours and later.dog could not stop it. later.dog is no longer watching it; it ends when Scout's computer next goes to sleep. Scout was not woken for it.";
+  const notStopped = "notice: Scout's command “pnpm test” ran past 2 hours and later.dog could not stop it. later.dog is no longer watching it; it ends when Scout's computer next goes to sleep. Scout was not woken for it.";
   const overdue = (jobs: ComputerJobs, id: string, stop: "gone" | "partial" | "alive") => {
     jobs.started(job(id, "t1", NOW - 1_000 - MAX_RUN_MS));
     jobs.finished(id, { how: "overdue", stop, at: NOW - 1_000 });
@@ -166,17 +166,17 @@ describe("waking a dog when a job on its computer ends", () => {
 
   it.each([
     ["one stopped and one not stopped", (jobs: ComputerJobs) => { overdue(jobs, "aaaa0001", "gone"); overdue(jobs, "aaaa0002", "alive"); },
-      ["notice: Scout's command was stopped after 2 hours. Scout was not woken for it.", notStopped]],
+      ["notice: Scout's command “pnpm test” was stopped after 2 hours. Scout was not woken for it.", notStopped]],
     ["one stopped in part and one not stopped", (jobs: ComputerJobs) => { overdue(jobs, "aaaa0001", "partial"); overdue(jobs, "aaaa0002", "alive"); },
-      ["notice: Scout's command was stopped after 2 hours, but part of it may still be running. Scout was not woken for it.", notStopped]],
+      ["notice: Scout's command “pnpm test” was stopped after 2 hours, but part of it may still be running. Scout was not woken for it.", notStopped]],
     ["one not stopped and one that finished after more than 2 hours", (jobs: ComputerJobs) => { overdue(jobs, "aaaa0001", "alive"); ended(jobs, "aaaa0002", "finished", "t1", NOW - 1_000, NOW - 1_000 - MAX_RUN_MS - 1); },
-      [notStopped, "notice: Scout's command finished. Scout was not woken for it."]],
+      [notStopped, "notice: Scout's command “pnpm test” finished. Scout was not woken for it."]],
     ["two not stopped", (jobs: ComputerJobs) => { overdue(jobs, "aaaa0001", "alive"); overdue(jobs, "aaaa0002", "alive"); },
-      ["notice: Scout's 2 commands ran past 2 hours and later.dog could not stop them. later.dog is no longer watching them; they end when Scout's computer next goes to sleep. Scout was not woken for them."]],
+      ["notice: Scout's 2 commands (“pnpm test”, “pnpm test”) ran past 2 hours and later.dog could not stop them. later.dog is no longer watching them; they end when Scout's computer next goes to sleep. Scout was not woken for them."]],
     ["two stopped and one stopped in part", (jobs: ComputerJobs) => { overdue(jobs, "aaaa0001", "gone"); overdue(jobs, "aaaa0002", "partial"); overdue(jobs, "aaaa0003", "gone"); },
-      ["notice: Scout's 2 commands were stopped after 2 hours. Scout was not woken for them.", "notice: Scout's command was stopped after 2 hours, but part of it may still be running. Scout was not woken for it."]],
+      ["notice: Scout's 2 commands (“pnpm test”, “pnpm test”) were stopped after 2 hours. Scout was not woken for them.", "notice: Scout's command “pnpm test” was stopped after 2 hours, but part of it may still be running. Scout was not woken for it."]],
     ["two plain endings", (jobs: ComputerJobs) => { ended(jobs, "aaaa0001", "finished", "t1", NOW - 1_000, NOW - 1_000 - MAX_RUN_MS - 1); ended(jobs, "aaaa0002", "failed", "t1", NOW - 1_000, NOW - 1_000 - MAX_RUN_MS - 1); },
-      ["notice: Scout's 2 commands ended. Scout was not woken for it."]],
+      ["notice: Scout's 2 commands (“pnpm test”, “pnpm test”) ended. Scout was not woken for it."]],
   ] as const)("never calls a command ended when later.dog could not stop it, for %s ending in the same check", async (_label, arrange, want) => {
     const { jobs, lines, turns, wake } = setup();
     arrange(jobs);
@@ -194,7 +194,7 @@ describe("waking a dog when a job on its computer ends", () => {
     expect(turns).toHaveLength(1);
     expect(turns[0]!.prompt).toContain('"aaaa0001"');
     expect(turns[0]!.prompt).toContain('"aaaa0002"');
-    expect(lines()).toEqual(["recovery: Scout's 2 commands ended, so it is carrying on."]);
+    expect(lines()).toEqual(["recovery: Scout's 2 commands (“pnpm test”, “pnpm test”) ended, so it is carrying on."]);
   });
 
   it("waits while the chat is not free, and never drops a fresh ending", async () => {
@@ -210,9 +210,9 @@ describe("waking a dog when a job on its computer ends", () => {
   });
 
   it.each<[How, string, string]>([
-    ["asleep", "Scout's computer went to sleep before later.dog could read the result of its command", "could not be read: your cloud computer went to sleep before later.dog could read the result"],
-    ["gone", "Scout's computer was removed before later.dog could read the result of its command", "could not be read: your cloud computer was removed before later.dog could read the result"],
-    ["stopped", "Scout's computer went to sleep or was removed before later.dog could read the result of its command", "could not be read: your cloud computer went to sleep or was removed before later.dog could read the result"],
+    ["asleep", "Scout's computer went to sleep before later.dog could read the result of its command “pnpm test”", "could not be read: your cloud computer went to sleep before later.dog could read the result"],
+    ["gone", "Scout's computer was removed before later.dog could read the result of its command “pnpm test”", "could not be read: your cloud computer was removed before later.dog could read the result"],
+    ["stopped", "Scout's computer went to sleep or was removed before later.dog could read the result of its command “pnpm test”", "could not be read: your cloud computer went to sleep or was removed before later.dog could read the result"],
   ])("tells the dog and the chat the truth for an ending recorded as %s, never that the command was stopped", async (how, line, note) => {
     const { jobs, lines, turns, wake } = setup();
     ended(jobs, "aaaa0001", how);
@@ -278,7 +278,7 @@ describe("waking a dog when a job on its computer ends", () => {
     jobs.finished("aaaa0001", { how: "lost", at: NOW - 1_000 });
     wake.deliver(); await flush();
     expect(turns).toEqual([]);
-    expect(lines()).toEqual(["notice: Scout's command on its computer ended without a result."]);
+    expect(lines()).toEqual(["notice: Scout's command “pnpm test” on its computer ended without a result."]);
     expect(jobs.unannounced()).toEqual([]);
   });
 
@@ -302,7 +302,7 @@ describe("waking a dog when a job on its computer ends", () => {
     expect(turns[0]!.prompt).toContain("do not run it the same way again");
     expect(turns[0]!.prompt).not.toContain("Read its result");
     expect(turns[0]!.prompt).not.toContain("Read the result");
-    expect(lines()).toEqual(["recovery: Scout's computer restarted during its 2 commands, so it is carrying on."]);
+    expect(lines()).toEqual(["recovery: Scout's computer restarted during its 2 commands (“pnpm test”, “pnpm test”), so it is carrying on."]);
     expect(jobs.unannounced()).toEqual([]);
   });
 
@@ -314,8 +314,8 @@ describe("waking a dog when a job on its computer ends", () => {
     for (let check = 0; check < 3; check += 1) { wake.deliver(); await flush(); }
     expect(turns).toHaveLength(1);
     expect(lines()).toEqual([
-      "recovery: Scout's computer restarted during its command, so it is carrying on.",
-      "notice: Scout's computer restarted during its command. Scout was not woken for it.",
+      "recovery: Scout's computer restarted during its command “pnpm test”, so it is carrying on.",
+      "notice: Scout's computer restarted during its command “pnpm test”. Scout was not woken for it.",
     ]);
     expect(jobs.unannounced().map((ending) => ending.id)).toEqual(["c0000002"]);
     person(path, "user-2");
@@ -334,8 +334,8 @@ describe("waking a dog when a job on its computer ends", () => {
     wake.deliver(); await flush();
     expect(turns).toHaveLength(2);
     expect(lines().slice(2)).toEqual([
-      "notice: Scout's command finished. Scout was not woken for it.",
-      "notice: Scout's computer restarted during its command. Scout was not woken for it.",
+      "notice: Scout's command “pnpm test” finished. Scout was not woken for it.",
+      "notice: Scout's computer restarted during its command “pnpm test”. Scout was not woken for it.",
     ]);
     expect(jobs.unannounced().map((ending) => ending.id)).toEqual(["c0000004"]);
   });
@@ -348,8 +348,8 @@ describe("waking a dog when a job on its computer ends", () => {
     for (let check = 0; check < 3; check += 1) { wake.deliver(); await flush(); }
     expect(turns).toHaveLength(0);
     expect(lines()).toEqual([
-      "notice: Scout's command finished. Scout was not woken for it.",
-      "notice: Scout's computer restarted during its command. Scout was not woken for it.",
+      "notice: Scout's command “pnpm test” finished. Scout was not woken for it.",
+      "notice: Scout's computer restarted during its command “pnpm test”. Scout was not woken for it.",
     ]);
     expect(jobs.unannounced().map((ending) => ending.id)).toEqual(["c0000002"]);
     handoff(false);
@@ -368,7 +368,7 @@ describe("waking a dog when a job on its computer ends", () => {
     expect(turns).toHaveLength(2);
     expect(turns[1]!.prompt).toContain('finished with exit code 0. Read its result with run_on_computer and run_id "c0000002".');
     expect(turns[1]!.prompt).toContain('(run_id "c0000003")');
-    expect(lines()[1]).toBe("recovery: Scout's computer restarted and its 2 commands ended, so it is carrying on.");
+    expect(lines()[1]).toBe("recovery: Scout's computer restarted and its 2 commands (“pnpm test”, “pnpm test”) ended, so it is carrying on.");
     expect(jobs.unannounced()).toEqual([]);
   });
 
@@ -384,7 +384,7 @@ describe("waking a dog when a job on its computer ends", () => {
 
   it("words", () => {
     const one = { ...job("aaaa0001"), end: { how: "finished" as const, exitCode: 0, at: 5 } };
-    expect(jobWakeLine("Scout", [one])).toBe("Scout's command finished, so it is carrying on.");
+    expect(jobWakeLine("Scout", [one])).toBe("Scout's command “pnpm test” finished, so it is carrying on.");
     expect(jobWakePrompt([one])).toContain("`pnpm test` finished with exit code 0");
     expect(jobWakePrompt([one])).toMatch(/when it changes nothing for them, end your turn without writing to them\.\]$/);
   });
@@ -471,7 +471,7 @@ describe("handing a job's ending into the dog's running turn", () => {
     expect(steers[0]!.prompt).not.toContain("Read its result");
     steers[0]!.onRead();
     expect(jobs.unannounced()).toEqual([]);
-    expect(lines()).toEqual(["notice: Scout's computer restarted during its command."]);
+    expect(lines()).toEqual(["notice: Scout's computer restarted during its command “pnpm test”."]);
   });
 
   it("waits as before when the running turn cannot take a note", async () => {

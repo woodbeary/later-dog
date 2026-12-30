@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { personIsLooking, readWhenBack } from "./viewing";
+import { chatCovered, personIsLooking, readWhenBack } from "./viewing";
 
 const glance = (focused: boolean, visibilityState: DocumentVisibilityState = "visible") => ({ hasFocus: () => focused, visibilityState });
 
@@ -24,6 +24,25 @@ describe("finished work the person has not looked at yet", () => {
     expect(readWhenBack({ selectedId: "room", bots: [], groups: [{ id: "room", unread: true }] })).toEqual({
       path: "/api/groups/room/read",
     });
+  });
+
+  it("stays unread while Routines covers the open chat", () => {
+    expect(readWhenBack({ selectedId: "pepper", bots: [pepper(true)], groups: [], routinesOpen: true })).toBeNull();
+    expect(readWhenBack({ selectedId: "room", bots: [], groups: [{ id: "room", unread: true }], routinesOpen: true })).toBeNull();
+    expect(readWhenBack({ selectedId: "pepper", bots: [pepper(true)], groups: [], routinesOpen: false })).not.toBeNull();
+  });
+
+  it("leaves the covered chat unread while a side chat is open, and reads the side chat instead", () => {
+    const side = { botId: "pepper", threadId: "pepper-a" };
+    expect(chatCovered({ taskView: side }, "pepper-b")).toBe(true);
+    expect(chatCovered({ taskView: side }, "pepper-a")).toBe(false);
+    expect(chatCovered({ taskView: side })).toBe(true);
+    expect(chatCovered({ taskView: null }, "pepper-b")).toBe(false);
+    expect(readWhenBack({ selectedId: "pepper", bots: [pepper(true)], groups: [], taskView: side })).toEqual({
+      path: "/api/bots/pepper/read",
+      body: JSON.stringify({ threadId: "pepper-a" }),
+    });
+    expect(readWhenBack({ selectedId: "room", bots: [], groups: [{ id: "room", unread: true }], taskView: side })).toBeNull();
   });
 
   it("stays unread when the open chat is not the one with news", () => {

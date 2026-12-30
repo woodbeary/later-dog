@@ -33,9 +33,10 @@ import {
 import { api, formatTime, visibleMessages, openNotificationTarget, currentTaskBot, type Action, type AppState, type Bot, type Group, type InstanceInfo, type Message } from "@/state/store";
 import { dogIn, sameFields, sameItems, useDogsApartFromMessages, useRoomsApartFromMessages, useStoreDispatch, useStoreReader, useStoreSelector } from "@/state/store-selectors";
 import { isPersistentQuestionCard } from "../../shared/ask-question";
+import { speaks } from "../../shared/said";
 import { peerLine } from "@/lib/peer-message";
 
-import { BotAvatar, drawsFace } from "./Avatar";
+import { BotAvatar } from "./Avatar";
 import { useBotLook } from "@/lib/dog-look";
 import { cn } from "@/lib/cn";
 import { PaneErrorLine } from "./PaneErrorLine";
@@ -48,6 +49,7 @@ import { shownToPerson } from "@/lib/quiet-lines";
 import { showToolCallsEnabled } from "@/lib/feature-flags";
 import { activityPreview, botEngine } from "@/lib/failed-turn";
 import { activeLocale, t } from "@/lib/i18n";
+import type { LocaleKey } from "@/locales";
 import { waitingOnPreview } from "@/lib/waiting-on";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { currentDogName } from "@/lib/dog-refs";
@@ -99,7 +101,7 @@ import { ConnectAppsPill, SidebarFooterNav } from "./SidebarFooterNav";
 import { GlassBar, GlassScrollFrame, GlassScroller } from "./GlassScrollFrame";
 import { SidebarProfileMenu } from "./SidebarProfileMenu";
 import { SidebarSectionHeader } from "./SidebarSectionHeader";
-import { dogRowFacts, type DogRowFacts, type RowDot as RowDotKind } from "@/lib/dog-row";
+import { dogRowFacts, type DogRowFacts, type RowDot as RowDotKind, type RowState } from "@/lib/dog-row";
 import { roomRowLine } from "@/lib/work-state";
 import { botShowsUnread } from "@/lib/bot-unread";
 import { useLiveMedia } from "@/lib/live-call-media";
@@ -127,28 +129,28 @@ export function waitingLine(visible: Message[]): string {
   return question || t("sidebar.preview.waiting");
 }
 
-function preview(bot: Bot, visible: Message[], instances: InstanceInfo[], showToolCalls: boolean): string {
-  if (bot.activity === "waiting-on-you") return waitingLine(visible);
-  if (bot.waitingForTeammates) return waitingOnPreview(bot.waitingOn);
-  if (bot.busy) return t("sidebar.preview.working");
-  return latestLine(bot, visible, instances, showToolCalls);
+function rowWords(bot: Bot, row: Message, instances: InstanceInfo[]): string {
+  if (row.kind === "options" && row.card) {
+    return (row.card.requestId && row.card.tool && !row.card.questionRequest && approvalCardOutcome(row.card)) || row.card.title;
+  }
+  if (row.kind === "activity" && row.tool) return activityPreview(row.tool, botEngine(bot, instances));
+  if (row.kind === "screen") return t("sidebar.preview.screenFrame");
+  if (row.kind === "connector" && row.connector) return sidebarConnectorPreview(row.connector, t);
+  const wakeup = cloudWakeupOf(row);
+  if (wakeup) return wakeupLine(wakeup.event);
+  const peer = peerLine(row);
+  if (peer) return `${peer.name}: ${markdownPreview(peer.body)}`;
+  const text = citationPreviewText(row.text ?? "");
+  return row.role === "user" ? text : markdownPreview(text);
 }
 
-function latestLine(bot: Bot, visible: Message[], instances: InstanceInfo[], showToolCalls: boolean): string {
-  const last = lastShownRow(visible.filter((message) => shownToPerson(message) && !foldsAway(message)), showToolCalls);
-  if (!last) return "";
-  if (last.kind === "options" && last.card) {
-    return (last.card.requestId && last.card.tool && !last.card.questionRequest && approvalCardOutcome(last.card)) || last.card.title;
-  }
-  if (last.kind === "activity" && last.tool) return activityPreview(last.tool, botEngine(bot, instances));
-  if (last.kind === "screen") return t("sidebar.preview.screenFrame");
-  if (last.kind === "connector" && last.connector) return sidebarConnectorPreview(last.connector, t);
-  const wakeup = cloudWakeupOf(last);
-  if (wakeup) return wakeupLine(wakeup.event);
-  const peer = peerLine(last);
-  if (peer) return `${peer.name}: ${markdownPreview(peer.body)}`;
-  const text = citationPreviewText(last.text ?? "");
-  return last.role === "user" ? text : markdownPreview(text);
+function lastWords(bot: Bot, visible: Message[], instances: InstanceInfo[], showToolCalls: boolean): string {
+  const row = lastShownRow(visible.filter((message) => shownToPerson(message) && !foldsAway(message)), showToolCalls);
+  const drawn = row ? rowWords(bot, row, instances) : "";
+  const said = bot.tasks?.find((task) => task.threadId === bot.threadId)?.said;
+  if (!said || (row && drawn && (row.at === said.at || (row.at > said.at && speaks(row))))) return drawn;
+  const text = citationPreviewText(said.text);
+  return said.role === "user" ? text : markdownPreview(text);
 }
 
 const ROW_DOT_TONE: Record<RowDotKind, string> = { working: "bg-working", waiting: "bg-waiting", unread: "bg-unread" };
@@ -170,23 +172,44 @@ function RowDot({ kind, ring, className }: { kind: RowDotKind | null; ring: stri
   );
 }
 
-type RowLine = { text: string; tone: "plain" | "ask" | "helper"; status: boolean; spoken?: string };
+type RowLine = { text: string; tone: "plain" | "ask" | "helper"; status: boolean };
 
 function rowLine(bot: Bot, facts: DogRowFacts, visible: Message[], instances: InstanceInfo[], showToolCalls: boolean): RowLine {
   if (facts.waiting) return { text: waitingLine(visible), tone: "ask", status: true };
-  if (facts.helperAsk && activeLocale().startsWith("en")) return { text: facts.helperAsk, tone: "helper", status: true };
+  if (facts.helperAsk) {
+    return activeLocale().startsWith("en")
+      ? { text: facts.helperAsk, tone: "helper", status: true }
+      : { text: t("sidebar.preview.waitingOnTeammate"), tone: "plain", status: true };
+  }
+  if (facts.held) return { text: facts.held, tone: "plain", status: true };
+  return { text: lastWords(bot, visible, instances, showToolCalls), tone: "plain", status: false };
+}
+
+const ROW_STATE_WORDS = {
+  "needs-you": "cloudTask.status.attention",
+  working: "sidebar.preview.working",
+  running: "vm.state.running",
+  waiting: "routines.status.waiting",
+  queued: "task.queued",
+} as const satisfies Record<RowState, LocaleKey>;
+
+type RowStateWords = { word: string; spoken: string };
+
+function rowState(bot: Bot, facts: DogRowFacts): RowStateWords | null {
+  if (!facts.state) return null;
+  const word = t(ROW_STATE_WORDS[facts.state]);
+  if (facts.state === "needs-you") return { word, spoken: word };
   if (facts.working) {
     const kind = currentTaskBot(bot).work?.kind;
     const step = activeLocale().startsWith("en") ? facts.step : null;
-    const said = (kind && kind !== "running" ? facts.work : null) ?? step ?? t("sidebar.preview.working");
-    const latest = facts.doing === "thinking" && said === step && drawsFace(bot) ? latestLine(bot, visible, instances, showToolCalls) : "";
-    if (latest) return { text: latest, tone: "plain", status: false, spoken: said };
-    return { text: said, tone: "plain", status: true };
+    return { word, spoken: (kind && kind !== "running" ? facts.work : null) ?? step ?? word };
   }
-  if (facts.work) return { text: facts.work, tone: "plain", status: true };
-  if (facts.teammates) return { text: t("sidebar.preview.waitingOnTeammate"), tone: "plain", status: true };
-  if (facts.queued) return { text: t("task.queued"), tone: "plain", status: true };
-  return { text: preview(bot, visible, instances, showToolCalls), tone: "plain", status: false };
+  return { word, spoken: facts.work ?? (facts.teammates ? waitingOnPreview(currentTaskBot(bot).waitingOn) : word) };
+}
+
+function rowSpoken(line: RowLine, state: RowStateWords | null): string {
+  const said = line.status ? line.text : state?.spoken;
+  return said ? ` · ${said}` : "";
 }
 
 interface MenuState {
@@ -835,16 +858,17 @@ function useVisibleMessages(bot: Bot): Message[] {
 export const PinnedBotCircle = memo(function PinnedBotCircle({ bot, selected, mascotMotion, pendingQueued, dispatch, onMenu, onPinDrop }: BotRowProps & { onPinDrop?: (draggedId: string, targetId: string) => void }) {
   const visible = useVisibleMessages(bot);
   const facts = useSteadyFacts(dogRowFacts(bot, pendingQueued));
-  const { working, unread } = facts;
+  const { moving, unread } = facts;
   const look = useBotLook({ ...bot, messages: visible });
   const line = rowLine(bot, facts, visible, [], false);
+  const state = rowState(bot, facts);
   return (
     <button
       type="button"
       data-sidebar-bot-row={bot.id}
       data-sidebar-unread={unread ? "" : undefined}
       aria-current={selected ? "page" : undefined}
-      aria-label={`${bot.name}${bot.chiefOfStaff ? ` · ${t("mainDog.badge")}` : ""}${line.status ? ` · ${line.text}` : line.spoken ? ` · ${line.spoken}` : ""}${unread ? ` · ${t("task.unread")}` : ""}`}
+      aria-label={`${bot.name}${bot.chiefOfStaff ? ` · ${t("mainDog.badge")}` : ""}${rowSpoken(line, state)}${unread ? ` · ${t("task.unread")}` : ""}`}
       title={bot.name}
       draggable={Boolean(onPinDrop)}
       onDragStart={(event) => {
@@ -866,7 +890,7 @@ export const PinnedBotCircle = memo(function PinnedBotCircle({ bot, selected, ma
       onClick={() => dispatch({ type: "select", id: bot.id })}
       onContextMenu={(event) => openBotContextMenu(onMenu, bot.id, event)}
       className={cn(
-        "flex h-[92px] min-w-0 flex-col items-center gap-1 rounded-lg px-1 py-1 text-center outline-none focus-visible:ring-1 focus-visible:ring-accent/60 transition-colors",
+        "flex h-[92px] min-w-0 flex-col items-center rounded-lg px-1 text-center outline-none focus-visible:ring-1 focus-visible:ring-accent/60 transition-colors",
         selected ? "bg-card" : "hover:bg-card",
       )}
     >
@@ -879,13 +903,17 @@ export const PinnedBotCircle = memo(function PinnedBotCircle({ bot, selected, ma
             size={64}
             motion={mascotMotion?.kind ?? "none"}
             motionKey={mascotMotion?.nonce ?? 0}
-            animated={working || unread || look.fresh || (mascotMotion?.kind ?? "none") !== "none"}
-            acting={working || look.fresh}
+            animated={moving || unread || look.fresh || (mascotMotion?.kind ?? "none") !== "none"}
+            acting={moving || look.fresh}
           />
         </span>
         <RowDot kind={facts.dot} ring={selected ? "border-card" : "border-panel"} className="absolute right-0 bottom-0" />
+        {unread && facts.dot === "working" && <RowDot kind="unread" ring={selected ? "border-card" : "border-panel"} className="absolute left-0 top-0" />}
       </span>
       <span className="w-full truncate text-center text-[11px] leading-4 text-ink">{bot.name}</span>
+      {state && (
+        <span data-row-state={facts.state} className={cn("w-full truncate text-center text-[10px] leading-3", facts.state === "needs-you" ? "text-waiting-text" : "text-ink-secondary")}>{state.word}</span>
+      )}
     </button>
   );
 });
@@ -955,9 +983,10 @@ export const BotListItem = memo(function BotListItem(props: BotRowProps) {
   const title = bot.title.trim();
   const rowClass = sidebarRowClass(iconOnly, selected);
   const facts = useSteadyFacts(dogRowFacts(bot, pendingQueued));
-  const { working, unread } = facts;
+  const { moving, unread } = facts;
   const look = useBotLook({ ...bot, messages: visible });
   const line = rowLine(bot, facts, visible, instances, showToolCalls);
+  const state = rowState(bot, facts);
   const ring = selected ? "border-card" : "border-panel";
   const onLiveCall = liveBadgeFor(bot.id, liveMedia, liveCall);
   const body = (
@@ -970,10 +999,11 @@ export const BotListItem = memo(function BotListItem(props: BotRowProps) {
           size={avatarSize}
           motion={mascotMotion?.kind ?? "none"}
           motionKey={mascotMotion?.nonce ?? 0}
-          animated={working || unread || look.fresh || (mascotMotion?.kind ?? "none") !== "none"}
-          acting={working || look.fresh}
+          animated={moving || unread || look.fresh || (mascotMotion?.kind ?? "none") !== "none"}
+          acting={moving || look.fresh}
         />
         {!renaming && (iconOnly || facts.dot !== "unread") && <RowDot kind={facts.dot} ring={ring} className="absolute -right-0.5 -bottom-0.5" />}
+        {!renaming && iconOnly && unread && facts.dot === "working" && <RowDot kind="unread" ring={ring} className="absolute -left-0.5 -top-0.5" />}
         {onLiveCall && iconOnly && (
           <span className="absolute -right-1 -top-1 flex rounded-full bg-panel p-0.5">
             <Phone className="size-3 shrink-0 text-success" role="img" aria-label={t("call.live.badge")} data-testid="live-call-badge">
@@ -1007,6 +1037,9 @@ export const BotListItem = memo(function BotListItem(props: BotRowProps) {
               </Phone>
             )}
           </span>
+          {state && !renaming && !deleting && (
+            <span data-row-state={facts.state} className={cn("shrink-0 text-[11px] leading-4 group-hover:mr-6 group-focus-within:mr-6 max-md:mr-6 touch:mr-6", facts.state === "needs-you" ? "text-waiting-text" : "text-ink-secondary")}>{state.word}</span>
+          )}
         </div>
         <div className="flex items-center justify-between gap-2">
           {deleting ? (
@@ -1019,7 +1052,7 @@ export const BotListItem = memo(function BotListItem(props: BotRowProps) {
               <span data-row-preview="" className={cn(line.tone === "ask" ? "line-clamp-2 break-words" : "truncate", line.tone !== "plain" && "text-waiting-text")}>{line.text}</span>
             </span>
           )}
-          {facts.dot === "unread" && !renaming && <RowDot kind="unread" ring={ring} className="transition-opacity group-hover:opacity-0 group-focus-within:opacity-0 touch:opacity-0" />}
+          {unread && !facts.waiting && !renaming && <RowDot kind="unread" ring={ring} className="transition-opacity group-hover:opacity-0 group-focus-within:opacity-0 touch:opacity-0" />}
         </div>
       </div>
     </>
@@ -1044,7 +1077,7 @@ export const BotListItem = memo(function BotListItem(props: BotRowProps) {
           !renaming
             ? deleting
               ? t("sidebar.bot.deletingAria", { name: bot.name })
-              : `${bot.name}${bot.chiefOfStaff ? ` · ${t("mainDog.badge")}` : ""}${onLiveCall ? ` · ${t("call.live.badge")}` : ""}${line.status ? ` · ${line.text}` : line.spoken ? ` · ${line.spoken}` : ""}${unread ? ` · ${t("task.unread")}` : ""}`
+              : `${bot.name}${bot.chiefOfStaff ? ` · ${t("mainDog.badge")}` : ""}${onLiveCall ? ` · ${t("call.live.badge")}` : ""}${rowSpoken(line, state)}${unread ? ` · ${t("task.unread")}` : ""}`
             : undefined
         }
         aria-busy={deleting || undefined}

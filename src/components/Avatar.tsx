@@ -223,11 +223,6 @@ export function resolveBotAvatarOutcome(params: {
   return "flatImage";
 }
 
-export function drawsFace(bot: BotAvatarProps["bot"]): boolean {
-  const profile = botAvatarProfile(bot);
-  return resolveBotAvatarOutcome({ avatarCrop: profile.avatarCrop, hasUrl: Boolean(profile.avatarUrl), imageFailed: false }) !== "flatImage";
-}
-
 export function BotAvatar({ bot, size = 44, label, ...mascotProps }: BotAvatarProps) {
   const profile = botAvatarProfile(bot);
   const [imageFailed, setImageFailed] = useState(false);

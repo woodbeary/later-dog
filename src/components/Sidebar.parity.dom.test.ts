@@ -9,7 +9,7 @@ import { workLine } from "@/lib/work-line";
 
 vi.mock("./DesktopCapabilities", () => ({ useDesktopCapabilities: () => ({}) }));
 
-const { BotListItem, botRowProps } = await import("./Sidebar");
+const { BotListItem, botRowProps, PinnedBotCircle } = await import("./Sidebar");
 const { setLocale, t } = await import("@/lib/i18n");
 
 const dog = (patch: Partial<Bot> & { step?: unknown } = {}): Bot => ({
@@ -50,38 +50,91 @@ const dots = (row: HTMLElement) => [...row.querySelectorAll<HTMLElement>("[data-
 const step = { id: "run-9:tool-3", kind: "running", startedAt: 1, lastActivityAt: 2 } as const;
 
 describe("a dog's row in the sidebar", () => {
-  it("says the working dog's step in the same words as its chat line", () => {
-    const row = draw(dog({ busy: true, activity: "working", step }));
+  const asked = [{ id: "u1", role: "user", kind: "text", text: "Plan the spring menu", at: 1 }] as Bot["messages"];
+  const state = (row: HTMLElement) => row.querySelector<HTMLElement>("[data-row-state]")?.textContent ?? null;
+
+  it("keeps the last message under a working dog, says Working beside its name, and speaks the step its chat line says", () => {
+    const row = draw(dog({ busy: true, activity: "working", step, messages: asked }));
     const chatLine = workLine({ working: true, step, sideJobs: 0, now: 2 });
     expect(chatLine?.kind === "step" && chatLine.phrase).toBe("Running a command");
-    expect(preview(row).textContent).toBe("Running a command");
+    expect(preview(row).textContent).toBe("Plan the spring menu");
+    expect(state(row)).toBe("Working…");
     expect(row.getAttribute("aria-label")).toBe("Juniper · Running a command");
-    for (const [kind, words] of [["reading", "Reading files"], ["editing", "Editing files"], ["web", "Searching the web"], ["replying", "Typing"]] as const) {
+    for (const [kind, words] of [["reading", "Reading files"], ["editing", "Editing files"], ["web", "Searching the web"], ["replying", "Typing"], ["thinking", "Thinking"]] as const) {
       const other = { ...step, id: `run-9:${kind}`, kind };
       const line = workLine({ working: true, step: other, sideJobs: 0, now: 2 });
       expect(line?.kind === "step" && line.phrase).toBe(words);
-      expect(preview(draw(dog({ busy: true, activity: "working", step: other }))).textContent).toBe(words);
+      root?.unmount();
+      host?.remove();
+      const drawn = draw(dog({ busy: true, activity: "working", step: other, messages: asked }));
+      expect(preview(drawn).textContent).toBe("Plan the spring menu");
+      expect(drawn.getAttribute("aria-label")).toBe(`Juniper · ${words}`);
     }
   });
 
-  it("lets a drawn face that is thinking say so on its own: the row shows its latest words, and the label still says it is thinking", () => {
-    const thinking = { id: "run-9:thinking:2", kind: "thinking", startedAt: 1, lastActivityAt: 2 } as const;
-    const asked = [{ id: "u1", role: "user", kind: "text", text: "Plan the spring menu", at: 1 }] as Bot["messages"];
-    const resting = preview(draw(dog({ messages: asked }))).textContent;
-    const row = draw(dog({ busy: true, activity: "working", step: thinking, messages: asked }));
-    expect(preview(row).textContent).toBe(resting);
-    expect(row.getAttribute("aria-label")).toBe("Juniper · Thinking");
-    const photo = draw(dog({ busy: true, activity: "working", step: thinking, messages: asked, avatarUrl: "/api/attachments/juniper.png", avatarCrop: "circle" } as Partial<Bot>));
-    expect(preview(photo).textContent).toBe("Thinking");
-    const fresh = draw(dog({ busy: true, activity: "working", step: thinking }));
-    expect(preview(fresh).textContent).toBe("Thinking");
+  it("keeps the last message while an idle dog has a command running", () => {
+    const said = [{ id: "m1", role: "bot", kind: "text", text: "The export is started.", at: 1 }] as Bot["messages"];
+    const row = draw(dog({ messages: said, work: { kind: "running", computerJobs: 1, computerBackground: 1 } }));
+    expect(preview(row).textContent).toBe("The export is started.");
+    expect(state(row)).toBe("Running");
+    expect(row.getAttribute("aria-label")).toBe("Juniper · A command is running in the background on its computer");
+    expect(dots(row).map((dot) => dot.dataset.rowDot)).toEqual(["working"]);
+  });
+
+  it("shows what the home says the open chat last said, over an older or missing row", () => {
+    const tasks = [{ threadId: "thread-juniper", title: "Chat", createdAt: 1, said: { at: 5, role: "bot" as const, text: "**Sent** the invite." } }];
+    expect(preview(draw(dog({ tasks }))).textContent).toBe("Sent the invite.");
+    const notice = [{ id: "n1", role: "bot", kind: "activity", at: 9, tool: { name: "notice: a side job stopped", ok: true } }] as Bot["messages"];
+    expect(preview(draw(dog({ tasks, messages: notice }))).textContent).toBe("Sent the invite.");
+    const sending = [{ id: "optimistic-s1", sendId: "s1", role: "user", kind: "text", text: "Now draft the reply", at: 11 }] as Bot["messages"];
+    expect(preview(draw(dog({ tasks, messages: sending }))).textContent).toBe("Now draft the reply");
+  });
+
+  it("shows a newer message or failure before the home has said it, and keeps what was said over a tool row", () => {
+    const tasks = [{ threadId: "thread-juniper", title: "Chat", createdAt: 1, said: { at: 5, role: "user" as const, text: "Deploy it" } }];
+    const shows = (...messages: unknown[]) => {
+      root?.unmount();
+      host?.remove();
+      return preview(draw(dog({ tasks, messages: messages as Bot["messages"] }))).textContent;
+    };
+    expect(shows({ id: "u2", sendId: "s2", role: "user", kind: "text", text: "And the docs", at: 9 })).toBe("And the docs");
+    expect(shows({ id: "b2", role: "bot", kind: "text", text: "Deployed.", at: 9 })).toBe("Deployed.");
+    expect(shows({ id: "f1", role: "bot", kind: "activity", at: 9, tool: { name: "error: Not signed in to the engine", ok: false } })).toBe("Not signed in to the engine");
+    const answered = { id: "q1", role: "bot", kind: "options", at: 9, card: { title: "Approval needed", subtitle: "", options: [], requestId: "r1", tool: "Bash", answered: "allow", answerScope: "once" } };
+    expect(shows(answered)).toBe("Allowed once");
+    const step = { id: "a1", role: "bot", kind: "activity", at: 12, tool: { name: "notice: a side job stopped", ok: true } };
+    expect(shows(answered, step)).toBe("Deploy it");
+  });
+
+  it("writes the state word under a pinned dog, with the unread mark beside the working one", () => {
+    host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+    const bot = dog({ busy: true, activity: "working", step, unread: true, pinned: true });
+    flushSync(() => root!.render(createElement(PinnedBotCircle, botRowProps(initialState, vi.fn(), bot, { density: "comfortable", onMenu: vi.fn() }))));
+    const pin = host.querySelector<HTMLElement>("[data-sidebar-bot-row]")!;
+    expect(state(pin)).toBe("Working…");
+    expect(dots(pin).map((dot) => dot.dataset.rowDot)).toEqual(["working", "unread"]);
   });
 
   it("shows one green dot on the face for a working dog, and no animated dots", () => {
-    const row = draw(dog({ busy: true, activity: "working", step, unread: true }));
+    const row = draw(dog({ busy: true, activity: "working", step }));
     expect(dots(row).map((dot) => dot.dataset.rowDot)).toEqual(["working"]);
     expect(dots(row)[0]!.className).toContain("bg-working");
     expect(row.querySelector(".animate-status-pulse")).toBeNull();
+  });
+
+  it("shows both marks for a dog that is working and has something unread, and no unread mark while it asks", () => {
+    const row = draw(dog({ busy: true, activity: "working", step, unread: true }));
+    expect(dots(row).map((dot) => dot.dataset.rowDot)).toEqual(["working", "unread"]);
+    root?.unmount();
+    host?.remove();
+    const narrow = draw(dog({ busy: true, activity: "working", step, unread: true }), "icons");
+    expect(new Set(dots(narrow).map((dot) => dot.dataset.rowDot))).toEqual(new Set(["working", "unread"]));
+    root?.unmount();
+    host?.remove();
+    const asking = draw(dog({ activity: "waiting-on-you", unread: true }));
+    expect(dots(asking).map((dot) => dot.dataset.rowDot)).toEqual(["waiting"]);
   });
 
   it("puts the dog's ask under its name in amber, over two lines", () => {

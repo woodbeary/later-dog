@@ -9,6 +9,8 @@ import { afterAll, afterEach, beforeAll, expect, it } from "vitest";
 import { cloudPairingSignature } from "../cloud-home.ts";
 import { removeTempDir, waitForExit } from "../testing/cleanup.ts";
 import { leasePortBlock } from "../testing/ports.ts";
+import { openSse } from "../testing/sse.ts";
+import { commandWords } from "./computer-jobs.ts";
 import { runKey } from "./computer-runs.ts";
 
 const SERVER_DIR = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -188,7 +190,7 @@ async function wokenOnceAndRead(bot: { id: string; threadId: string }, marker: s
   await until(() => botNow(bot.id), (now) => now.work?.kind === "idle" && !now.busy, "the chat to settle", 45_000);
   await settle(3_000);
   const lines = await wakeLines(bot.threadId);
-  expect(lines.map((row) => row.tool.name)).toEqual([`recovery: ${name}'s command finished, so it is carrying on.`]);
+  expect(lines.map((row) => row.tool.name)).toEqual([expect.stringMatching(new RegExp(`^recovery: ${name}'s command “.+” finished, so it is carrying on\\.$`))]);
   expect(ledger()).toEqual([]);
 }
 
@@ -205,7 +207,13 @@ it("a job that outlives its turn keeps the chat running, then wakes the dog once
   const left = [{ id: ledger()[0]!.id, words: "sleep 8; echo first > first.txt", startedAt: after.work.computerSince }];
   expect(after.computerCommands).toEqual(left);
   expect(after.tasks[0].computerCommands).toEqual(left);
+  expect(after.unread).toBe(true);
+  const events = await openSse(`${base}/api/events`, { host: HOST, "x-forwarded-for": "203.0.113.9", "x-forwarded-proto": "https", origin: `https://${HOST}`, authorization: `Bearer ${token}` });
   await wokenOnceAndRead(bot, "first", "Scout");
+  events.close();
+  const seen = events.frames.filter((frame) => frame.kind === "bot" && frame.bot.id === bot.id);
+  expect(seen.length).toBeGreaterThan(0);
+  expect(seen.filter((frame) => !frame.bot.unread)).toEqual([]);
   const settled = await botNow(bot.id);
   expect(settled.computerCommands).toBeUndefined();
   expect(settled.tasks[0].computerCommands).toBeUndefined();
@@ -336,7 +344,7 @@ it("says in a line both apps show that a job ended without a result, and does no
   expect(await until(async () => alive(`${RUN_MARK}-lost`), Boolean, "the command to start", 10_000)).toBe(true);
   loseJob("lost");
   const rows = await until(() => wakeLines(bot.threadId), (found) => found.length > 0, "the line about the lost job", 30_000);
-  expect(rows.map((row) => row.tool.name)).toEqual(["notice: Rex lost's command on its computer ended without a result."]);
+  expect(rows.map((row) => row.tool.name)).toEqual([`notice: Rex lost's command “${commandWords(sleeper("lost"))}” on its computer ended without a result.`]);
   await until(() => botNow(bot.id), (state) => state.work?.kind === "idle" && !state.busy, "the chat to settle", 30_000);
   await settle(3_000);
   expect((await wakeLines(bot.threadId)).length).toBe(1);
@@ -361,7 +369,7 @@ it("a computer that restarts under a job wakes the dog once, which is told the c
   } finally {
     machine.state = "running";
   }
-  const line = "recovery: Rex restart's computer restarted during its command, so it is carrying on.";
+  const line = `recovery: Rex restart's computer restarted during its command “${commandWords(sleeper("restart"))}”, so it is carrying on.`;
   await until(() => wakeLines(bot.threadId), (found) => found.length > 0, "the wake line", 45_000);
   const read = await until(async () => (await messages(bot.threadId)).filter((row) => row.tool?.name === "mcp__agents__run_on_computer" && row.tool.input.includes(id)),
     (found) => typeof found[0]?.tool.output === "string", "the woken dog to read the run", 45_000);
