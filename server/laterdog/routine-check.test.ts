@@ -330,7 +330,19 @@ describe("a routine with a check", () => {
     await second.routines.tick();
     expect(again).not.toHaveBeenCalled();
     expect(second.prompts[0]).toContain("seen once");
+    second.routines.handleRuntimeEvent({ eventId: "done", provider: "fake", threadId: "thread", createdAt: new Date().toISOString(), type: "turn.completed", ok: true });
     expect(readFileSync(first.file, "utf8")).not.toContain("seen once");
+  });
+
+  it("gives a run a restart cut off the output its check already found", async () => {
+    const first = manager([{ kind: "news", output: "seen once" }]);
+    first.routines.runNow(first.routines.create(input()).id);
+    await settled();
+    const again = vi.fn(async (): Promise<RoutineCheckResult> => ({ kind: "quiet" }));
+    const second = manager([], { file: first.file, runCheck: again });
+    await second.routines.tick();
+    expect(again).not.toHaveBeenCalled();
+    expect(second.prompts[0]).toContain("seen once");
   });
 
   it("queues the next scheduled run while a check is still going", async () => {

@@ -889,6 +889,44 @@ describe("RoutineManager", () => {
     expect(new RoutineManager(asking.h.options).listRuns()).toMatchObject([{ status: "failed" }]);
   });
 
+  it("still counts a resumed run's earlier messages as the routine's own", async () => {
+    const { h, at } = await cutOffRun();
+    h.setNow(at + 60_000);
+    const afterRestart = new RoutineManager(h.options);
+    await afterRestart.tick();
+    expect(afterRestart.runDuring("thread-1", at + 1_000)).toMatchObject({ status: "running" });
+  });
+
+  it("carries on a run cut inside its time window after the window has closed", async () => {
+    const h = harness();
+    const at = new Date(2026, 7, 17, 17, 30).getTime();
+    h.manager.create({
+      name: "Inbox sweep", prompt: "Sweep", botId: "dog-1",
+      schedule: { type: "interval", everyMinutes: 60, anchorAt: at, window: { start: "09:00", end: "18:00" } },
+    });
+    h.setNow(at);
+    await h.manager.tick();
+    h.setNow(at + 35 * 60_000);
+
+    const afterRestart = new RoutineManager(h.options);
+    await afterRestart.tick();
+    expect(h.started).toHaveLength(2);
+    expect(h.started[1]!.threadId).toBe("thread-1");
+  });
+
+  it("gives up on a resumed run that a busy dog kept waiting past six hours", async () => {
+    const { h, at } = await cutOffRun();
+    h.setNow(at + 60_000);
+    h.setBot("busy");
+    const afterRestart = new RoutineManager(h.options);
+    await afterRestart.tick();
+    h.setNow(at + ROUTINE_RESUME_MAX_AGE_MS + 1);
+    h.setBot("ready");
+    await afterRestart.tick();
+    expect(h.started).toHaveLength(1);
+    expect(afterRestart.listRuns()).toMatchObject([{ status: "failed", error: "later.dog restarted while this routine was running" }]);
+  });
+
   it("persists definitions separately from permanent run receipts", async () => {
     const h = harness();
     const routine = h.manager.create({
