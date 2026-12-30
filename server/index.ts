@@ -5909,7 +5909,7 @@ async function holdingThread<T>(botId: string, threadId: string, work: () => Pro
 
 async function routineWakeSkipped(botId: string, threadId: string, runId: string, trigger: "schedule" | "manual" | "webhook", prompt: string): Promise<boolean> {
   const run = routines?.findRun(runId);
-  if (!run) return false;
+  if (!run || run.interruptedAt !== undefined) return false;
   const previous = routines!.listRuns()
     .filter((other) => other.routineId === run.routineId && other.id !== runId && other.finishedAt !== undefined)
     .sort((a, b) => b.finishedAt! - a.finishedAt!)[0];

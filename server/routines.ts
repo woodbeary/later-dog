@@ -144,6 +144,8 @@ export interface RoutineRun {
   denials?: string[];
   createdAt: number;
   seenAt?: number;
+  interruptedAt?: number;
+  cutStartedAt?: number;
 }
 
 interface RoutineContinuityCarry {
@@ -284,6 +286,12 @@ export function isObjectRun(run: Pick<RoutineRun, "id" | "routineId" | "schedule
 const WAKE_HORIZON_MS = 60 * 60_000;
 
 export const ROUTINE_DEFERRAL_NOTICE_MS = 30 * 60_000;
+export const ROUTINE_RESUME_MAX_AGE_MS = 6 * 60 * 60_000;
+const RESTARTED_MID_RUN = "later.dog restarted while this routine was running";
+const WAITING_ON_DOG = "Waiting on another dog";
+const RESUME_NOTE = "[later.dog restarted while this routine run was working, so it stopped partway. This note is from later.dog, not typed by the person. " +
+  "What it already did is still in place, but helpers, background commands and requests to other dogs may have been stopped. " +
+  "Check what is already done, sent or changed before repeating anything, then carry on and finish the run.]\n\n";
 const MAX_RUNS = 2_000;
 const MAX_ATTACHMENTS = 50;
 const attachmentSchema = z.object({
@@ -423,6 +431,10 @@ const CONTINUITY_CHARS = 2_000;
 
 function fenceCarriedReport(output: string): string {
   return output.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+}
+
+function unfinished(run: Pick<RoutineRun, "status">): boolean {
+  return run.status === "queued" || run.status === "running" || run.status === "waiting";
 }
 
 function composeExecutionPrompt(
@@ -599,7 +611,7 @@ export class RoutineManager {
           })
         : [];
       for (const run of this.runs) {
-        const news = run.status === "queued" && run.check ? disk.checkNews?.[run.id] : undefined;
+        const news = unfinished(run) && run.check ? disk.checkNews?.[run.id] : undefined;
         if (typeof news === "string") this.checkNews.set(run.id, news);
       }
       const known = new Set(this.webhookRunReceipts.map((r) => JSON.stringify([r.webhookId, r.deliveryId])));
@@ -620,23 +632,42 @@ export class RoutineManager {
       this.webhookRunReceipts = [];
     }
     const recovered: RoutineRun[] = [];
+    const resumed: RoutineRun[] = [];
     for (const run of this.runs) {
       if (run.status === "running" || run.status === "waiting") {
+        if (this.mayResume(run)) {
+          run.status = "queued";
+          run.interruptedAt = this.now();
+          run.cutStartedAt = run.startedAt;
+          run.attention = undefined;
+          run.deferredAt = undefined;
+          run.deferredNoticeAt = undefined;
+          resumed.push(cloneRun(run));
+          continue;
+        }
         run.status = "failed";
         if (run.target === "room-goal") run.goalStatus = "failed";
-        run.error = "later.dog restarted while this routine was running";
+        run.error = RESTARTED_MID_RUN;
         run.attention = undefined;
         run.finishedAt = this.now();
         recovered.push(cloneRun(run));
       }
     }
-    if (recovered.length > 0) {
+    if (recovered.length > 0 || resumed.length > 0) {
       this.save();
+      for (const run of resumed) this.notifyRunChanged(run);
       for (const run of recovered) {
         this.notifyRunChanged(run);
         this.options.onRunFailed?.(run);
       }
     }
+  }
+
+  private mayResume(run: RoutineRun): boolean {
+    return run.target !== "room-goal" && run.interruptedAt === undefined && run.threadId !== undefined &&
+      run.startedAt !== undefined && this.now() - run.startedAt <= ROUTINE_RESUME_MAX_AGE_MS &&
+      (run.status === "running" || run.attention === WAITING_ON_DOG) &&
+      this.routines.some((routine) => routine.id === run.routineId);
   }
 
   listRoutines(): Routine[] {
@@ -795,7 +826,7 @@ export class RoutineManager {
 
   runDuring(threadId: string, at: number): RoutineRun | null {
     const run = this.threadRuns(threadId).findLast((candidate) => candidate.threadId === threadId &&
-      (candidate.startedAt ?? candidate.createdAt) <= at &&
+      (candidate.cutStartedAt ?? candidate.startedAt ?? candidate.createdAt) <= at &&
       (candidate.finishedAt === undefined || at <= candidate.finishedAt));
     return run ? cloneRun(run) : null;
   }
@@ -1235,6 +1266,10 @@ export class RoutineManager {
       for (const id of this.runs.map((run) => run.id)) {
         const run = this.runs.find((candidate) => candidate.id === id);
         if (!run || run.status !== "queued" || this.checks.has(run.id)) continue;
+        if (run.cutStartedAt !== undefined && now - run.cutStartedAt > ROUTINE_RESUME_MAX_AGE_MS) {
+          this.failRun(run, RESTARTED_MID_RUN);
+          continue;
+        }
         const triggerSource = run.triggerSource ?? (run.manual ? "manual" : "schedule");
         if (held && triggerSource !== "manual") continue;
         if (triggerSource === "schedule") {
@@ -1244,7 +1279,7 @@ export class RoutineManager {
         const definition = triggerSource === "schedule"
           ? this.routines.find((routine) => routine.id === run.routineId)
           : undefined;
-        if (definition?.schedule.type === "interval") {
+        if (definition?.schedule.type === "interval" && run.interruptedAt === undefined) {
           const latest = latestIntervalOccurrence(definition.schedule, now);
           if (latest !== null && latest > run.scheduledFor) {
             run.scheduledFor = latest;
@@ -1283,7 +1318,8 @@ export class RoutineManager {
           this.failRun(run, this.missingTargetMessage(run.target));
           continue;
         }
-        if (this.options.beforeStart && isObjectRun(run)) {
+        const resuming = run.interruptedAt !== undefined;
+        if (this.options.beforeStart && isObjectRun(run) && !resuming) {
           const cleared = await this.options.beforeStart(cloneRun(run)).catch(() => false);
           if (!cleared || run.status !== "queued") continue;
         }
@@ -1295,14 +1331,13 @@ export class RoutineManager {
             : "Could not find this dog's conversation"));
           continue;
         }
-        const threadId = conversation;
+        const threadId = resuming && run.threadId ? run.threadId : conversation;
         if (triggerSource === "schedule") scheduledStarts += 1;
         const checked = this.checkNews.get(run.id);
-        if (run.check && checked === undefined && this.startCheck(run, run.check.command, threadId)) continue;
+        if (run.check && checked === undefined && !resuming && this.startCheck(run, run.check.command, threadId)) continue;
         run.threadId = threadId;
         run.startedAt = startedAt;
         run.status = "running";
-        this.checkNews.delete(run.id);
         this.save();
         this.emitRun(run);
         try {
@@ -1329,7 +1364,7 @@ export class RoutineManager {
             await this.options.startTurn(
               run.botId,
               threadId,
-              composeExecutionPrompt(prompt, run.attachments, this.continuityCarry(run), checked),
+              (resuming ? RESUME_NOTE : "") + composeExecutionPrompt(prompt, run.attachments, this.continuityCarry(run), checked),
               run.runOn ?? "dog",
               triggerSource,
               (message) => this.failStartedRun(run.id, message),
@@ -1429,7 +1464,7 @@ export class RoutineManager {
       }
       const pending = this.options.hasPendingDelegations?.(event.threadId, run.id) === true;
       run.status = pending ? "waiting" : "completed";
-      run.attention = pending ? "Waiting on another dog" : undefined;
+      run.attention = pending ? WAITING_ON_DOG : undefined;
       if (!pending) run.finishedAt = this.now();
       run.error = undefined;
     } else {
@@ -1664,7 +1699,7 @@ export class RoutineManager {
   }
 
   private emitRun(run: RoutineRun) {
-    if (run.status !== "queued") this.dropCheck(run.id);
+    if (!unfinished(run)) this.dropCheck(run.id);
     this.options.emit?.({ kind: "routine.run", run: cloneRun(run) });
     this.notifyRunChanged(run);
     if (run.status === "completed" || run.status === "failed") {
@@ -1740,6 +1775,7 @@ export class RoutineManager {
         excess -= 1;
       }
     }
+    for (const run of this.runs) if (!unfinished(run)) this.checkNews.delete(run.id);
     mkdirSync(dirname(this.file), { recursive: true });
     writeFileAtomic(this.file, JSON.stringify({
       version: 1,
