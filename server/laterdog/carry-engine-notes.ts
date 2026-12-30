@@ -23,8 +23,7 @@ export interface NotesDog {
   id: string;
   keepsMemory: boolean;
   folders: ReadonlyArray<string | null | undefined>;
-  roomNotes: boolean;
-  chats: readonly string[] | null;
+  chats: readonly string[];
 }
 
 export interface EngineNoteSources {
@@ -72,24 +71,17 @@ async function folderOwners(sources: EngineNoteSources) {
   for (const dog of sources.dogs) for (const folder of dog.folders) await claim(folder, dog.id);
   for (const folder of sources.sharedFolders) await claim(folder, NOBODY);
 
-  const dataSlugs = dataDirs.map(claudeProjectSlug);
-  const ownFolderOf = (slug: string) => sources.dogs.filter((dog) => {
-    const id = claudeProjectSlug(dog.id);
-    return dataSlugs.some((data) => slug.endsWith(`${data}-workspaces-${id}`) || slug.includes(`${data}-task-workspaces-${id}-`));
-  }).map((dog) => dog.id);
-  const mayCarry = (slug: string, dog: NotesDog) => dataSlugs.every((data) => {
-    const id = claudeProjectSlug(dog.id);
-    if (!dog.roomNotes && slug.endsWith(`${data}-workspaces-${id}`)) return false;
-    const chats = `${data}-task-workspaces-${id}-`;
-    return dog.chats === null || !slug.includes(chats) || dog.chats.some((chat) => slug.endsWith(`${chats}${claudeProjectSlug(chat)}`));
-  });
+  const dogFolders = dataDirs.map(claudeProjectSlug).flatMap((data) => [`${data}-workspaces-`, `${data}-task-workspaces-`]);
+  const ownChats = new Map(sources.dogs.flatMap((dog) => dog.chats.flatMap((chat) =>
+    dataDirs.map((data) => [claudeProjectSlug(join(data, "task-workspaces", dog.id, chat)), dog.id] as const))));
   const onlyDog = (slug: string) => {
-    const owners = new Set([...used.get(slug) ?? [], ...ownFolderOf(slug)]);
+    const chatOf = ownChats.get(slug);
+    if (!chatOf && dogFolders.some((prefix) => slug.startsWith(prefix))) return undefined;
+    const owners = new Set([...used.get(slug) ?? [], ...(chatOf ? [chatOf] : [])]);
     const [only] = owners;
-    const dog = owners.size === 1 ? sources.dogs.find((candidate) => candidate.id === only) : undefined;
-    return dog && mayCarry(slug, dog) ? dog.id : undefined;
+    return owners.size === 1 ? sources.dogs.find((dog) => dog.id === only)?.id : undefined;
   };
-  return { onlyDog, ownFolderOf };
+  return { onlyDog, isOwnChat: (slug: string) => ownChats.has(slug) };
 }
 
 async function markdown(dir: string, under = ""): Promise<Note[]> {
@@ -121,7 +113,7 @@ async function distinct(folders: readonly string[]): Promise<string[]> {
 }
 
 async function oldNotes(sources: EngineNoteSources): Promise<Map<string, Map<Engine, Note[]>>> {
-  const { onlyDog, ownFolderOf } = await folderOwners(sources);
+  const { onlyDog, isOwnChat } = await folderOwners(sources);
   const added = (await subfolders(join(sources.dataDir, "providers"))).map((name) => join(sources.dataDir, "providers", name));
   const found = new Map<string, Map<Engine, Note[]>>();
   const give = (botId: string, engine: Engine, notes: Note[]) => {
@@ -146,7 +138,7 @@ async function oldNotes(sources: EngineNoteSources): Promise<Map<string, Map<Eng
         if (!cwd) continue;
         const slug = claudeProjectSlug(cwd);
         const botId = onlyDog(slug);
-        if (botId && ownFolderOf(slug).includes(botId)) give(botId, "Codex", [note]);
+        if (botId && isOwnChat(slug)) give(botId, "Codex", [note]);
       }
     }
   }

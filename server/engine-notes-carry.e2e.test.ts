@@ -36,12 +36,14 @@ it("gives a dog the notes Claude already kept for it, after an upgrade", async (
     const scout = (await api("/api/bots", { name: "Scout" })).bot;
     const other = (await api("/api/bots", { name: "Other" })).bot;
     const guard = (await api("/api/bots", { name: "Guard" })).bot;
-    await api("/api/groups", { memberIds: [scout.id, guard.id], name: "Back office", setup: { bulletin: "", defaultResponder: { kind: "everyone" } } });
+    const room = (await api("/api/groups", { memberIds: [scout.id, guard.id], name: "Back office", setup: { bulletin: "", defaultResponder: { kind: "everyone" } } })).group;
     await api(`/api/bots/${guard.id}`, { visibility: "admins" }, "PATCH");
     const busy = async () => (await api("/api/bots")).bots.find((bot: any) => bot.id === scout.id).busy;
     await runControlLaterDog(["send", "--bot", scout.id, "--text", "before the upgrade", "--url", url]);
     await expect.poll(() => existsSync(dump), { timeout: 30_000, interval: 200 }).toBe(true);
     await expect.poll(busy, { timeout: 30_000, interval: 200 }).toBe(false);
+    await api(`/api/groups/${room.id}`, undefined, "DELETE");
+    await api(`/api/bots/${guard.id}`, undefined, "DELETE");
     await waitForExit(fixture.child, { signal: "SIGTERM" });
     const seed = (note: string, ...at: string[]) => {
       const workspace = join(realpathSync(dataDir), ...at);
@@ -50,11 +52,10 @@ it("gives a dog the notes Claude already kept for it, after an upgrade", async (
       writeFileSync(file, note);
       return file;
     };
-    const chat = (botId: string) => ["task-workspaces", botId, "0f0f0f0f-0000-4000-8000-000000000001"];
-    const original = seed("- The bakery order code is PLUMTART-77\n", ...chat(scout.id));
-    seed("- The florist order code is FIGCAKE-12\n", ...chat(other.id));
+    const chat = (bot: { id: string; threadId: string }) => ["task-workspaces", bot.id, bot.threadId];
+    const original = seed("- The bakery order code is PLUMTART-77\n", ...chat(scout));
+    seed("- The florist order code is FIGCAKE-12\n", ...chat(other));
     seed("- The back office code is QUINCE-31\n", "workspaces", scout.id);
-    seed("- The guard's room code is MEDLAR-44\n", "workspaces", guard.id);
     rmSync(join(dataDir, "engine-notes-carried.json"), { force: true });
 
     rmSync(dump, { force: true });
@@ -63,14 +64,14 @@ it("gives a dog the notes Claude already kept for it, after an upgrade", async (
     await expect.poll(() => existsSync(dump), { timeout: 30_000, interval: 200 }).toBe(true);
     await expect.poll(() => readFileSync(dump, "utf8"), { timeout: 10_000, interval: 200 }).toContain("PLUMTART-77");
     expect(readFileSync(dump, "utf8")).toContain("The full notes are in memory/claude-notes.md.");
-    expect(readFileSync(dump, "utf8")).not.toContain("FIGCAKE-12");
+    expect(readFileSync(dump, "utf8")).not.toMatch(/FIGCAKE-12|QUINCE-31/);
     const remembered = (botId: string) => {
       const read = (dir: string): string => readdirSync(dir, { withFileTypes: true })
         .map((entry) => entry.isDirectory() ? read(join(dir, entry.name)) : readFileSync(join(dir, entry.name), "utf8")).join("\n");
       return read(join(dataDir, "workspaces", botId));
     };
     expect(remembered(scout.id)).not.toContain("QUINCE-31");
-    expect(remembered(guard.id)).toContain("MEDLAR-44");
+    expect(remembered(other.id)).toContain("FIGCAKE-12");
     expect(readFileSync(join(dataDir, "workspaces", other.id, "MEMORY.md"), "utf8")).not.toContain("PLUMTART-77");
     expect(readFileSync(original, "utf8")).toBe("- The bakery order code is PLUMTART-77\n");
   } finally {

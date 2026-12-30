@@ -801,3 +801,45 @@ it("carries old engine notes only from conversations only the owner has written 
   expect(read(ws(bot))).toContain("OWNER-CHAT-NOTE");
   expect(read(ws(bot))).not.toMatch(/GUEST-CHAT-NOTE|ROOM-NOTE/);
 }, 60_000);
+
+it("takes no old notes from a deleted guest's room or from a guest's routine chat", async () => {
+  const bot = await newBot("Cleared", "done");
+  const mine = await newThread(bot);
+  const theirs = await newThread(bot, owner, "Old routine");
+  await say(owner, bot, "Start the old routine chat.", theirs);
+  await settled(theirs);
+  const room = (await api("POST", "/api/groups", { token: owner, body: { memberIds: [bot.id], name: "Guest room", setup: { bulletin: "", defaultResponder: { kind: "everyone" } } } })).body.group as { id: string; threadId: string };
+  const routine = (await api("POST", "/api/routines", { token: owner, body: {
+    name: "Guest's routine", prompt: "Summarize the news.", botId: bot.id, enabled: false,
+    schedule: { type: "interval", everyMinutes: 60, anchorAt: Date.now() + 3_600_000 } } })).body.routine as { id: string };
+  expect((await api("DELETE", `/api/groups/${room.id}`, { token: owner })).status).toBe(200);
+  for (const proxy of proxies.splice(0)) proxy.kill();
+  await waitForExit(child, { signal: "SIGTERM" });
+  markLeftBehind(join(home, ".laterdog"), { threadIds: [room.threadId], routineIds: [routine.id] });
+  const saved = new DatabaseSync(join(home, ".laterdog", "messages.db"));
+  const previous = saved.prepare("SELECT active_leaf_id AS id FROM thread_state WHERE thread_id = ?").get(theirs) as { id: string };
+  const ran = { id: randomUUID(), role: "bot", kind: "routine.run", text: "Guest's routine", at: Date.now(), parentId: previous.id,
+    routineRun: { runId: randomUUID(), routineId: routine.id, routineName: "Guest's routine", status: "completed" } };
+  saved.prepare("INSERT INTO messages (thread_id, id, at, role, kind, text, json) VALUES (?, ?, ?, ?, ?, ?, ?)")
+    .run(theirs, ran.id, ran.at, ran.role, ran.kind, ran.text, JSON.stringify(ran));
+  saved.prepare("UPDATE thread_state SET active_leaf_id = ? WHERE thread_id = ?").run(ran.id, theirs);
+  saved.close();
+  const seed = (note: string, ...at: string[]) => {
+    const cwd = join(realpathSync(home), ...at);
+    mkdirSync(cwd, { recursive: true });
+    const file = join(home, ".claude", "projects", cwd.replace(/[^a-zA-Z0-9]/g, "-"), "memory", `${note}.md`);
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, note);
+  };
+  seed("OWNER-CHAT-NOTE", ".laterdog", "task-workspaces", bot.id, mine);
+  seed("DELETED-ROOM-NOTE", ".laterdog", "workspaces", bot.id);
+  seed("DELETED-ROOM-CHAT-NOTE", ".laterdog", "task-workspaces", bot.id, room.threadId);
+  seed("GUEST-ROUTINE-NOTE", ".laterdog", "task-workspaces", bot.id, theirs);
+  rmSync(join(home, ".laterdog", "engine-notes-carried.json"), { force: true });
+  await boot();
+  macAway = true;
+  const read = (dir: string): string => readdirSync(dir, { withFileTypes: true })
+    .map((entry) => entry.isDirectory() ? read(join(dir, entry.name)) : readFileSync(join(dir, entry.name), "utf8")).join("\n");
+  expect(read(ws(bot))).toContain("OWNER-CHAT-NOTE");
+  expect(read(ws(bot))).not.toMatch(/DELETED-ROOM|GUEST-ROUTINE/);
+}, 60_000);

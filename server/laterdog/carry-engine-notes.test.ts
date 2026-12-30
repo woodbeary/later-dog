@@ -28,8 +28,12 @@ const folder = (...parts: string[]) => {
 };
 const notesDir = (cwd: string) => join(root, "claude", "projects", claudeProjectSlug(cwd), "memory");
 const note = (cwd: string, text: string, name = "MEMORY.md") => write(join(notesDir(cwd), name), text);
-const chatFolder = (dog: NotesDog) => join(DATA_DIR, "task-workspaces", dog.id, randomUUID());
-const newDog = (folders: string[] = [], keepsMemory = true): NotesDog => ({ id: randomUUID(), keepsMemory, folders, roomNotes: true, chats: null });
+const newDog = (folders: string[] = [], keepsMemory = true) => ({ id: randomUUID(), keepsMemory, folders, chats: [] as string[] });
+const chatFolder = (dog: ReturnType<typeof newDog>) => {
+  const chat = randomUUID();
+  dog.chats.push(chat);
+  return join(DATA_DIR, "task-workspaces", dog.id, chat);
+};
 const remembered = (dog: NotesDog): string => {
   const read = (dir: string): string => !existsSync(dir) ? "" : readdirSync(dir, { withFileTypes: true })
     .map((entry) => entry.isDirectory() ? read(join(dir, entry.name)) : readFileSync(join(dir, entry.name), "utf8")).join("\n");
@@ -74,8 +78,7 @@ it("gives a dog only the notes of folders it alone has worked in", async () => {
   for (const kept of ["scout-chat", "scout-topic", "own-project", "solo-repo"]) expect(mine).toContain(kept);
   for (const kept of ["other-", "shared-", "room-project", "person-home"]) expect(mine).not.toContain(kept);
   expect(remembered(other)).toContain("other-chat");
-  expect(remembered(other)).toContain("other-room");
-  expect(remembered(other)).not.toMatch(/scout-|own-project|shared-|solo-repo/);
+  expect(remembered(other)).not.toMatch(/scout-|own-project|shared-|solo-repo|other-room/);
   expect(readFileSync(join(workspaceDir(scout.id), "MEMORY.md"), "utf8")).toContain("- scout-chat");
   for (const file of originals) expect(existsSync(file)).toBe(true);
 });
@@ -113,21 +116,22 @@ it("copies a Codex chat summary only from a dog's own folder, never the merged n
   expect(remembered(scout)).not.toMatch(/codex-project|codex-merged/);
 });
 
-it("leaves notes from rooms and chats the dog may not save from", async () => {
-  const owners = randomUUID();
-  const guests = randomUUID();
-  const scout: NotesDog = { ...newDog(), roomNotes: false, chats: [owners] };
-  const chat = (threadId: string) => join(DATA_DIR, "task-workspaces", scout.id, threadId);
+it("takes nothing from the folder group chats run in, or from a chat that is not one of the dog's own", async () => {
+  const scout = newDog();
   const rooms = join(DATA_DIR, "workspaces", scout.id);
+  scout.folders.push(rooms);
+  const gone = join(DATA_DIR, "task-workspaces", scout.id, randomUUID());
+  scout.folders.push(gone);
+  note(chatFolder(scout), "- own-chat");
   note(rooms, "- room-turn");
-  note(chat(owners), "- owners-chat");
-  note(chat(guests), "- guests-chat");
-  for (const [name, cwd] of [["room", rooms], ["guest", chat(guests)]]) {
+  note(join(rooms, "project"), "- room-subfolder");
+  note(gone, "- unlisted-chat");
+  for (const [name, cwd] of [["room", rooms], ["unlisted", gone]] as const) {
     write(join(root, "codex", "memories", "rollout_summaries", `${name}.md`), `thread_id: ${randomUUID()}\ncwd: ${cwd}\n\n- ${name}-summary`);
   }
 
   await carry([scout]);
 
-  expect(remembered(scout)).toContain("owners-chat");
-  expect(remembered(scout)).not.toMatch(/room-turn|guests-chat|-summary/);
+  expect(remembered(scout)).toContain("own-chat");
+  expect(remembered(scout)).not.toMatch(/room-|unlisted-/);
 });

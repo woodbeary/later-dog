@@ -9720,20 +9720,16 @@ async function carryOldEngineNotes(): Promise<void> {
       if (home) codexHomes.push(home);
     }
   }
-  const audiences = [...store.bots.map((bot) => bot.visibility), ...store.groups.map((group) => group.audienceFloor)];
-  const roomsAreOwners = !CLOUD_HOME || store.groups.every((group) =>
-    [group.threadId, ...(group.tasks ?? []).map((task) => task.threadId)].every(cloudOwnerOnlyThread));
   const sharedFolders = store.groups.flatMap((group) => [group.cwd, group.pinnedCwd, ...(group.tasks ?? []).map((task) => task.pinnedCwd)]);
   const dogs = store.bots.map((bot) => {
     const tasks = store.tasks(bot.id);
-    const owners = CLOUD_HOME ? tasks.filter((task) => cloudOwnerOnlyThread(task.threadId)) : null;
-    if (owners) sharedFolders.push(...tasks.filter((task) => !owners.includes(task)).map((task) => task.cwd ?? bot.cwd));
+    const chats = CLOUD_HOME ? tasks.filter((task) => cloudOwnerOnlyThread(task.threadId)) : tasks;
+    sharedFolders.push(...tasks.filter((task) => !chats.includes(task)).map((task) => task.cwd ?? bot.cwd));
     return {
       id: bot.id,
       keepsMemory: bot.memoryEnabled !== false,
       folders: [bot.cwd, ...tasks.map((task) => task.cwd)],
-      roomNotes: roomsAreOwners && roomFeeds(audiences, bot.visibility),
-      chats: owners?.map((task) => task.threadId) ?? null,
+      chats: chats.map((task) => task.threadId),
     };
   });
   await carryEngineNotes({
