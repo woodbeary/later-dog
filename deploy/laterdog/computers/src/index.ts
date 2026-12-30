@@ -53,6 +53,7 @@ import { type ChatSource, PROVIDERS, type Provider, type Spend, allowanceTokens,
 import type { Tier } from "./gateway";
 import { ownerKey } from "./owner";
 import { placedObject } from "../../../../shared/placement";
+import { includesAi, OWN_KEY_REQUIRED } from "./own-key";
 
 export { DogComputer } from "./computer";
 export { ComputerRegistry } from "./registry";
@@ -82,6 +83,7 @@ declare global {
     TRIAL_AI_WORKERS_MODEL?: string;
     TRIAL_AI_ANTHROPIC_MODEL?: string;
     ANTHROPIC_FIRST?: string;
+    AI_FOR_FREE_KEYS?: string;
     TYPING_AI_MODEL?: string;
     OWNER_KEY_SHA256S?: string;
     POOL_IDLE_SECONDS?: string;
@@ -436,17 +438,18 @@ async function trialRequest(op: TrialOp, env: Env, caller: Caller): Promise<Resp
   for (const listed of await caller.registry.list()) await computer(env, listed.id).meter();
   const current = await trials(env).lookup(trial.id);
   if (!current) return apiError(NO_TRIAL, CHALLENGE);
-  return json({ trial: trialView(current), ...includedField(env), ...(squareConfigured(env) ? { planOffered: true } : {}), ...(plan ? { plan: planView(plan) } : {}) });
+  const tier = caller.keySha256 ? await trials(env).tierFor(caller.keySha256) : null;
+  return json({ trial: trialView(current), ...includedField(env, tier), ...(squareConfigured(env) ? { planOffered: true } : {}), ...(plan ? { plan: planView(plan) } : {}) });
 }
 
-function includedServices(env: Env): string[] {
+function includedServices(env: Env, tier: Tier | null): string[] {
   if (!env.AI) return [];
-  return ["decisions", "voice", "ai"];
+  return includesAi(env, tier) ? ["decisions", "voice", "ai"] : ["decisions"];
 }
 
-function includedField(env: Env): { included?: string[] } {
-  const included = includedServices(env);
-  return included.length ? { included } : {};
+function includedField(env: Env, tier: Tier | null): { included?: string[]; ownKeyRequired?: true } {
+  const included = includedServices(env, tier);
+  return { ...(included.length ? { included } : {}), ...(includesAi(env, tier) ? {} : { ownKeyRequired: true }) };
 }
 
 function planView(plan: PlanRow) {
@@ -571,7 +574,7 @@ async function startTrialFromApp(request: Request, env: Env): Promise<Response> 
     perNetwork: policy.perNetwork,
   });
   if (!activation.ok) return apiError(activation.refusal);
-  return json({ trial: trialView(activation.trial), ...includedField(env) }, activation.replayed ? 200 : 201);
+  return json({ trial: trialView(activation.trial), ...includedField(env, await trials(env).tierFor(claim)) }, activation.replayed ? 200 : 201);
 }
 
 export const HOME_GRANT_DAYS = 90;
@@ -727,6 +730,7 @@ async function decideRequest(request: Request, env: Env): Promise<Response> {
   if (!body.ok) return body.response;
   const parsed = decisionFrom(body.value);
   if (!parsed.ok) return apiError(parsed.refusal);
+  if (parsed.decision.images.length > 0 && !includesAi(env, await trials(env).tierFor(keySha256))) return apiError(OWN_KEY_REQUIRED);
   return await runDecision(env, keySha256, parsed.decision, ROOM_DECISIONS);
 }
 
@@ -1140,6 +1144,7 @@ async function chatRequestHandler(request: Request, env: Env, waitUntil: (work: 
 
 function includedLimits(env: Env, tier: Tier): Partial<Record<UsageKind, number>> | null {
   if (tier === "owner") return null;
+  if (!includesAi(env, tier)) return { decisions: DECISIONS_PER_DAY, screen_checks: SCREEN_CHECKS_PER_DAY };
   const full = tier !== "trial";
   const voice = elevenLabsFor(env, tier);
   return {
@@ -1250,7 +1255,7 @@ async function serve(request: Request, env: Env, via: Via, ctx?: ExecutionContex
         return await trialPageRequest(request, env, url);
       case "trial_offer":
         if (request.headers.has("origin")) return apiError(BROWSER_ORIGIN);
-        return json({ ...trialOffer(trialPolicy(env)), ...includedField(env), ...(squareConfigured(env) ? { planOffered: true } : {}) });
+        return json({ ...trialOffer(trialPolicy(env)), ...includedField(env, null), ...(squareConfigured(env) ? { planOffered: true } : {}) });
       case "decide":
         return await decideRequest(request, env);
       case "mcp":

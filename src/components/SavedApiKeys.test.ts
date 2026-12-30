@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setLocale } from "@/lib/i18n";
 import { BotEditorStore, type ConfigStatus, type InstanceInfo, type useStore } from "@/state/store";
-import { SavedApiKeys, savedKeyEngines } from "./SavedApiKeys";
+import { SavedApiKeys, keyEngines, savedKeyEngines } from "./SavedApiKeys";
 
 const engine = (instanceId: string, driverKind: string, overrides: Partial<InstanceInfo> = {}): InstanceInfo => ({
   instanceId, driverKind, displayName: instanceId, access: "api",
@@ -49,6 +49,24 @@ describe("saved API keys", () => {
       engine("xai", "grok"),
     ]);
     expect(listed.map((instance) => instance.instanceId)).toEqual(["openai", "proxy", "xai"]);
+  });
+
+  it("also offers OpenAI, Claude and xAI before a key is saved, so someone with only a key has a place to type it", async () => {
+    const missing = { snapshot: { state: "available", authenticated: false, version: "2.0.0" } } as const;
+    const instances = [
+      engine("claude", "claudeAgent", { access: "subscription" }),
+      engine("claudeApi", "claudeAgent", { ...missing, displayName: "Claude (API key)" }),
+      engine("openai", "openai-compat", { ...missing, displayName: "OpenAI" }),
+      engine("mistral", "mistral", missing),
+      engine("xaiApi", "grok", { displayName: "xAI" }),
+    ];
+    expect(keyEngines(instances).map((instance) => instance.instanceId)).toEqual(["xaiApi", "claudeApi", "openai"]);
+
+    await mount(keyEngines(instances));
+    expect(button("openai").textContent).toBe("Add key");
+    expect(button("xaiApi").textContent).toBe("Change key");
+    await act(async () => button("openai").click());
+    expect(host.querySelector('[data-saved-api-key="openai"] [data-engine-setup-key-field="openai"]')).not.toBeNull();
   });
 
   it("opens one key's own card at a time, to replace or clear that key", async () => {
