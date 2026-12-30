@@ -16,6 +16,7 @@ const ENDED_WORDS: Partial<Record<EndedComputerJob["end"]["how"], string>> = { f
 type Said = "ended" | RunStop;
 
 const restarted = (job: EndedComputerJob): boolean => job.end.restarted === true;
+const finishedCleanly = (job: EndedComputerJob): boolean => job.end.how === "finished" && !restarted(job);
 
 function said(job: EndedComputerJob): Said {
   return job.end.how === "overdue" ? job.end.stop ?? "gone" : "ended";
@@ -145,7 +146,8 @@ export interface JobWakeHost {
   dog(threadId: string): { botId: string; name: string } | null;
   free(botId: string, threadId: string): boolean;
   path(threadId: string): readonly WireMessage[];
-  handoffDone(threadId: string): boolean;
+  errandOver(job: EndedComputerJob): boolean;
+  turnErrand?(threadId: string): string | undefined;
   request(threadId: string): string | undefined;
   append(threadId: string, message: NewMessage): WireMessage;
   start(botId: string, threadId: string, prompt: string, requestMessageId: string, jobs: readonly string[]): Promise<unknown>;
@@ -180,11 +182,20 @@ export function createJobWake(jobs: ComputerJobs, host: JobWakeHost) {
     log(`job wake: ${threadId} not woken (${why}); keeps ${unsaid.map((job) => job.id).join(", ")} for its next turn`);
   };
 
+  const keepForNextTurn = (threadId: string, ending: readonly EndedComputerJob[]) => {
+    const unsaid = ending.filter((job) => !keptFor.has(job.id));
+    if (!unsaid.length) return;
+    for (const job of unsaid) keptFor.add(job.id);
+    log(`job wake: ${threadId} keeps ${unsaid.map((job) => job.id).join(", ")} for its next turn`);
+  };
+
   const steerIntoTurn = (threadId: string, botId: string, name: string, kept: readonly EndedComputerJob[]): boolean => {
     const turn = host.turn?.(threadId);
     if (!turn || !host.steer) return false;
     if (steering.has(threadId)) return true;
-    const fresh = kept.filter((job) => steeredIn.get(job.id) !== turn);
+    const errand = host.turnErrand?.(threadId);
+    const anothersErrand = (job: EndedComputerJob) => errand !== undefined && job.errandId !== errand && host.errandOver(job);
+    const fresh = kept.filter((job) => steeredIn.get(job.id) !== turn && !anothersErrand(job));
     if (!fresh.length) return true;
     const ids = fresh.map((job) => job.id);
     const read = () => {
@@ -227,38 +238,39 @@ export function createJobWake(jobs: ComputerJobs, host: JobWakeHost) {
         }
         const kept = all.filter((job) => whyNotWoken(job) === null);
         if (!kept.length) continue;
-        const notWokenButKept = (why: NotWoken) => {
-          const others = kept.filter((job) => !restarted(job));
+        const notWokenButKept = (why: NotWoken, ending: readonly EndedComputerJob[]) => {
+          const others = ending.filter((job) => !restarted(job));
           if (others.length) notWoken(threadId, dog.name, others, why);
-          holdUnwoken(threadId, dog.name, kept.filter(restarted), why);
+          holdUnwoken(threadId, dog.name, ending.filter(restarted), why);
         };
-        if (host.handoffDone(threadId)) { notWokenButKept("handoff"); continue; }
         if (steerIntoTurn(threadId, dog.botId, dog.name, kept)) continue;
-        if (!host.free(dog.botId, threadId)) continue;
+        const over = host.turn?.(threadId) ? [] : kept.filter((job) => host.errandOver(job));
+        keepForNextTurn(threadId, over.filter(finishedCleanly));
+        notWokenButKept("handoff", over.filter((job) => !finishedCleanly(job)));
+        const own = kept.filter((job) => !over.includes(job));
+        if (!own.length || !host.free(dog.botId, threadId)) continue;
         const path = host.path(threadId);
-        if (kept.every((job) => stale(job, at)) && !kept.some((job) => personWroteSince(path, job.end.at))) {
-          const fresh = kept.filter((job) => !keptFor.has(job.id));
-          for (const job of fresh) keptFor.add(job.id);
-          if (fresh.length) log(`job wake: ${threadId} keeps ${fresh.map((job) => job.id).join(", ")} for its next turn`);
+        if (own.every((job) => stale(job, at)) && !own.some((job) => personWroteSince(path, job.end.at))) {
+          keepForNextTurn(threadId, own);
           continue;
         }
-        const restartedAgain = kept.every(restarted) && wakesSincePerson(path, RESTARTED_WORDS) > 0;
-        if (restartedAgain || wakesSincePerson(path) >= WAKES_PER_MESSAGE) { notWokenButKept("bound"); continue; }
+        const restartedAgain = own.every(restarted) && wakesSincePerson(path, RESTARTED_WORDS) > 0;
+        if (restartedAgain || wakesSincePerson(path) >= WAKES_PER_MESSAGE) { notWokenButKept("bound", own); continue; }
         const request = host.request(threadId);
         starting.add(threadId);
         woken.push(threadId);
-        log(`job wake: ${threadId} carrying on after ${kept.map((job) => job.id).join(", ")}`);
-        void host.start(dog.botId, threadId, jobWakePrompt(kept), request ?? "", kept.map((job) => job.id)).then(() => {
-          for (const job of kept) keptFor.delete(job.id);
-          jobs.announced(kept.map((job) => job.id));
-          host.append(threadId, { role: "bot", kind: "activity", tool: { name: `recovery: ${jobWakeLine(dog.name, kept)}`, ok: true, pickup: "computer" } });
+        log(`job wake: ${threadId} carrying on after ${own.map((job) => job.id).join(", ")}`);
+        void host.start(dog.botId, threadId, jobWakePrompt(own), request ?? "", own.map((job) => job.id)).then(() => {
+          for (const job of own) keptFor.delete(job.id);
+          jobs.announced(own.map((job) => job.id));
+          host.append(threadId, { role: "bot", kind: "activity", tool: { name: `recovery: ${jobWakeLine(dog.name, own)}`, ok: true, pickup: "computer" } });
         }, (error: unknown) => {
           if (host.halted?.()) return;
           if (host.blocked(error)) {
             log(`job wake: ${threadId} waits for a free slot`);
             return;
           }
-          jobs.announced(kept.map((job) => job.id));
+          jobs.announced(own.map((job) => job.id));
           host.append(threadId, { role: "bot", kind: "activity", tool: { ...failedTurnTool(jobWakeFailedLine(dog.name)), pickup: "computer" } });
           log(`job wake: ${threadId} could not carry on: ${error instanceof Error ? error.message : String(error)}`);
         }).finally(() => starting.delete(threadId));

@@ -25,6 +25,7 @@ export interface ComputerRunRequest {
   maxWaitMs?: number;
   interrupted?: () => boolean;
   vault?: VaultItems;
+  errand?: () => string | undefined;
 }
 
 export interface ComputerRunDeps {
@@ -155,7 +156,8 @@ export async function handleComputerRun(request: ComputerRunRequest, deps: Compu
     if (!jobs) return;
     missedStop = jobs.stoppedSince(threadId!, calledAt);
     releases.push(jobs.hold(run.id));
-    jobs.started(job(run));
+    const errandId = request.errand?.();
+    jobs.started(errandId ? { ...job(run), errandId } : job(run));
   };
   try {
     let outcome = record ? completedRemoteRun(record) : null;

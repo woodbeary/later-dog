@@ -6,6 +6,7 @@ import { RoomHandoffs, ROOM_HANDOFF_LIMITS, type RoomHandoff, type RoomHandoffHo
 import type { HandoffRunResult } from "./laterdog/long-work.ts";
 import { UNANSWERED_TURN_FAILED } from "./laterdog/joined-requests.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
+import type { WireMessage } from "../shared/wire.ts";
 
 const addr = (id: string) => ({ groupId: id, threadId: `${id}-thread`, botId: `${id}-bot` });
 async function fixture(test: (engine: RoomHandoffs, hooks: RoomHandoffHooks, file: string) => Promise<void> | void, now: () => number = Date.now,
@@ -1111,6 +1112,32 @@ describe("long work for the owner's auto dogs", () => {
   }));
 });
 
+describe("the teammate request a restart cut off", () => {
+  const chief = { botId: "chief", threadId: "chief-chat" };
+  const lead = { botId: "lead", threadId: "lead-chat" };
+  const patch = { botId: "patch", threadId: "patch-chat" };
+  const scout = { botId: "scout", threadId: "scout-chat" };
+
+  it("says when its turn began, for one served in its own turn and not one given into another turn", () => fixture(async (engine, hooks, file) => {
+    hooks.run = () => new Promise(() => {});
+    hooks.busy = (node) => node.botId !== "lead";
+    const own = engine.enqueue(chief, "turn", undefined, lead, "build", "Build it").node;
+    const joined = engine.enqueue(chief, "turn", undefined, patch, "tag", "Tag it").node;
+    const waiting = engine.enqueue(chief, "turn", undefined, scout, "check", "Check it").node;
+    engine.joinRunning(joined.id, () => new Promise(() => {}));
+    engine.tick(); await flush();
+    expect([own.status, joined.status, waiting.status]).toEqual(["running", "running", "queued"]);
+    expect(engine.errandSince(lead.threadId)).toBeUndefined();
+    for (const long of [true, false]) {
+      writeFileSync(`${file}.${long}`, readFileSync(file));
+      const reloaded = new RoomHandoffs(`${file}.${long}`, { ...hooks, longWork: () => long });
+      reloaded.settleAfterRestart();
+      expect(reloaded.nodes.get(own.id)?.status).not.toBe("running");
+      expect([lead, patch, scout, chief].map((address) => reloaded.errandSince(address.threadId))).toEqual([own.startedAt, undefined, undefined, undefined]);
+    }
+  }));
+});
+
 describe("the chat whose own turn a restart cut", () => {
   const chief = { botId: "chief", threadId: "chief-chat" };
   const builder = { botId: "builder", threadId: "builder-chat" };
@@ -1633,4 +1660,86 @@ describe("room handoff limits saved while work runs", () => {
       expect(slow.endedBy).toBe("capped");
     }, () => nowMs);
   });
+});
+
+describe("helpers a restart stopped while a teammate's request was being served", () => {
+  const chief = { botId: "chief", threadId: "chief-chat" };
+  const lead = { botId: "lead", threadId: "lead-chat" };
+  const scout = { botId: "scout", threadId: "scout-chat" };
+  const long = (hooks: RoomHandoffHooks, more: Partial<RoomHandoffHooks> = {}): RoomHandoffHooks => ({ ...hooks, longWork: () => true, stopping: () => false, ...more });
+  const helper = (label: string, startedAt: number) => ({ label, startedAt });
+  const serving = async (engine: RoomHandoffs, hooks: RoomHandoffHooks) => {
+    hooks.run = () => new Promise(() => {});
+    const { node } = engine.enqueue(chief, "turn", undefined, lead, "build", "Build it");
+    engine.sourceSettled("turn", true);
+    engine.tick(); await flush();
+    return node;
+  };
+
+  it("keeps the ones started for the request on it, and hands back the person's own", () => fixture(async (engine, hooks, file) => {
+    const node = await serving(engine, hooks);
+    const started = node.startedAt!;
+    const helpersLost = vi.fn();
+    const restarted = new RoomHandoffs(file, long(hooks, { helpersLost }));
+    const others = restarted.keepCutHelpers(new Map([
+      [lead.threadId, [helper("Sort the mail", started - 1), helper("Count the boxes", started), helper("Read the log", started + 5)]],
+      [scout.threadId, [helper("Chart the sales", started + 5)]],
+    ]), () => []);
+    expect([...others]).toEqual([[lead.threadId, [helper("Sort the mail", started - 1)]], [scout.threadId, [helper("Chart the sales", started + 5)]]]);
+    expect(restarted.nodes.get(node.id)?.cutHelpers).toEqual(["Count the boxes", "Read the log"]);
+    expect(new RoomHandoffs(file, long(hooks)).nodes.get(node.id)?.cutHelpers).toEqual(["Count the boxes", "Read the log"]);
+    expect(helpersLost).not.toHaveBeenCalled();
+  }));
+
+  it("leaves the person every helper started once their message went into the request's turn", () => fixture(async (engine, hooks, file) => {
+    const node = await serving(engine, hooks);
+    const started = node.startedAt!;
+    const wrote = (at: number, more: Partial<WireMessage> = {}): WireMessage => ({ id: `row-${at}`, at, role: "user", kind: "text", text: "Sort the photos too.", ...more });
+    const rows = [wrote(started - 50), wrote(started + 2, { peerAsk: { botId: "chief", name: "Chief" } }), wrote(started + 10, { steered: true }), wrote(started + 30)];
+    const asked: string[] = [];
+    const restarted = new RoomHandoffs(file, long(hooks));
+    const others = restarted.keepCutHelpers(new Map([
+      [lead.threadId, [helper("Count the boxes", started + 5), helper("Sort the photos", started + 10), helper("Label the albums", started + 40)]],
+      [scout.threadId, [helper("Chart the sales", started + 5)]],
+    ]), (threadId) => { asked.push(threadId); return rows; });
+    expect([...others]).toEqual([[lead.threadId, [helper("Sort the photos", started + 10), helper("Label the albums", started + 40)]], [scout.threadId, [helper("Chart the sales", started + 5)]]]);
+    expect(restarted.nodes.get(node.id)?.cutHelpers).toEqual(["Count the boxes"]);
+    expect(asked).toEqual([lead.threadId]);
+  }));
+
+  it("gives them to the run that does the request again, and drops them once it ends", () => fixture(async (engine, hooks, file) => {
+    const node = await serving(engine, hooks);
+    const seen: Array<readonly string[] | undefined> = [];
+    const helpersLost = vi.fn();
+    const restarted = new RoomHandoffs(file, long(hooks, { helpersLost, run: async (n) => { if (n.id === node.id) seen.push(n.cutHelpers && [...n.cutHelpers]); return { ok: true, text: "done" }; } }));
+    restarted.keepCutHelpers(new Map([[lead.threadId, [helper("Count the boxes", node.startedAt!)]]]), () => []);
+    restarted.settleAfterRestart();
+    await settle(restarted);
+    expect(seen).toEqual([["Count the boxes"]]);
+    expect(restarted.nodes.get(node.id)).toMatchObject({ status: "completed" });
+    expect(restarted.nodes.get(node.id)?.cutHelpers).toBeUndefined();
+    expect(helpersLost).not.toHaveBeenCalled();
+  }));
+
+  it("says once that they are gone when the request is lost instead of done again", () => fixture(async (engine, hooks, file) => {
+    const node = await serving(engine, hooks);
+    const saved = readFileSync(file);
+    const endings: Array<[string, Partial<RoomHandoffHooks>]> = [
+      ["not long work", { longWork: () => false }],
+      ["its run fails", { run: async () => ({ ok: false, text: "no engine" }) }],
+      ["its run throws", { run: async () => { throw new Error("no engine"); } }],
+    ];
+    for (const [name, more] of endings) {
+      const copy = `${file}.${endings.findIndex(([other]) => other === name)}`;
+      writeFileSync(copy, saved);
+      const helpersLost = vi.fn();
+      const restarted = new RoomHandoffs(copy, long(hooks, { helpersLost, ...more }));
+      restarted.keepCutHelpers(new Map([[lead.threadId, [helper("Count the boxes", node.startedAt!)]]]), () => []);
+      restarted.settleAfterRestart();
+      await settle(restarted);
+      expect(restarted.nodes.get(node.id)?.status, name).toBe("failed");
+      expect(helpersLost.mock.calls.map(([told, labels]) => [told.id, labels]), name).toEqual([[node.id, ["Count the boxes"]]]);
+      expect(new RoomHandoffs(copy, long(hooks)).nodes.get(node.id)?.cutHelpers, name).toBeUndefined();
+    }
+  }));
 });

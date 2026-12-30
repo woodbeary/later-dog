@@ -16,12 +16,12 @@ function setup(over: Partial<JobWakeHost> = {}) {
   const path: WireMessage[] = [{ id: "user-1", role: "user", kind: "text", text: "Build it", at: "" } as unknown as WireMessage];
   const turns: Array<{ threadId: string; prompt: string; request: string }> = [];
   let free = true;
-  let handoffDone = false;
+  const overRequests = new Set<string>();
   const host: JobWakeHost = {
     dog: (threadId) => (threadId.startsWith("room") ? null : { botId: "scout", name: "Scout" }),
     free: () => free,
     path: () => path,
-    handoffDone: () => handoffDone,
+    errandOver: (ending) => overRequests.has(ending.id),
     request: () => "user-1",
     append: (_threadId, message) => { const row = { ...message, id: `m${path.length}`, at: "" } as unknown as WireMessage; path.push(row); return row; },
     start: async (_botId, threadId, prompt, request) => { turns.push({ threadId, prompt, request }); },
@@ -30,7 +30,7 @@ function setup(over: Partial<JobWakeHost> = {}) {
     ...over,
   };
   const lines = () => path.filter((row) => row.tool?.pickup === "computer").map((row) => row.tool!.name);
-  return { jobs, path, lines, turns, wake: createJobWake(jobs, host), busy: (value: boolean) => { free = !value; }, handoff: (value: boolean) => { handoffDone = value; } };
+  return { jobs, path, lines, turns, wake: createJobWake(jobs, host), busy: (value: boolean) => { free = !value; }, finishedRequest: (...ids: string[]) => { for (const id of ids) overRequests.add(id); } };
 }
 
 const ended = (jobs: ComputerJobs, id: string, how: How = "finished", threadId = "t1", at = NOW - 1_000, startedAt?: number) => {
@@ -149,13 +149,15 @@ describe("waking a dog when a job on its computer ends", () => {
     expect(lines()).toEqual([line]);
   });
 
-  it("does not wake a chat whose work for another dog is already done", async () => {
-    const { jobs, lines, turns, wake, handoff } = setup();
-    handoff(true);
+  it("keeps a clean ending of a finished teammate request with no turn and no line", async () => {
+    const { jobs, lines, turns, wake, finishedRequest } = setup();
+    finishedRequest("aaaa0001");
     ended(jobs, "aaaa0001");
     wake.deliver(); await flush();
+    wake.deliver(); await flush();
     expect(turns).toEqual([]);
-    expect(lines()).toEqual(["notice: Scout's command finished. Scout was not woken for it."]);
+    expect(lines()).toEqual([]);
+    expect(jobs.unannounced().map((ending) => ending.id)).toEqual(["aaaa0001"]);
   });
 
   const notStopped = "notice: Scout's command ran past 2 hours and later.dog could not stop it. later.dog is no longer watching it; it ends when Scout's computer next goes to sleep. Scout was not woken for it.";
@@ -358,22 +360,26 @@ describe("waking a dog when a job on its computer ends", () => {
     expect(jobs.unannounced().map((ending) => ending.id)).toEqual(["c0000004"]);
   });
 
-  it("keeps a cut-off ending while the teammate request is over, and hands it over at the next one", async () => {
-    const { jobs, lines, turns, wake, handoff } = setup();
-    handoff(true);
+  it("says a failed or cut-off ending of a finished teammate request, and wakes only for the other command", async () => {
+    const { jobs, lines, turns, wake, finishedRequest } = setup();
+    finishedRequest("c0000001", "c0000002", "c0000003");
     ended(jobs, "c0000001");
-    cutOff(jobs, "c0000002");
+    ended(jobs, "c0000002", "failed");
+    cutOff(jobs, "c0000003");
     for (let check = 0; check < 3; check += 1) { wake.deliver(); await flush(); }
     expect(turns).toHaveLength(0);
     expect(lines()).toEqual([
-      "notice: Scout's command finished. Scout was not woken for it.",
+      "notice: Scout's command failed. Scout was not woken for it.",
       "notice: Scout's computer restarted during its command. Scout was not woken for it.",
     ]);
-    expect(jobs.unannounced().map((ending) => ending.id)).toEqual(["c0000002"]);
-    handoff(false);
+    expect(jobs.unannounced().map((ending) => ending.id)).toEqual(["c0000001", "c0000003"]);
+    ended(jobs, "c0000004");
     expect(wake.deliver()).toEqual(["t1"]);
     await flush();
-    expect(turns[0]!.prompt).toContain('(run_id "c0000002")');
+    expect(turns[0]!.prompt).toContain('run_id "c0000004"');
+    expect(turns[0]!.prompt).not.toContain("c0000001");
+    expect(turns[0]!.prompt).not.toContain("c0000003");
+    expect(jobs.unannounced().map((ending) => ending.id)).toEqual(["c0000001", "c0000003"]);
   });
 
   it("still wakes for a command that finished after a restart wake, and tells the dog about a cut-off one in the same turn", async () => {

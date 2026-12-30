@@ -5,6 +5,7 @@ import {
   LONG_WORK_TURN_MINUTES, autoContinuedLine, endsSentWork, onePerTeammate, handoffRunNote, ownerAutoWork, ownersWork, roomHandoffResult, roomTurnMinutes,
   runsUnattended, stalledTurnOutcome, stoppedWorkLine, timedOutAgain, turnStallDetail,
 } from "./long-work.ts";
+import { STOPPED_HELPERS_NOTE, tellsToResumeHelpers } from "./resume-helpers.ts";
 
 const owner = { sharedWorkspace: false, guestDriven: false };
 
@@ -67,6 +68,17 @@ describe("timeouts are timeouts", () => {
     expect(handoffRunNote({ restarted: true, retried: true })).toContain("later.dog restarted");
     expect(handoffRunNote({ restarted: false })).toContain("later.dog restarted");
     expect(handoffRunNote({ cutMidTurn: true })).toContain("later.dog restarted");
+  });
+  it("names the helpers a restart stopped, and asks for the result without repeating what went out", () => {
+    const note = handoffRunNote({ restarted: true, retried: true, cutHelpers: ["Count the boxes", "Read\nthe  log"] });
+    expect(note).toContain('later.dog restarted while you were working on this and stopped the helpers it was using: "Count the boxes", "Read the log".');
+    expect(note).toContain(STOPPED_HELPERS_NOTE);
+    expect(note).toContain("Whoever asked has not received the result yet, so finish with it.");
+    expect(note).toContain("Do not repeat outside actions or messages already sent with a tool.");
+    expect(note).not.toMatch(/do not (reply|answer)/i);
+    expect(tellsToResumeHelpers(note)).toBe(true);
+    expect(handoffRunNote({ cutHelpers: ["Count the boxes"] })).toContain("Count the boxes");
+    expect(handoffRunNote({ cutHelpers: [] })).toBe("");
   });
   it("says why the watchdog stopped a turn", () => {
     const turn = { threadId: "t", botId: "b", startedAt: 0, lastEventAt: 0, waitingOnHuman: false, waitingOnComputer: false, waitingOnHelpers: false };

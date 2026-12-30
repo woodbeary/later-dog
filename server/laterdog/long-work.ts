@@ -3,6 +3,7 @@ import type { TurnResults } from "../../shared/turn-results.ts";
 import { effectiveRoomTurnTimeoutMinutes } from "../room-turn-timeout.ts";
 import { toolRunningSince, type WatchedTurn } from "../turn-watchdog.ts";
 import { plainDuration, type HandoffEnd } from "./handoff-budget.ts";
+import { STOPPED_HELPERS_NOTE, namedHelpers } from "./resume-helpers.ts";
 
 export const LONG_WORK_TURN_MINUTES = 240;
 
@@ -55,7 +56,14 @@ export function roomHandoffResult(
 const RETRY_NOTE = "[later.dog note, not typed by the person: your last turn on this ran out of time. First check what is already done, then carry on from where it stopped.]";
 const RESTART_NOTE = "[later.dog restarted while you were working on this; this note is not typed by the person. First check what is already done, then carry on from where it stopped.]";
 
-export function handoffRunNote(node: { retried?: boolean; restarted?: boolean; cutMidTurn?: boolean }): string {
+function stoppedHelpersNote(labels: readonly string[]): string {
+  return `[later.dog restarted while you were working on this and stopped the helpers it was using: ${namedHelpers(labels)}. This note is not typed by the person. ` +
+    `First check what is already done, then carry on from where it stopped. ${STOPPED_HELPERS_NOTE} ` +
+    "Whoever asked has not received the result yet, so finish with it. Do not repeat outside actions or messages already sent with a tool.]";
+}
+
+export function handoffRunNote(node: { retried?: boolean; restarted?: boolean; cutMidTurn?: boolean; cutHelpers?: readonly string[] }): string {
+  if (node.cutHelpers?.length) return `\n\n${stoppedHelpersNote(node.cutHelpers)}`;
   if (node.restarted !== undefined || node.cutMidTurn) return `\n\n${RESTART_NOTE}`;
   if (node.retried) return `\n\n${RETRY_NOTE}`;
   return "";
