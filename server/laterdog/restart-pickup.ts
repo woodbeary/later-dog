@@ -154,9 +154,10 @@ export function answeredBeforeADog(after: readonly Message[], carriesOnAfterLimi
 export function answeredSince(after: readonly Message[], carriesOnAfterLimit = false): boolean {
   if (answeredBeforeADog(after, carriesOnAfterLimit)) return true;
   const lastTurnId = after.findLast((message) => message.turnId && !message.tool?.statusLine)?.turnId;
-  return after.some((message) => !arrivedFromADog(message) && (message.role === "bot" && message.kind === "text"
+  const lastToolCall = after.findLastIndex((message) => message.kind === "activity" && Boolean(message.tool?.itemId));
+  return after.some((message, index) => !arrivedFromADog(message) && (message.role === "bot" && message.kind === "text"
     ? finalWords(message, lastTurnId)
-    : answersPerson(message, carriesOnAfterLimit)));
+    : answersPerson(message, carriesOnAfterLimit) && !(message.tool?.ok === false && index < lastToolCall)));
 }
 
 export type PickupPlan =
