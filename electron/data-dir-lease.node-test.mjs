@@ -9,6 +9,7 @@ import test from "node:test";
 import {
   acquireDataDirLease,
   acquireDataDirLeaseForProcess,
+  sameMachine,
 } from "./data-dir-lease.mjs";
 
 const MODULE_URL = new URL("./data-dir-lease.mjs", import.meta.url).href;
@@ -490,7 +491,7 @@ test("a delegated child this computer left under its old hostname cannot block a
 test("a lease under another name from another boot still fails closed, and says how to recover", async () => {
   const { dataDir } = temporaryDirectory();
   const current = recordWrittenByThisProcess(dataDir);
-  const foreign = { host: renamedHost(current), boot: randomUUID(), pid: await exitedPid(), token: randomUUID() };
+  const foreign = { host: renamedHost(current), boot: randomUUID(), installation: randomUUID(), pid: await exitedPid(), token: randomUUID() };
   const leasePath = plantOwner(dataDir, foreign);
   const planted = JSON.parse(readFileSync(leasePath, "utf8"));
   assert.throws(() => acquireDataDirLease(dataDir), (error) => {
@@ -509,6 +510,58 @@ test("a lease under another name from another boot still fails closed, and says 
     assert.ok(error.message.includes(`delete ${JSON.stringify(childPath)} and start again`));
     return true;
   });
+});
+
+test("after a restart under a new hostname, only the installation id still proves it is this computer", () => {
+  const here = { host: "laptop.lan", boot: "boot-now", installation: "this-installation" };
+  const left = { host: "laptop.local", boot: "boot-before", installation: "this-installation" };
+  assert.equal(sameMachine(left, here), true);
+  assert.equal(sameMachine({ ...left, installation: "another-installation" }, here), false);
+  assert.equal(sameMachine({ ...left, installation: undefined }, here), false);
+  assert.equal(sameMachine({ ...left, installation: null }, { ...here, installation: null }), false);
+  assert.equal(sameMachine({ host: here.host }, here), true);
+  assert.equal(sameMachine({ ...left, boot: here.boot, installation: undefined }, here), true);
+});
+
+test("a parent and child this computer left under its old hostname before a restart are both recovered", (t) => {
+  const { dataDir } = temporaryDirectory();
+  const current = recordWrittenByThisProcess(dataDir);
+  if (typeof current.installation !== "string") return t.skip("no installation identity on this platform");
+  const left = { host: renamedHost(current), boot: randomUUID(), pid: process.pid };
+  plantOwner(dataDir, { ...left, token: randomUUID() });
+  const childPath = path.join(dataDir, ".laterdog-server-child", LEASE_NAME);
+  mkdirSync(path.dirname(childPath));
+  writeFileSync(childPath, JSON.stringify({ ...current, ...left, token: randomUUID() }));
+
+  const parent = acquireDataDirLease(dataDir);
+  const child = acquireDataDirLeaseForProcess(dataDir, { ...parent.utilityServerLeaseEnvironment() });
+  assert.equal(child.delegated, true);
+  assert.equal(child.release(), true);
+  assert.equal(parent.release(), true);
+});
+
+test("a lease from before this computer recorded an installation id still fails closed after a rename and restart", async () => {
+  const { dataDir } = temporaryDirectory();
+  const current = recordWrittenByThisProcess(dataDir);
+  const leasePath = plantOwner(dataDir, { host: renamedHost(current), boot: randomUUID(), installation: undefined, pid: await exitedPid(), token: randomUUID() });
+  assert.throws(() => acquireDataDirLease(dataDir), /already owned by a process on another machine/i);
+  rmSync(leasePath);
+});
+
+test("on a Mac the lease records this boot and this installation", (t) => {
+  if (process.platform !== "darwin") return t.skip("macOS only");
+  const record = recordWrittenByThisProcess(temporaryDirectory().dataDir);
+  const read = (name) => execFileSync("/usr/sbin/sysctl", ["-n", name], { encoding: "utf8" }).trim();
+  assert.equal(record.boot, read("kern.bootsessionuuid"));
+  assert.equal(record.installation, read("kern.bootuuid"));
+});
+
+test("a computer that changed its name still blocks a second instance while the owner runs", (t) => {
+  const { dataDir } = temporaryDirectory();
+  const current = recordWrittenByThisProcess(dataDir);
+  if (current.boot === null) return t.skip("no boot identity on this platform");
+  plantOwner(dataDir, { host: renamedHost(current), pid: process.pid, token: randomUUID() });
+  assert.throws(() => acquireDataDirLease(dataDir), /already using this data directory/i);
 });
 
 test("a lease recorded above the machine's current uptime is retired", () => {
