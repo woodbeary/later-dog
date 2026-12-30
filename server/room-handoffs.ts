@@ -203,7 +203,8 @@ export class RoomHandoffs {
   }
 
   private lostToRestart(n: RoomHandoff): void {
-    if (n.groupId && (n.status === "source" || (n.status === "running" && !n.joined))) this.cutAndLost.add(JSON.stringify([n.groupId, n.threadId, n.botId]));
+    const reported = n.parentId !== undefined || this.children(n.id).some(child => !child.reported);
+    if (reported && n.groupId && (n.status === "source" || (n.status === "running" && !n.joined))) this.cutAndLost.add(JSON.stringify([n.groupId, n.threadId, n.botId]));
     n.status = "failed"; n.result = endWords("restart", this.limits); n.endedBy = "restart";
   }
   private longTree(rootId: string): boolean {

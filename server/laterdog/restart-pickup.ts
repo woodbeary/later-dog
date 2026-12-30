@@ -98,6 +98,10 @@ export function channelReplyCutLine(name: string): string {
   return `later.dog restarted while ${name} was replying here, so that reply was cut. ${MAY_BE_DONE} Send your message again to retry.`;
 }
 
+export function scheduledCallCutLine(name: string): string {
+  return `later.dog restarted during this scheduled call, so ${name} did not finish it. ${MAY_BE_DONE}`;
+}
+
 export function couldNotLine(name: string, reason: string): string {
   const why = reason.replace(/\s+/g, " ").trim().replace(/[.\s]+$/, "") || "it could not start";
   return `later.dog restarted before ${name} replied and could not pick it up again: ${why}. ${MAY_BE_DONE} Send it again to retry.`;
@@ -160,10 +164,17 @@ export function answeredBeforeADog(after: readonly Message[], carriesOnAfterLimi
   return from > 0 && answeredSince(after.slice(0, from), carriesOnAfterLimit, cutMidTurn);
 }
 
+function withoutRepliesToTeammates(rows: readonly Message[]): readonly Message[] {
+  const forTeammates = (message: Message) => message.roomRequest?.phase === "reply";
+  const turns = new Set(rows.flatMap((message) => forTeammates(message) && message.turnId ? [message.turnId] : []));
+  return rows.filter((message) => !forTeammates(message) && !(message.turnId && turns.has(message.turnId)));
+}
+
 export function answeredSince(after: readonly Message[], carriesOnAfterLimit = false, cutMidTurn = false): boolean {
   if (answeredBeforeADog(after, carriesOnAfterLimit, cutMidTurn)) return true;
-  const lastTurnId = after.findLast((message) => message.turnId && !message.tool?.statusLine)?.turnId;
-  return after.some((message) => !arrivedFromADog(message) && (message.role === "bot" && message.kind === "text"
+  const own = withoutRepliesToTeammates(after);
+  const lastTurnId = own.findLast((message) => message.turnId && !message.tool?.statusLine)?.turnId;
+  return own.some((message) => !arrivedFromADog(message) && (message.role === "bot" && message.kind === "text"
     ? finalWords(message, lastTurnId)
     : answersPerson(message, carriesOnAfterLimit, cutMidTurn)));
 }
@@ -326,6 +337,10 @@ export function createInflightTurns(ledger: InflightLedger, options: { now?: () 
 
     cutByPlannedStop(threadId: string): boolean {
       return leftovers.some((turn) => turn.threadId === threadId && turn.planned === true);
+    },
+
+    waitsForPickup(threadId: string): boolean {
+      return leftovers.some((turn) => turn.threadId === threadId && !turn.channel);
     },
 
     adopt(turns: readonly InflightTurn[]): number {

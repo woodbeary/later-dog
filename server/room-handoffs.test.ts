@@ -1080,6 +1080,20 @@ describe("long work for the owner's auto dogs", () => {
     expect(later.lostAtStart("room", "room-thread", "builder-bot")).toBe(false);
   }));
 
+  it("leaves the cut notice to the channel when nothing else will report on the dog that had resumed there", () => fixture(async (engine, hooks, file) => {
+    const room = addr("room");
+    hooks.run = vi.fn(n => n.id === "turn" ? new Promise<HandoffRunResult>(() => {}) : Promise.resolve({ ok: true, text: "done" }));
+    engine.enqueue(room, "turn", undefined, { botId: "builder", threadId: "builder-chat" }, "build", "Build it");
+    engine.sourceSettled("turn", true);
+    await settle(engine, 6);
+    expect(engine.nodes.get("turn")?.status).toBe("running");
+    expect(engine.children("turn").map(n => [n.status, n.reported])).toEqual([["completed", true]]);
+    const restarted = new RoomHandoffs(file, { ...hooks, longWork: () => false, report: vi.fn(), run: vi.fn() });
+    restarted.settleAfterRestart();
+    expect(restarted.nodes.get("turn")?.status).toBe("failed");
+    expect(restarted.lostAtStart(room.groupId, room.threadId, room.botId)).toBe(false);
+  }));
+
   it("ends a routine's work with its run on restart, even when it would otherwise be picked back up", () => fixture(async (engine, hooks, file) => {
     hooks.run = () => new Promise(() => {});
     const { node } = engine.enqueue(chief, "turn", undefined, builder, "build", "Build it", false, false, "", undefined, undefined, "routine-run");

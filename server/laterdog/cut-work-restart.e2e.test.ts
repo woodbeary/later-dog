@@ -79,7 +79,9 @@ it.skipIf(process.platform === "win32")("does not run an answered job again when
   }
 }, 150_000);
 
-it.skipIf(process.platform === "win32")("answers a channel message a restart cut, for the dog replying, the dog next in line and a dog still busy elsewhere", async () => {
+const asked = (prompt: string) => prompt.slice(prompt.lastIndexOf("Reply to the conversation above as "));
+
+it.skipIf(process.platform === "win32")("answers a channel message a restart cut, for the dog replying, the dog next in line and a dog still busy elsewhere, after that dog's own job has started", async () => {
   const fixture = await restartable({});
   try {
     const home = fixture.dataDir;
@@ -89,8 +91,8 @@ it.skipIf(process.platform === "win32")("answers a channel message a restart cut
       "#!/usr/bin/env node",
       'import { existsSync } from "node:fs";',
       `const home = ${JSON.stringify(home)};`,
-      `process.env.FAKE_CLAUDE_MODE = existsSync(${JSON.stringify(join(home, "restarted"))}) ? "happy" : "slow";`,
-      `process.env.FAKE_CLAUDE_SLOW_FINISH_GATE = ${JSON.stringify(join(home, "never.gate"))};`,
+      'process.env.FAKE_CLAUDE_MODE = "slow";',
+      `process.env.FAKE_CLAUDE_SLOW_FINISH_GATE = existsSync(${JSON.stringify(join(home, "restarted"))}) ? ${JSON.stringify(join(home, "after.gate"))} : ${JSON.stringify(join(home, "never.gate"))};`,
       `process.env.FAKE_CLAUDE_PROMPTS = ${JSON.stringify(prompts)};`,
       'process.stdin.on("end", () => process.exit(0));',
       `await import(${JSON.stringify(pathToFileURL(fileURLToPath(new URL("../testing/fake-claude-cli.ts", import.meta.url))).href)});`,
@@ -108,20 +110,28 @@ it.skipIf(process.platform === "win32")("answers a channel message a restart cut
     await expect.poll(() => lines(prompts).length, { timeout: 30_000 }).toBe(2);
     await fixture.api("POST", `/api/groups/${review.id}/messages`, { text: "@Pip Check the numbers." });
     await expect.poll(async () => (await fixture.messages(review.threadId)).some((row) => row.tool?.name?.startsWith("Pip is finishing another conversation")), { timeout: 20_000 }).toBe(true);
+    const retro = (await fixture.api("POST", "/api/groups", { name: "Retro", memberIds: [scout.id] })).group;
+    await fixture.api("POST", `/api/groups/${retro.id}/messages`, { text: "@Scout Summarize the week." });
+    await expect.poll(async () => (await fixture.messages(retro.threadId)).some((row) => row.tool?.name?.startsWith("Scout is finishing another conversation")), { timeout: 20_000 }).toBe(true);
 
-    writeFileSync(join(home, "restarted"), "finish every turn from here on");
-    await fixture.restart({});
+    writeFileSync(join(home, "restarted"), "hold every turn from here on behind the second gate");
+    await fixture.restart({ LATERDOG_GROUP_WAIT_MAX_MS: "1000" });
+    await expect.poll(() => lines(prompts).slice(2).some((prompt) => prompt.includes("so your turn stopped partway") && prompt.includes("Count the boxes")), { timeout: 20_000 }).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 3_000));
+    writeFileSync(join(home, "after.gate"), "finish");
 
     const speakers = async (thread: string) => (await fixture.messages(thread)).filter((row) => row.kind === "text" && row.role === "bot" && row.turnTerminal).map((row) => row.from?.name);
     await expect.poll(() => speakers(standup.threadId), { timeout: 60_000, interval: 500 }).toEqual(["Scout", "Rex"]);
     await expect.poll(() => speakers(review.threadId), { timeout: 60_000, interval: 500 }).toEqual(["Pip"]);
+    await expect.poll(() => speakers(retro.threadId), { timeout: 60_000, interval: 500 }).toEqual(["Scout"]);
+    expect((await fixture.messages(pip.threadId)).filter((row) => row.kind === "text" && row.role === "bot" && row.turnTerminal)).toHaveLength(1);
     const after = lines(prompts).slice(2);
-    expect(after.filter((prompt) => prompt.includes("Reply to the conversation above as Scout") && prompt.includes("so your turn stopped partway") && prompt.includes("Draft the plan"))).toHaveLength(1);
-    expect(after.filter((prompt) => prompt.includes("Reply to the conversation above as Rex") && !prompt.includes("so your turn stopped partway"))).toHaveLength(1);
+    expect(after.filter((prompt) => asked(prompt).startsWith("Reply to the conversation above as Scout") && asked(prompt).includes("so your turn stopped partway") && asked(prompt).includes("Draft the plan"))).toHaveLength(1);
+    expect(after.filter((prompt) => asked(prompt).startsWith("Reply to the conversation above as Rex") && !asked(prompt).includes("so your turn stopped partway"))).toHaveLength(1);
     const standupRows = await fixture.messages(standup.threadId);
     expect(standupRows.filter((row) => row.tool?.pickup === "restart").map((row) => row.tool.name)).toEqual([`recovery: ${pickingUpNotice("Scout")}`]);
     expect(standupRows.filter((row) => row.role === "user")).toHaveLength(1);
-    for (const row of [...standupRows, ...await fixture.messages(review.threadId)]) expect(row.tool?.name ?? "").not.toMatch(/Send (it|your message) again/);
+    for (const row of [...standupRows, ...await fixture.messages(review.threadId), ...await fixture.messages(retro.threadId)]) expect(row.tool?.name ?? "").not.toMatch(/Send (it|your message) again|skipped this round/);
     expect(existsSync(join(home, "channel-rounds.json")) ? JSON.parse(readFileSync(join(home, "channel-rounds.json"), "utf8")) : []).toEqual([]);
   } finally {
     await fixture.close();
@@ -163,6 +173,94 @@ for (const [signal, title] of stops) it.skipIf(process.platform === "win32")(tit
       expect((await fixture.messages(engineering.threadId)).some((row) => row.text === "Built CSV")).toBe(true);
     }
     expect((await fixture.messages(engineering.threadId)).filter((row) => /Send (it|your message) again/.test(row.tool?.name ?? ""))).toEqual([]);
+  } finally {
+    await fixture.close();
+  }
+}, 180_000);
+
+it.skipIf(process.platform === "win32")("does not ask a dog again that had replied before the restart when another dog names it afterwards", async () => {
+  const fixture = await restartable({});
+  try {
+    const home = fixture.dataDir;
+    const prompts = join(home, "all.prompts");
+    const wrapper = join(home, "second-turn-held-claude.mjs");
+    writeFileSync(wrapper, [
+      "#!/usr/bin/env node",
+      'import { existsSync, writeFileSync } from "node:fs";',
+      `const first = ${JSON.stringify(join(home, "first.turn"))};`,
+      `if (existsSync(${JSON.stringify(join(home, "restarted"))})) Object.assign(process.env, { FAKE_CLAUDE_MODE: "happy", FAKE_CLAUDE_REPLIES: JSON.stringify(["@Scout your numbers are in."]) });`,
+      'else if (process.argv.includes("--input-format")) {',
+      `  if (existsSync(first)) Object.assign(process.env, { FAKE_CLAUDE_MODE: "slow", FAKE_CLAUDE_SLOW_FINISH_GATE: ${JSON.stringify(join(home, "never.gate"))} });`,
+      '  else writeFileSync(first, "");',
+      "}",
+      `process.env.FAKE_CLAUDE_PROMPTS = ${JSON.stringify(prompts)};`,
+      'process.stdin.on("end", () => process.exit(0));',
+      `await import(${JSON.stringify(pathToFileURL(fileURLToPath(new URL("../testing/fake-claude-cli.ts", import.meta.url))).href)});`,
+    ].join("\n"), { mode: 0o700 });
+    await fixture.api("PATCH", "/api/instances/claude", { cli: wrapper });
+    const scout = (await fixture.api("POST", "/api/bots", { name: "Scout" })).bot;
+    const rex = (await fixture.api("POST", "/api/bots", { name: "Rex" })).bot;
+    const standup = (await fixture.api("POST", "/api/groups", { name: "Standup", memberIds: [scout.id, rex.id] })).group;
+
+    await fixture.api("POST", `/api/groups/${standup.id}/messages`, { text: "@Scout @Rex Post the weekly numbers." });
+    await expect.poll(() => lines(prompts).length, { timeout: 30_000 }).toBe(2);
+    writeFileSync(join(home, "restarted"), "finish every turn from here on");
+    await fixture.restart({});
+
+    await expect.poll(async () => (await fixture.messages(standup.threadId)).some((row) => row.turnTerminal && row.from?.name === "Rex"), { timeout: 60_000, interval: 500 }).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 5_000));
+    expect(lines(prompts).filter((prompt) => asked(prompt).startsWith("Reply to the conversation above as Scout"))).toHaveLength(1);
+  } finally {
+    await fixture.close();
+  }
+}, 150_000);
+
+it.skipIf(process.platform === "win32")("starts a dog's own cut job before a teammate request waiting on the same chat", async () => {
+  const fixture = await restartable({}, true);
+  try {
+    const home = fixture.dataDir;
+    const cli = (...args: string[]) => runControlLaterDog(args, { env: { LATERDOG_URL: fixture.url } }) as Promise<any>;
+    const chiefId = (await cli("new-bot", "--name", "Clive", "--section", "Leadership")).bot.id;
+    const leadId = (await cli("new-bot", "--name", "Lead", "--section", "Engineering")).bot.id;
+    await fixture.api("PATCH", `/api/bots/${chiefId}`, { chiefOfStaff: true, managedSections: ["Engineering"], acknowledgePeerScope: true });
+    const dog = async (id: string) => (await fixture.api("GET", "/api/bots")).bots.find((bot: any) => bot.id === id);
+    const chief = await dog(chiefId);
+    const first = (await dog(leadId)).threadId;
+    const created = (await fixture.api("POST", `/api/bots/${leadId}/tasks`, { title: "Mail" })).task.threadId;
+    const lead = await dog(leadId);
+    const main = lead.threadId;
+    const side = main === created ? first : created;
+    const planFile = join(home, "room-plan.json");
+    const plan = (rules: unknown[]) => writeFileSync(planFile, JSON.stringify({
+      [chief.id]: { steps: [{ arguments: { bot_ids: [lead.id], message: "Check the CSV export" } }], reply: "Assigned", resumeReply: "Reviewed" },
+      [lead.id]: { when: rules },
+    }));
+    const never = join(home, "never.gate");
+    plan([{ includes: "Sort the mail", reply: "unused", gateFile: never }, { includes: "Count the boxes", reply: "unused", gateFile: never }]);
+    const nodes = (): any[] => {
+      const file = join(home, "room-handoffs.json");
+      return existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : [];
+    };
+
+    await fixture.api("POST", `/api/bots/${lead.id}/messages`, { threadId: side, text: "Sort the mail." });
+    await expect.poll(() => fixture.running().map((turn) => turn.threadId), { timeout: 20_000 }).toContain(side);
+    await fixture.api("POST", `/api/bots/${lead.id}/messages`, { threadId: main, text: "Count the boxes." });
+    await expect.poll(() => fixture.running().map((turn) => turn.threadId), { timeout: 20_000 }).toContain(main);
+    await fixture.api("POST", `/api/bots/${chief.id}/messages`, { threadId: chief.threadId, text: "Have Lead check the CSV export." });
+    await expect.poll(() => nodes().some((node) => node.botId === lead.id), { timeout: 30_000 }).toBe(true);
+    await expect.poll(async () => (await fixture.messages(chief.threadId)).some((row) => row.text === "Assigned"), { timeout: 30_000 }).toBe(true);
+    await fixture.api("PATCH", "/api/config", { threads: { maxConcurrentPerBot: 1 } });
+    plan([{ includes: "Sort the mail", reply: "Mail sorted", delayMs: 2_000 }, { includes: "Count the boxes", reply: "Boxes counted" }, { includes: "Check the CSV export", reply: "CSV checked" }]);
+    await fixture.restart({});
+
+    const onMain = () => lines(`${planFile}.evidence.jsonl`).map((line) => JSON.parse(line))
+      .filter((turn: any) => turn.botId === lead.id && turn.threadId === main).map((turn: any) => JSON.stringify(turn.prompt));
+    await expect.poll(() => {
+      const turns = onMain();
+      const job = turns.findIndex((prompt) => prompt.includes("so your turn stopped partway") && prompt.includes("Count the boxes"));
+      const request = turns.findIndex((prompt) => prompt.includes("Check the CSV export") && !prompt.includes("so your turn stopped partway"));
+      return job >= 0 && request > job;
+    }, { timeout: 90_000, interval: 1_000 }).toBe(true);
   } finally {
     await fixture.close();
   }

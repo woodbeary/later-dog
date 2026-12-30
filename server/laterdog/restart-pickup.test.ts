@@ -298,6 +298,13 @@ describe("remembering which turns are running", () => {
     stopping = true;
     turns.settle("t1");
     expect(createInflightTurns(fileInflightLedger(file)).takeLeftovers()).toEqual([{ threadId: "t1", botId: "bot-1", since: 1 }]);
+    const held: InflightTurn[] = [{ threadId: "own", botId: "bot-1", since: 1 }, { threadId: "room", botId: "bot-1", since: 1, channel: true }];
+    const next = createInflightTurns({ read: () => held, write: () => {} });
+    expect(["own", "room", "other"].map((thread) => next.waitsForPickup(thread))).toEqual([true, false, false]);
+    next.takeLeftovers();
+    expect(next.waitsForPickup("own")).toBe(true);
+    next.settle("own");
+    expect(next.waitsForPickup("own")).toBe(false);
   });
 
   it("leaves a summary turn out until its chat is idle, so a restart does not run the answered job again", () => {
@@ -382,6 +389,31 @@ describe("what counts as answered for a job cut mid-turn", () => {
   it("leaves a chat the coordinator resumes itself alone, unless helpers were cut there", () => {
     expect(plan([ask(), step()], { coordinated: true })).toEqual({ kind: "none", why: "coordinated" });
     expect(plan([ask(), step()], { coordinated: true, cutHelpers: ["Write the tests"] })).toMatchObject({ kind: "helpers" });
+  });
+
+  const fromRex = () => message({ role: "bot", kind: "text", text: "@Scout check the CSV.", from: { botId: "rex", name: "Rex", color: "blue" }, roomRequest: { id: "r1", phase: "request" } });
+  const toRex = () => message({ role: "bot", kind: "text", text: "CSV checked.", turnId: "turn-2", turnTerminal: true, roomRequest: { id: "r1", phase: "reply" } });
+
+  it("does not take the dog's reply to a teammate for the reply to the person", () => {
+    expect(plan([ask(), step(), fromRex(), toRex()])).toMatchObject({ kind: "resume" });
+    expect(plan([ask(), say("Counted."), toRex()])).toEqual({ kind: "none", why: "answered" });
+  });
+
+  it("still starts a job that waited while the dog answered a teammate in the same chat", async () => {
+    const paths = { cut: [ask(), step()] };
+    let full = true;
+    const { host, started, timers } = pickupHost(paths, {
+      start: async (botId, threadId, prompt, requestMessageId) => {
+        if (full) throw Object.assign(new Error("full"), { code: "thread_limit" });
+        started.push({ botId, threadId, prompt, requestMessageId });
+      },
+    });
+    await pickUpAfterRestart(host, [turn("cut")]);
+    paths.cut.push(fromRex(), toRex());
+    full = false;
+    timers.shift()!();
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(started.map((start) => start.threadId)).toEqual(["cut"]);
   });
 });
 

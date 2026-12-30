@@ -1026,7 +1026,7 @@ import { createAnsweredWithout } from "./laterdog/answered-without.ts";
 import { createStallWatch, handoffWorking, NO_PROGRESS_MS, STALL_LOOKBACK_MS, stallWatchMode, type StallFacts } from "./laterdog/stall-watch.ts";
 import { ownerHome } from "./laterdog/owner-home.ts";
 import { beginStart } from "./laterdog/safe-mode.ts";
-import { channelReplyCutLine, createInflightTurns, fileInflightLedger, pickUpAfterRestart as pickUpTurnsAfterRestart, type InflightLedger, type InflightTurn, type RestartPickupHost } from "./laterdog/restart-pickup.ts";
+import { channelReplyCutLine, createInflightTurns, fileInflightLedger, PICKUP_RETRY_FOR_MS, pickUpAfterRestart as pickUpTurnsAfterRestart, type InflightLedger, type InflightTurn, type RestartPickupHost } from "./laterdog/restart-pickup.ts";
 import { createChannelRounds, fileChannelRounds, resumeChannelRounds, type ChannelResume, type ChannelRoundHost } from "./laterdog/channel-rounds.ts";
 import { createPickupStops, keepsNewerTurn, persistPickupStop } from "./laterdog/pickup-stops.ts";
 import { firstEngine, hasNoModel } from "./laterdog/first-engine.ts";
@@ -5252,6 +5252,7 @@ type GroupTurnOperation = {
   providerHandshakePending: boolean;
   queuedQueueIds?: string[];
   routineRun?: GroupRoutineRun;
+  resumed?: ChannelResume;
 };
 
 type GroupRoutineRun = {
@@ -5708,7 +5709,8 @@ const roomHandoffs = new RoomHandoffs(join(DATA_DIR, "room-handoffs.json"), {
     if (n.groupId) return Boolean(store.bot(n.botId)?.busy || (store.group(n.groupId) && groupIsWorking(store.group(n.groupId)!)));
     if (joiningPeers.has(n.id)) return true;
     const slot = threadBusy(n.botId, n.threadId) || botAtThreadCapacity(n.botId) || Boolean(activeGroupTurnForBot(n.botId)) ||
-      batteryContinuationPending(n.threadId) || limitHold.holds(n.threadId);
+      batteryContinuationPending(n.threadId) || limitHold.holds(n.threadId) ||
+      awaitingPickup.has(n.threadId) || (!safeMode.active && inflightTurns.waitsForPickup(n.threadId));
     return n.status === "resume" ? slot : slot || (hasQueuedSteeredMessages(n.botId, n.threadId) && !parksBehindCoordination(n.botId, n.threadId));
   },
   changed: (groupIds, directThreadIds) => {
@@ -6160,7 +6162,7 @@ async function waitForGroupMemberBot(
       operation.cancellation.signal.removeEventListener("abort", onAbort);
       resolve(availability);
     };
-    const waitCap = setTimeout(() => finish("timed_out"), GROUP_MEMBER_WAIT_MAX_MS);
+    const waitCap = setTimeout(() => finish("timed_out"), groupMemberWaitMs(operation));
     waitCap.unref?.();
     const check = () => {
       const availability = groupMemberBotAvailability(bot.id, operation);
@@ -6214,7 +6216,7 @@ async function waitForChatRoomMember(
       });
       return "skip";
     case "timed_out": {
-      const minutes = Math.max(1, Math.round(GROUP_MEMBER_WAIT_MAX_MS / 60_000));
+      const minutes = Math.max(1, Math.round(groupMemberWaitMs(operation) / 60_000));
       const name =
         `${bot.name} stayed busy in another conversation for ${minutes} minute${minutes === 1 ? "" : "s"} — skipped this round`;
       if (waitChip) store.patchMessage(threadId, waitChip.id, { tool: { name, ok: false } });
@@ -6811,6 +6813,7 @@ const sameAnswers = new SameAnswerLoop();
 
 const TURN_STALL_MS = Math.max(60_000, Number(process.env.LATERDOG_TURN_STALL_MS) || 20 * 60_000);
 const GROUP_MEMBER_WAIT_MAX_MS = Math.max(1_000, Number(process.env.LATERDOG_GROUP_WAIT_MAX_MS) || 30 * 60_000);
+const groupMemberWaitMs = (operation: GroupTurnOperation) => operation.resumed ? Math.max(GROUP_MEMBER_WAIT_MAX_MS, PICKUP_RETRY_FOR_MS) : GROUP_MEMBER_WAIT_MAX_MS;
 const COMPUTER_WAIT_MAX_MS = Math.max(1_000, Number(process.env.LATERDOG_COMPUTER_WAIT_MAX_MS) || 30 * 60_000);
 const roomStallCompletions = new RoomTurnStallRegistry();
 const screenChecks = createScreenChecks(({ botId, ...fields }) => noteDiagnostic("computer.turn-screen", { botId, fields }));
@@ -13517,6 +13520,7 @@ async function runGroupMemberTurn(
   }
   let replyText = "";
   let usageLimited = false;
+  let completedOk = false;
   let providerTurnId: string | undefined;
   let abandoned = false;
   const retirementOwner = `room-abandoned:${randomUUID()}`;
@@ -13573,6 +13577,7 @@ async function runGroupMemberTurn(
       if (e.type === "item.completed" && e.itemType === "assistant_text") replyText += `\n${e.text}`;
       else if (e.type === "turn.completed") {
         usageLimited = automaticallyCarriesOn(e);
+        completedOk = e.ok;
         const end = roomTurnEnd(e, Boolean(orchestration), roomClaimFailure);
         if (orchestration && end.stopReason !== undefined) orchestration.result.stopReason = end.stopReason;
         finish(end.outcome);
@@ -13776,13 +13781,15 @@ async function runGroupMemberTurn(
     !orchestration?.roomHandoffId &&
     !roomHandoffs.nodes.has(internalGeneration) &&
     !isCancelled?.() &&
-    !companyShutdown &&
     hop < MAX_GROUP_HOPS &&
     replyText.trim()
   ) {
     const members = group.memberIds
       .map((id) => store.bot(id))
       .filter((b): b is NonNullable<typeof b> => Boolean(b) && b!.id !== bot.id);
+    const mentioned = roomResponders(replyText, members, { kind: "mentions" });
+    if (operation && (completedOk || !companyShutdown)) channelRounds.mentioned(operation.id, mentioned.filter((next) => !spoken.has(next.id)).map((next) => next.id));
+    if (companyShutdown) return true;
     const missed = mentionedBots(
       replyText,
       reachablePeers(store.bots, bot).filter((peer) => !group.memberIds.includes(peer.id)),
@@ -13797,8 +13804,7 @@ async function runGroupMemberTurn(
         },
       });
     }
-    const mentioned = roomResponders(replyText, members, { kind: "mentions" });
-    if (operation) channelRounds.replied(operation.id, bot.id, mentioned.filter((next) => !spoken.has(next.id)).map((next) => next.id));
+    if (operation) channelRounds.replied(operation.id, bot.id);
     for (const next of mentioned) {
       if (isCancelled?.()) return false;
       if (spoken.has(next.id)) continue;
@@ -13817,7 +13823,7 @@ async function runGroupMemberTurn(
         next.id,
         hop + 1,
         spoken,
-        undefined,
+        operation?.resumed?.prompts.get(next.id),
         undefined,
         isCancelled,
         onProviderHandshakeStarted,
@@ -14011,8 +14017,9 @@ function startGroupTurn(
   const operation = beginGroupTurnOperation(
     groupId,
     threadId,
-    autoRoute ? [] : responders.map((responder) => responder.id),
+    autoRoute || resumed ? [] : responders.map((responder) => responder.id),
   );
+  operation.resumed = resumed;
   const routing = autoRoute
     ? decideRoomResponder(decider, roomRoutingInput(group.name, text, members, historyBeforeSend, options.sender), {
         signal: operation.cancellation.signal,
@@ -14022,10 +14029,10 @@ function startGroupTurn(
     operation.queuedQueueIds = queuedGroup.map((item) => item.id);
   }
   if (options.routineRun) operation.routineRun = options.routineRun;
-  else channelRounds.open({ id: operation.id, groupId, threadId, messageId: message.id, ...(autoRoute ? {} : { botIds: responders.map((responder) => responder.id) }), ...(resumed ? { tries: resumed.tries } : {}) });
+  else channelRounds.open({ id: operation.id, groupId, threadId, messageId: message.id, ...(autoRoute ? {} : { botIds: responders.map((responder) => responder.id) }), ...resumed?.carried });
   const prev = groupQueues.get(groupId) ?? Promise.resolve();
   const next = prev.then(async () => {
-    if (resumed) await resumed.ready;
+    if (resumed && !operation.cancelled) await Promise.race([resumed.ready, new Promise((stopped) => operation.cancellation.signal.addEventListener("abort", stopped, { once: true }))]);
     if (operation.cancelled || companyShutdown) return;
     const current = store.group(groupId);
     if (current?.busyBotId) {
@@ -14054,7 +14061,7 @@ function startGroupTurn(
         channelRounds.choose(operation.id, round.map((responder) => responder.id));
         startTitle(round[0]!);
       }
-      const spoken = new Set<string>();
+      const spoken = new Set(resumed?.carried.spoke);
       const skillAuthoringClaim = { claimed: false };
       for (const responder of round) {
         if (operation.cancelled) break;
@@ -24046,7 +24053,8 @@ function channelRoundHost(ready: Promise<unknown>): ChannelRoundHost {
     carriesOnAfterLimit: restartPickupHost.carriesOnAfterLimit,
     append: restartPickupHost.append,
     resume: (round) => {
-      startGroupTurn(round.groupId, round.message.text ?? "", undefined, undefined, undefined, { threadId: round.threadId, sender: round.message.sender, resumed: { ...round, ready } });
+      startGroupTurn(round.groupId, round.message.text ?? "", undefined, undefined, undefined, { threadId: round.threadId, sender: round.message.sender, resumed: { ...round, ready: Promise.all([ready, round.turnsAhead]) } });
+      return groupQueues.get(round.groupId);
     },
   };
 }

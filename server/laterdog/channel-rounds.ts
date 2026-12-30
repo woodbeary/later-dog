@@ -3,11 +3,16 @@ import type { WireMessage } from "../../shared/wire.ts";
 import { fileListLedger, type ListLedger } from "./list-ledger.ts";
 import {
   answeredSince, channelReplyCutLine, couldNotLine, notOwnerLine, PICKUP_MAX_AGE_MS, pickingUpNotice, PLANNED_PICKUP_CEILING,
-  restartedAgainLine, restartPickupPrompt, tooOldLine, triedTooOften,
+  restartedAgainLine, restartPickupPrompt, scheduledCallCutLine, tooOldLine, triedTooOften,
 } from "./restart-pickup.ts";
 
 type Message = WireMessage;
 type NewMessage = Omit<Message, "id" | "at">;
+
+export interface ChannelTurn {
+  botId: string;
+  since: number;
+}
 
 export interface ChannelRound {
   id: string;
@@ -15,7 +20,9 @@ export interface ChannelRound {
   threadId: string;
   messageId: string;
   botIds?: string[];
-  speaking?: { botId: string; since: number };
+  speaking?: ChannelTurn;
+  cut?: ChannelTurn[];
+  spoke?: string[];
   planned?: boolean;
   tries?: number;
 }
@@ -69,13 +76,21 @@ export function createChannelRounds(ledger: ChannelRoundLedger, options: { now?:
       save();
     },
 
-    replied(id: string, botId: string, next: readonly string[] = []): void {
+    mentioned(id: string, botIds: readonly string[]): void {
+      const round = open.get(id);
+      if (!round || !botIds.length) return;
+      round.botIds = [...botIds, ...(round.botIds ?? []).filter((waiting) => !botIds.includes(waiting))];
+      save();
+    },
+
+    replied(id: string, botId: string): void {
       const round = open.get(id);
       if (!round || stopping()) return;
       const rest = (round.botIds ?? []).filter((waiting) => waiting !== botId);
-      for (const added of next) if (!rest.includes(added)) rest.push(added);
       round.botIds = rest;
+      round.spoke = [...new Set([...(round.spoke ?? []), botId])];
       if (round.speaking?.botId === botId) delete round.speaking;
+      if (round.cut) round.cut = round.cut.filter((turn) => turn.botId !== botId);
       if (!rest.length) open.delete(id);
       save();
     },
@@ -122,7 +137,8 @@ export interface ChannelResume {
   message: Message;
   botIds?: string[];
   prompts: ReadonlyMap<string, string>;
-  tries: number;
+  carried: Required<Pick<ChannelRound, "tries" | "cut" | "spoke">>;
+  turnsAhead: Promise<unknown>;
 }
 
 export interface ChannelRoundHost {
@@ -134,13 +150,13 @@ export interface ChannelRoundHost {
   runsAgain(groupId: string, threadId: string, botId: string, since: number): boolean;
   carriesOnAfterLimit(): boolean;
   append(threadId: string, message: NewMessage): Message;
-  resume(round: ChannelResume): void;
+  resume(round: ChannelResume): Promise<unknown> | void;
   now?(): number;
 }
 
 const fromCalendar = (message: Message): boolean => message.sendId?.startsWith("calendar_") === true;
 
-function resumeRound(host: ChannelRoundHost, round: ChannelRound): void {
+function resumeRound(host: ChannelRoundHost, round: ChannelRound, ahead: Map<string, Promise<unknown>>): void {
   const members = host.members(round.groupId, round.threadId);
   if (!members || host.told(round.threadId)) return;
   const path = host.path(round.threadId);
@@ -148,45 +164,59 @@ function resumeRound(host: ChannelRoundHost, round: ChannelRound): void {
   const source = path[at];
   if (!source || source.requestCancelled || source.fromRoutine || host.routine(round.threadId, source.at)) return;
   const after = path.slice(at + 1);
-  const spoke = round.speaking;
-  const done = spoke !== undefined && (
-    answeredSince(after.filter((message) => message.at >= spoke.since && message.from?.botId === spoke.botId), host.carriesOnAfterLimit(), true) ||
-    host.runsAgain(round.groupId, round.threadId, spoke.botId, spoke.since)
-  );
-  const botIds = round.botIds?.filter((id) => !(done && id === spoke?.botId) && members.some((member) => member.botId === id));
+  const answered = (rows: readonly Message[], botId: string) =>
+    answeredSince(rows.filter((message) => message.from?.botId === botId), host.carriesOnAfterLimit(), true);
+  const newer = after.findIndex((message) => message.role === "user");
+  const sinceNewer = newer === -1 ? [] : after.slice(newer + 1);
+  if (!round.botIds && members.some((member) => answered(sinceNewer, member.botId))) return;
+  const interrupted = new Map([...(round.speaking ? [round.speaking] : []), ...(round.cut ?? [])].map((turn) => [turn.botId, turn.since]));
+  const done = new Set([...interrupted].flatMap(([botId, since]) =>
+    answered(after.filter((message) => message.at >= since), botId) || host.runsAgain(round.groupId, round.threadId, botId, since) ? [botId] : []));
+  const over = (botId: string) => done.has(botId) || answered(sinceNewer, botId);
+  const botIds = round.botIds?.filter((id) => !over(id) && members.some((member) => member.botId === id));
   if (botIds && !botIds.length) return;
-  const cut = spoke && !done ? members.find((member) => member.botId === spoke.botId) : undefined;
-  const name = (cut ?? members.find((member) => member.botId === botIds?.[0]))?.name ?? "a dog";
+  const cut = members.filter((member) => interrupted.has(member.botId) && !over(member.botId));
+  const fresh = cut.find((member) => member.botId === round.speaking?.botId);
+  const name = (fresh ?? cut[0] ?? members.find((member) => member.botId === botIds?.[0]))?.name ?? "a dog";
   const explain = (line: string) => {
-    if (fromCalendar(source)) return;
-    host.append(round.threadId, { role: "bot", kind: "activity", tool: { ...failedTurnTool(line, { written: true }), pickup: "restart" } });
+    const shown = fromCalendar(source) ? scheduledCallCutLine(name) : line;
+    host.append(round.threadId, { role: "bot", kind: "activity", tool: { ...failedTurnTool(shown, { written: true }), pickup: "restart" } });
   };
-  if (!host.owner(round.threadId)) return explain(cut ? channelReplyCutLine(name) : notOwnerLine(name));
+  if (!host.owner(round.threadId)) return explain(cut.length ? channelReplyCutLine(name) : notOwnerLine(name));
   const lastSeen = Math.max(source.at, ...after.map((message) => message.at));
   if ((host.now?.() ?? Date.now()) - lastSeen > PICKUP_MAX_AGE_MS) return explain(tooOldLine(name));
   const tries = round.tries ?? 0;
-  const spent = tries >= (round.planned ? PLANNED_PICKUP_CEILING : 1) || (cut !== undefined && triedTooOften(after, round.planned === true));
+  const spent = tries >= (round.planned ? PLANNED_PICKUP_CEILING : 1) || (fresh !== undefined && triedTooOften(after, round.planned === true));
   if (spent) return explain(restartedAgainLine(name));
-  if (cut) {
+  if (fresh) {
     host.append(round.threadId, {
-      role: "bot", kind: "activity", from: { botId: cut.botId, name: cut.name, color: cut.color },
-      tool: { name: `recovery: ${pickingUpNotice(cut.name)}`, ok: true, pickup: "restart" },
+      role: "bot", kind: "activity", from: { botId: fresh.botId, name: fresh.name, color: fresh.color },
+      tool: { name: `recovery: ${pickingUpNotice(fresh.name)}`, ok: true, pickup: "restart" },
     });
   }
+  const dogs = botIds ?? members.map((member) => member.botId);
   try {
-    host.resume({
-      groupId: round.groupId, threadId: round.threadId, message: source, tries: tries + 1,
+    const finished = host.resume({
+      groupId: round.groupId, threadId: round.threadId, message: source,
       ...(botIds ? { botIds } : {}),
-      prompts: new Map(cut ? [[cut.botId, restartPickupPrompt(source.text ?? "")]] : []),
+      prompts: new Map(cut.map((member) => [member.botId, restartPickupPrompt(source.text ?? "")])),
+      carried: {
+        tries: tries + 1,
+        cut: cut.map((member) => ({ botId: member.botId, since: interrupted.get(member.botId)! })),
+        spoke: [...new Set([...(round.spoke ?? []), ...done, ...(round.botIds ?? []).filter(over)])],
+      },
+      turnsAhead: Promise.all(dogs.flatMap((id) => ahead.get(id) ?? [])),
     });
+    if (finished) for (const id of dogs) ahead.set(id, finished);
   } catch (error) {
     explain(couldNotLine(name, error instanceof Error ? error.message : String(error)));
   }
 }
 
 export function resumeChannelRounds(host: ChannelRoundHost, rounds: ChannelRounds, leftovers: readonly ChannelRound[]): void {
+  const ahead = new Map<string, Promise<unknown>>();
   for (const round of leftovers) {
-    try { resumeRound(host, round); } catch (error) {
+    try { resumeRound(host, round, ahead); } catch (error) {
       console.error(`[channel-rounds] could not resume the channel message in ${round.threadId}`, error);
     }
     rounds.settle(round.id);
