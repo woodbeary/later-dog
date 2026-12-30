@@ -117,7 +117,7 @@ describe("the shape of a turn the person started", () => {
     expect(shape.afterTool("t", post({ tool_name: "Bash", tool_input: { command: "pnpm test", run_in_background: true } }))).toBeNull();
     expect(shape.afterTool("t", started)).toEqual(quiet);
     expect(shape.afterTool("t", post({ tool_name: "Task", tool_input: { prompt: "check it", run_in_background: true } }))).toEqual(quiet);
-    expect(shape.afterTool("t", followUp)).toEqual(quiet);
+    expect(shape.afterTool("t", followUp)).toEqual({ why: "helper-working", output: quiet.output });
     expect(shape.afterTool("t", post({ tool_name: "Agent", tool_input: { run_in_background: true }, agent_id: "helper-1" }))).toBeNull();
     expect(HELPER_WORKING_AFTER_REPLY).toMatch(/end your turn now without another message/i);
     shape.end("t");
