@@ -222,3 +222,15 @@ it("lists what an engine left running among its turn's steps and opens its sente
   expect(host.querySelector(".work-panel-box")).toBeNull();
   expect(state.requests.slice(asked).some((path) => path.includes("x1"))).toBe(false);
 });
+
+it("counts from when it is opened, not from when the chat first came up", async () => {
+  await act(async () => root.render(createElement(WorkPanel, { botId: "b1", botName: "Juniper" })));
+  const began = new Date(NOW + 5 * 60_000).toISOString();
+  state.jobs = [{ ...job("j1", true), startedAt: began, createdAt: began, updatedAt: began }];
+  vi.setSystemTime(NOW + 20 * 60_000);
+  await act(async () => openWorkPanel({ kind: "side-jobs", threadId: "t1" }));
+  await settle();
+  const card = host.querySelector("[data-side-job]")!.textContent;
+  expect(card).toContain("Going for 15 min");
+  expect(card).not.toContain("Just started");
+});
