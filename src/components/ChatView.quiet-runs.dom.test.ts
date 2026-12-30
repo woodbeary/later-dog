@@ -160,6 +160,29 @@ describe("a run of quiet rows in a dog's chat", () => {
     expect(expanded()).toEqual(["true", "false"]);
     expect(rows()).toContain("moved");
   });
+
+  it("keeps every row of an opened run in sight when the person comes back to the window", async () => {
+    localStorage.clear();
+    const focused = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    const seen = [ask, notice("back", 1), card("listed", 2), card("moved", 3)];
+    await draw(seen);
+    await press(lines()[0]!);
+
+    focused.mockReturnValue(false);
+    await draw([...seen, card("fourth", 4), card("fifth", 5), { ...answer, id: "done", at: START + 6 }]);
+    expect(expanded()).toEqual(["true"]);
+
+    focused.mockReturnValue(true);
+    flushSync(() => window.dispatchEvent(new Event("focus")));
+    await settle();
+    expect(expanded()).toEqual(["true", "true"]);
+    expect(rows()).toEqual(["ask", "quiet:back", "back", "listed", "moved", "quiet:fourth", "fourth", "fifth", "done"]);
+
+    await press(lines()[1]!);
+    expect(expanded()).toEqual(["true", "false"]);
+    expect(rows()).toEqual(["ask", "quiet:back", "back", "listed", "moved", "quiet:fourth", "done"]);
+    focused.mockRestore();
+  });
 });
 
 describe("a row the person is using", () => {

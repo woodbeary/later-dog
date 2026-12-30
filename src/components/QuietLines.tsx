@@ -124,22 +124,24 @@ function FoldedLine({ kind, dog, label, forceOpen = false, children }: { kind: s
 }
 
 export function useQuietRuns(focusedId: string | null) {
-  const [opened, setOpened] = useState<ReadonlySet<string>>(() => new Set());
+  const opened = useRef(new Set<string>());
   const used = useRef(new Set<string>());
+  const [, setToggles] = useState(0);
   useEffect(() => {
-    if (focusedId) setOpened((current) => new Set(current).add(focusedId));
+    if (focusedId) opened.current.add(focusedId);
   }, [focusedId]);
-  const isOpen = (rows: readonly Message[]) => rows.some((row) => row.id === focusedId || opened.has(row.id));
+  const isOpen = (rows: readonly Message[]) => {
+    const open = rows.some((row) => row.id === focusedId || opened.current.has(row.id));
+    if (open) for (const row of rows) opened.current.add(row.id);
+    return open;
+  };
   const toggle = (rows: readonly Message[]) => {
     const open = isOpen(rows);
-    setOpened((current) => {
-      const next = new Set(current);
-      for (const row of rows) {
-        if (open) next.delete(row.id);
-        else next.add(row.id);
-      }
-      return next;
-    });
+    for (const row of rows) {
+      if (open) opened.current.delete(row.id);
+      else opened.current.add(row.id);
+    }
+    setToggles((count) => count + 1);
   };
   const watch = (id: string) => {
     const mark = () => {
