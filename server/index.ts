@@ -10111,6 +10111,7 @@ async function acceptDirectSend(
         });
         if (busyAdmission.action === "steer" && instance?.adapter.steer) {
           recordAcceptedSend(botId, threadId, { text, prompt: directPrompt(text, replyTo), replyToId: replyTo?.id, sendId, sender, trigger, via });
+          turnShape.personWrote(threadId);
           const words = steerWords(withSteerNote(directPrompt(currentAtStart.computer === "cloud" ? computerAttachmentNote(text, ATTACHMENTS_DIR) : text, replyTo)));
           const adapter = instance.adapter;
           steered = await steerWhileRunning(
@@ -11326,6 +11327,7 @@ async function startTurn(
       const dogWrote = writtenByDog(task.openedBy, bot.id, store.messagesFor(threadId));
       const opensWithLine = fromPerson && !dogWrote && !fromLocalTool && !opts?.carryingOn;
       executionEvidence.dispatch(threadId, (picked ?? bot).modelSelection, { instanceId, model, effort, ...(fast ? { fast: true } : {}) });
+      if (instanceId !== (picked ?? bot).modelSelection.instanceId) configBroadcasts.soon("config");
       runningTurnEngines.set(threadId, instance);
       const dispatchedConfig = sessionConfig(liveBot?.soul ?? bot.soul);
       if (strictResume && !(opts?.cardContinuation && continuingRoutine) && dispatchedConfig !== plannedConfig) dispatchContext = decideContext(dispatchedConfig);
@@ -16614,10 +16616,9 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise
           }
         }
         const stop = hookName === "PostToolUse" ? turnShape.afterTool(internalCapability.threadId, body) : null;
-        if (stop) console.log(`[turn-shape] ${stop.stopReason ? "ended" : "told"} chat=${internalCapability.threadId} tool=${String((body as { payload?: { tool_name?: unknown } }).payload?.tool_name ?? "")} why=${stop.why}`);
+        if (stop) console.log(`[turn-shape] ended chat=${internalCapability.threadId} tool=${String((body as { payload?: { tool_name?: unknown } }).payload?.tool_name ?? "")} why=${stop.why}`);
         const answer = guarded ?? ingestEngineHook(internalCapability, body);
-        const ends = stop?.stopReason ? { continue: false, stopReason: stop.stopReason } : {};
-        return json(res, 200, stop ? { ...answer, hookSpecificOutput: stop.output, ...ends } : answer);
+        return json(res, 200, stop ? { ...answer, hookSpecificOutput: stop.output, continue: false, stopReason: stop.stopReason } : answer);
       }
       if (method === "POST" && path === "/api/internal/tool-result") {
         const body = await readInternalBody();
@@ -19440,6 +19441,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise
       }
       if (words.images && !instance?.adapter.capabilities.steerImages) return json(res, 200, await sendNow());
       const receipt = steerReceipt(targetThreadId);
+      turnShape.personWrote(targetThreadId);
       const steered: SteerOutcome = instance?.adapter.steer
         ? await steerWhileRunning(
             () => instance.adapter.steer!(targetThreadId, words.text, words.images, receipt.onRead),
@@ -20943,6 +20945,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise
       }
       const steerTarget = handoffs.current(bot.threadId);
       const receipt = steerReceipt(bot.threadId);
+      turnShape.personWrote(bot.threadId);
       let steered: SteerOutcome = "refused";
       if (
         currentAtStart?.busy &&

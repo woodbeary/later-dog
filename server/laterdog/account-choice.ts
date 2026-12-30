@@ -218,6 +218,14 @@ export interface Ran {
 
 export type ShownRoute = WireAccountRoute & { next?: true };
 
+export function idleOn(input: AccountChoiceInput, choice: AccountChoice, ran: Ran): Ran {
+  if (choice.run.instanceId === ran.on) return ran;
+  const account = input.accounts.find((item) => item.instanceId === ran.on);
+  const spent = !account || blockedBy(account, activeRest(account, ran.model, input.accounts, input.resting, input.now)) !== undefined;
+  const goesBack = choice.kind !== "waiting" && choice.run.instanceId === input.chosen.instanceId;
+  return goesBack && !spent ? ran : { on: choice.run.instanceId, model: choice.run.model };
+}
+
 export function shownRoute(choice: AccountChoice, chosen: ModelSelection, ran: Ran | undefined): ShownRoute | undefined {
   if (!ran || ran.on === chosen.instanceId) return undefined;
   const next = choice.kind !== "waiting" && choice.run.instanceId === chosen.instanceId;
