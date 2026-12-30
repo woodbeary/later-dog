@@ -14,7 +14,10 @@ pointer every 3 s, waits until no dog is working, and restarts only its server p
 waits it holds no turns and cuts no work: a turn cut by a restart starts again from its last saved step, and a helper an
 hour into a job loses everything since. A pointer marked `when: "away"` also waits until its person has been away a
 while. One marked `when: "hand-over"` does not wait for running turns: the server restarts on the new code at once and
-starts them again there. `pnpm release now` and `rollback` mark their pointer this way. A bundle
+starts them again there. `pnpm release now` and `rollback` mark their pointer this way. A routine a restart cuts runs
+once more, told to check what it already did before repeating anything outside. It is not run again after a second cut,
+while it waited for its person, when it has since been deleted or turned off, or six hours after the cut, and the chat,
+card or channel says which (`server/laterdog/cut-routine.ts`). A bundle
 that stops before it first answers is not started again, and the home goes back to the code it ran before.
 
 A home whose dogs work around the clock never has that quiet moment, so its owner can take the release when they

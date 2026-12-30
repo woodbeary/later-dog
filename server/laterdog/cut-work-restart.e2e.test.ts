@@ -8,6 +8,7 @@ import { launchVerificationServer, runControlLaterDog, verificationServerEnviron
 import { waitForExit } from "../testing/cleanup.ts";
 import { readJsonLines } from "../testing/json-lines.ts";
 import { pickingUpNotice } from "./restart-pickup.ts";
+import { CUT_ROUTINE_ENDINGS, CUT_ROUTINE_NOTE } from "./cut-routine.ts";
 
 async function restartable(before: Record<string, string>, scripted = false) {
   const fixture = await launchVerificationServer({ ...process.env, ...before }, undefined, undefined, undefined, undefined, scripted ? { scripted } : undefined);
@@ -332,6 +333,51 @@ it.skipIf(process.platform === "win32")("passes a task's result on once after a 
     expect(after.filter((prompt) => prompt.includes("Pass the result on to the person"))).toHaveLength(1);
     expect(after.filter((prompt) => prompt.includes("when that turn was cut off"))).toHaveLength(1);
     expect((JSON.parse(readFileSync(join(fixture.dataDir, "task-returns.json"), "utf8")) as Array<{ title: string }>).map((record) => record.title)).toEqual(["Flights"]);
+  } finally {
+    await fixture.close();
+  }
+}, 240_000);
+
+it.skipIf(process.platform === "win32")("runs a routine a release cut once more, and ends it in its channel with a plain line when another release cuts it", async () => {
+  const prompts = join(process.env.TMPDIR ?? "/tmp", `cut-routine-${process.pid}-${Date.now()}.log`);
+  const fixture = await restartable({ FAKE_CLAUDE_PROMPTS: prompts }, true);
+  try {
+    const cli = (...args: string[]) => runControlLaterDog(args, { env: { LATERDOG_URL: fixture.url } }) as Promise<any>;
+    const olive = (await cli("new-bot", "--name", "Olive")).bot;
+    const rex = (await cli("new-bot", "--name", "Rex")).bot;
+    const channel = (await fixture.api("POST", "/api/groups", { name: "Planning", memberIds: [rex.id] })).group;
+    const digestGate = join(fixture.dataDir, "digest.gate");
+    writeFileSync(join(fixture.dataDir, "room-plan.json"), JSON.stringify({
+      [olive.id]: { when: [{ includes: "TIDY-DIGEST", gateFile: digestGate, reply: "DIGEST-POSTED" }] },
+      [rex.id]: { when: [{ includes: "WEEKLY-PLAN", gateFile: join(fixture.dataDir, "never.gate"), reply: "PLAN-WRITTEN" }] },
+    }));
+    const schedule = { type: "daily", time: "09:00" };
+    const press = async (input: Record<string, unknown>) => {
+      const { routine } = await fixture.api("POST", "/api/routines", { ...input, enabled: false, schedule });
+      return (await fixture.api("POST", `/api/routines/${routine.id}/run`, {})).run.id as string;
+    };
+    const digest = await press({ name: "Digest", prompt: "TIDY-DIGEST Post the digest.", botId: olive.id });
+    const plan = await press({ name: "Weekly plan", prompt: "WEEKLY-PLAN Write the plan.", target: "room-goal", groupId: channel.id, botId: rex.id });
+    const asked = (name: string) => lines(prompts).filter((prompt) => prompt.includes(name));
+    const run = async (id: string) => (await fixture.api("GET", "/api/routines")).runs.find((candidate: any) => candidate.id === id);
+    await expect.poll(() => [asked("TIDY-DIGEST").length, asked("WEEKLY-PLAN").length], { timeout: 60_000, interval: 250 }).toEqual([1, 1]);
+
+    await fixture.restart({ FAKE_CLAUDE_PROMPTS: prompts });
+    await expect.poll(() => [asked("TIDY-DIGEST").length, asked("WEEKLY-PLAN").length], { timeout: 60_000, interval: 250 }).toEqual([2, 2]);
+    expect(asked("TIDY-DIGEST")[1]).toContain(CUT_ROUTINE_NOTE);
+    expect(asked("WEEKLY-PLAN")[1]).toContain(CUT_ROUTINE_NOTE);
+    writeFileSync(digestGate, "release");
+    await expect.poll(async () => (await run(digest)).status, { timeout: 60_000, interval: 500 }).toBe("completed");
+    expect((await run(plan)).status).toBe("running");
+
+    await fixture.restart({ FAKE_CLAUDE_PROMPTS: prompts });
+    await new Promise((resolve) => setTimeout(resolve, 3_000));
+    expect(await run(plan)).toMatchObject({ status: "failed", error: CUT_ROUTINE_ENDINGS.twice });
+    expect([asked("TIDY-DIGEST").length, asked("WEEKLY-PLAN").length]).toEqual([2, 2]);
+    expect(lines(prompts).filter((prompt) => prompt.includes("so your turn stopped partway"))).toEqual([]);
+    const rows = await fixture.messages(channel.threadId);
+    expect(rows.filter((row) => row.tool?.name?.startsWith("notice: Routine")).map((row) => row.tool.name))
+      .toEqual([`notice: Routine “Weekly plan”: ${CUT_ROUTINE_ENDINGS.twice}`]);
   } finally {
     await fixture.close();
   }

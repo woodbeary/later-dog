@@ -12,6 +12,8 @@ import {
   type RoutineRun,
   type RoutineSchedule,
 } from "./routines.ts";
+import { CUT_ROUTINE_ENDINGS } from "./laterdog/cut-routine.ts";
+import { PICKUP_MAX_AGE_MS } from "./laterdog/restart-pickup.ts";
 
 const dirs: string[] = [];
 
@@ -233,6 +235,7 @@ describe("bounded scheduled overlap and run health", () => {
     const disk = JSON.parse(readFileSync(h.options.file!, "utf8"));
     Object.assign(disk.routines[0], { failureStreak: 99, skippedRuns: -1, lastSkippedAt: 9e15, overlap: "invalid" });
     writeFileSync(h.options.file!, JSON.stringify(disk));
+    h.setNow(start + PICKUP_MAX_AGE_MS + 1);
     for (let i = 0; i < 2; i++) {
       const saved = new RoutineManager(h.options).listRoutines()[0];
       expect(saved.failureStreak).toBe(1);
@@ -866,6 +869,10 @@ describe("RoutineManager", () => {
       h.failed.push(run);
       failureWasPersistedBeforeCallback = readFileSync(routineFile, "utf8").includes('"status": "failed"');
     };
+    const again = new RoutineManager(h.options);
+    expect(again.listRuns()).toMatchObject([{ status: "queued", rerunAfterCut: true }]);
+    expect(h.failed).toEqual([]);
+    await again.tick();
     const reloaded = new RoutineManager(h.options);
     expect(reloaded.listRoutines()).toHaveLength(1);
     expect(reloaded.listRuns()).toMatchObject([
@@ -873,19 +880,19 @@ describe("RoutineManager", () => {
         routineId: routine.id,
         routineName: "Morning brief",
         status: "failed",
-        threadId: "thread-1",
+        threadId: "thread-2",
         timeoutMinutes: 15,
       },
     ]);
-    expect(reloaded.listRuns()[0]!.error).toContain("restarted");
+    expect(reloaded.listRuns()[0]!.error).toContain("restarted again");
     expect(failureWasPersistedBeforeCallback).toBe(true);
     expect(h.failed).toMatchObject([
       {
         routineId: routine.id,
         routineName: "Morning brief",
         status: "failed",
-        threadId: "thread-1",
-        error: "later.dog restarted while this routine was running",
+        threadId: "thread-2",
+        error: CUT_ROUTINE_ENDINGS.twice,
       },
     ]);
   });

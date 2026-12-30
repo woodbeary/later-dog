@@ -1073,6 +1073,7 @@ import { isStorageFailure, plainFailure, saidBy, tooBigMessage } from "./laterdo
 import { retryUntilDone } from "./laterdog/retry-until.ts";
 import { guardTurnEnd } from "./laterdog/turn-end-guard.ts";
 import { expireStaleApprovals } from "./laterdog/stale-approvals.ts";
+import { cutRoutineLine } from "./laterdog/cut-routine.ts";
 import { answerLate, carryOpenApprovals, LateDecisions, type LateHost } from "./laterdog/late-approval.ts";
 import { callDigest, cardDetail } from "./laterdog/approval-digest.ts";
 import { createUndoRoutes } from "./routes/undo.ts";
@@ -5919,7 +5920,7 @@ async function holdingThread<T>(botId: string, threadId: string, work: () => Pro
 
 async function routineWakeSkipped(botId: string, threadId: string, runId: string, trigger: "schedule" | "manual" | "webhook", prompt: string): Promise<boolean> {
   const run = routines?.findRun(runId);
-  if (!run) return false;
+  if (!run || run.rerunAfterCut) return false;
   const previous = routines!.listRuns()
     .filter((other) => other.routineId === run.routineId && other.id !== runId && other.finishedAt !== undefined)
     .sort((a, b) => b.finishedAt! - a.finishedAt!)[0];
@@ -11692,7 +11693,15 @@ function routineConversation(run: RoutineRun): string | { refusal: string } | nu
   if (run.target === "room-goal") return (run.groupId && store.group(run.groupId)?.threadId) || null;
   if (run.webhookId) return webhooks.updatesThread(run.webhookId) ?? null;
   if (cloudRoutineWrittenByOthers(run.routineId)) return { refusal: ROUTINE_WRITTEN_BY_OTHERS };
+  const before = run.rerunAfterCut && run.threadId ? store.taskByThread(run.botId, run.threadId) : undefined;
+  if (before && !before.archivedAt) return before.threadId;
   return store.bot(run.botId)?.threadId ?? null;
+}
+
+function sayRoutineCut(run: RoutineRun): void {
+  if (!run.threadId || (run.target !== "room-goal" && routineSourceOwner(run))) return;
+  if (!store.groupByThread(run.threadId) && !store.botByThread(run.threadId)) return;
+  store.appendMessage(run.threadId, { role: "bot", kind: "activity", tool: { name: `notice: ${redactSecretsInText(cutRoutineLine(run))}`, ok: true } });
 }
 
 function routineTargetState(botId: string, run?: Pick<RoutineRun, "webhookId">): "ready" | "busy" | "missing" {
@@ -11889,6 +11898,10 @@ routines = new RoutineManager({
   hasPendingDelegations: (threadId, runId) => roomHandoffs.outstandingDirect(threadId).some(node => roomHandoffs.root(node).routineRunId === runId),
   turnBelongsToRun: routineTurnBelongsToRun,
   botState: routineTargetState,
+  heldForPerson: (run) => Boolean(run.threadId && roomHandoffs.outstandingDirect(run.threadId)
+    .some((node) => node.status === "needs-you" && roomHandoffs.root(node).routineRunId === run.id)),
+  webhookOn: (webhookId) => webhooks.list().some((trigger) => trigger.id === webhookId && trigger.enabled),
+  onRunCut: sayRoutineCut,
   goalState: (groupId, coordinatorBotId) => {
     const group = store.group(groupId);
     const coordinator = store.bot(coordinatorBotId);
@@ -24002,7 +24015,8 @@ server.listen(PORT, "127.0.0.1", async () => {
   if (companyShutdown) return;
   roomHandoffs.settleAfterRestart();
   const leftover = safeMode.active ? [] : inflightTurns.takeLeftovers();
-  const leftoverTurns = leftover.filter((turn) => !turn.channel);
+  for (const turn of leftover) if (!turn.channel && routines!.rerunsThread(turn.threadId)) inflightTurns.settle(turn.threadId);
+  const leftoverTurns = leftover.filter((turn) => !turn.channel && !routines!.rerunsThread(turn.threadId));
   for (const turn of leftoverTurns) awaitingPickup.add(turn.threadId);
   const rounds = safeMode.active ? [] : channelRounds.takeLeftovers();
   for (const turn of leftover) {
@@ -24105,6 +24119,7 @@ const gracefulShutdown = createGracefulShutdown({
       inflightTurns.markPlanned();
       channelRounds.markPlanned();
       roomHandoffs.markPlannedStop();
+      routines?.cutForRestart();
       if (workspaceAccessTimer) clearInterval(workspaceAccessTimer);
       revokeAllInternalCapabilities();
       sharedComputers.close();
