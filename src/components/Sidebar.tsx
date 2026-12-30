@@ -33,7 +33,7 @@ import {
 import { api, formatTime, visibleMessages, openNotificationTarget, currentTaskBot, type Action, type AppState, type Bot, type Group, type InstanceInfo, type Message } from "@/state/store";
 import { dogIn, sameFields, sameItems, useDogsApartFromMessages, useRoomsApartFromMessages, useStoreDispatch, useStoreReader, useStoreSelector } from "@/state/store-selectors";
 import { isPersistentQuestionCard } from "../../shared/ask-question";
-import { speaks } from "../../shared/said";
+import { speaks, settledCard } from "../../shared/said";
 import { peerLine } from "@/lib/peer-message";
 
 import { BotAvatar } from "./Avatar";
@@ -129,10 +129,16 @@ export function waitingLine(visible: Message[]): string {
   return question || t("sidebar.preview.waiting");
 }
 
+function cardOutcome({ kind, card }: Message): string | undefined {
+  return kind === "options" && card?.requestId && card.tool && !card.questionRequest ? approvalCardOutcome(card) : undefined;
+}
+
+function answeredAsk(message: Message): boolean {
+  return (message.kind === "options" || message.kind === "secret") && settledCard(message) && !cardOutcome(message);
+}
+
 function rowWords(bot: Bot, row: Message, instances: InstanceInfo[]): string {
-  if (row.kind === "options" && row.card) {
-    return (row.card.requestId && row.card.tool && !row.card.questionRequest && approvalCardOutcome(row.card)) || row.card.title;
-  }
+  if (row.kind === "options" && row.card) return cardOutcome(row) ?? row.card.title;
   if (row.kind === "activity" && row.tool) return activityPreview(row.tool, botEngine(bot, instances));
   if (row.kind === "screen") return t("sidebar.preview.screenFrame");
   if (row.kind === "connector" && row.connector) return sidebarConnectorPreview(row.connector, t);
@@ -145,7 +151,7 @@ function rowWords(bot: Bot, row: Message, instances: InstanceInfo[]): string {
 }
 
 function lastWords(bot: Bot, visible: Message[], instances: InstanceInfo[], showToolCalls: boolean): string {
-  const row = lastShownRow(visible.filter((message) => shownToPerson(message) && !foldsAway(message)), showToolCalls);
+  const row = lastShownRow(visible.filter((message) => shownToPerson(message) && !foldsAway(message) && !answeredAsk(message)), showToolCalls);
   const drawn = row ? rowWords(bot, row, instances) : "";
   const said = bot.tasks?.find((task) => task.threadId === bot.threadId)?.said;
   if (!said || (row && drawn && (row.at === said.at || (row.at > said.at && speaks(row))))) return drawn;

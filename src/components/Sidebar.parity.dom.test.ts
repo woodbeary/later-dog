@@ -104,6 +104,13 @@ describe("a dog's row in the sidebar", () => {
     expect(shows(answered)).toBe("Allowed once");
     const step = { id: "a1", role: "bot", kind: "activity", at: 12, tool: { name: "notice: a side job stopped", ok: true } };
     expect(shows(answered, step)).toBe("Deploy it");
+    const question = { id: "q2", role: "bot", kind: "options", at: 9, card: { title: "Your dog has a question", subtitle: "", options: [], requestId: "r2", tool: "ask_user", questionRequest: { questions: [{ question: "Which color?" }] }, answered: "Gold" } };
+    expect(shows(question)).toBe("Deploy it");
+    expect(shows({ ...question, card: { ...question.card, answered: undefined, dismissed: true } })).toBe("Deploy it");
+    expect(shows({ ...question, card: { ...question.card, answered: undefined } })).toBe("Your dog has a question");
+    const key = { id: "k1", role: "bot", kind: "secret", at: 9, text: "Juniper needs an API key", secret: { provided: true } };
+    expect(shows(key)).toBe("Deploy it");
+    expect(shows({ ...key, secret: {} })).toBe("Juniper needs an API key");
   });
 
   it("writes the state word under a pinned dog, with the unread mark beside the working one", () => {
