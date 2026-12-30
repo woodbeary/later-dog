@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { gitHub, gitHubToken, judgeStatus } from "./gate-status.mjs";
+import { gitHub, gitHubToken, judgeStatus, SECOND_LOOK_CONTEXT } from "./gate-status.mjs";
 import { RESULTS_FILE } from "./remote-gate.mjs";
 import { BUILD_DIR_ENV, DEFAULT_BUILD_DIR, preparePackages, wrapped } from "./release.mjs";
 
@@ -17,6 +17,7 @@ export const TRAIN_REPOSITORY = "woodbeary/later-dog";
 
 export const USAGE = `usage: pnpm train <pull request numbers> [--trailer "Token: value"]...
 
+Refuses a pull request whose head has no ${SECOND_LOOK_CONTEXT} status of success (docs/laterdog/releases.md).
 Builds the pull requests' heads on top of origin/main in a worktree under ${BUILD_DIR_ENV} (default ${DEFAULT_BUILD_DIR}),
 typechecks it, runs pnpm gate --remote on it, and moves main, then dev and staging, to that exact head only when the gate
 passed it with origin/main unmoved and marked it with a gate status on GitHub.
@@ -112,6 +113,15 @@ async function pullRequest(git, github, number) {
   return pr;
 }
 
+export async function judgeSecondLooks(github, pulls) {
+  const why = [];
+  for (const pr of pulls) {
+    const unseen = judgeStatus(await github.secondLookStatus(pr.headRefOid), pr.headRefOid, SECOND_LOOK_CONTEXT);
+    if (unseen) why.push(`#${pr.number} needs a second look: ${unseen}. An agent that did not write it runs the branch and tries to break it (docs/laterdog/releases.md, "The second look"). Once it shows no failure: gh api repos/${TRAIN_REPOSITORY}/statuses/${pr.headRefOid} -f state=success -f context=${SECOND_LOOK_CONTEXT} -f description="what it tried"`);
+  }
+  return why;
+}
+
 function gate(cwd, branch, logs) {
   return new Promise((resolve) => {
     const child = spawn(process.execPath, [join(cwd, "scripts", "merge-gate.mjs"), "--remote", branch], { cwd, stdio: "inherit", env: { ...process.env, LATERDOG_GATE_LOGS: logs } });
@@ -141,6 +151,8 @@ export async function train({ prs, trailers = [], log, github = trainGitHub() })
   const main = await git("rev-parse", "origin/main");
   const pulls = [];
   for (const number of prs) pulls.push(await pullRequest(git, github, number));
+  const unseen = await judgeSecondLooks(github, pulls);
+  if (unseen.length) throw new Error(`not merged: ${unseen.join("\n")}`);
   const branch = trainBranch(prs);
   const base = join(process.env[BUILD_DIR_ENV] ?? DEFAULT_BUILD_DIR, "trains");
   const dir = join(base, branch.replace(/\//g, "-"));

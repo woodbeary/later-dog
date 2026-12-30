@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
 
 export const GATE_CONTEXT = "gate";
+export const SECOND_LOOK_CONTEXT = "second-look";
 export const GITHUB_API = "https://api.github.com";
 
 export function repositoryFrom(url) {
@@ -36,16 +37,18 @@ export function gitHub({ token, repository, fetcher = fetch, api = GITHUB_API })
     if (!response.ok) throw new Error(`GitHub ${method} ${path}: HTTP ${response.status} ${text.slice(0, 200)}`);
     return text ? JSON.parse(text) : null;
   };
+  const latestStatus = async (sha, context) => {
+    const statuses = await call("GET", `/commits/${sha}/statuses?per_page=100`);
+    return statuses.find((status) => status.context === context) ?? null;
+  };
   return {
     async pull(number) {
       const pr = await call("GET", `/pulls/${number}`);
       return { number: pr.number, title: pr.title, state: pr.merged_at ? "MERGED" : String(pr.state).toUpperCase(), baseRefName: pr.base.ref, headRefName: pr.head.ref, headRefOid: pr.head.sha, isCrossRepository: pr.head.repo?.full_name !== pr.base.repo?.full_name };
     },
     writeStatus: (sha, body) => call("POST", `/statuses/${sha}`, body),
-    async gateStatus(sha) {
-      const statuses = await call("GET", `/commits/${sha}/statuses?per_page=100`);
-      return statuses.find((status) => status.context === GATE_CONTEXT) ?? null;
-    },
+    gateStatus: (sha) => latestStatus(sha, GATE_CONTEXT),
+    secondLookStatus: (sha) => latestStatus(sha, SECOND_LOOK_CONTEXT),
   };
 }
 
@@ -69,8 +72,8 @@ export async function recordGate(results, { repository, github, say }) {
   }
 }
 
-export function judgeStatus(status, head) {
-  if (!status) return `${head.slice(0, 12)} carries no ${GATE_CONTEXT} status`;
-  if (status.state !== "success") return `${head.slice(0, 12)}'s ${GATE_CONTEXT} status is ${status.state}${status.description ? ` (${status.description})` : ""}`;
+export function judgeStatus(status, head, context = GATE_CONTEXT) {
+  if (!status) return `${head.slice(0, 12)} carries no ${context} status`;
+  if (status.state !== "success") return `${head.slice(0, 12)}'s ${context} status is ${status.state}${status.description ? ` (${status.description})` : ""}`;
   return null;
 }

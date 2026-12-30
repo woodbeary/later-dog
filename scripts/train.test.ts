@@ -3,7 +3,8 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { gitIn, gitSaid, judgeGate, land, parseArgs, trainBranch, withTrailers } from "./train.mjs";
+import { gitHub } from "./gate-status.mjs";
+import { gitIn, gitSaid, judgeGate, judgeSecondLooks, land, parseArgs, trainBranch, withTrailers } from "./train.mjs";
 
 const head = "1".repeat(40);
 const main = "2".repeat(40);
@@ -63,6 +64,35 @@ describe("judging the gate before a merge", () => {
   it("leaves messages unchanged without trailers and appends them after one blank line", () => {
     expect(withTrailers("Merge #490 title")).toBe("Merge #490 title");
     expect(withTrailers("Merge #490 title", ["A: 1", "B-2: two"])).toBe("Merge #490 title\n\nA: 1\nB-2: two");
+  });
+});
+
+describe("the second look before a train", () => {
+  const looked = "3".repeat(40);
+  const unlooked = "4".repeat(40);
+  const api = (bySha: Record<string, { context: string; state: string; description?: string }[]>) => gitHub({
+    token: "t",
+    repository: "o/r",
+    fetcher: (async (url: string) => new Response(JSON.stringify(bySha[url.split("/commits/")[1].split("/")[0]] ?? []))) as typeof fetch,
+  });
+
+  it("takes a head whose newest second-look status is success", async () => {
+    const github = api({ [looked]: [{ context: "gate", state: "failure" }, { context: "second-look", state: "success" }, { context: "second-look", state: "failure" }] });
+    expect(await judgeSecondLooks(github, [{ number: 5, headRefOid: looked }])).toEqual([]);
+  });
+
+  it("refuses every head without one, a gate pass included, and says how to record it", async () => {
+    const github = api({ [looked]: [{ context: "second-look", state: "success" }], [unlooked]: [{ context: "gate", state: "success" }] });
+    const why = await judgeSecondLooks(github, [{ number: 5, headRefOid: looked }, { number: 6, headRefOid: unlooked }]);
+    expect(why).toHaveLength(1);
+    expect(why[0]).toContain(`#6 needs a second look: ${unlooked.slice(0, 12)} carries no second-look status`);
+    expect(why[0]).toContain(`statuses/${unlooked} -f state=success -f context=second-look`);
+  });
+
+  it("refuses a head whose newest look showed a failure", async () => {
+    const github = api({ [looked]: [{ context: "second-look", state: "failure", description: "crashes on reload" }, { context: "second-look", state: "success" }] });
+    const why = await judgeSecondLooks(github, [{ number: 5, headRefOid: looked }]);
+    expect(why[0]).toContain("second-look status is failure (crashes on reload)");
   });
 });
 

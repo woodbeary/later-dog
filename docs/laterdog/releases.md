@@ -113,7 +113,8 @@ To find it, list `homes/` in `laterdog-homes-test` and pick the one whose `manif
 
 `pnpm train <pull request numbers>`
 
-1. Fetches each pull request's head (`pull/<n>/head`) and checks it is the head GitHub names.
+1. Fetches each pull request's head (`pull/<n>/head`) and checks it is the head GitHub names. Before building anything it
+   refuses a head without a `second-look` status of `success` ([The second look](#the-second-look)).
 2. Builds `claude/train-<time>-<numbers>` from `origin/main` in a worktree under `LATERDOG_BUILD_DIR/trains`, merging
    the heads in order; a conflict stops it and names the pull request.
 3. Typechecks there (`tsc -b`, then the server with a 4 GB heap), pushes the branch and runs `pnpm gate --remote` on
@@ -135,6 +136,22 @@ not a valid trailer stops the train before anything is fetched.
 
 A train lands code on main. Once the Cloudflare build releases on a merge (below), that is also the release;
 until then, release with `pnpm release when-quiet` afterwards.
+
+## The second look
+
+Every pull request gets one before a train takes it, whoever wrote it and whoever runs the train. An agent that did not
+write the change starts clean: it gets the problem in plain words, the branch and how to run the app and tests, not the
+author's reasoning. It holds no keys and changes and pushes nothing. It tries to make the problem happen again on the
+branch and looks for what the change breaks, by running things, and reports only failures it can show. One round. A
+shown failure is fixed once and that same check rerun; if it still fails, the change stays out.
+
+Record a pass on the head it looked at, so that a later commit needs a new one:
+
+```sh
+gh api repos/woodbeary/later-dog/statuses/<head sha> -f state=success -f context=second-look -f description="what it tried"
+```
+
+The train stops a forgotten look. It cannot tell an honest record from a false one.
 
 ## The gate's verdict on the commit
 
