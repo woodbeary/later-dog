@@ -257,7 +257,7 @@ describe("the included AI", () => {
     const none = await ai({}, "ok", "down");
     const failed = await none.w.fetch(apiRequest("POST", "/v1/ai/chat/completions", none.key, { body: chat(true) }));
     expect(failed.status).toBe(503);
-    expect((await body(failed)).error).toEqual({ code: "busy", message: `The free models are busy: ${AI_WORKERS_MODEL} on Workers AI is at capacity (3040).` });
+    expect((await body(failed)).error).toEqual({ code: "busy", message: `The included models are busy: ${AI_WORKERS_MODEL} on Workers AI is at capacity (3040).` });
     expect(await none.used()).toBe(true);
   });
 
@@ -343,7 +343,7 @@ describe("the included AI", () => {
       expect(response.status).toBe(502);
       const { error } = await body(response);
       expect(error.code).toBe("upstream_failed");
-      expect(error.message).toBe(`The free models did not answer: Cloudflare retired ${AI_WORKERS_MODEL} on 2026-11-20 (5028); Grok refused the request (400).`);
+      expect(error.message).toBe(`The included models did not answer: Cloudflare retired ${AI_WORKERS_MODEL} on 2026-11-20 (5028); Grok refused the request (400).`);
       expect(error.message).not.toMatch(/busy/i);
     }
   });

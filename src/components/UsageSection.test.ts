@@ -114,13 +114,13 @@ describe("the Usage page", () => {
       "Dictation2m95% left",
       "Voice0 characters100% left",
       "Chat40k tokens80% left",
-      "Grok (free)2k tokens99% left",
+      "Grok2k tokens99% left",
       "Typing suggestions0 suggestions100% left",
       "Auto-review0 checks100% left",
     ]);
     expect(tiles()[0]!.getAttribute("aria-pressed")).toBe("true");
     expect(card.querySelector('[role="group"][aria-label="Last 30 days · Dictation"]')).not.toBeNull();
-    expect(card.textContent).toContain("Free · a daily allowance that resets at midnight UTC");
+    expect(card.textContent).toContain("A daily allowance that resets at midnight UTC");
 
     await act(async () => tiles()[1]!.click());
     await act(async () => card.querySelector<HTMLButtonElement>('button[aria-label="Table"]')!.click());
