@@ -996,9 +996,10 @@ describe("long work for the owner's auto dogs", () => {
     expect(node.status).toBe("running");
     expect(waiting.status).toBe("queued");
     const runs: Array<{ key: string; restarted?: boolean; resumed: boolean }> = [];
+    const told = new Set<string>();
     const after: RoomHandoffHooks = {
       ...hooks, busy: () => false, longWork: () => true,
-      run: vi.fn(async (n, resumed) => { runs.push({ key: n.key, restarted: n.restarted, resumed }); return { ok: true, text: `${n.key} done` }; }),
+      run: vi.fn(async (n, resumed) => { runs.push({ key: n.key, restarted: n.restarted, resumed }); if (n.cutMidTurn) told.add(n.key); return { ok: true, text: `${n.key} done` }; }),
     };
     const restarted = new RoomHandoffs(file, after);
     expect(restarted.nodes.get(node.id)?.status).toBe("running");
@@ -1010,6 +1011,7 @@ describe("long work for the owner's auto dogs", () => {
     ]));
     expect(restarted.nodes.get(node.id)).toMatchObject({ status: "completed", restarted: undefined });
     expect(restarted.nodes.get("turn")?.status).toBe("completed");
+    expect([...told]).toEqual(["root"]);
   }));
 
   it("does not replay anyone else's work after a restart, and reports it to the coordinator as before", () => fixture(async (engine, hooks, file) => {

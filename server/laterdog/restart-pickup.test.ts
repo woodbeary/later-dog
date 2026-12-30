@@ -7,6 +7,7 @@ import type { WireMessage } from "../../shared/wire.ts";
 import { repeatedCallLine } from "../repeat-detector.ts";
 import {
   PICKUP_MAX_AGE_MS,
+  PLANNED_PICKUP_CEILING,
   PLANNED_PICKUP_TRIES,
   answeredSince,
   answersPerson,
@@ -152,17 +153,20 @@ describe("planning what to do with a message left without a reply", () => {
     expect(plan([source, notice, step()])).toEqual({ kind: "explain", source, line: restartedAgainLine("Scout") });
   });
 
-  it("tries again after a restart later.dog planned, up to three times, but not after a crash", () => {
+  it("keeps picking up work that moves on across planned restarts, stops one that does not, and tries a crash once", () => {
     const source = ask();
     const notice = () => message({ role: "bot", kind: "activity", tool: { name: `recovery: ${pickingUpNotice("Scout")}`, ok: true, pickup: "restart" } });
     const once = [source, notice(), step()];
     expect(plan(once, { planned: true })).toEqual({ kind: "resume", source });
     expect(plan(once, { planned: false })).toEqual({ kind: "explain", source, line: restartedAgainLine("Scout") });
-    const twice = [...once, notice(), step()];
-    expect(plan(twice, { planned: true })).toEqual({ kind: "resume", source });
-    const thrice = [...twice, notice(), step()];
+    const busy = [source, ...Array.from({ length: PLANNED_PICKUP_TRIES + 1 }, () => [notice(), step()]).flat()];
     expect(PLANNED_PICKUP_TRIES).toBe(3);
-    expect(plan(thrice, { planned: true })).toEqual({ kind: "explain", source, line: restartedAgainLine("Scout") });
+    expect(plan(busy, { planned: true })).toEqual({ kind: "resume", source });
+    const idle = [source, step(), notice(), notice()];
+    expect(plan(idle, { planned: true })).toEqual({ kind: "resume", source });
+    expect(plan([...idle, notice()], { planned: true })).toEqual({ kind: "explain", source, line: restartedAgainLine("Scout") });
+    const endless = [source, ...Array.from({ length: PLANNED_PICKUP_CEILING }, () => [notice(), step()]).flat()];
+    expect(plan(endless, { planned: true })).toEqual({ kind: "explain", source, line: restartedAgainLine("Scout") });
     expect(plan([source, step()], { planned: false })).toEqual({ kind: "resume", source });
   });
 
@@ -215,6 +219,9 @@ describe("remembering which turns are running", () => {
 
     const afterCrash = createInflightTurns(fileInflightLedger(file));
     expect(afterCrash.takeLeftovers()).toEqual([{ threadId: "t3", botId: "bot-2", since: 9 }]);
+    expect(afterCrash.takeLeftovers()).toEqual([]);
+    expect(JSON.parse(readFileSync(file, "utf8"))).toEqual([{ threadId: "t3", botId: "bot-2", since: 9 }]);
+    afterCrash.settle("t3");
     expect(JSON.parse(readFileSync(file, "utf8"))).toEqual([]);
   });
 
@@ -226,6 +233,7 @@ describe("remembering which turns are running", () => {
     turns.sync("bot-1", [{ threadId: "new", busy: true }]);
     expect(JSON.parse(readFileSync(file, "utf8"))).toEqual([{ threadId: "old", botId: "bot-1", since: 1 }, { threadId: "new", botId: "bot-1", since: 2 }]);
     expect(turns.takeLeftovers()).toEqual([{ threadId: "old", botId: "bot-1", since: 1 }]);
+    turns.settle("old");
     expect(JSON.parse(readFileSync(file, "utf8"))).toEqual([{ threadId: "new", botId: "bot-1", since: 2 }]);
   });
 
@@ -252,11 +260,41 @@ describe("remembering which turns are running", () => {
       { threadId: "new", botId: "bot-1", since: 2, planned: true },
     ]);
     const afterRestart = createInflightTurns(fileInflightLedger(file));
+    expect(afterRestart.cutByPlannedStop("new")).toBe(true);
+    expect(afterRestart.cutByPlannedStop("old")).toBe(false);
     expect(afterRestart.takeLeftovers()).toEqual([
       { threadId: "old", botId: "bot-1", since: 1 },
       { threadId: "new", botId: "bot-1", since: 2, planned: true },
     ]);
-    expect(JSON.parse(readFileSync(file, "utf8"))).toEqual([]);
+    afterRestart.markPlanned();
+    expect(JSON.parse(readFileSync(file, "utf8"))).toEqual([
+      { threadId: "old", botId: "bot-1", since: 1, planned: true },
+      { threadId: "new", botId: "bot-1", since: 2, planned: true },
+    ]);
+  });
+
+  it("keeps a turn for the next start until its pickup is over, even when later.dog stops again first", () => {
+    dir = mkdtempSync(join(tmpdir(), "laterdog-inflight-"));
+    const file = join(dir, "turns-running.json");
+    writeFileSync(file, JSON.stringify([{ threadId: "t1", botId: "bot-1", since: 1 }]));
+    let stopping = false;
+    const turns = createInflightTurns(fileInflightLedger(file), { stopping: () => stopping });
+    turns.takeLeftovers();
+    stopping = true;
+    turns.settle("t1");
+    expect(createInflightTurns(fileInflightLedger(file)).takeLeftovers()).toEqual([{ threadId: "t1", botId: "bot-1", since: 1 }]);
+  });
+
+  it("records who is replying in a channel apart from a dog's own chats", () => {
+    dir = mkdtempSync(join(tmpdir(), "laterdog-inflight-"));
+    const file = join(dir, "turns-running.json");
+    const turns = createInflightTurns(fileInflightLedger(file), { now: () => 4 });
+    turns.channels([{ threadId: "room", botId: "bot-1" }]);
+    turns.sync("bot-1", [{ threadId: "own", busy: true }]);
+    turns.sync("bot-1", []);
+    expect(turns.running()).toEqual([{ threadId: "room", botId: "bot-1", since: 4, channel: true }]);
+    turns.channels([]);
+    expect(turns.running()).toEqual([]);
   });
 
   it("starts empty from a missing or broken file", () => {
@@ -299,6 +337,31 @@ function pickupHost(paths: Record<string, WireMessage[]>, overrides: Partial<Res
 }
 
 const turn = (threadId: string): InflightTurn => ({ threadId, botId: "bot-1", since: NOW - 120_000 });
+
+describe("when a pickup is over", () => {
+  it("says so for each turn it resumes or leaves alone, and not while it still waits for a free slot", async () => {
+    const settled: string[] = [];
+    let full = true;
+    const { host, timers } = pickupHost({ answered: [ask(), say("Done.")], cut: [ask(), step()], full: [ask(), step()] }, {
+      settled: (threadId) => settled.push(threadId),
+      start: async (_botId, threadId) => { if (threadId === "full" && full) throw Object.assign(new Error("full"), { code: "thread_limit" }); },
+    });
+    await pickUpAfterRestart(host, [turn("answered"), turn("cut"), turn("full")]);
+    expect(settled).toEqual(["answered", "cut"]);
+    full = false;
+    timers.shift()!();
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(settled).toEqual(["answered", "cut", "full"]);
+  });
+
+  it("starts nothing and settles nothing once later.dog is stopping again", async () => {
+    const settled: string[] = [];
+    const { host, started } = pickupHost({ cut: [ask(), step()] }, { halted: () => true, settled: (threadId) => settled.push(threadId) });
+    expect(await pickUpAfterRestart(host, [turn("cut")])).toEqual([]);
+    expect(started).toEqual([]);
+    expect(settled).toEqual([]);
+  });
+});
 
 describe("helpers a restart cut off after the reply was sent", () => {
   const helpers = ["Build the parser", "Write the tests"];

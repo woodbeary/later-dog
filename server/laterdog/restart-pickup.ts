@@ -12,12 +12,14 @@ export const PICKUP_MAX_AGE_MS = 6 * 60 * 60_000;
 export const PICKUP_RETRY_MS = 30_000;
 export const PICKUP_RETRY_FOR_MS = 4 * 60 * 60_000;
 export const PLANNED_PICKUP_TRIES = 3;
+export const PLANNED_PICKUP_CEILING = 12;
 
 export interface InflightTurn {
   threadId: string;
   botId: string;
   since: number;
   planned?: boolean;
+  channel?: boolean;
 }
 
 export interface InflightLedger {
@@ -87,6 +89,10 @@ export function notOwnerLine(name: string): string {
 
 export function tooOldLine(name: string): string {
   return `later.dog was off for a while, so ${name} did not pick this up again. Send it again to carry on.`;
+}
+
+export function channelReplyCutLine(name: string): string {
+  return `later.dog restarted while ${name} was replying here, so that reply was cut. Send your message again to retry.`;
 }
 
 export function couldNotLine(name: string, reason: string): string {
@@ -159,6 +165,16 @@ export function answeredSince(after: readonly Message[], carriesOnAfterLimit = f
     : answersPerson(message, carriesOnAfterLimit)));
 }
 
+const workedOn = (message: Message): boolean =>
+  message.role === "bot" && (message.kind === "text" ? Boolean(message.text?.trim()) : Boolean(message.tool?.itemId));
+
+function triedTooOften(after: readonly Message[], planned: boolean): boolean {
+  const starts = after.flatMap((message, at) => (message.tool?.pickup === "restart" ? [at] : []));
+  if (!planned) return starts.length >= 1;
+  const fruitless = starts.filter((from, index) => !after.slice(from + 1, starts[index + 1]).some(workedOn)).length;
+  return fruitless >= PLANNED_PICKUP_TRIES || starts.length >= PLANNED_PICKUP_CEILING;
+}
+
 export type PickupPlan =
   | { kind: "none"; why: "no-message" | "from-a-dog" | "stopped" | "queued" | "busy" | "routine" | "answered" }
   | { kind: "resume"; source: Message }
@@ -193,8 +209,7 @@ export function planPickup(input: PickupInput): PickupPlan {
   const helpers = input.owner ? input.cutHelpers ?? [] : [];
   const carrying = helpers.length > 0;
   if (!carrying && answeredSince(after, input.carriesOnAfterLimit)) return { kind: "none", why: "answered" };
-  const tries = after.filter((message) => message.tool?.pickup === "restart").length;
-  if (tries >= (input.planned ? PLANNED_PICKUP_TRIES : 1)) return { kind: "explain", source, line: carrying ? helpersStoppedLine(name) : restartedAgainLine(name) };
+  if (triedTooOften(after, input.planned === true)) return { kind: "explain", source, line: carrying ? helpersStoppedLine(name) : restartedAgainLine(name) };
   if (!input.owner) return { kind: "explain", source, line: notOwnerLine(name) };
   const lastSeen = Math.max(source.at, ...after.map((message) => message.at));
   if (input.now - lastSeen > PICKUP_MAX_AGE_MS) return { kind: "explain", source, line: carrying ? helpersStoppedLine(name) : tooOldLine(name) };
@@ -218,6 +233,7 @@ export function createInflightTurns(ledger: InflightLedger, options: { now?: () 
     console.error("[restart-pickup] could not read the turns left running", error);
   }
   const open = new Map<string, InflightTurn>();
+  const taken = new Set<string>();
 
   const save = () => {
     try { ledger.write([...leftovers, ...open.values()]); } catch (error) {
@@ -238,7 +254,7 @@ export function createInflightTurns(ledger: InflightLedger, options: { now?: () 
       }
       if (!stopping()) {
         for (const [threadId, turn] of open) {
-          if (turn.botId !== botId || running.has(threadId)) continue;
+          if (turn.botId !== botId || turn.channel || running.has(threadId)) continue;
           open.delete(threadId);
           changed = true;
         }
@@ -257,10 +273,33 @@ export function createInflightTurns(ledger: InflightLedger, options: { now?: () 
       if (changed) save();
     },
 
+    channels(speaking: ReadonlyArray<{ threadId: string; botId: string }>): void {
+      let changed = false;
+      const live = new Set(speaking.map((turn) => turn.threadId));
+      for (const { threadId, botId } of speaking) {
+        if (open.get(threadId)?.botId === botId) continue;
+        open.set(threadId, { threadId, botId, since: now(), channel: true });
+        changed = true;
+      }
+      if (!stopping()) {
+        for (const [threadId, turn] of open) {
+          if (!turn.channel || live.has(threadId)) continue;
+          open.delete(threadId);
+          changed = true;
+        }
+      }
+      if (changed) save();
+    },
+
     markPlanned(): void {
-      if (!open.size) return;
+      if (!open.size && !taken.size) return;
       for (const [threadId, turn] of open) open.set(threadId, { ...turn, planned: true });
+      leftovers = leftovers.map((turn) => (taken.has(turn.threadId) ? { ...turn, planned: true } : turn));
       save();
+    },
+
+    cutByPlannedStop(threadId: string): boolean {
+      return leftovers.some((turn) => turn.threadId === threadId && turn.planned === true);
     },
 
     adopt(turns: readonly InflightTurn[]): number {
@@ -273,10 +312,15 @@ export function createInflightTurns(ledger: InflightLedger, options: { now?: () 
     },
 
     takeLeftovers(): InflightTurn[] {
-      const taken = leftovers;
-      leftovers = [];
-      if (taken.length) save();
-      return taken;
+      const fresh = leftovers.filter((turn) => !taken.has(turn.threadId));
+      for (const turn of fresh) taken.add(turn.threadId);
+      return fresh;
+    },
+
+    settle(threadId: string): void {
+      if (stopping() || !taken.delete(threadId)) return;
+      leftovers = leftovers.filter((turn) => turn.threadId !== threadId);
+      save();
     },
 
     running(): InflightTurn[] {
@@ -299,6 +343,8 @@ export interface RestartPickupHost {
   start(botId: string, threadId: string, prompt: string, requestMessageId: string): Promise<unknown>;
   blocked(error: unknown): boolean;
   stopped?(threadId: string): boolean;
+  settled?(threadId: string): void;
+  halted?(): boolean;
   now?: () => number;
   later?: (run: () => void, ms: number) => void;
   retryMs?: number;
@@ -339,15 +385,22 @@ export async function pickUpAfterRestart(host: RestartPickupHost, turns: readonl
       const prompt = cut ? restartHelpersPrompt(source.text ?? "", cut.helpers, cut.wrote, cause) : restartPickupPrompt(source.text ?? "", cause);
       await host.start(dog.botId, threadId, prompt, source.id);
       log(`restart pickup: ${threadId} picked up again`);
+      host.settled?.(threadId);
       return { kind: "resumed" };
     } catch (error) {
+      if (host.halted?.()) return { kind: "waiting" };
       if (host.blocked(error) && now() < until) {
         later(() => {
+          if (host.halted?.()) return;
           if (host.stopped?.(threadId)) {
             host.patch(threadId, noticeId, { tool: { name: `recovery: ${stoppedPickupLine(dog.name)}`, ok: true, pickup: "restart" } });
+            host.settled?.(threadId);
             return;
           }
-          if (!stillWaiting(threadId, source.id, noticeId, Boolean(cut)) || host.queued(dog.botId, threadId)) return;
+          if (!stillWaiting(threadId, source.id, noticeId, Boolean(cut)) || host.queued(dog.botId, threadId)) {
+            host.settled?.(threadId);
+            return;
+          }
           void attempt(dog, threadId, source, noticeId, until, cut);
         }, retryMs);
         log(`restart pickup: ${threadId} waits for a free slot`);
@@ -357,21 +410,28 @@ export async function pickUpAfterRestart(host: RestartPickupHost, turns: readonl
       const line = cut ? helpersCouldNotLine(dog.name, reason) : couldNotLine(dog.name, reason);
       host.patch(threadId, noticeId, { tool: { ...failedTurnTool(line, { written: true }), pickup: "restart" } });
       log(`restart pickup: ${threadId} could not start: ${reason}`);
+      host.settled?.(threadId);
       return { kind: "failed", line };
     }
   };
 
+  const leftAlone = (threadId: string, outcome: PickupOutcome) => {
+    outcomes.push(outcome);
+    host.settled?.(threadId);
+  };
+
   for (const turn of turns) {
+    if (host.halted?.()) break;
     if (seen.has(turn.threadId)) continue;
     seen.add(turn.threadId);
     try {
       const dog = host.dog(turn.threadId);
       if (!dog) {
-        outcomes.push({ threadId: turn.threadId, kind: "none", why: "gone" });
+        leftAlone(turn.threadId, { threadId: turn.threadId, kind: "none", why: "gone" });
         continue;
       }
       if (host.stopped?.(turn.threadId)) {
-        outcomes.push({ threadId: turn.threadId, kind: "none", why: "stopped" });
+        leftAlone(turn.threadId, { threadId: turn.threadId, kind: "none", why: "stopped" });
         continue;
       }
       const plan = planPickup({
@@ -387,12 +447,12 @@ export async function pickUpAfterRestart(host: RestartPickupHost, turns: readonl
         now: now(),
       });
       if (plan.kind === "none") {
-        outcomes.push({ threadId: turn.threadId, kind: "none", why: plan.why });
+        leftAlone(turn.threadId, { threadId: turn.threadId, kind: "none", why: plan.why });
         continue;
       }
       if (plan.kind === "explain") {
         host.append(turn.threadId, { role: "bot", kind: "activity", tool: { ...failedTurnTool(plan.line, { written: true }), pickup: "restart" } });
-        outcomes.push({ threadId: turn.threadId, kind: "explained", line: plan.line });
+        leftAlone(turn.threadId, { threadId: turn.threadId, kind: "explained", line: plan.line });
         continue;
       }
       const notice = host.append(turn.threadId, {
@@ -404,7 +464,7 @@ export async function pickUpAfterRestart(host: RestartPickupHost, turns: readonl
         : { threadId: turn.threadId, kind: result.kind, sourceId: plan.source.id });
     } catch (error) {
       log(`restart pickup: ${turn.threadId} could not be checked: ${reasonOf(error)}`);
-      outcomes.push({ threadId: turn.threadId, kind: "none", why: "error" });
+      leftAlone(turn.threadId, { threadId: turn.threadId, kind: "none", why: "error" });
     }
   }
   return outcomes;

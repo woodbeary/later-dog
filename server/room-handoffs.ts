@@ -37,6 +37,7 @@ const nodeSchema = z.object({
   retried: z.boolean().optional(),
   settledRow: z.boolean().optional(),
   restarted: z.boolean().optional(),
+  cutMidTurn: z.boolean().optional(),
   orderAt: z.number().optional(),
   urgent: z.boolean().optional(),
   reply: z.enum(["none", "result"]).optional(),
@@ -222,7 +223,7 @@ export class RoomHandoffs {
       if ((long && !root.routineRunId) || open.some(n => n.status === "needs-you")) {
         for (const n of open) {
           if (n.status === "needs-you") continue;
-          if (n.status === "source") { n.status = "waiting"; continue; }
+          if (n.status === "source") { n.status = "waiting"; n.cutMidTurn = true; continue; }
           if (n.status !== "running") continue;
           n.restarted = n.restarted === undefined;
           const children = this.awaited(n.id);
@@ -429,7 +430,7 @@ export class RoomHandoffs {
     const parent = this.nodes.get(old.parentId);
     const node: RoomHandoff = { ...old, id: randomUUID(), text, createdAt: this.now(), orderAt: queueOrder(old), status: "queued",
       result: "", reported: false, executions: 0 };
-    delete node.startedAt; delete node.lastProgressAt; delete node.replacedBy; delete node.retried; delete node.restarted;
+    delete node.startedAt; delete node.lastProgressAt; delete node.replacedBy; delete node.retried; delete node.restarted; delete node.cutMidTurn;
     delete node.unanswered; delete node.prepaid; delete node.ownTurn;
     const problem = this.hooks.validate(node, parent);
     if (problem) return problem;
@@ -734,6 +735,7 @@ export class RoomHandoffs {
     const { resumed, childCount, startedAt } = run;
     const root = this.root(n);
     n.restarted = undefined;
+    n.cutMidTurn = undefined;
     if (result.ok) delete n.retried;
     const unanswered = n.joined === true && awaitsReply(n) && !result.addressed;
     if (unanswered) { delete n.joined; n.unanswered = true; n.ownTurn = true; n.prepaid = true; }
@@ -764,6 +766,7 @@ export class RoomHandoffs {
     this.runs.delete(n.id);
     if (this.hooks.stopping?.()) return;
     n.restarted = undefined;
+    n.cutMidTurn = undefined;
     const { resumed, childCount, startedAt } = run;
     n.result = String(e).slice(0, 1000);
     if (this.awaited(n.id).length > childCount || this.stillAwaiting(n)) {
