@@ -40,6 +40,18 @@ describe("durable cloud orchestration",() => {
     expect(() => f.supervisor.create({ ...input,brief: "Different scope" })).toThrow(/different request/);
     expect(f.store.jobs()).toHaveLength(1);
   });
+  it("stamps when a job stopped while queued ended, and keeps that time through later changes",() => {
+    const f = fixture(); const job = f.create();
+    const stopped = f.supervisor.cancel(job.id);
+    expect(stopped.finishedAt).toBe(stopped.updatedAt);
+    expect(f.store.update(job.id,{ blocker: "noted later" }).finishedAt).toBe(stopped.finishedAt);
+  });
+  it("stamps an end time on a job that could not start, and clears it once a running task is attached",async () => {
+    const f = fixture(); const job = f.create(); vi.mocked(f.publisher.prepare).mockRejectedValueOnce(new Error("No checkout")); await f.supervisor.tick();
+    expect(f.store.job(job.id).state).toBe("needs_attention"); expect(f.store.job(job.id).finishedAt).toBeDefined();
+    const attached = await f.supervisor.reconcile(job.id,"task_attached");
+    expect(attached.state).toBe("running"); expect(attached.finishedAt).toBeUndefined();
+  });
   it("runs independent changes across two repositories and serializes conflicting writers",async () => {
     const f = fixture(); const first = f.create(); const second = f.create({ writeScopes: ["src/b.ts"] });
     const third = f.create({ repository: "fixture/second" }); const conflict = f.create({ writeScopes: ["src"] });

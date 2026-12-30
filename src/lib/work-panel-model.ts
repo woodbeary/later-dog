@@ -10,7 +10,7 @@ import { activityLineKind, BUSY_WORDS, linePhrase, stepLinePhrase } from "./line
 import { ofThisTurn } from "./work-line";
 import type { TurnNote } from "./left-running";
 import type { LocaleKey } from "@/locales";
-import { cloudTaskStatus } from "./cloud-tasks";
+import { cloudTaskActive, cloudTaskStatus } from "./cloud-tasks";
 
 export const PANEL_WORDS = {
   get close() { return t("workPanel.close"); },
@@ -155,8 +155,8 @@ export function sideJobCards(run: NativeRun | undefined, jobs: readonly CloudTas
   const cards: SideJobCard[] = [];
   for (const job of jobs) {
     const startedAt = timeOf(job.startedAt) ?? timeOf(job.createdAt) ?? now;
-    const lastActivityAt = timeOf(job.updatedAt) ?? startedAt;
-    const finished = Boolean(job.finishedAt);
+    const finished = Boolean(job.finishedAt) || !cloudTaskActive(job);
+    const lastActivityAt = timeOf(finished ? job.finishedAt ?? job.updatedAt : job.updatedAt) ?? startedAt;
     cards.push({ id: `job:${job.id}`, title: job.title, meta: finished ? endedMeta(cloudTaskStatus({ summary: job }).label, now - lastActivityAt) : sideJobMeta(startedAt, lastActivityAt, now), glyph: "cloud", canStop: !finished && job.stoppable, startedAt, lastActivityAt, finished, ...(job.stage ? { doing: job.stage } : {}) });
   }
   for (const actor of run?.actors ?? []) {

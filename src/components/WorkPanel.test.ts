@@ -9,7 +9,8 @@ const state = vi.hoisted(() => ({ requests: [] as string[], pages: null as null 
 vi.mock("@/lib/native-runs-state", () => ({ useNativeRuns: () => state.runs }));
 vi.mock("@/state/store-selectors", () => ({ useStoreSelector: (select: (value: { bots: unknown[] }) => unknown) => select({ bots: state.bots }), useStoreDispatch: () => () => {} }));
 vi.mock("@/lib/api", () => ({ api: async (path: string) => { state.requests.push(path); return state.pages ? state.pages(path) : { run: state.runs[0], activities: state.activities }; } }));
-vi.mock("@/lib/cloud-tasks", () => ({
+vi.mock("@/lib/cloud-tasks", async (actual) => ({
+  ...(await actual<typeof import("@/lib/cloud-tasks")>()),
   dogCloudTasks: async () => state.jobs,
   refreshCloudTask: async () => {},
   stopCloudTask: async (id: string) => { state.stopped.push(id); if (state.stopFails) throw new Error("no"); },
