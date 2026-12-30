@@ -429,6 +429,21 @@ describe("cron routines use the existing persistent scheduler", () => {
     expect(clean.started).toHaveLength(1);
   });
 
+  it.each(["thread_busy", "thread_limit"])("keeps a run waiting when its start is refused with %s, then runs it", async (code) => {
+    const h = harness(start);
+    const startTurn = h.options.startTurn;
+    h.options.startTurn = async () => { throw Object.assign(new Error("this thread is already working"), { code }); };
+    const routine = h.manager.create(input({ ...monthly, expression: "* * * * *" }));
+    h.setNow(routine.nextRunAt!); await h.manager.tick();
+    expect(h.manager.listRuns()[0]).toMatchObject({ status: "queued", deferredAt: routine.nextRunAt });
+    expect(h.manager.listRuns()[0]?.startedAt).toBeUndefined();
+    expect(h.manager.listRuns()[0]?.threadId).toBeUndefined();
+    expect(h.failed).toHaveLength(0);
+    h.options.startTurn = startTurn; await h.manager.tick();
+    expect(h.started).toHaveLength(1);
+    expect(h.manager.listRuns()[0]?.status).toBe("running");
+  });
+
   it("pause cancels queued work, survives restart, and resume chooses the next calendar date", async () => {
     const h = harness(start); h.setBot("busy");
     const routine = h.manager.create(input());
