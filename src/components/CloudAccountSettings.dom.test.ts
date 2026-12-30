@@ -200,7 +200,7 @@ describe("Settings, later.dog Cloud on this Mac", () => {
   it("shows the terms line the phone shows, with working links", async () => {
     bridge = makeBridge({ status: "signed-out" });
     await show({ cloudAccount: bridge });
-    expect(host.querySelector("[data-cloud-sign-in-agreement]")?.textContent).toBe("You accept the Terms and Privacy Policy, and that what you send your dogs goes to the AI that answers them: the AI account or API key you add, or on a paid plan DeepSeek on Cloudflare or Grok by xAI. Cloudflare also runs small checks on it.");
+    expect(host.querySelector("[data-cloud-sign-in-agreement]")?.textContent).toBe("You accept the Terms and Privacy Policy, and that what you send your dogs goes to the AI that answers them: the AI account or API key you add, or on a paid plan a model on Cloudflare or Grok by xAI. Cloudflare also runs small checks on it, and on a paid plan ElevenLabs writes down what you dictate.");
     expect([...host.querySelectorAll("[data-cloud-sign-in-agreement] a")].map((link) => (link as HTMLAnchorElement).href)).toEqual(["https://accounts.later.dog/terms", "https://accounts.later.dog/privacy"]);
   });
 
