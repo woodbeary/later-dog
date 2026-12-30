@@ -70,7 +70,7 @@ export function includedAiLimit(status: number, body: string, now = Date.now()):
 
 export function includedAiError(status: number, body: string): string | undefined {
   const { code, message } = serviceError(body);
-  if (status === 401) return ended();
+  if (status === 401) return includedAiWithheld() && !savedTrial()?.ended ? NO_FREE_AI : ended();
   if (code === "own_key_required") return NO_FREE_AI;
   if (status === 413) return code === "prompt_too_large" ? CHAT_TOO_LONG : TOO_LARGE;
   if (status === 429 && code === "daily_limit") return DAILY;

@@ -181,6 +181,11 @@ describe("when later.dog AI can't answer", () => {
     await instance.dispose();
   });
 
+  it("does not call a running trial ended when its free model was withdrawn in the middle of a reply", () => {
+    writeFileSync(join(home, "computers-trial.json"), JSON.stringify({ api: "https://cloud.later.dog/v1", confirmed: true, included: ["decisions"] }));
+    expect(includedAiError(401, "{}")).toBe(NO_FREE_AI);
+  });
+
   it("says the trial has ended instead of offering one that's gone", async () => {
     writeFileSync(join(home, "computers-trial.json"), JSON.stringify({ api: "https://cloud.later.dog/v1", confirmed: true, ended: true }));
     const instance = await create();
