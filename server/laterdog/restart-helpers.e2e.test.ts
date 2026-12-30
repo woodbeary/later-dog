@@ -10,7 +10,7 @@ import type { NativeRunList } from "../../shared/native-runs.ts";
 import { waitForExit } from "../testing/cleanup.ts";
 import { BACKGROUND_HELPER_LABEL, BACKGROUND_HELPER_OPENING } from "../testing/fake-claude-background-helper.ts";
 import { readJsonLines } from "../testing/json-lines.ts";
-import { carryingHelpersNotice } from "./restart-pickup.ts";
+import { carryingHelpersNotice, helpersStoppedLine } from "./restart-pickup.ts";
 import { STOPPED_HELPERS_NOTE } from "./resume-helpers.ts";
 
 const CLAUDE = { instanceId: "claude", model: "claude-sonnet-5" };
@@ -40,7 +40,7 @@ async function restartable() {
       try { return (await fetch(`${url}/api/health`, { signal: AbortSignal.timeout(1_000) })).ok; } catch { return false; }
     }, { timeout: 30_000 }).toBe(true);
   };
-  const stop = () => waitForExit(server ?? fixture.child, { signal: "SIGTERM" });
+  const stop = (signal: NodeJS.Signals = "SIGTERM") => waitForExit(server ?? fixture.child, { signal });
   const api = async (method: string, path: string, body?: unknown) => {
     const response = await fetch(url + path, {
       method, headers: { "content-type": "application/json", origin: url },
@@ -137,6 +137,60 @@ it.skipIf(process.platform === "win32")("names a helper a restart stopped to the
     expect(request().cutHelpers).toBeUndefined();
     const rows = await messages(threadId);
     expect(rows.filter((message) => message.tool?.pickup === "restart" || message.tool?.name?.includes("helpers"))).toEqual([]);
+  } finally {
+    await close();
+  }
+}, 180_000);
+
+it.skipIf(process.platform === "win32").each([
+  ["planned restart", "SIGTERM", "completed"],
+  ["crash", "SIGKILL", "failed"],
+] as const)("carries on a helper the dog started for a message the person sent into a teammate's request turn, after a %s", async (_cut, signal, ended) => {
+  const { scratch, dataDir, api, control, messages, helper, start, stop, close } = await restartable();
+  const plan = join(scratch, "room-plan.json");
+  const asked = join(scratch, "engineer.jsonl");
+  const directing = { claude: { FAKE_CLAUDE_ROOM_PLAN: plan } };
+  const engineering = (more: Record<string, string>) => ({ claudeHelper: { FAKE_CLAUDE_PROMPTS: asked, ...more } });
+  const nodes = (): any[] => {
+    const file = join(dataDir, "room-handoffs.json");
+    return existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : [];
+  };
+  const request = () => nodes().find((node) => node.parentId);
+  const wrote = "Sort the garden photos too.";
+  const sorted = "The garden photos are sorted.";
+  try {
+    await stop();
+    await start({ ...directing, ...engineering({ FAKE_CLAUDE_MODE: "background-helper", FAKE_CLAUDE_HELPER_AFTER_STEER: "1" }) });
+    const director = (await control("new-bot", "--name", "Director", "--section", "A")).bot;
+    const engineer = (await control("new-bot", "--name", "Engineer", "--section", "A")).bot;
+    await api("PATCH", `/api/bots/${director.id}/tasks/${director.activeTaskId}`, { modelSelection: CLAUDE, updateBotDefault: true });
+    await api("PATCH", `/api/bots/${engineer.id}/tasks/${engineer.activeTaskId}`, { modelSelection: { ...CLAUDE, instanceId: "claudeHelper" }, updateBotDefault: true });
+    writeFileSync(plan, JSON.stringify({ [director.id]: { steps: [{ arguments: { bot_ids: [engineer.id], message: "Count the boxes." } }], reply: "Assigned", resumeReply: "Reviewed the count" } }));
+
+    await control("send", "--bot", director.id, "--task", director.activeTaskId, "--text", "Have the boxes counted.");
+    await expect.poll(() => lines(asked).length, { timeout: 30_000 }).toBe(1);
+    const threadId = request().threadId as string;
+    await control("send", "--bot", engineer.id, "--task", threadId, "--text", wrote);
+    await expect.poll(() => helper(threadId), { timeout: 20_000 }).toBe("running");
+    expect((await messages(threadId)).find((message) => message.role === "user" && message.text === wrote)).toMatchObject({ steered: true });
+    expect(request()).toMatchObject({ status: "running" });
+    const before = lines(asked).length;
+    await stop(signal);
+
+    await start({ ...directing, ...engineering({ FAKE_CLAUDE_MODE: "happy", FAKE_CLAUDE_REPLIES: JSON.stringify([sorted, "The boxes are counted."]) }) });
+    const carried = async () => (await messages(threadId)).filter((message) => message.tool?.name === `recovery: ${carryingHelpersNotice("Engineer")}`);
+    await expect.poll(async () => (await carried()).length, { timeout: 60_000, interval: 500 }).toBe(1);
+    await expect.poll(async () => (await messages(threadId)).some((message) => message.role === "bot" && message.text === sorted), { timeout: 60_000, interval: 500 }).toBe(true);
+    await expect.poll(() => request()?.status, { timeout: 60_000, interval: 500 }).toBe(ended);
+    await expect.poll(async () => (await api("GET", "/api/bots?messages=0")).bots.some((entry: any) => entry.busy === true), { timeout: 30_000 }).toBe(false);
+
+    const again = lines(asked).slice(before).map((entry) => JSON.stringify(entry));
+    expect(again[0]).toContain(BACKGROUND_HELPER_LABEL);
+    expect(again[0]).toContain(wrote);
+    expect(again[0]).toContain(JSON.stringify(STOPPED_HELPERS_NOTE).slice(1, -1));
+    expect(again.filter((prompt) => prompt.includes(BACKGROUND_HELPER_LABEL))).toHaveLength(1);
+    expect(request().cutHelpers).toBeUndefined();
+    expect((await messages(threadId)).filter((message) => message.tool?.name === `notice: ${helpersStoppedLine("Engineer")}`)).toEqual([]);
   } finally {
     await close();
   }

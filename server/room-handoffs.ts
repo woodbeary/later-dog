@@ -8,6 +8,8 @@ import {
 } from "./laterdog/handoff-budget.ts";
 import { timedOutAgain, type HandoffRunResult } from "./laterdog/long-work.ts";
 import type { CutHelper } from "./laterdog/native-run-store.ts";
+import { startedForTheRequest } from "./laterdog/request-helpers.ts";
+import type { WireMessage } from "../shared/wire.ts";
 import { turnResultsSchema } from "./laterdog/turn-results.ts";
 import { TURNLESS_MS, settledByHome } from "./laterdog/turnless-requests.ts";
 import { digestBatch } from "./laterdog/inbox-digest.ts";
@@ -538,13 +540,13 @@ export class RoomHandoffs {
   errandSince(threadId: string): number | undefined {
     return this.cutErrands.get(threadId)?.startedAt;
   }
-  keepCutHelpers(cut: ReadonlyMap<string, readonly CutHelper[]>): Map<string, CutHelper[]> {
+  keepCutHelpers(cut: ReadonlyMap<string, readonly CutHelper[]>, path: (threadId: string) => readonly WireMessage[]): Map<string, CutHelper[]> {
     const others = new Map<string, CutHelper[]>();
     let kept = false;
     for (const [threadId, helpers] of cut) {
       const errand = this.cutErrands.get(threadId);
       const node = errand && this.nodes.get(errand.id);
-      const its = errand && node ? helpers.filter(helper => helper.startedAt >= errand.startedAt) : [];
+      const its = node ? helpers.filter(startedForTheRequest(path(threadId), errand?.startedAt)) : [];
       const rest = helpers.filter(helper => !its.includes(helper));
       if (rest.length) others.set(threadId, rest);
       if (!node || !its.length) continue;

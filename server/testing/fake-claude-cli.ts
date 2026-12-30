@@ -347,6 +347,14 @@ const replay = (sent: JsonValue) => {
 const replaySteered = () => {
   for (const message of steeredMessages.splice(0)) replay(message);
 };
+const steerArrives = () => new Promise<void>((resolve) => {
+  const poll = setInterval(() => {
+    if (!steeredMessages.length) return;
+    clearInterval(poll);
+    replaySteered();
+    resolve();
+  }, 10);
+});
 const lateSteers: JsonValue[] = [];
 let lateContinuation = false;
 let lateTurnWaiting = false;
@@ -754,6 +762,7 @@ const playTurn = async (prompt: JsonValue, late = false) => {
   }
 
   if (mode === "background-helper") {
+    if (process.env.FAKE_CLAUDE_HELPER_AFTER_STEER === "1") await steerArrives();
     await playBackgroundHelper(JSON.stringify(prompt));
     return;
   }

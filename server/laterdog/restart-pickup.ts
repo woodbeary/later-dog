@@ -4,6 +4,7 @@ import { isRepeatedCallLine } from "../repeat-detector.ts";
 import { fileListLedger } from "./list-ledger.ts";
 import type { CutHelper } from "./native-run-store.ts";
 import { endsOnPromise } from "./promise-nudge.ts";
+import { startedForTheRequest } from "./request-helpers.ts";
 import { STOPPED_HELPERS_NOTE, namedHelpers } from "./resume-helpers.ts";
 
 type Message = WireMessage;
@@ -108,10 +109,10 @@ export function helpersNotice(line: string): NewMessage {
   return { role: "bot", kind: "activity", tool: { name: `notice: ${line}`, ok: true } };
 }
 
-export function personsHelpers(kept: readonly string[] | undefined, cut: readonly CutHelper[] | undefined, errandSince: number | undefined, cause?: TurnCause): string[] {
+export function personsHelpers(kept: readonly string[] | undefined, cut: readonly CutHelper[] | undefined, theRequests: (helper: CutHelper) => boolean, cause?: TurnCause): string[] {
   return [...new Set([
     ...(kept ?? []),
-    ...(cut ?? []).filter((helper) => errandSince === undefined || helper.startedAt < errandSince).map((helper) => helper.label),
+    ...(cut ?? []).filter((helper) => !theRequests(helper)).map((helper) => helper.label),
     ...(cause?.kind === "helpers" ? cause.helpers : []),
   ])];
 }
@@ -301,7 +302,7 @@ export function planPickup(input: PickupInput): PickupPlan {
   const fromADog = Boolean(source.peerAsk || source.aside);
   if (!note && fromADog) return { kind: "none", why: "from-a-dog" };
   if (source.requestCancelled) return { kind: "none", why: "stopped" };
-  const theirs = personsHelpers(input.keptHelpers, input.cutHelpers, errandSince, cause);
+  const theirs = personsHelpers(input.keptHelpers, input.cutHelpers, startedForTheRequest(path, errandSince), cause);
   const owedBehindErrand = errandTookTheTurn && theirs.length > 0;
   if (input.queued || source.queued) return { kind: "none", why: "queued" };
   if (input.busy && !owedBehindErrand) return { kind: "none", why: "busy" };
@@ -593,7 +594,7 @@ export async function pickUpAfterRestart(host: RestartPickupHost, turns: readonl
       const cutHelpers = host.cutHelpers?.(turn.threadId);
       const errandSince = host.errandSince?.(turn.threadId);
       const passOver = (why: string) => {
-        if (!personsHelpers(turn.helpers, cutHelpers, errandSince, turn.cause).length) {
+        if (!personsHelpers(turn.helpers, cutHelpers, startedForTheRequest(host.path(turn.threadId), errandSince), turn.cause).length) {
           leftAlone(turn.threadId, { threadId: turn.threadId, kind: "none", why });
           return;
         }

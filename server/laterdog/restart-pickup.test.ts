@@ -623,6 +623,22 @@ describe("a restart that cut a turn serving a teammate", () => {
     }
   });
 
+  it("carries on a helper started once the person's message went into that turn, and none started for the teammate before it", async () => {
+    const { path, errandSince } = served();
+    const steered: WireMessage = { ...ask("Add the gallery too."), steered: true };
+    const rows = [...path, steered, working()];
+    const cut = () => [{ label: "Check the list", startedAt: errandSince }, { label: "Build the gallery", startedAt: steered.at + 1 }];
+    const carried = { kind: "helpers", source: steered, helpers: ["Build the gallery"], wrote: false };
+    expect(plan(rows, { errandSince, cutHelpers: cut() })).toEqual(carried);
+    expect(plan(rows, { errandSince, cutHelpers: cut(), coordinated: true })).toEqual(carried);
+    const serving = { cutHelpers: cut, errandSince: () => errandSince };
+    const { host, started } = pickupHost({ t1: [...rows] }, serving);
+    expect(await pickUpAfterRestart(host, [turn("t1")])).toEqual([{ threadId: "t1", kind: "resumed", sourceId: steered.id }]);
+    expect(started[0]?.prompt).toContain('Stopped: "Build the gallery".');
+    const halted = pickupHost({ t1: [...rows] }, { ...serving, stopped: () => true });
+    expect(await pickUpAfterRestart(halted.host, [turn("t1")])).toEqual([{ threadId: "t1", kind: "explained", line: helpersStoppedLine("Scout") }]);
+  });
+
   it("does not count what the dog wrote for the teammate as told to the person", async () => {
     const { path, errandSince } = served(step());
     expect(plan(path, { errandSince, cutHelpers: older(errandSince) })).toMatchObject({ kind: "helpers", wrote: false });

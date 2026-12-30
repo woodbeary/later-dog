@@ -6836,7 +6836,7 @@ const screenChecks = createScreenChecks(({ botId, ...fields }) => noteDiagnostic
 const watchesInputs = (botId: string) => settledInputsEnabled(cfg) && (computersSelected() || screenOnBox(botId));
 const helperBoard = new HelperBoard();
 const nativeRunStore = new NativeRunStore(nativeRunDatabase);
-const helpersCutByRestart = roomHandoffs.keepCutHelpers(nativeRunStore.recoverInterrupted());
+const helpersCutByRestart = roomHandoffs.keepCutHelpers(nativeRunStore.recoverInterrupted(), (threadId) => store.activePath(threadId));
 const nativeRunPublisher = new NativeRunPublisher(run => broadcast({ kind: "native.run.updated", threadId: run.threadId, run }));
 const nativeRuns = new NativeRunProjector(nativeRunStore, run => nativeRunPublisher.publish(run), threadId => {
   const bot = store.botByThread(threadId);
