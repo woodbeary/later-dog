@@ -1292,6 +1292,7 @@
   "chat.run.steps": "{count} steps · {tools}",
   "chat.run.showSteps": "Show every step",
   "chat.run.more": "+{count} more",
+  "chat.quietRun": "{count} updates",
   "composer.command.learnDesc": "Draft a reusable trick from this conversation",
   "composer.command.new": "New command…",
   "composer.command.edit": "Change /{name}",

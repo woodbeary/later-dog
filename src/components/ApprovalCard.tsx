@@ -13,6 +13,7 @@ import { cronScheduleLabel } from "../../shared/cron-label";
 import { PROFILE_REQUEST_FIELDS, type ProfileRequestField } from "../../shared/profile-request";
 import { routineRequestCheck, type RoutineRequestSchedule } from "../../shared/routine-request";
 import { plainClientError } from "@/lib/plain-client-error";
+import { settledToolAnswer } from "@/lib/row-shape";
 
 interface ToolLabels {
   [tool: string]: LocaleKey;
@@ -461,11 +462,12 @@ export function ApprovalCard({
     );
   }
   if (!outcome) return body;
-  if (bot && card.tool && !isProposal && !outbound && !external && !expired && card.undone !== true && (settled === "allow" || settled === "deny")) {
+  const answer = settledToolAnswer(card);
+  if (bot && answer) {
     const action = approvalAction(card);
     return (
       <p data-approval-settled className="w-full py-0.5 text-[13px] leading-[17px] text-ink-secondary">
-        {settled === "allow" ? t("approval.settled.allowed", { name: bot.name, action }) : t("approval.settled.denied", { name: bot.name, action })}
+        {answer === "allow" ? t("approval.settled.allowed", { name: bot.name, action }) : t("approval.settled.denied", { name: bot.name, action })}
         {byVoice}
       </p>
     );
