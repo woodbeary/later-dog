@@ -9,6 +9,7 @@ import { readJsonLines } from "../testing/json-lines.ts";
 import { ensureDirs, instanceConfigs, NATIVE_DIR } from "../config.ts";
 import { offeredEffortLevels } from "./effort-levels.ts";
 import { INCLUDED_AI_INSTANCE, IncludedAiDriver, includedAiError, includedAiLimit, servedNote } from "./included-ai.ts";
+import { NO_FREE_AI } from "./own-ai.ts";
 
 const KEY = `ldt_${"b".repeat(43)}`;
 let home: string;
@@ -40,7 +41,7 @@ describe("later.dog AI", () => {
     const fetcher = vi.fn();
     vi.stubGlobal("fetch", fetcher);
     const instance = await create();
-    expect(await instance.snapshot()).toMatchObject({ state: "unavailable", reason: "Start the free trial to use the free models." });
+    expect(await instance.snapshot()).toMatchObject({ state: "unavailable", reason: NO_FREE_AI });
     expect(fetcher).not.toHaveBeenCalled();
     await instance.dispose();
   });
@@ -116,6 +117,7 @@ describe("when later.dog AI can't answer", () => {
     expect(includedAiError(413, JSON.stringify({ error: { code: "too_large" } }))).toContain("too much for the free model");
     expect(includedAiError(413, JSON.stringify({ error: { code: "prompt_too_large" } }))).toBe("This chat is now too long for the free model. Start a new chat, or sign in to Claude, ChatGPT, Grok or Cursor to keep going here.");
     expect(includedAiError(400, "{}")).toBeUndefined();
+    expect(includedAiError(403, JSON.stringify({ error: { code: "own_key_required", message: "x" } }))).toBe(NO_FREE_AI);
   });
 
   it("names what failed when the free models do not answer, and keeps 'busy' for when they are only busy", () => {

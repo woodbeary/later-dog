@@ -1065,7 +1065,8 @@ import { createComputerChangeRoutes } from "./routes/computer-change.ts";
 import { createComputerCopiesRoutes } from "./routes/computer-copies.ts";
 import { createCloudTrialRoutes } from "./routes/cloud-trial.ts";
 import { createIncludedUsageRoutes } from "./routes/included-usage.ts";
-import { autoStartTrial } from "./laterdog/cloud-trial.ts";
+import { autoStartTrial, refreshIncluded } from "./laterdog/cloud-trial.ts";
+import { includedAiWithheld, keepIncludedCurrent, NO_FREE_AI, ownEngineMoveText, ownEnginePick } from "./laterdog/own-ai.ts";
 import { newDogComputer } from "./laterdog/new-dog-computer.ts";
 import { cloudComputerNotReady, homeCloudPlan, type HomeCloudReadiness } from "./laterdog/home-cloud-computer.ts";
 import { isStorageFailure, plainFailure, saidBy, tooBigMessage } from "./laterdog/plain-error.ts";
@@ -4210,7 +4211,8 @@ function controlIntegration(
 
 async function defaultSelection(saved: ModelSelection | null = cfg.defaultModelSelection ?? null) {
   if (hostedModels) return hostedModels.select(saved ?? undefined);
-  return selectDefaultModelSelection(await registry.describe(), saved ?? undefined, {
+  const usable = saved && includedAiWithheld() && INCLUDED_AI_INSTANCES.includes(saved.instanceId) ? null : saved;
+  return selectDefaultModelSelection(await registry.describe(), usable ?? undefined, {
     company: (instanceId) => managedDesktop.owns(instanceId),
     refusal: (instance) => policyModelRefusal(instance),
   });
@@ -4221,6 +4223,7 @@ interface EngineRemoval {
   label: string;
   replacement: () => Promise<ModelSelection>;
   text: (move: ComputerEngineMove, botName: string, engine: string) => string;
+  quiet?: true;
 }
 
 async function computerEngineReplacement(): Promise<ModelSelection> {
@@ -4236,17 +4239,24 @@ async function includedAiReplacement(): Promise<ModelSelection> {
   if (included && readyToRun(included, { refusal: (instance) => policyModelRefusal(instance) })) return selection(included);
   const fallback = await defaultSelection(null);
   if (fallback.instanceId) return fallback;
-  return included?.models.default ? selection(included) : { instanceId: "", model: "" };
+  return included?.models.default && !includedAiWithheld() ? selection(included) : { instanceId: "", model: "" };
+}
+
+async function ownEngineReplacement(): Promise<ModelSelection> {
+  const instances = await registry.describe();
+  const chosen = ownEnginePick(await defaultSelection(), instances, INCLUDED_AI_INSTANCES);
+  return chosen.instanceId ? chosen : ownEnginePick(await defaultSelection(null), instances, INCLUDED_AI_INSTANCES);
 }
 
 function engineRemovals(): EngineRemoval[] {
   return [
     { removed: removedComputerInstanceIds(cfg.instances), label: "Computer engine", replacement: computerEngineReplacement, text: computerEngineMoveText },
     { removed: retiredInstanceIds(cfg.instances), label: "retired engines", replacement: includedAiReplacement, text: retiredEngineMoveText },
+    { removed: new Set(includedAiWithheld() ? INCLUDED_AI_INSTANCES : []), label: "free models", replacement: ownEngineReplacement, text: ownEngineMoveText, quiet: true },
   ];
 }
 
-async function moveOffRemovedEngine({ removed, label, replacement: pick, text }: EngineRemoval): Promise<void> {
+async function moveOffRemovedEngine({ removed, label, replacement: pick, text, quiet }: EngineRemoval): Promise<void> {
   const named = (selection?: { instanceId: string }) => namesRetiredInstance(removed, selection);
   if (named(cfg.automaticRecovery?.backup)) {
     saveConfig({ automaticRecovery: { enabled: false } });
@@ -4257,7 +4267,7 @@ async function moveOffRemovedEngine({ removed, label, replacement: pick, text }:
     store.tasks(bot.id).some(task => named(task.modelSelection)))) return;
   const replacement = await pick();
   if (!replacement.instanceId) {
-    console.warn(`[engines] the ${label} were removed and no other engine is available yet; their bots move when one is`);
+    if (!quiet) console.warn(`[engines] the ${label} were removed and no other engine is available yet; their bots move when one is`);
     return;
   }
   if (defaults) {
@@ -11843,6 +11853,7 @@ const routineCheckHost: RoutineCheckHost = {
 };
 
 startPhases.mark("boot", "turn handling setup");
+const routinesToldNoModel = new Set<string>();
 routines = new RoutineManager({
   runCheck: (run, command, threadId, signal) => routineChecksEnabled(cfg)
     ? runRoutineCheck(routineCheckHost, run.botId, threadId, command, signal)
@@ -11914,6 +11925,10 @@ routines = new RoutineManager({
   onRunFailed: (run) => {
     const bot = store.bot(run.botId);
     if (!bot) return;
+    if (run.error?.includes(NO_FREE_AI)) {
+      if (routinesToldNoModel.has(run.routineId)) return;
+      routinesToldNoModel.add(run.routineId);
+    }
     const detail = run.error ? `${run.routineName}: ${run.error}` : run.routineName;
     const notificationBot = routineSourceOwner(run)?.bot ?? bot;
     notify(composeNotification("routine-failed", notificationBot, routineSourceThread(run) ?? run.threadId ?? bot.threadId, detail));
@@ -15933,17 +15948,22 @@ ROUTES.push(createCloudTrialRoutes({
   cloudHome: Boolean(CLOUD_HOME),
   changed: () => {
     broadcast({ kind: "config", ...configStatus() });
-    void reloadIncludedAi().catch((error) => console.warn(`[included-ai] reload failed: ${(error as Error).message}`));
+    void reloadIncludedAi().then(retryRemovedEngineMove).catch((error) => console.warn(`[included-ai] reload failed: ${(error as Error).message}`));
   },
 }));
 ROUTES.push(createIncludedUsageRoutes());
 
 if (!process.env.VITEST) setTimeout(() => {
   void (async () => {
+    const trials = { otherComputers: () => boat.otherComputersConfigured(cfg), cloudHome: Boolean(CLOUD_HOME) };
+    await keepIncludedCurrent(() => refreshIncluded(trials), async () => {
+      await reloadIncludedAi();
+      await retryRemovedEngineMove();
+    });
     const own = (await describeInstances()).some((instance) => !INCLUDED_AI_INSTANCES.includes(instance.instanceId)
       && answeredReady(instance.snapshot));
     if (own) return;
-    if (await autoStartTrial({ otherComputers: () => boat.otherComputersConfigured(cfg), cloudHome: Boolean(CLOUD_HOME) })) {
+    if (await autoStartTrial(trials)) {
       broadcast({ kind: "config", ...configStatus() });
       await reloadIncludedAi();
     }

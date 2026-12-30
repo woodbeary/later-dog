@@ -33,7 +33,7 @@ export function createVoiceStreamRoutes(deps: VoiceStreamRouteDeps): RouteHandle
     }
     if (!deps.enabled()) return refuse(409, "Sharper dictation is turned off.", "off");
     const service = deps.transcriber();
-    if (!service) return refuse(409, "No transcription service is set up. Add an ElevenLabs or xAI key, or start the free trial.", "no-service");
+    if (!service) return refuse(409, "No transcription service is set up. Add an ElevenLabs or xAI key.", "no-service");
     const type = req.headers["content-type"]?.split(";")[0]?.trim().toLowerCase();
     if (type !== VOICE_STREAM_TYPE) return refuse(415, `Send the voice note as ${VOICE_STREAM_TYPE}.`);
     const seq = Number(url.searchParams.get("seq"));

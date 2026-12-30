@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { InstanceInfo } from "@/state/store";
 import { t } from "@/lib/i18n";
 import { pill } from "./account-pill";
-import { ApiKeyEngineManage, apiKeySection, hasSavedApiKey } from "./EngineSetup";
+import { ApiKeyEngineManage, apiKeySection, EngineSetup, hasSavedApiKey, isApiKeyEngine } from "./EngineSetup";
 
 export function savedKeyEngines(instances: readonly InstanceInfo[]): InstanceInfo[] {
   const keys = new Set<string>();
@@ -13,6 +13,19 @@ export function savedKeyEngines(instances: readonly InstanceInfo[]): InstanceInf
     keys.add(key);
     return true;
   });
+}
+
+const ADDABLE_KEY_ENGINES: ReadonlySet<string> = new Set(["openai", "claudeApi", "xaiApi"]);
+
+function addable(instance: InstanceInfo): boolean {
+  return ADDABLE_KEY_ENGINES.has(instance.instanceId) && isApiKeyEngine(instance) && !instance.policy && !instance.snapshot.authenticationUnavailableReason;
+}
+
+export function keyEngines(instances: readonly InstanceInfo[]): InstanceInfo[] {
+  const saved = savedKeyEngines(instances);
+  const held = new Set(saved.map((instance) => apiKeySection(instance) ?? instance.instanceId));
+  const missing = instances.filter((instance) => addable(instance) && !hasSavedApiKey(instance) && !held.has(apiKeySection(instance) ?? instance.instanceId));
+  return [...saved, ...missing];
 }
 
 export function SavedApiKeys({ instances }: { instances: readonly InstanceInfo[] }) {
@@ -29,10 +42,12 @@ export function SavedApiKeys({ instances }: { instances: readonly InstanceInfo[]
                 <div className="text-[12px] text-ink-secondary">{t("model.apiKeyHint")}</div>
               </div>
               <button type="button" aria-expanded={expanded} onClick={() => setOpen(expanded ? null : instance.instanceId)} className={pill}>
-                {expanded ? t("common.close") : t("keys.change")}
+                {expanded ? t("common.close") : t(hasSavedApiKey(instance) ? "keys.change" : "connectors.addKey")}
               </button>
             </div>
-            {expanded && <ApiKeyEngineManage instance={instance} className="mt-3" />}
+            {expanded && (hasSavedApiKey(instance)
+              ? <ApiKeyEngineManage instance={instance} className="mt-3" />
+              : <EngineSetup instance={instance} className="mt-3" />)}
           </li>
         );
       })}

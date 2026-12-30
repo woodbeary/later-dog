@@ -113,7 +113,7 @@ const reasons = () => [...host.querySelectorAll("[data-plan-reasons] li")].map((
 const REASONS = [
   "later.dog Cloud keeps your dogs working while your Mac is off.",
   "You can reach them from your iPhone.",
-  "Each dog there gets a cloud computer that sleeps when idle, with voice, dictation and included AI under a daily allowance.",
+  "Each dog there gets a cloud computer that sleeps when idle. Your dogs use your own AI sign-in or API key.",
 ];
 
 describe("Usage & Billing, why later.dog Cloud", () => {

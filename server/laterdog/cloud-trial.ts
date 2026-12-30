@@ -168,6 +168,17 @@ export function startTrial(options: TrialOptions): Promise<TrialStatus> {
   });
 }
 
+export function refreshIncluded(options: TrialOptions): Promise<boolean> {
+  return serial(async () => {
+    const saved = savedTrial();
+    if (!saved?.confirmed || saved.ended || !readKey()) return false;
+    const included = (await client(saved, options).trial())?.included;
+    if (!included || JSON.stringify(included) === JSON.stringify(saved.included ?? null)) return false;
+    save({ ...saved, included });
+    return true;
+  });
+}
+
 const startBody = z.object({ included: z.array(z.string().max(32)).max(16).optional() });
 
 export function autoStartTrial(options: TrialOptions): Promise<boolean> {
