@@ -24,22 +24,30 @@ function isPid(value) {
   return Number.isInteger(value) && value > 0 && value <= MAX_PID;
 }
 
-let cachedBootSession;
+let cachedSystemIdentity;
 
-function readBootSession() {
+function readSysctl(names) {
+  try {
+    return execFileSync("/usr/sbin/sysctl", names, { encoding: "utf8", timeout: 5_000, stdio: ["ignore", "pipe", "ignore"] });
+  } catch (error) {
+    return typeof error?.stdout === "string" ? error.stdout : "";
+  }
+}
+
+function readSystemIdentity() {
   try {
     if (process.platform === "linux") {
-      return normalizeBootId(readFileSync("/proc/sys/kernel/random/boot_id", "utf8"));
+      return { boot: normalizeBootId(readFileSync("/proc/sys/kernel/random/boot_id", "utf8")), installation: null };
     }
     if (process.platform === "darwin") {
-      return normalizeBootId(execFileSync("/usr/sbin/sysctl", ["-n", "kern.bootsessionuuid"], {
-        encoding: "utf8",
-        timeout: 5_000,
-        stdio: ["ignore", "pipe", "ignore"],
-      }));
+      const values = new Map(readSysctl(["kern.bootsessionuuid", "kern.bootuuid"]).split("\n").map((line) => line.split(": ")));
+      return {
+        boot: normalizeBootId(values.get("kern.bootsessionuuid") ?? ""),
+        installation: normalizeBootId(values.get("kern.bootuuid") ?? ""),
+      };
     }
   } catch {}
-  return null;
+  return { boot: null, installation: null };
 }
 
 function normalizeBootId(value) {
@@ -47,9 +55,9 @@ function normalizeBootId(value) {
   return id.length > 0 && id.length <= MAX_BOOT_ID && !/[^0-9A-Za-z:_.-]/.test(id) ? id : null;
 }
 
-function bootSession() {
-  if (cachedBootSession === undefined) cachedBootSession = readBootSession();
-  return cachedBootSession;
+function systemIdentity() {
+  if (cachedSystemIdentity === undefined) cachedSystemIdentity = readSystemIdentity();
+  return cachedSystemIdentity;
 }
 
 function uptimeMs() {
@@ -62,7 +70,7 @@ function isBootIdentity(value) {
 }
 
 function ownerPredatesThisBoot(owner) {
-  const current = bootSession();
+  const current = systemIdentity().boot;
   if (current !== null && typeof owner.boot === "string") return owner.boot !== current;
   if (Number.isInteger(owner.uptime)) return uptimeMs() < owner.uptime;
   return false;
@@ -72,10 +80,10 @@ function ownerIsAlive(owner) {
   return !ownerPredatesThisBoot(owner) && processIsAlive(owner.pid) && ownerIdentityMatches(owner);
 }
 
-function sameMachine(record) {
-  if (record.host === hostname()) return true;
-  const boot = bootSession();
-  return boot !== null && typeof record.boot === "string" && record.boot === boot;
+export function sameMachine(record, here = { host: hostname(), ...systemIdentity() }) {
+  return record.host === here.host
+    || (here.boot !== null && record.boot === here.boot)
+    || (here.installation !== null && record.installation === here.installation);
 }
 
 function otherMachineAdvice(path) {
@@ -96,6 +104,7 @@ function isLeaseOwner(value) {
     && Number.isFinite(value.createdAt)
     && value.createdAt > 0
     && (value.boot === undefined || isBootIdentity(value.boot))
+    && (value.installation === undefined || isBootIdentity(value.installation))
     && (value.uptime === undefined || (Number.isInteger(value.uptime) && value.uptime >= 0));
 }
 
@@ -238,7 +247,7 @@ function claimReaperAuthority(leasePath, expected) {
       host: hostname(),
       token: randomUUID(),
       createdAt: Date.now(),
-      boot: bootSession(),
+      ...systemIdentity(),
       uptime: uptimeMs(),
       targetToken: expected.token,
     };
@@ -382,7 +391,7 @@ function acquireDataDirLeaseInternal(dataDir, options = {}) {
     host: hostname(),
     token: randomUUID(),
     createdAt: Date.now(),
-    boot: bootSession(),
+    ...systemIdentity(),
     uptime: uptimeMs(),
   };
   const candidatePath = `${leasePath}.candidate-${owner.pid}-${owner.token}`;
