@@ -168,7 +168,7 @@ export function answeredSince(after: readonly Message[], carriesOnAfterLimit = f
 const workedOn = (message: Message): boolean =>
   message.role === "bot" && (message.kind === "text" ? Boolean(message.text?.trim()) : Boolean(message.tool?.itemId));
 
-function triedTooOften(after: readonly Message[], planned: boolean): boolean {
+export function triedTooOften(after: readonly Message[], planned: boolean): boolean {
   const starts = after.flatMap((message, at) => (message.tool?.pickup === "restart" ? [at] : []));
   if (!planned) return starts.length >= 1;
   const fruitless = starts.filter((from, index) => !after.slice(from + 1, starts[index + 1]).some(workedOn)).length;

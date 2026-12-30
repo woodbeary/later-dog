@@ -1,12 +1,13 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { closeSync, existsSync, openSync, readFileSync } from "node:fs";
+import { closeSync, existsSync, openSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { expect, it } from "vitest";
 
 import { launchVerificationServer, verificationServerEnvironment } from "../../scripts/control-laterdog.ts";
 import { waitForExit } from "../testing/cleanup.ts";
 import { readJsonLines } from "../testing/json-lines.ts";
+import { pickingUpNotice } from "./restart-pickup.ts";
 
 async function restartable(before: Record<string, string>) {
   const fixture = await launchVerificationServer({ ...process.env, ...before });
@@ -77,3 +78,52 @@ it.skipIf(process.platform === "win32")("does not run an answered job again when
     await fixture.close();
   }
 }, 150_000);
+
+it.skipIf(process.platform === "win32")("answers a channel message a restart cut, for the dog replying, the dog next in line and a dog still busy elsewhere", async () => {
+  const fixture = await restartable({});
+  try {
+    const home = fixture.dataDir;
+    const prompts = join(home, "all.prompts");
+    const wrapper = join(home, "held-claude.mjs");
+    writeFileSync(wrapper, [
+      "#!/usr/bin/env node",
+      'import { existsSync } from "node:fs";',
+      `const home = ${JSON.stringify(home)};`,
+      `process.env.FAKE_CLAUDE_MODE = existsSync(${JSON.stringify(join(home, "restarted"))}) ? "happy" : "slow";`,
+      `process.env.FAKE_CLAUDE_SLOW_FINISH_GATE = ${JSON.stringify(join(home, "never.gate"))};`,
+      `process.env.FAKE_CLAUDE_PROMPTS = ${JSON.stringify(prompts)};`,
+      'process.stdin.on("end", () => process.exit(0));',
+      `await import(${JSON.stringify(pathToFileURL(fileURLToPath(new URL("../testing/fake-claude-cli.ts", import.meta.url))).href)});`,
+    ].join("\n"), { mode: 0o700 });
+    await fixture.api("PATCH", "/api/instances/claude", { cli: wrapper });
+    const scout = (await fixture.api("POST", "/api/bots", { name: "Scout" })).bot;
+    const rex = (await fixture.api("POST", "/api/bots", { name: "Rex" })).bot;
+    const pip = (await fixture.api("POST", "/api/bots", { name: "Pip" })).bot;
+    const standup = (await fixture.api("POST", "/api/groups", { name: "Standup", memberIds: [scout.id, rex.id] })).group;
+    const review = (await fixture.api("POST", "/api/groups", { name: "Review", memberIds: [pip.id, rex.id] })).group;
+
+    await fixture.api("POST", `/api/bots/${pip.id}/messages`, { threadId: pip.threadId, text: "Count the boxes." });
+    await expect.poll(() => lines(prompts).length, { timeout: 30_000 }).toBe(1);
+    await fixture.api("POST", `/api/groups/${standup.id}/messages`, { text: "@Scout @Rex Draft the plan." });
+    await expect.poll(() => lines(prompts).length, { timeout: 30_000 }).toBe(2);
+    await fixture.api("POST", `/api/groups/${review.id}/messages`, { text: "@Pip Check the numbers." });
+    await expect.poll(async () => (await fixture.messages(review.threadId)).some((row) => row.tool?.name?.startsWith("Pip is finishing another conversation")), { timeout: 20_000 }).toBe(true);
+
+    writeFileSync(join(home, "restarted"), "finish every turn from here on");
+    await fixture.restart({});
+
+    const speakers = async (thread: string) => (await fixture.messages(thread)).filter((row) => row.kind === "text" && row.role === "bot" && row.turnTerminal).map((row) => row.from?.name);
+    await expect.poll(() => speakers(standup.threadId), { timeout: 60_000, interval: 500 }).toEqual(["Scout", "Rex"]);
+    await expect.poll(() => speakers(review.threadId), { timeout: 60_000, interval: 500 }).toEqual(["Pip"]);
+    const after = lines(prompts).slice(2);
+    expect(after.filter((prompt) => prompt.includes("Reply to the conversation above as Scout") && prompt.includes("so your turn stopped partway") && prompt.includes("Draft the plan"))).toHaveLength(1);
+    expect(after.filter((prompt) => prompt.includes("Reply to the conversation above as Rex") && !prompt.includes("so your turn stopped partway"))).toHaveLength(1);
+    const standupRows = await fixture.messages(standup.threadId);
+    expect(standupRows.filter((row) => row.tool?.pickup === "restart").map((row) => row.tool.name)).toEqual([`recovery: ${pickingUpNotice("Scout")}`]);
+    expect(standupRows.filter((row) => row.role === "user")).toHaveLength(1);
+    for (const row of [...standupRows, ...await fixture.messages(review.threadId)]) expect(row.tool?.name ?? "").not.toMatch(/Send (it|your message) again/);
+    expect(existsSync(join(home, "channel-rounds.json")) ? JSON.parse(readFileSync(join(home, "channel-rounds.json"), "utf8")) : []).toEqual([]);
+  } finally {
+    await fixture.close();
+  }
+}, 180_000);
