@@ -350,6 +350,7 @@ import { createDogQueueRoute, type QueuedMessageRow } from "./routes/dog-queue.t
 import { SAFE_STOP_GRACE_MS, safeStopWords, stoppedByLine } from "./laterdog/safe-stop.ts";
 import { withAccountLimits, type AccountUsageInput } from "./laterdog/account-usage.ts";
 import { guidanceEngine, guidanceParts, homeKit, ROOM_TEAM_PROMPT, teammateTaskPrompt } from "./laterdog/dog-guidance.ts";
+import { createHeldAppleMail, vaultHoldings } from "./laterdog/known-access.ts";
 import { codexHome } from "./drivers/codex-identity.ts";
 import { resolveClaudeConfigDir } from "./drivers/claude.ts";
 import { ModelChanges, modelBackNotice, modelChangeNotice, modelName as plainModelName, sameModelId } from "./laterdog/model-change.ts";
@@ -2048,6 +2049,12 @@ async function usePhone(job: PhoneJob, capability: InternalCapability, sender: B
 }
 
 const macCommandSecrets = new CommandSecrets();
+
+function vaultHoldingsFor(threadId: string) {
+  if (!vaultStore.available || store.groupByThread(threadId) || !ownerWorkThread(threadId)) return undefined;
+  const rows = vaultStore.view().logins.filter((item) => !isGoogleAccountItem(item.site));
+  return vaultHoldings(rows, vaultStore.details().details.email);
+}
 
 function vaultItemsFor(capability: InternalCapability): VaultItems {
   return {
@@ -4977,7 +4984,7 @@ function previewSystemPrompt(bot: BotRecord, skillsText: string) {
   const privateWorkspace = instance && supportsWorkspaceFiles(instance.driverKind);
   const built = buildSystemPrompt(persona, bot.soul ?? "", [
     ...guidanceParts({ engine: guidanceEngine(instance?.driverKind), replaysTranscript: instance?.adapter.capabilities.replaysTranscript === true, agents: agentsMounted, swarm: swarmOn(DATA_DIR, store, bot.id, bot.threadId), model: bot.modelSelection.model, modelName: shownModelName(instance?.instanceId, bot.modelSelection.model), role: { main: bot.id === store.mainBotId(), title: bot.title }, kit: homeKit({
-      cloudHome: Boolean(CLOUD_HOME), agents: agentsMounted, vault: vaultStore.available, macsOnline: sharedComputers.list(CLOUD_HOME_LENDER).length,
+      cloudHome: Boolean(CLOUD_HOME), agents: agentsMounted, vault: vaultStore.available, macsOnline: sharedComputers.list(CLOUD_HOME_LENDER).length, holds: vaultHoldingsFor(bot.threadId),
     }) }),
     ...profileParts(cfg.profile),
     { id: "computer", label: "Computer", text: computerPrompt(computerPromptKind, { pageTools: pageToolsEnabled(cfg), settledInputs: watchesInputs(bot.id), desktopTools: desktopToolsEnabled(cfg) }) },
@@ -11278,7 +11285,7 @@ async function startTurn(
       const prompt = buildSystemPrompt(persona, liveBot?.soul ?? bot.soul ?? "", [
         ...guidanceParts({ engine: guidanceEngine(instance.driverKind), replaysTranscript: instance.adapter.capabilities.replaysTranscript === true, agents: Boolean(integrations.agents), swarm, model, modelName: shownModelName(instance.instanceId, model), role: { main: bot.id === store.mainBotId(), title: bot.title },
           background: instance.adapter.capabilities.backgroundWork === true, conversation, kit: homeKit({
-          cloudHome: Boolean(CLOUD_HOME), agents: Boolean(integrations.agents), vault: vaultStore.available, macsOnline: sharedComputers.list(CLOUD_HOME_LENDER).length,
+          cloudHome: Boolean(CLOUD_HOME), agents: Boolean(integrations.agents), vault: vaultStore.available, macsOnline: sharedComputers.list(CLOUD_HOME_LENDER).length, holds: vaultHoldingsFor(threadId),
           google: credentialPrompt.includes("gmail_search"),
         }) }),
         ...profileParts(cfg.profile),
@@ -15896,9 +15903,12 @@ ROUTES.push(createDeviceApprovalCardRoutes({
   end: endDeviceApproval,
   renew: renewDeviceApproval,
 }));
+const heldAppleMail = createHeldAppleMail({ held: (threadId) => noteDiagnostic("ask.vault-holds-mail", { threadId }) });
+
 INTERNAL_ROUTES.push(createTakeoverRequestRoute({
   ...takeoverLease,
   owner: connectorThread,
+  first: (threadId, step) => heldAppleMail.first({ threadId, step, holdings: vaultHoldingsFor(threadId) }),
   place: (sender, threadId) => {
     const threadBot = botForThread(sender.id, threadId) ?? sender;
     const screen = screenPollers.get(threadId);
