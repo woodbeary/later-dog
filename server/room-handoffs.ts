@@ -39,6 +39,7 @@ const nodeSchema = z.object({
   restarted: z.boolean().optional(),
   cutMidTurn: z.boolean().optional(),
   cutAt: z.number().optional(),
+  cutByStop: z.boolean().optional(),
   orderAt: z.number().optional(),
   urgent: z.boolean().optional(),
   reply: z.enum(["none", "result"]).optional(),
@@ -84,6 +85,7 @@ export interface RoomHandoffHooks {
   released?(node: RoomHandoff): void;
   lastWords?(node: RoomHandoff): string | undefined;
   stopping?(): boolean;
+  resumable?(node: RoomHandoff): boolean;
 }
 
 function storedEnd(n: RoomHandoff): RoomHandoff {
@@ -212,6 +214,16 @@ export class RoomHandoffs {
     this.longCache.set(rootId, { at: this.now(), long });
     return long;
   }
+  markPlannedStop(): void {
+    if (this.loadError || this.restartPending) return;
+    const open = [...this.nodes.values()].filter(n => !terminal(n));
+    if (!open.length) return;
+    for (const n of open) n.cutByStop = true;
+    this.save();
+  }
+  private resumable(n: RoomHandoff): boolean {
+    try { return this.hooks.resumable?.(n) === true; } catch { return false; }
+  }
   private settleRestart(): void {
     if (!this.restartPending) return;
     this.restartPending = false;
@@ -221,8 +233,10 @@ export class RoomHandoffs {
     for (const { rootId, long } of plans) {
       const root = this.nodes.get(rootId);
       const open = [...this.nodes.values()].filter(n => n.rootId === rootId && !terminal(n));
+      const planned = open.some(n => n.cutByStop) && open.every(n => this.resumable(n));
+      for (const n of open) delete n.cutByStop;
       if (!root) continue;
-      if ((long && !root.routineRunId) || open.some(n => n.status === "needs-you")) {
+      if (((long || planned) && !root.routineRunId) || open.some(n => n.status === "needs-you")) {
         for (const n of open) {
           if (n.status === "needs-you") continue;
           if (n.status === "source" || (n.status === "running" && !n.joined)) n.cutAt = stoppedAt;
@@ -433,7 +447,7 @@ export class RoomHandoffs {
     const parent = this.nodes.get(old.parentId);
     const node: RoomHandoff = { ...old, id: randomUUID(), text, createdAt: this.now(), orderAt: queueOrder(old), status: "queued",
       result: "", reported: false, executions: 0 };
-    delete node.startedAt; delete node.lastProgressAt; delete node.replacedBy; delete node.retried; delete node.restarted; delete node.cutMidTurn; delete node.cutAt;
+    delete node.startedAt; delete node.lastProgressAt; delete node.replacedBy; delete node.retried; delete node.restarted; delete node.cutMidTurn; delete node.cutAt; delete node.cutByStop;
     delete node.unanswered; delete node.prepaid; delete node.ownTurn;
     const problem = this.hooks.validate(node, parent);
     if (problem) return problem;

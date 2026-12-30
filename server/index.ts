@@ -5666,6 +5666,10 @@ function recallDog(dog: BotRecord): RecallDog {
   return { id: dog.id, name: dog.name, threadId: dog.threadId, tasks: dog.tasks ?? [] };
 }
 
+function ownersToResume(threadId: string): boolean {
+  return !CLOUD_HOME || cloudOwnerOnlyThread(threadId);
+}
+
 function ownerWorkThread(threadId: string): boolean {
   return ownersWork({
     sharedWorkspace: workspaceShared({ hosted: HOSTED_WORKSPACE, cloudHome: Boolean(CLOUD_HOME), signIn: signInAllowList() }),
@@ -5692,6 +5696,7 @@ const roomHandoffs = new RoomHandoffs(join(DATA_DIR, "room-handoffs.json"), {
   stopping: () => companyShutdown,
   needsYou: (node) => syncDelegatedNeedsYou(node),
   longWork: handoffLongWork,
+  resumable: (node) => ownersToResume(node.threadId),
   continued: (old, _root, end) => handoffLine(old, autoContinuedLine(end, roomHandoffLimits(cfg).idleMs)),
   validate: (node, parent) => {
     const sender = parent ? store.bot(parent.botId) : undefined;
@@ -7051,7 +7056,7 @@ const restartPickupHost: RestartPickupHost = {
     const task = bot && !store.groupByThread(threadId) ? store.taskByThread(bot.id, threadId) : undefined;
     return bot && task && !task.archivedAt ? { botId: bot.id, name: bot.name } : null;
   },
-  owner: (threadId) => !CLOUD_HOME || cloudOwnerOnlyThread(threadId),
+  owner: ownersToResume,
   queued: (botId, threadId) => (hasQueuedSteeredMessages(botId, threadId) && !awaitingPickup.has(threadId)) || limitHold.holds(threadId),
   busy: (botId, threadId) => threadBusy(botId, threadId),
   routine: (threadId, at) => Boolean(routines?.runDuring(threadId, at)),
@@ -24079,6 +24084,7 @@ const gracefulShutdown = createGracefulShutdown({
       companyShutdown = true;
       inflightTurns.markPlanned();
       channelRounds.markPlanned();
+      roomHandoffs.markPlannedStop();
       if (workspaceAccessTimer) clearInterval(workspaceAccessTimer);
       revokeAllInternalCapabilities();
       sharedComputers.close();

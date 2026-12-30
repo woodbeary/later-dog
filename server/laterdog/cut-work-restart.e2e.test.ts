@@ -4,13 +4,13 @@ import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { expect, it } from "vitest";
 
-import { launchVerificationServer, verificationServerEnvironment } from "../../scripts/control-laterdog.ts";
+import { launchVerificationServer, runControlLaterDog, verificationServerEnvironment } from "../../scripts/control-laterdog.ts";
 import { waitForExit } from "../testing/cleanup.ts";
 import { readJsonLines } from "../testing/json-lines.ts";
 import { pickingUpNotice } from "./restart-pickup.ts";
 
-async function restartable(before: Record<string, string>) {
-  const fixture = await launchVerificationServer({ ...process.env, ...before });
+async function restartable(before: Record<string, string>, scripted = false) {
+  const fixture = await launchVerificationServer({ ...process.env, ...before }, undefined, undefined, undefined, undefined, scripted ? { scripted } : undefined);
   const { url, dataDir, logPath } = fixture.info;
   let server: ChildProcess | undefined;
   const api = async (method: string, path: string, body?: unknown) => {
@@ -45,7 +45,7 @@ async function restartable(before: Record<string, string>) {
     await fixture.close();
     console.info(JSON.stringify({ logPath }));
   };
-  return { api, messages, running, restart, close, dataDir };
+  return { url, api, messages, running, restart, close, dataDir };
 }
 
 const lines = (path: string): string[] => {
@@ -123,6 +123,38 @@ it.skipIf(process.platform === "win32")("answers a channel message a restart cut
     expect(standupRows.filter((row) => row.role === "user")).toHaveLength(1);
     for (const row of [...standupRows, ...await fixture.messages(review.threadId)]) expect(row.tool?.name ?? "").not.toMatch(/Send (it|your message) again/);
     expect(existsSync(join(home, "channel-rounds.json")) ? JSON.parse(readFileSync(join(home, "channel-rounds.json"), "utf8")) : []).toEqual([]);
+  } finally {
+    await fixture.close();
+  }
+}, 180_000);
+
+it.skipIf(process.platform === "win32")("finishes a teammate's request a restart cut, and the dog that asked hears back", async () => {
+  const fixture = await restartable({}, true);
+  try {
+    const cli = (...args: string[]) => runControlLaterDog(args, { env: { LATERDOG_URL: fixture.url } }) as Promise<any>;
+    const director = (await cli("new-bot", "--name", "Director", "--section", "A")).bot;
+    const engineer = (await cli("new-bot", "--name", "Engineer", "--section", "A")).bot;
+    const planning = (await fixture.api("POST", "/api/groups", { name: "Planning", memberIds: [director.id] })).group;
+    const engineering = (await fixture.api("POST", "/api/groups", { name: "Engineering", memberIds: [engineer.id] })).group;
+    const gateFile = join(fixture.dataDir, "engineer.gate");
+    writeFileSync(join(fixture.dataDir, "room-plan.json"), JSON.stringify({
+      [director.id]: { steps: [{ arguments: { group_id: engineering.id, bot_ids: [engineer.id], message: "Please build CSV" } }], reply: "Assigned", resumeReply: "Reviewed downstream outcome" },
+      [engineer.id]: { reply: "Built CSV", gateFile },
+    }));
+    const nodes = (): any[] => {
+      const file = join(fixture.dataDir, "room-handoffs.json");
+      return existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : [];
+    };
+    await fixture.api("POST", `/api/groups/${planning.id}/messages`, { text: "@Director Start the assignment" });
+    await expect.poll(() => [nodes().find((node) => !node.parentId)?.status, nodes().find((node) => node.parentId)?.status], { timeout: 30_000 }).toEqual(["waiting", "running"]);
+
+    await fixture.restart({});
+    writeFileSync(gateFile, "release");
+
+    await expect.poll(() => nodes().map((node) => node.status), { timeout: 60_000, interval: 500 }).toEqual(["completed", "completed"]);
+    await expect.poll(async () => (await fixture.messages(planning.threadId)).some((row) => row.text === "Reviewed downstream outcome"), { timeout: 30_000 }).toBe(true);
+    expect((await fixture.messages(engineering.threadId)).some((row) => row.text === "Built CSV")).toBe(true);
+    expect((await fixture.messages(engineering.threadId)).filter((row) => /Send (it|your message) again/.test(row.tool?.name ?? ""))).toEqual([]);
   } finally {
     await fixture.close();
   }

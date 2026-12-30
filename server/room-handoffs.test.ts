@@ -1030,6 +1030,39 @@ describe("long work for the owner's auto dogs", () => {
     expect(JSON.parse(readFileSync(file, "utf8")).every((n: { status: string }) => n.status === "failed")).toBe(true);
   }));
 
+  it("finishes anyone's team task that a release cut, and only what a release cut", () => fixture(async (engine, hooks, file) => {
+    hooks.run = () => new Promise(() => {});
+    hooks.busy = node => node.botId === "scout";
+    const { node } = engine.enqueue(chief, "turn", undefined, builder, "build", "Build it");
+    const waiting = engine.enqueue(chief, "turn", undefined, scout, "scout", "Find it").node;
+    engine.sourceSettled("turn", true);
+    engine.tick(); await flush();
+    engine.markPlannedStop();
+    const after: RoomHandoffHooks = { ...hooks, busy: () => false, longWork: () => false, resumable: () => true, report: vi.fn(),
+      run: vi.fn(async (n) => ({ ok: true, text: `${n.key} done` })) };
+    const restarted = new RoomHandoffs(file, after);
+    restarted.settleAfterRestart();
+    expect(restarted.nodes.get(node.id)).toMatchObject({ status: "queued", restarted: true });
+    expect(restarted.nodes.get(waiting.id)?.status).toBe("queued");
+    expect(restarted.nodes.get("turn")?.status).toBe("waiting");
+    expect([...restarted.nodes.values()].filter(n => n.cutByStop)).toEqual([]);
+    await settle(restarted, 8);
+    for (const id of [node.id, waiting.id, "turn"]) expect(restarted.nodes.get(id)?.status).toBe("completed");
+  }));
+
+  it("still ends the team task a release cut when it is a routine's or not the owner's", () => fixture(async (engine, hooks, file) => {
+    hooks.run = () => new Promise(() => {});
+    const { node } = engine.enqueue(chief, "turn", undefined, builder, "build", "Build it", false, false, "", undefined, undefined, "routine-run");
+    const guest = engine.enqueue(chief, "guest-turn", undefined, scout, "scout", "Find it").node;
+    engine.tick(); await flush();
+    engine.markPlannedStop();
+    const after: RoomHandoffHooks = { ...hooks, longWork: () => false, resumable: n => n.rootId === "turn", report: vi.fn(), run: vi.fn() };
+    const restarted = new RoomHandoffs(file, after);
+    restarted.settleAfterRestart();
+    for (const id of [node.id, guest.id, "turn", "guest-turn"]) expect(restarted.nodes.get(id)).toMatchObject({ status: "failed", endedBy: "restart" });
+    expect(after.run).not.toHaveBeenCalled();
+  }));
+
   it("ends a routine's work with its run on restart, even when it would otherwise be picked back up", () => fixture(async (engine, hooks, file) => {
     hooks.run = () => new Promise(() => {});
     const { node } = engine.enqueue(chief, "turn", undefined, builder, "build", "Build it", false, false, "", undefined, undefined, "routine-run");
