@@ -377,7 +377,7 @@
   "cloudSignIn.emailPlaceholder": "you@example.com",
   "cloudSignIn.agree": "Agree and continue",
   "cloudSignIn.sendingCode": "Sending code…",
-  "cloudSignIn.agreement": "You accept the {terms} and {privacy}, and that what you send your dogs goes to the AI that answers them: the AI account or API key you add, or on a paid plan a model on Cloudflare or Grok by xAI. Cloudflare also runs small checks on it, and on a paid plan ElevenLabs writes down what you dictate.",
+  "cloudSignIn.agreement": "You accept the {terms} and {privacy}, and that what you send your dogs goes to the AI that answers them: the AI account or API key you add, or on a paid plan a model on Cloudflare or Grok by xAI. Cloudflare also runs small checks on it. What you say out loud is written down by ElevenLabs, xAI, Cloudflare or Apple, depending on how you speak to them.",
   "cloudSignIn.terms": "Terms",
   "cloudSignIn.privacy": "Privacy Policy",
   "cloudSignIn.codeTitle": "Check your email",
