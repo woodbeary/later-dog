@@ -69,6 +69,22 @@ describe("an account that is nearly empty when a turn is about to start", () => 
     expect(decide({ usage: readings({ daniel: 3, adam: 2, anthony: 80 }), stay: "adam", current: "adam" })).toEqual(early("anthony"));
   });
 
+  it("stays on an account the person picked by hand", () => {
+    expect(decide({ usage, personPicked: ["daniel"] })).toEqual({ kind: "chosen", run: ON_DANIEL });
+  });
+
+  it("still leaves an account the app moved the chat to, though the person picked another", () => {
+    const low = readings({ daniel: 3, adam: 2, anthony: 80 });
+    expect(decide({ usage: low, stay: "adam", current: "adam", personPicked: ["daniel"] })).toEqual(early("anthony"));
+  });
+
+  it("does not place an idle chat away from an account the person picked", () => {
+    const usage = readings({ daniel: 40, adam: 90 });
+    const spread = ["a", "b", "c", "d", "e", "f", "g", "h"].find((thread) => decide({ usage, spread: thread }).kind === "spreading")!;
+    expect(spread).toBeDefined();
+    expect(decide({ usage, spread, personPicked: ["daniel"] })).toEqual({ kind: "chosen", run: ON_DANIEL });
+  });
+
   it.each([
     ["the dog is pinned", { pinned: true }],
     ["the person picked running past the plan", { pastPlan: true }],

@@ -1826,6 +1826,7 @@ const accountBattery = new AccountBattery({
   accounts: batteryAccounts,
   preferred: (threadId) => threadId ? batteryThreadBot(threadId)?.fallback : undefined,
   pinned: (threadId) => batteryThreadBot(threadId)?.accountPinned === true,
+  owner: (threadId) => batteryThreadBot(threadId)?.id,
   file: join(DATA_DIR, "account-battery.json"),
   planReset: async (instanceId, kind) => {
     const account = planAccountsFromInstances(instanceConfigs(cfg)).find((candidate) => candidate.id === instanceId);
@@ -1867,7 +1868,7 @@ function batteryAccounts(): BatteryAccount[] {
 }
 function onBatteryAccount<T extends BotRecord | null | undefined>(bot: T, threadId?: string): T {
   if (!bot || !accountBattery.routes(threadId)) return bot;
-  const modelSelection = accountBattery.route(bot.modelSelection, batteryAccounts(), threadId, { preferred: bot.fallback, pinned: bot.accountPinned === true });
+  const modelSelection = accountBattery.route(bot.modelSelection, batteryAccounts(), threadId, { id: bot.id, preferred: bot.fallback, pinned: bot.accountPinned === true });
   return modelSelection === bot.modelSelection ? bot : { ...bot, modelSelection };
 }
 const groupBatteryTurns = new Map<string, { botId: string; generation: string; selection: ModelSelection; pending: boolean }>();
@@ -8535,8 +8536,16 @@ function runningTurnInstance(bot: BotRecord | null | undefined, threadId: string
   return runningTurnEngines.get(threadId) ?? (bot ? registry.get(bot.modelSelection.instanceId) : null);
 }
 
-function followAccountPick(threadId: string, after: ModelSelection): void {
+function noteAccountPick(keys: string[], from: ModelSelection, sent: unknown, to: ModelSelection): void {
+  const tapped = (sent as { accountByHand?: unknown } | undefined)?.accountByHand === true;
+  const switched = to.instanceId !== from.instanceId &&
+    registry.cliTarget(to.instanceId)?.driverKind === registry.cliTarget(from.instanceId)?.driverKind;
+  if (tapped || switched) accountBattery.notePick(keys, to.instanceId);
+}
+
+function followAccountPick(threadId: string, after: ModelSelection, person?: { from: ModelSelection; sent: unknown; dogId?: string }): void {
   accountBattery.pin(threadId, after.instanceId);
+  if (person) noteAccountPick(person.dogId ? [threadId, person.dogId] : [threadId], person.from, person.sent, after);
 }
 
 function providerTransitionForTurn(
@@ -20372,6 +20381,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise
           (freshBrowserBot.busy || browserRuntime.heldBy(currentBrowserSession(freshBrowserBot.id, freshBrowserBot.browserProfile)))) {
         return json(res, 409, { error: "Stop the dog and release browser control before changing its profile." });
       }
+      const selectionBefore = existingBot?.modelSelection;
       if (body.cwd !== undefined) await selectProjects(cloudOwnerSession(auth), [{subject:"dog:"+m[1],cwd:patch.cwd as string | undefined,members:[m[1]]}]);
       if (profile.patch.soul !== undefined) {
         const runtimePatch = { ...patch };
@@ -20382,6 +20392,9 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise
         bot = store.patchBot(m[1], patch);
       }
       if (!bot) return json(res, 404, { error: "no such bot" });
+      if (normalizedSelection && selectionBefore && !auth.localTools && !(auth.kind === "loopback" && auth.trust === "service")) {
+        noteAccountPick([m[1]], selectionBefore, rawSelection, normalizedSelection);
+      }
       if (body.memoryUpkeep === false || body.memoryEnabled === false) memoryUpkeep.dropBot(bot.id);
       if (computerSpecified && requestedComputer !== undefined) store.clearAutoSurfacePins(m[1], requestedComputer);
       if (normalizedSelection && selectedTask) {
@@ -21531,12 +21544,15 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise
         }, patch.modelSelection, body.updateBotDefault === true, body.resetApprovalToAsk === true, body.requireAvailableModel === true);
         if (!checked.ok) return json(res, checked.status, { error: checked.error });
       }
+      const selectionBefore = current.modelSelection;
       const task = patch.modelSelection
         ? store.switchTaskModel(m[1], m[2], patch.modelSelection, body.updateBotDefault === true, body.resetApprovalToAsk === true,
           { ...patch, ...hostedModels?.resetTask(current.modelSelection, patch.modelSelection),
             ownerModelSelection: !auth.localTools && (auth.kind === "loopback" ? auth.trust !== "service" : cloudOwnerSession(auth)) ? patch.modelSelection : undefined })!
         : store.patchTask(m[1], m[2], patch)!;
-      if (patch.modelSelection) followAccountPick(m[2], patch.modelSelection);
+      if (patch.modelSelection) followAccountPick(m[2], patch.modelSelection, !auth.localTools && !(auth.kind === "loopback" && auth.trust === "service")
+        ? { from: selectionBefore, sent: body.modelSelection, ...(body.updateBotDefault === true ? { dogId: m[1] } : {}) }
+        : undefined);
       return json(res, 200, { task: wireTask(task, store.bot(m[1])!.modelSelection), bot: publicBot(store.bot(m[1])!) });
     }
     if (m && method === "DELETE") {

@@ -36,7 +36,7 @@ interface BatteryFixture {
 }
 
 async function withBatteryFixture(
-  options: { enabled?: boolean; secondOutOfUsage?: boolean; secondGated?: boolean; afterTool?: boolean; resetsIn?: number; gated?: boolean; scripted?: boolean; delegateBeforeLimit?: boolean; crossProvider?: boolean; signedOut?: boolean; defaultEnabled?: boolean; synthetic?: "grokAgent"; signInEnds?: boolean; slowFirst?: boolean; chiefHappy?: boolean; sessions?: boolean; firstRateLimit?: unknown; helperAtLimit?: boolean; retryScale?: number; secondCalls?: unknown[] },
+  options: { enabled?: boolean; secondOutOfUsage?: boolean; secondGated?: boolean; afterTool?: boolean; resetsIn?: number; gated?: boolean; scripted?: boolean; delegateBeforeLimit?: boolean; crossProvider?: boolean; signedOut?: boolean; defaultEnabled?: boolean; synthetic?: "grokAgent"; signInEnds?: boolean; slowFirst?: boolean; chiefHappy?: boolean; sessions?: boolean; secondRateLimit?: Record<string, unknown>; firstRateLimit?: unknown; helperAtLimit?: boolean; retryScale?: number; secondCalls?: unknown[] },
   check: (fixture: BatteryFixture) => Promise<void>,
 ) {
   const fixture = await launchVerificationServer({});
@@ -95,6 +95,7 @@ async function withBatteryFixture(
         ...roomPlan,
         ...sessions,
         FAKE_CLAUDE_MODE: options.secondOutOfUsage ? "usage-limit" : "happy", FAKE_CLAUDE_PROMPTS: secondFile, FAKE_CLAUDE_TOOL_CALLS: "[]",
+        ...(options.secondRateLimit ? { FAKE_CLAUDE_RATE_LIMIT_INFO: JSON.stringify(options.secondRateLimit) } : {}),
         ...(options.secondGated ? { FAKE_CLAUDE_USAGE_LIMIT_RELEASE: release } : {}),
         ...(options.signedOut ? { FAKE_CLAUDE_AUTH: "out" } : {}),
         FAKE_CLAUDE_REPLIES: JSON.stringify(["hello from account 2"]),
@@ -467,6 +468,38 @@ it("tells account 2 its tool results came across when the session was carried ov
     const sent = promptText(fixture.secondPrompts()[0]);
     expect(sent).toContain("its tool results are in this session, so use them instead of running or reading the same things again.");
     expect(sent).not.toContain("tool results are not in this session");
+  });
+}, 120_000);
+
+it("leaves a nearly empty account a dog was given by default, and stays on one the person switched to", async () => {
+  const resetsAt = Math.ceil(Date.now() / 1000) + 7_200;
+  const reading = (used: number) => ({ status: "allowed", rateLimitType: "five_hour", resetsAt,
+    unifiedWindows: { five_hour: { utilization: used, resetsAt }, seven_day: { utilization: 0.2, resetsAt: resetsAt + 86_400 } } });
+  await withBatteryFixture({ firstRateLimit: reading(0.97), secondRateLimit: reading(0.2) }, async (fixture) => {
+    const filled = await batteryBot(fixture, "Battery filled in");
+    const picked = await batteryBot(fixture, "Battery picked");
+    const seed = await batteryBot(fixture, "Battery seed");
+    const switchTo = (chat: typeof filled, selection: Record<string, unknown>) =>
+      fixture.api("PATCH", `/api/bots/${chat.bot.id}/tasks/${chat.threadId}`, { modelSelection: selection, updateBotDefault: true });
+    await switchTo(seed, { ...FIRST, instanceId: "claude-two" });
+    await seed.send("SEEDS_ACCOUNT_TWO_14A");
+    await seed.settled((rows) => lastReply(rows)?.text === "hello from account 2");
+    await filled.send("SEEDS_ACCOUNT_ONE_14B");
+    await filled.settled((rows) => lastReply(rows)?.role === "bot");
+    await switchTo(picked, { ...FIRST, instanceId: "claude-two" });
+    await switchTo(picked, FIRST);
+    await switchTo(filled, { ...FIRST, effort: "low" });
+
+    await filled.send("FILLED_IN_14C");
+    await filled.settled((rows) => lastReply(rows)?.text === "hello from account 2");
+    await picked.send("PICKED_BY_HAND_14D");
+    await picked.settled((rows) => lastReply(rows)?.role === "bot");
+
+    const sent = (prompts: any[]) => prompts.map(promptText).join("\n");
+    expect(sent(fixture.secondPrompts())).toContain("FILLED_IN_14C");
+    expect(sent(fixture.firstPrompts())).toContain("PICKED_BY_HAND_14D");
+    expect(sent(fixture.secondPrompts())).not.toContain("PICKED_BY_HAND_14D");
+    expect((await picked.messages()).filter((row) => row.tool?.name?.includes("nearly out of usage"))).toEqual([]);
   });
 }, 120_000);
 

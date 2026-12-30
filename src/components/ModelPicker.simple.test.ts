@@ -674,7 +674,7 @@ describe("the model picker in Simple mode", () => {
 
     switcher(opened)!.props.onPick(work);
     expect(fixture.dispatch).toHaveBeenLastCalledWith(expect.objectContaining({
-      type: "setModel", selection: expect.objectContaining({ instanceId: "claude-work", model: "claude-sonnet-5-5" }),
+      type: "setModel", selection: expect.objectContaining({ instanceId: "claude-work", model: "claude-sonnet-5-5", accountByHand: true }),
     }));
     const switched = render(forBot);
     expect(switched.html).toContain("data-model-picker-content");
@@ -722,6 +722,12 @@ describe("the model picker in Simple mode", () => {
     click(marked(accounts, "data-model-manage"));
     expect(fixture.dispatch).toHaveBeenLastCalledWith({ type: "toggleAppSettings", open: true, section: "general" });
     expect(render(forBot).html).not.toContain("data-model-picker-content");
+  });
+
+  it("does not mark a model change on the same account as picking the account", () => {
+    pane(open(bot()))!.props.onPick("claude-sonnet-5-5");
+    expect(fixture.dispatch).toHaveBeenLastCalledWith(expect.objectContaining({ selection: expect.objectContaining({ model: "claude-sonnet-5-5" }) }));
+    expect(fixture.dispatch).not.toHaveBeenCalledWith(expect.objectContaining({ selection: expect.objectContaining({ accountByHand: true }) }));
   });
 
   it("keeps the model when the new account offers it, and only browses the account already in use", () => {

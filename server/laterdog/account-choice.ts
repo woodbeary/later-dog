@@ -20,6 +20,7 @@ export interface AccountChoiceInput {
   pinned?: boolean;
   stay?: string;
   pastPlan?: boolean;
+  personPicked?: readonly string[];
   spread?: string;
   warm?: boolean;
 }
@@ -116,7 +117,7 @@ function staysOn(input: AccountChoiceInput, own: BatteryAccount): ModelSelection
 }
 
 function spreadsTo(input: AccountChoiceInput, own: BatteryAccount): BatteryAccount | undefined {
-  if (!input.spread || input.warm || input.pinned || input.pastPlan) return undefined;
+  if (!input.spread || input.warm || input.pinned || input.pastPlan || input.personPicked?.includes(own.instanceId)) return undefined;
   const left = (account: BatteryAccount) => {
     const room = roomOf(input.usage?.(account.instanceId), input.now);
     return roomRank(room) === PLAN_ROOM ? room.left : undefined;
@@ -132,7 +133,7 @@ function spreadsTo(input: AccountChoiceInput, own: BatteryAccount): BatteryAccou
 }
 
 function leavesBeforeEmpty(input: AccountChoiceInput, seat: string): BatteryAccount | undefined {
-  if (!input.keepGoing || input.pinned || input.pastPlan || input.handPicked) return undefined;
+  if (!input.keepGoing || input.pinned || input.pastPlan || input.personPicked?.includes(seat)) return undefined;
   const rank = (instanceId: string) => roomRank(roomOf(input.usage?.(instanceId), input.now));
   if (rank(seat) !== NEARLY_EMPTY) return undefined;
   const ranked = rankByRoom(sameEngineCovers(input).filter((account) => rank(account.instanceId) === PLAN_ROOM), input);
