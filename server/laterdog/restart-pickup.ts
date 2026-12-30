@@ -240,6 +240,7 @@ export function createInflightTurns(ledger: InflightLedger, options: { now?: () 
   }
   const open = new Map<string, InflightTurn>();
   const taken = new Set<string>();
+  const leftOut = new Set<string>();
 
   const save = () => {
     try { ledger.write([...leftovers, ...open.values()]); } catch (error) {
@@ -252,7 +253,8 @@ export function createInflightTurns(ledger: InflightLedger, options: { now?: () 
       let changed = false;
       const running = new Set<string>();
       for (const task of tasks) {
-        if (!inFlight(task)) continue;
+        if (!inFlight(task)) leftOut.delete(task.threadId);
+        if (!inFlight(task) || leftOut.has(task.threadId)) continue;
         running.add(task.threadId);
         if (open.get(task.threadId)?.botId === botId) continue;
         open.set(task.threadId, { threadId: task.threadId, botId, since: now() });
@@ -266,6 +268,10 @@ export function createInflightTurns(ledger: InflightLedger, options: { now?: () 
         }
       }
       if (changed) save();
+    },
+
+    leaveOut(threadId: string): void {
+      leftOut.add(threadId);
     },
 
     forget(botId: string): void {

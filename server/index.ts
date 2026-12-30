@@ -10418,6 +10418,7 @@ async function startTurn(
     relayed?: boolean;
     onDispatchError?: (message: string) => void;
     compactOnly?: boolean | "idle";
+    rerunsAfter?: boolean;
     automaticRecoveryAttempted?: boolean;
     accountBatteryReruns?: number;
     carriesOnWork?: boolean;
@@ -10651,6 +10652,7 @@ async function startTurn(
     const source = store.activePath(threadId).findLast(message => message.id === userMessage?.id && message.role === "user" && !message.peerAsk);
     if (source) computerSelectionTurns.set(threadId, { generation: dispatchClaimId, botId: bot.id, source, text });
   }
+  if (opts?.compactOnly && !opts.rerunsAfter) inflightTurns.leaveOut(threadId);
   store.setTaskActivity(bot.id, threadId, "working");
   if (!logArchive) watchdog.watch(threadId, bot.id);
   store.setTaskClosedBy(bot.id, threadId, null);
@@ -15303,7 +15305,7 @@ ROUTES.push(createStartFreshRoutes({
     const rerun = () => startTurn(id, START_FRESH_NOTE, { threadId, cardContinuation: true, ...(requestMessageId ? { requestMessageId } : {}) }).catch((error: unknown) => {
       if (store.botByThread(threadId)) store.appendMessage(threadId, { role: "bot", kind: "activity", tool: failedTurnTool(`Could not start fresh: ${saidBy(error) || "it did not say why"}`) });
     });
-    await startTurn(id, "Summarize conversation context", { threadId, compactOnly: true, cardContinuation: true, onTurnSettled: () => { void rerun(); } });
+    await startTurn(id, "Summarize conversation context", { threadId, compactOnly: true, rerunsAfter: true, cardContinuation: true, onTurnSettled: () => { void rerun(); } });
   },
 }));
 ROUTES.push(createUndoRoutes({

@@ -285,6 +285,19 @@ describe("remembering which turns are running", () => {
     expect(createInflightTurns(fileInflightLedger(file)).takeLeftovers()).toEqual([{ threadId: "t1", botId: "bot-1", since: 1 }]);
   });
 
+  it("leaves a summary turn out until its chat is idle, so a restart does not run the answered job again", () => {
+    dir = mkdtempSync(join(tmpdir(), "laterdog-inflight-"));
+    const file = join(dir, "turns-running.json");
+    const turns = createInflightTurns(fileInflightLedger(file), { now: () => 7 });
+    turns.leaveOut("t1");
+    turns.sync("bot-1", [{ threadId: "t1", busy: true, activity: "working" }, { threadId: "t2", busy: true }]);
+    turns.sync("bot-1", [{ threadId: "t1", busy: true, activity: "working" }, { threadId: "t2", busy: true }]);
+    expect(turns.running().map((turn) => turn.threadId)).toEqual(["t2"]);
+    turns.sync("bot-1", [{ threadId: "t1", activity: "idle" }, { threadId: "t2", busy: true }]);
+    turns.sync("bot-1", [{ threadId: "t1", busy: true, activity: "working" }, { threadId: "t2", busy: true }]);
+    expect(turns.running().map((turn) => turn.threadId)).toEqual(["t2", "t1"]);
+  });
+
   it("records who is replying in a channel apart from a dog's own chats", () => {
     dir = mkdtempSync(join(tmpdir(), "laterdog-inflight-"));
     const file = join(dir, "turns-running.json");
