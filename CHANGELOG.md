@@ -2,13 +2,13 @@
 
 ## 0.3.54 — 2026-12-29
 
-- **later.dog opens again after a hard restart.** If your Mac restarted without quitting the app and had taken another network name, later.dog said its data folder belonged to another machine and would not start.
+- **A hard restart no longer locks later.dog out,** from this version on. If your Mac restarted without quitting the app and had taken another network name, later.dog said its data folder belonged to another machine and would not start. If that message is already showing, delete the file it names once.
 - **Dogs carry on when work is cut short.** Helpers survive a restart, a dog is told when its computer restarted under a command, a job stopped at its time limit is no longer taken as your own stop, and a dog carries on when its account runs out while a helper is still working.
 - **Dogs get each other's answers.** A busy dog answers another dog at once and never passes on an unfinished round, and those answers fold into one line in the chat.
 - **A new model or account shows at once,** also while the old turn is still running, and an idle chat names the account it will really use.
 - **A Google engine keeps its conversations,** answers once and shows its own chat size.
 - **A Full access dog that never asks** runs code in a connected app without a card.
-- **Dogs post files from your Mac straight into the chat,** and know what your vault already holds.
+- **On a cloud home, dogs post files from your Mac straight into the chat** and know what your vault already holds.
 - **Typing suggestions are off.**
 
 ## 0.3.53 — 2026-12-23

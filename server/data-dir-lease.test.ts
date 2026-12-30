@@ -59,7 +59,7 @@ describe("later.dog data-directory lease", () => {
     const lease = acquireDataDirLease(dir);
     const stored = JSON.parse(readFileSync(join(dir, "laterdog-server.lease"), "utf8"));
 
-    const { boot, ...rest } = stored;
+    const { boot, installation, ...rest } = stored;
     expect(rest).toEqual({
       version: 1,
       pid: process.pid,
@@ -68,9 +68,9 @@ describe("later.dog data-directory lease", () => {
       createdAt: expect.any(Number),
       uptime: expect.any(Number),
     });
-    expect(boot === null || (typeof boot === "string" && boot.length > 0)).toBe(true);
+    for (const id of [boot, installation]) expect(id === null || (typeof id === "string" && id.length > 0)).toBe(true);
     expect(Object.keys(stored).sort()).toEqual(
-      ["boot", "createdAt", "host", "pid", "token", "uptime", "version"],
+      ["boot", "createdAt", "host", "installation", "pid", "token", "uptime", "version"],
     );
     expect(() => acquireDataDirLease(dir)).toThrow(/already using this data directory/i);
 
