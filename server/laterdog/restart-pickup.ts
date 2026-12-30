@@ -351,7 +351,7 @@ export interface RestartPickupHost {
   stopped?(threadId: string): boolean;
   settled?(threadId: string): void;
   halted?(): boolean;
-  coordinated?(threadId: string): boolean;
+  coordinated?(threadId: string, since: number): boolean;
   now?: () => number;
   later?: (run: () => void, ms: number) => void;
   retryMs?: number;
@@ -452,7 +452,7 @@ export async function pickUpAfterRestart(host: RestartPickupHost, turns: readonl
         cutHelpers: host.cutHelpers?.(turn.threadId),
         planned: turn.planned === true,
         since: turn.since,
-        coordinated: host.coordinated?.(turn.threadId),
+        coordinated: host.coordinated?.(turn.threadId, turn.since),
         now: now(),
       });
       if (plan.kind === "none") {

@@ -357,6 +357,15 @@ describe("what counts as answered for a job cut mid-turn", () => {
   });
 });
 
+describe("asking whether the coordinator has this turn", () => {
+  it("asks about the turn that was cut, by when it started", async () => {
+    const asked: Array<[string, number]> = [];
+    const { host } = pickupHost({ cut: [ask(), step()] }, { coordinated: (threadId, since) => { asked.push([threadId, since]); return false; } });
+    await pickUpAfterRestart(host, [turn("cut")]);
+    expect(asked).toEqual([["cut", NOW - 120_000]]);
+  });
+});
+
 describe("when a pickup is over", () => {
   it("says so for each turn it resumes or leaves alone, and not while it still waits for a free slot", async () => {
     const settled: string[] = [];

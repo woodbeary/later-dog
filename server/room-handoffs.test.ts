@@ -1004,7 +1004,7 @@ describe("long work for the owner's auto dogs", () => {
     const restarted = new RoomHandoffs(file, after);
     expect(restarted.nodes.get(node.id)?.status).toBe("running");
     restarted.settleAfterRestart();
-    expect([builder, scout, chief].map(address => restarted.resumesItself(address.threadId))).toEqual([true, true, true]);
+    expect([builder, scout, chief].map(address => restarted.resumesItself(address.threadId))).toEqual([true, false, true]);
     await settle(restarted, 8);
     expect([builder, scout, chief].map(address => restarted.resumesItself(address.threadId))).toEqual([false, false, false]);
     expect(runs).toEqual(expect.arrayContaining([
@@ -1044,6 +1044,79 @@ describe("long work for the owner's auto dogs", () => {
     for (const id of [node.id, later.id, "turn"]) expect(restarted.nodes.get(id)).toMatchObject({ status: "failed", endedBy: "restart" });
     expect(restarted.nodes.get(owner.id)?.status).toBe("completed");
     expect(after.run).not.toHaveBeenCalledWith(expect.objectContaining({ rootId: "turn" }), expect.anything(), expect.anything());
+  }));
+});
+
+describe("the chat whose own turn a restart cut", () => {
+  const chief = { botId: "chief", threadId: "chief-chat" };
+  const builder = { botId: "builder", threadId: "builder-chat" };
+  const scout = { botId: "scout", threadId: "scout-chat" };
+  const lead = { botId: "lead", threadId: "lead-chat" };
+  const resumed = (hooks: RoomHandoffHooks): RoomHandoffHooks => ({ ...hooks, busy: () => true, longWork: () => true, stopping: () => false });
+
+  it("is not one that only has a request waiting, an older handoff, or a request that joined the person's turn", async () => {
+    let nowMs = 1_000;
+    await fixture(async (engine, hooks, file) => {
+      hooks.run = () => new Promise(() => {});
+      hooks.busy = node => node.botId !== "builder";
+      engine.enqueue(chief, "older", undefined, builder, "build", "Build it");
+      engine.enqueue(chief, "older", undefined, scout, "scout", "Find it");
+      engine.sourceSettled("older", true);
+      const joined = engine.enqueue({ botId: "other", threadId: "other-chat" }, "asking", undefined, lead, "check", "Check it").node;
+      engine.sourceSettled("asking", true);
+      expect(engine.joinRunning(joined.id, () => new Promise(() => {}))).toBe(true);
+      engine.tick(); await flush();
+      const since = 2_000;
+      nowMs = 3_000;
+      const restarted = new RoomHandoffs(file, resumed(hooks), () => nowMs);
+      restarted.settleAfterRestart();
+      expect([builder, scout, chief, lead].map(address => restarted.resumesItself(address.threadId, since))).toEqual([true, false, false, false]);
+    }, () => nowMs);
+  });
+
+  it("is not claimed for a newer turn by a request an earlier restart cut and has not run yet", async () => {
+    let nowMs = 1_000;
+    await fixture(async (engine, hooks, file) => {
+      hooks.run = () => new Promise(() => {});
+      engine.enqueue(chief, "turn", undefined, builder, "build", "Build it");
+      engine.sourceSettled("turn", true);
+      engine.tick(); await flush();
+      nowMs = 3_000;
+      new RoomHandoffs(file, resumed(hooks), () => nowMs).settleAfterRestart();
+      nowMs = 5_000;
+      const again = new RoomHandoffs(file, resumed(hooks), () => nowMs);
+      again.settleAfterRestart();
+      expect(again.resumesItself(builder.threadId, 2_000)).toBe(true);
+      expect(again.resumesItself(builder.threadId, 4_000)).toBe(false);
+    }, () => nowMs);
+  });
+
+  it("is one that had handed work on and was still running when the stop interrupted it", () => fixture(async (engine, hooks, file) => {
+    hooks.run = () => new Promise(() => {});
+    hooks.stopping = () => true;
+    engine.enqueue(chief, "turn", undefined, builder, "build", "Build it");
+    engine.tick(); await flush();
+    engine.sourceSettled("turn", false);
+    expect(engine.nodes.get("turn")?.status).toBe("source");
+    const restarted = new RoomHandoffs(file, resumed(hooks));
+    restarted.settleAfterRestart();
+    expect(restarted.nodes.get("turn")).toMatchObject({ status: "waiting", cutMidTurn: true });
+    expect(restarted.resumesItself(chief.threadId)).toBe(true);
+  }));
+
+  it("in a channel is the dog whose own reply was cut, not one with a request still behind it", () => fixture(async (engine, hooks, file) => {
+    hooks.run = () => new Promise(() => {});
+    hooks.busy = node => node.botId === "scout-bot";
+    const chiefRoom = addr("room");
+    const builderRoom = { groupId: "room", threadId: "room-thread", botId: "builder-bot" };
+    const scoutRoom = { groupId: "room", threadId: "room-thread", botId: "scout-bot" };
+    engine.enqueue(chiefRoom, "turn", undefined, builderRoom, "build", "Build it");
+    engine.enqueue(chiefRoom, "turn", undefined, scoutRoom, "scout", "Find it");
+    engine.sourceSettled("turn", true);
+    engine.tick(); await flush();
+    const restarted = new RoomHandoffs(file, resumed(hooks));
+    restarted.settleAfterRestart();
+    expect(["builder-bot", "scout-bot"].map(botId => restarted.runsAgain("room", "room-thread", botId))).toEqual([true, false]);
   }));
 });
 

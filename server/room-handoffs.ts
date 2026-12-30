@@ -38,6 +38,7 @@ const nodeSchema = z.object({
   settledRow: z.boolean().optional(),
   restarted: z.boolean().optional(),
   cutMidTurn: z.boolean().optional(),
+  cutAt: z.number().optional(),
   orderAt: z.number().optional(),
   urgent: z.boolean().optional(),
   reply: z.enum(["none", "result"]).optional(),
@@ -216,6 +217,7 @@ export class RoomHandoffs {
     this.restartPending = false;
     const roots = [...new Set([...this.nodes.values()].filter(n => !terminal(n)).map(n => n.rootId))];
     const plans = roots.map(rootId => ({ rootId, long: this.longTree(rootId) }));
+    const stoppedAt = this.now();
     for (const { rootId, long } of plans) {
       const root = this.nodes.get(rootId);
       const open = [...this.nodes.values()].filter(n => n.rootId === rootId && !terminal(n));
@@ -223,6 +225,7 @@ export class RoomHandoffs {
       if ((long && !root.routineRunId) || open.some(n => n.status === "needs-you")) {
         for (const n of open) {
           if (n.status === "needs-you") continue;
+          if (n.status === "source" || (n.status === "running" && !n.joined)) n.cutAt = stoppedAt;
           if (n.status === "source") { n.status = "waiting"; n.cutMidTurn = true; continue; }
           if (n.status !== "running") continue;
           n.restarted = n.restarted === undefined;
@@ -430,7 +433,7 @@ export class RoomHandoffs {
     const parent = this.nodes.get(old.parentId);
     const node: RoomHandoff = { ...old, id: randomUUID(), text, createdAt: this.now(), orderAt: queueOrder(old), status: "queued",
       result: "", reported: false, executions: 0 };
-    delete node.startedAt; delete node.lastProgressAt; delete node.replacedBy; delete node.retried; delete node.restarted; delete node.cutMidTurn;
+    delete node.startedAt; delete node.lastProgressAt; delete node.replacedBy; delete node.retried; delete node.restarted; delete node.cutMidTurn; delete node.cutAt;
     delete node.unanswered; delete node.prepaid; delete node.ownTurn;
     const problem = this.hooks.validate(node, parent);
     if (problem) return problem;
@@ -455,7 +458,7 @@ export class RoomHandoffs {
 
   sourceSettled(generation: string, ok: boolean) {
     const node = this.nodes.get(generation);
-    if (!node || node.status !== "source") return;
+    if (!node || node.status !== "source" || (!ok && this.hooks.stopping?.())) return;
     if (!ok) node.result = "The originating turn ended before its teammates returned.";
     node.status = this.awaited(node.id).length ? "waiting" : "completed";
     this.publish(node);
@@ -483,11 +486,14 @@ export class RoomHandoffs {
   activeDirect(threadId: string) {
     return [...this.nodes.values()].some(n => !n.groupId && n.threadId === threadId && !terminal(n));
   }
-  resumesItself(threadId: string) {
-    return [...this.nodes.values()].some(n => !n.groupId && n.threadId === threadId && !terminal(n) && (n.status !== "waiting" || this.awaited(n.id).length > 0));
+  private rerunsCutTurn(n: RoomHandoff, since: number): boolean {
+    return n.cutAt !== undefined && n.cutAt >= since && !terminal(n) && (n.status !== "waiting" || this.awaited(n.id).length > 0);
   }
-  runsAgain(groupId: string, threadId: string, botId: string) {
-    return [...this.nodes.values()].some(n => n.groupId === groupId && n.threadId === threadId && n.botId === botId && !terminal(n) && (n.status !== "waiting" || this.awaited(n.id).length > 0));
+  resumesItself(threadId: string, since = 0) {
+    return [...this.nodes.values()].some(n => !n.groupId && n.threadId === threadId && this.rerunsCutTurn(n, since));
+  }
+  runsAgain(groupId: string, threadId: string, botId: string, since = 0) {
+    return [...this.nodes.values()].some(n => n.groupId === groupId && n.threadId === threadId && n.botId === botId && this.rerunsCutTurn(n, since));
   }
   settleAfterRestart() {
     this.settleRestart();
@@ -745,6 +751,7 @@ export class RoomHandoffs {
     const root = this.root(n);
     n.restarted = undefined;
     n.cutMidTurn = undefined;
+    n.cutAt = undefined;
     if (result.ok) delete n.retried;
     const unanswered = n.joined === true && awaitsReply(n) && !result.addressed;
     if (unanswered) { delete n.joined; n.unanswered = true; n.ownTurn = true; n.prepaid = true; }
@@ -776,6 +783,7 @@ export class RoomHandoffs {
     if (this.hooks.stopping?.()) return;
     n.restarted = undefined;
     n.cutMidTurn = undefined;
+    n.cutAt = undefined;
     const { resumed, childCount, startedAt } = run;
     n.result = String(e).slice(0, 1000);
     if (this.awaited(n.id).length > childCount || this.stillAwaiting(n)) {

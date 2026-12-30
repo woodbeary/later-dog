@@ -7042,7 +7042,7 @@ const restartPickupHost: RestartPickupHost = {
     if (awaitingPickup.delete(threadId)) queueMicrotask(drainQueuedSends);
   },
   halted: () => companyShutdown,
-  coordinated: (threadId) => roomHandoffs.resumesItself(threadId),
+  coordinated: (threadId, since) => roomHandoffs.resumesItself(threadId, since),
   path: (threadId) => store.activePath(threadId),
   dog: (threadId) => {
     const bot = store.botByThread(threadId);
@@ -23995,7 +23995,7 @@ server.listen(PORT, "127.0.0.1", async () => {
 
 function sayChannelReplyCut({ threadId, botId, since }: InflightTurn): void {
   const group = store.groupByThread(threadId);
-  if (group && !warnedAtBoot.has(threadId) && !roomHandoffs.runsAgain(group.id, threadId, botId) && !routines?.runDuring(threadId, since)) {
+  if (group && !warnedAtBoot.has(threadId) && !roomHandoffs.runsAgain(group.id, threadId, botId, since) && !routines?.runDuring(threadId, since)) {
     store.appendMessage(threadId, { role: "bot", kind: "activity", tool: { name: `notice: ${channelReplyCutLine(store.bot(botId)?.name ?? "a dog")}`, ok: true } });
   }
   inflightTurns.settle(threadId);
