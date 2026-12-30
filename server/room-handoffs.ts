@@ -483,6 +483,15 @@ export class RoomHandoffs {
   activeDirect(threadId: string) {
     return [...this.nodes.values()].some(n => !n.groupId && n.threadId === threadId && !terminal(n));
   }
+  resumesItself(threadId: string) {
+    return [...this.nodes.values()].some(n => !n.groupId && n.threadId === threadId && !terminal(n) && (n.status !== "waiting" || this.awaited(n.id).length > 0));
+  }
+  runsAgain(groupId: string, threadId: string, botId: string) {
+    return [...this.nodes.values()].some(n => n.groupId === groupId && n.threadId === threadId && n.botId === botId && !terminal(n) && (n.status !== "waiting" || this.awaited(n.id).length > 0));
+  }
+  settleAfterRestart() {
+    this.settleRestart();
+  }
   assignerOf(threadId: string): RoomHandoff | undefined {
     for (const node of this.nodes.values()) {
       if (terminal(node) || !node.parentId || node.groupId || node.threadId !== threadId) continue;

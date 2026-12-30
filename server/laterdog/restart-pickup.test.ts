@@ -338,6 +338,25 @@ function pickupHost(paths: Record<string, WireMessage[]>, overrides: Partial<Res
 
 const turn = (threadId: string): InflightTurn => ({ threadId, botId: "bot-1", since: NOW - 120_000 });
 
+describe("what counts as answered for a job cut mid-turn", () => {
+  const sentNote = () => message({ role: "bot", kind: "activity", turnId: "turn-1", tool: { name: "Sent to Rex", ok: true }, comm: { groupId: "g", withBotId: "rex", withName: "Rex", withColor: "blue", direction: "to" } });
+
+  it("picks up a job that had only sent a teammate a note", () => {
+    expect(plan([ask(), sentNote(), step()])).toMatchObject({ kind: "resume" });
+  });
+
+  it("judges a turn by what was written since it started, so an earlier reply does not stand for it", () => {
+    const reply = say("Connect the account and I will carry on.");
+    expect(plan([ask(), reply], { since: reply.at + 1 })).toMatchObject({ kind: "resume" });
+    expect(plan([ask(), reply], { since: reply.at })).toEqual({ kind: "none", why: "answered" });
+  });
+
+  it("leaves a chat the coordinator resumes itself alone, unless helpers were cut there", () => {
+    expect(plan([ask(), step()], { coordinated: true })).toEqual({ kind: "none", why: "coordinated" });
+    expect(plan([ask(), step()], { coordinated: true, cutHelpers: ["Write the tests"] })).toMatchObject({ kind: "helpers" });
+  });
+});
+
 describe("when a pickup is over", () => {
   it("says so for each turn it resumes or leaves alone, and not while it still waits for a free slot", async () => {
     const settled: string[] = [];

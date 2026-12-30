@@ -104,7 +104,7 @@ export function inFlight(task: InflightTask): boolean {
   return task.busy === true || task.activity === "working" || task.activity === "waiting-on-you" || task.activity === "parked.computer";
 }
 
-export function answersPerson(message: Message, carriesOnAfterLimit = false): boolean {
+export function answersPerson(message: Message, carriesOnAfterLimit = false, cutMidTurn = false): boolean {
   if (message.role === "user") return false;
   switch (message.kind) {
     case "text":
@@ -114,7 +114,7 @@ export function answersPerson(message: Message, carriesOnAfterLimit = false): bo
     case "compaction":
       return false;
     case "activity": {
-      if (message.comm || message.threadRef || message.cloudTask) return true;
+      if (message.comm || message.threadRef || message.cloudTask) return !cutMidTurn;
       const tool = message.tool;
       if (!tool || tool.statusLine || tool.compaction || tool.ok !== false || tool.itemId || isRepeatedCallLine(tool.name)) return false;
       return !(carriesOnAfterLimit && tool.quota);
@@ -152,17 +152,17 @@ export function arrivedFromADog(message: Message): boolean {
 const saidByThisDog = (message: Message): boolean =>
   message.role === "bot" && message.kind === "text" && Boolean(message.text?.trim()) && !arrivedFromADog(message);
 
-export function answeredBeforeADog(after: readonly Message[], carriesOnAfterLimit = false): boolean {
+export function answeredBeforeADog(after: readonly Message[], carriesOnAfterLimit = false, cutMidTurn = false): boolean {
   const from = after.findIndex(arrivedFromADog);
-  return from > 0 && answeredSince(after.slice(0, from), carriesOnAfterLimit);
+  return from > 0 && answeredSince(after.slice(0, from), carriesOnAfterLimit, cutMidTurn);
 }
 
-export function answeredSince(after: readonly Message[], carriesOnAfterLimit = false): boolean {
-  if (answeredBeforeADog(after, carriesOnAfterLimit)) return true;
+export function answeredSince(after: readonly Message[], carriesOnAfterLimit = false, cutMidTurn = false): boolean {
+  if (answeredBeforeADog(after, carriesOnAfterLimit, cutMidTurn)) return true;
   const lastTurnId = after.findLast((message) => message.turnId && !message.tool?.statusLine)?.turnId;
   return after.some((message) => !arrivedFromADog(message) && (message.role === "bot" && message.kind === "text"
     ? finalWords(message, lastTurnId)
-    : answersPerson(message, carriesOnAfterLimit)));
+    : answersPerson(message, carriesOnAfterLimit, cutMidTurn)));
 }
 
 const workedOn = (message: Message): boolean =>
@@ -175,8 +175,11 @@ function triedTooOften(after: readonly Message[], planned: boolean): boolean {
   return fruitless >= PLANNED_PICKUP_TRIES || starts.length >= PLANNED_PICKUP_CEILING;
 }
 
+const writtenSince = (after: readonly Message[], since: number | undefined): readonly Message[] =>
+  since === undefined ? after : after.filter((message) => message.at >= since);
+
 export type PickupPlan =
-  | { kind: "none"; why: "no-message" | "from-a-dog" | "stopped" | "queued" | "busy" | "routine" | "answered" }
+  | { kind: "none"; why: "no-message" | "from-a-dog" | "stopped" | "queued" | "busy" | "routine" | "answered" | "coordinated" }
   | { kind: "resume"; source: Message }
   | { kind: "helpers"; source: Message; helpers: readonly string[]; wrote: boolean }
   | { kind: "explain"; source: Message; line: string };
@@ -191,6 +194,8 @@ export interface PickupInput {
   carriesOnAfterLimit?: boolean;
   cutHelpers?: readonly string[];
   planned?: boolean;
+  since?: number;
+  coordinated?: boolean;
   now: number;
 }
 
@@ -205,10 +210,11 @@ export function planPickup(input: PickupInput): PickupPlan {
   if (input.busy) return { kind: "none", why: "busy" };
   if (input.routine(source.at)) return { kind: "none", why: "routine" };
   const after = path.slice(at + 1);
-  if (answeredBeforeADog(after, input.carriesOnAfterLimit)) return { kind: "none", why: "answered" };
+  if (answeredBeforeADog(after, input.carriesOnAfterLimit, true)) return { kind: "none", why: "answered" };
   const helpers = input.owner ? input.cutHelpers ?? [] : [];
   const carrying = helpers.length > 0;
-  if (!carrying && answeredSince(after, input.carriesOnAfterLimit)) return { kind: "none", why: "answered" };
+  if (!carrying && input.coordinated) return { kind: "none", why: "coordinated" };
+  if (!carrying && answeredSince(writtenSince(after, input.since), input.carriesOnAfterLimit, true)) return { kind: "none", why: "answered" };
   if (triedTooOften(after, input.planned === true)) return { kind: "explain", source, line: carrying ? helpersStoppedLine(name) : restartedAgainLine(name) };
   if (!input.owner) return { kind: "explain", source, line: notOwnerLine(name) };
   const lastSeen = Math.max(source.at, ...after.map((message) => message.at));
@@ -345,6 +351,7 @@ export interface RestartPickupHost {
   stopped?(threadId: string): boolean;
   settled?(threadId: string): void;
   halted?(): boolean;
+  coordinated?(threadId: string): boolean;
   now?: () => number;
   later?: (run: () => void, ms: number) => void;
   retryMs?: number;
@@ -369,18 +376,18 @@ export async function pickUpAfterRestart(host: RestartPickupHost, turns: readonl
   const outcomes: PickupOutcome[] = [];
   const seen = new Set<string>();
 
-  const stillWaiting = (threadId: string, sourceId: string, noticeId: string, helpers: boolean) => {
+  const stillWaiting = (threadId: string, sourceId: string, noticeId: string, helpers: boolean, since: number | undefined) => {
     const path = host.path(threadId);
     const at = path.findLastIndex((message) => message.role === "user");
     if (at === -1 || path[at]!.id !== sourceId) return false;
     return helpers
       ? !path.slice(path.findIndex((message) => message.id === noticeId) + 1).some(saidByThisDog)
-      : !answeredSince(path.slice(at + 1), host.carriesOnAfterLimit());
+      : !answeredSince(writtenSince(path.slice(at + 1), since), host.carriesOnAfterLimit(), true);
   };
 
   type Attempt = { kind: "resumed" } | { kind: "waiting" } | { kind: "failed"; line: string };
   type Cut = Extract<PickupPlan, { kind: "helpers" }>;
-  const attempt = async (dog: { botId: string; name: string }, threadId: string, source: Message, noticeId: string, until: number, cut?: Cut): Promise<Attempt> => {
+  const attempt = async (dog: { botId: string; name: string }, threadId: string, source: Message, noticeId: string, until: number, since: number, cut?: Cut): Promise<Attempt> => {
     try {
       const prompt = cut ? restartHelpersPrompt(source.text ?? "", cut.helpers, cut.wrote, cause) : restartPickupPrompt(source.text ?? "", cause);
       await host.start(dog.botId, threadId, prompt, source.id);
@@ -397,11 +404,11 @@ export async function pickUpAfterRestart(host: RestartPickupHost, turns: readonl
             host.settled?.(threadId);
             return;
           }
-          if (!stillWaiting(threadId, source.id, noticeId, Boolean(cut)) || host.queued(dog.botId, threadId)) {
+          if (!stillWaiting(threadId, source.id, noticeId, Boolean(cut), since) || host.queued(dog.botId, threadId)) {
             host.settled?.(threadId);
             return;
           }
-          void attempt(dog, threadId, source, noticeId, until, cut);
+          void attempt(dog, threadId, source, noticeId, until, since, cut);
         }, retryMs);
         log(`restart pickup: ${threadId} waits for a free slot`);
         return { kind: "waiting" };
@@ -444,6 +451,8 @@ export async function pickUpAfterRestart(host: RestartPickupHost, turns: readonl
         carriesOnAfterLimit: host.carriesOnAfterLimit(),
         cutHelpers: host.cutHelpers?.(turn.threadId),
         planned: turn.planned === true,
+        since: turn.since,
+        coordinated: host.coordinated?.(turn.threadId),
         now: now(),
       });
       if (plan.kind === "none") {
@@ -458,7 +467,7 @@ export async function pickUpAfterRestart(host: RestartPickupHost, turns: readonl
       const notice = host.append(turn.threadId, {
         role: "bot", kind: "activity", tool: { name: `recovery: ${plan.kind === "helpers" ? carryingHelpersNotice(dog.name, cause) : pickingUpNotice(dog.name, cause)}`, ok: true, pickup: "restart" },
       });
-      const result = await attempt(dog, turn.threadId, plan.source, notice.id, now() + retryFor, plan.kind === "helpers" ? plan : undefined);
+      const result = await attempt(dog, turn.threadId, plan.source, notice.id, now() + retryFor, turn.since, plan.kind === "helpers" ? plan : undefined);
       outcomes.push(result.kind === "failed"
         ? { threadId: turn.threadId, kind: "explained", line: result.line }
         : { threadId: turn.threadId, kind: result.kind, sourceId: plan.source.id });

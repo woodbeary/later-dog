@@ -1003,7 +1003,10 @@ describe("long work for the owner's auto dogs", () => {
     };
     const restarted = new RoomHandoffs(file, after);
     expect(restarted.nodes.get(node.id)?.status).toBe("running");
+    restarted.settleAfterRestart();
+    expect([builder, scout, chief].map(address => restarted.resumesItself(address.threadId))).toEqual([true, true, true]);
     await settle(restarted, 8);
+    expect([builder, scout, chief].map(address => restarted.resumesItself(address.threadId))).toEqual([false, false, false]);
     expect(runs).toEqual(expect.arrayContaining([
       { key: "build", restarted: true, resumed: false },
       { key: "scout", restarted: undefined, resumed: false },
