@@ -681,6 +681,36 @@ describe("AccountBattery", () => {
     expect(JSON.parse(readFileSync(file, "utf8")).ran).toEqual({});
   });
 
+  it("names the account an idle chat will really use when the one it last ran on is used up too", () => {
+    const instance = new AccountBattery({ config: () => ON, now: () => NOW });
+    instance.noteRan("stand-in", "claude-b", "claude-sonnet-5", SELECTION);
+    instance.noteRan("own", "claude", "claude-sonnet-5", SELECTION);
+    instance.markExhausted("claude", { resetsAt: at(HOUR) });
+    instance.markExhausted("claude-b", { resetsAt: at(HOUR) });
+    const next = { from: "claude", on: "claude-c", model: "claude-sonnet-5" };
+    expect(instance.status(ACCOUNTS, () => SELECTION).routed).toEqual({ "stand-in": next, own: next });
+    const working: Array<[string, { on: string; model: string }]> = [["stand-in", { on: "claude-b", model: "claude-sonnet-5" }]];
+    expect(instance.status(ACCOUNTS, () => SELECTION, working).routed["stand-in"]).toEqual({ from: "claude", on: "claude-b", model: "claude-sonnet-5" });
+    instance.markExhausted("claude-c", { resetsAt: at(HOUR) });
+    expect(instance.status(ACCOUNTS, () => SELECTION).routed).toEqual({});
+  });
+
+  it("moves an idle chat's label off a stand-in the next message will not use", () => {
+    const row = (used: number, credits?: PlanProviderRow["credits"]): PlanProviderRow => ({
+      id: "stand-in", name: "stand-in", driver: "claude", plan: null, ok: true, error: null, extra: [], models: [], ...(credits ? { credits } : {}),
+      fiveHour: { available: true, usedPercent: used, remainingPercent: 100 - used, resetsAt: at(HOUR) },
+      weekly: { available: true, usedPercent: used, remainingPercent: 100 - used, resetsAt: at(24 * HOUR) },
+    });
+    for (const standIn of [row(97), row(100, { unlimited: false, balance: "25" })]) {
+      const rows = new Map([["claude-b", row(20)], ["claude-c", row(20)]]);
+      const instance = new AccountBattery({ config: () => ON, now: () => NOW, usage: (id) => rows.get(id) });
+      instance.markExhausted("claude", { resetsAt: at(HOUR) });
+      instance.noteRan("chat", "claude-b", "claude-sonnet-5", SELECTION);
+      rows.set("claude-b", standIn);
+      expect(instance.status(ACCOUNTS, () => SELECTION).routed.chat?.on).toBe(instance.route(SELECTION, ACCOUNTS, "chat").instanceId);
+    }
+  });
+
   it("shows the model that really ran on the chat's own account when the engine swapped it in", () => {
     const instance = new AccountBattery({ config: () => ON, now: () => NOW });
     instance.noteRan("swapped", "claude", "claude-opus-4-8", SELECTION);
