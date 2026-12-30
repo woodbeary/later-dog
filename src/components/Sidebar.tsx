@@ -40,8 +40,7 @@ import { useBotLook } from "@/lib/dog-look";
 import { cn } from "@/lib/cn";
 import { PaneErrorLine } from "./PaneErrorLine";
 import { useHeldMenuMotion } from "./MenuMotion";
-import { HomeUpdatePill } from "./HomeUpdatePill";
-import { UpdatePill } from "./UpdateButton";
+import { UpdateOffer } from "./UpdateOffer";
 import { lastShownRow } from "@/lib/room-activity";
 import { foldsAway } from "../../shared/folded-answer";
 import { shownToPerson } from "@/lib/quiet-lines";
@@ -1627,16 +1626,14 @@ export function Sidebar({ open, onClose, collapseToIcons = false }: {
         {iconRail ? (
           <div className="flex flex-col items-center gap-1">
             <SidebarFooterNav density={density} />
-            <UpdatePill compact />
-            <HomeUpdatePill compact />
+            <UpdateOffer compact />
             <SidebarProfileMenu compact />
           </div>
         ) : (
           <div data-sidebar-footer className="flex items-center gap-2">
             <SidebarProfileMenu />
             <ConnectAppsPill />
-            <UpdatePill compact />
-            <HomeUpdatePill compact />
+            <UpdateOffer compact />
           </div>
         )}
       </div>
