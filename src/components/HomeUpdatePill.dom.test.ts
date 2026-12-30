@@ -114,6 +114,26 @@ describe("one update button", () => {
     expect(install).toHaveBeenCalledWith("9.9.9");
   });
 
+  it("installs the app within the click itself, while the home has not answered yet", () => {
+    const { store } = fakeStore({ waiting: true, restarting: false, working: [] });
+    store.restart = vi.fn(() => new Promise<boolean>(() => {}));
+    const install = offer(store, "downloaded");
+    act(() => pill()!.click());
+    act(() => confirm().click());
+    expect(store.restart).toHaveBeenCalledTimes(1);
+    expect(install).toHaveBeenCalledWith("9.9.9");
+  });
+
+  it("says when the home did not restart and lets them try again", async () => {
+    const { store } = fakeStore({ waiting: true, restarting: false, working: [] });
+    store.restart = vi.fn(async () => false);
+    offer(store, "downloaded");
+    act(() => pill()!.click());
+    await act(async () => { confirm().click(); });
+    expect(dialog()?.textContent).toContain("Nothing was restarted.");
+    expect(confirm().disabled).toBe(false);
+  });
+
   it("is the home's button alone when only the home has an update", () => {
     const { store } = fakeStore({ waiting: true, restarting: false, working: [] });
     offer(store, "idle");

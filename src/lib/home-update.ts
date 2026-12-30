@@ -36,7 +36,7 @@ export function createHomeUpdateStore(options: {
   hidden?: () => boolean;
 } = {}): HomeUpdateStore {
   const read = options.read ?? (() => api("/api/home/update"));
-  const ask = options.ask ?? (() => api("/api/home/update/restart", { method: "POST" }));
+  const ask = options.ask ?? (() => api("/api/home/update/restart", { method: "POST", keepalive: true }));
   const later = options.later ?? ((run, ms) => { const timer = setTimeout(run, ms); return () => clearTimeout(timer); });
   const hidden = options.hidden ?? (() => typeof document !== "undefined" && document.hidden);
   const listeners = new Set<() => void>();

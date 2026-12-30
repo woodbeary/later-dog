@@ -13,13 +13,14 @@ export function UpdateOffer({ compact = false, store = homeUpdate }: { compact?:
   const updater = window.laterdog?.updater;
   if (!home.waiting) return <UpdatePill compact={compact} />;
   let alongside: AlongsideUpdate | undefined;
-  if (app && updater && updateButtonPhase(app) === "downloaded" && app.installMode !== "handoff") {
+  const phase = app ? updateButtonPhase(app) : null;
+  if (app && updater && (phase === "downloaded" || phase === "installing") && app.installMode !== "handoff") {
     const name = brand().name;
     alongside = {
       title: t("homeUpdate.titleBoth", { app: name }),
       line: t("homeUpdate.alsoApp", { app: name }),
       warning: restartWarning(app, []),
-      install: () => void updater.install(app.version),
+      install: () => void updater.install(app.version).catch(() => undefined),
     };
   }
   return <HomeUpdatePill compact={compact} store={store} alongside={alongside} />;

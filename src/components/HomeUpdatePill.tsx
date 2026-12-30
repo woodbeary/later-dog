@@ -57,11 +57,9 @@ function HomeUpdateDialog({ dialogRef, store, state, alongside, onClose }: { dia
   const restart = () => {
     setPending(true);
     setFailed(false);
-    void store.restart().then((asked) => {
-      if (alongside) return alongside.install();
-      setPending(false);
-      setFailed(!asked);
-    });
+    const asked = store.restart();
+    alongside?.install();
+    void asked.then((ok) => { setPending(false); setFailed(!ok); });
   };
   return createPortal(
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-6" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
