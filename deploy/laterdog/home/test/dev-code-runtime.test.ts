@@ -9,6 +9,8 @@ import { describe, expect, it } from "vitest";
 import { DEV_CODE_DRAIN_LEASE_MS, DEV_CODE_HAND_OVER_MS, devCodeWatcher, HANDS_OVER, holdNewTurns, homeActivity, letNewTurnsStart, unpackDevCode } from "../runtime/dev-code.mjs";
 import { createHttpStore } from "../runtime/sync.mjs";
 
+const WAIT = 5 * 60_000;
+
 function bundle(files: Record<string, string>) {
   const dir = mkdtempSync(join(tmpdir(), "dev-code-src-"));
   for (const [name, text] of Object.entries(files)) writeFileSync(join(dir, name), text);
@@ -107,7 +109,7 @@ describe("server code pushed to a test home", () => {
     expect(switched).toEqual([bad.hash]);
   });
 
-  function pushedHome(count: number) {
+  function pushedHome(count: number, handOverMs = WAIT) {
     const pushes = Array.from({ length: count }, (_, i) => bundle({ "cloud-home-start.js": `code ${i + 1}` }));
     const state = { pointer: pushes[0]!.hash as string | null, when: undefined as "away" | "hand-over" | undefined, quiet: false, away: true, clock: 1_000, logs: [] as string[], switched: [] as string[], held: [] as string[], accept: true };
     const watcher = devCodeWatcher({
@@ -118,9 +120,20 @@ describe("server code pushed to a test home", () => {
       drain: async (ms: number) => { state.held.push(`hold ${ms}`); },
       undrain: async () => { state.held.push("release"); },
       now: () => state.clock,
+      handOverMs,
     });
     return { pushes, state, watcher, short: (i: number) => pushes[i]!.hash.slice(0, 12) };
   }
+
+  it("switches at once over running turns for code marked to hand over, and never waits for them", async () => {
+    const { pushes, state, watcher } = pushedHome(2, DEV_CODE_HAND_OVER_MS);
+    await watcher.first();
+    state.pointer = pushes[1]!.hash;
+    state.when = HANDS_OVER;
+    expect(await watcher.tick()).toBe(true);
+    expect(state.switched).toEqual(["code 2"]);
+    expect(state.held).toEqual([]);
+  });
 
   it("switches at once, holding nothing, when no turn is running", async () => {
     const { pushes, state, watcher } = pushedHome(2);
@@ -138,7 +151,7 @@ describe("server code pushed to a test home", () => {
     await watcher.first();
     state.pointer = pushes[1]!.hash;
     expect(await watcher.tick()).toBe(false);
-    state.clock += DEV_CODE_HAND_OVER_MS * 12;
+    state.clock += WAIT * 12;
     expect(await watcher.tick()).toBe(false);
     expect(state.switched).toEqual([]);
     expect(state.held).toEqual([]);
@@ -178,12 +191,12 @@ describe("server code pushed to a test home", () => {
     state.pointer = pushes[1]!.hash;
     state.when = HANDS_OVER;
     expect(await watcher.tick()).toBe(false);
-    state.clock += DEV_CODE_HAND_OVER_MS - 1;
+    state.clock += WAIT - 1;
     expect(await watcher.tick()).toBe(false);
     state.clock += 1;
     expect(await watcher.tick()).toBe(true);
     expect(state.switched).toEqual(["code 2"]);
-    expect(state.logs.at(-1)).toBe(`pushed server code ${short(1)}: turns still running after 5 min are handed over, and the new server picks them up again`);
+    expect(state.logs.at(-1)).toBe(`pushed server code ${short(1)}: turns still running are handed over, and the new server picks them up again`);
   });
 
   it("takes a new rule for code that is already waiting, and counts the hand-over wait from then", async () => {
@@ -191,14 +204,14 @@ describe("server code pushed to a test home", () => {
     await watcher.first();
     state.pointer = pushes[1]!.hash;
     expect(await watcher.tick()).toBe(false);
-    state.clock += DEV_CODE_HAND_OVER_MS * 6;
+    state.clock += WAIT * 6;
     expect(await watcher.tick()).toBe(false);
     expect(state.held).toEqual([]);
     state.when = HANDS_OVER;
     expect(await watcher.tick()).toBe(false);
     expect(state.held).toEqual([`hold ${DEV_CODE_DRAIN_LEASE_MS}`]);
     expect(watcher.waiting()).toMatchObject({ hash: pushes[1]!.hash, when: HANDS_OVER, since: state.clock });
-    state.clock += DEV_CODE_HAND_OVER_MS - 1;
+    state.clock += WAIT - 1;
     expect(await watcher.tick()).toBe(false);
     expect(state.switched).toEqual([]);
     state.clock += 1;
@@ -213,7 +226,7 @@ describe("server code pushed to a test home", () => {
     state.when = HANDS_OVER;
     expect(await watcher.tick()).toBe(false);
     state.when = undefined;
-    state.clock += DEV_CODE_HAND_OVER_MS * 2;
+    state.clock += WAIT * 2;
     expect(await watcher.tick()).toBe(false);
     expect(watcher.waiting()).not.toHaveProperty("when");
     expect(state.switched).toEqual([]);
@@ -227,12 +240,12 @@ describe("server code pushed to a test home", () => {
     await watcher.first();
     state.pointer = pushes[1]!.hash;
     expect(await watcher.tick()).toBe(false);
-    state.clock += DEV_CODE_HAND_OVER_MS * 6;
+    state.clock += WAIT * 6;
     state.pointer = pushes[2]!.hash;
     state.when = HANDS_OVER;
     expect(await watcher.tick()).toBe(false);
     expect(state.held).toEqual([`hold ${DEV_CODE_DRAIN_LEASE_MS}`]);
-    state.clock += DEV_CODE_HAND_OVER_MS - 1;
+    state.clock += WAIT - 1;
     expect(await watcher.tick()).toBe(false);
     expect(state.switched).toEqual([]);
     state.clock += 1;
@@ -248,7 +261,7 @@ describe("server code pushed to a test home", () => {
     expect(await watcher.tick()).toBe(false);
     state.pointer = pushes[2]!.hash;
     state.when = undefined;
-    state.clock += DEV_CODE_HAND_OVER_MS * 2;
+    state.clock += WAIT * 2;
     expect(await watcher.tick()).toBe(false);
     expect(state.switched).toEqual([]);
     expect(state.held).toEqual([`hold ${DEV_CODE_DRAIN_LEASE_MS}`, "release"]);
@@ -256,8 +269,8 @@ describe("server code pushed to a test home", () => {
   });
 
   it("never cuts running turns before the hand-over wait, which is far shorter than the old 15 minutes of starting new turns", () => {
-    expect(DEV_CODE_HAND_OVER_MS).toBe(5 * 60_000);
-    expect(DEV_CODE_DRAIN_LEASE_MS).toBeLessThan(DEV_CODE_HAND_OVER_MS);
+    expect(DEV_CODE_HAND_OVER_MS).toBe(0);
+    expect(DEV_CODE_DRAIN_LEASE_MS).toBeGreaterThan(0);
   });
 
   it("counts a home that cannot answer as busy", async () => {
@@ -284,7 +297,7 @@ describe("server code pushed to a test home", () => {
     state.quiet = true;
     state.away = false;
     expect(await watcher.tick()).toBe(false);
-    state.clock += DEV_CODE_HAND_OVER_MS * 12;
+    state.clock += WAIT * 12;
     expect(await watcher.tick()).toBe(false);
     expect(state.switched).toEqual([]);
     expect(state.held).toEqual([]);
@@ -302,7 +315,7 @@ describe("server code pushed to a test home", () => {
     state.pointer = pushes[1]!.hash;
     state.when = "away";
     expect(await watcher.tick()).toBe(false);
-    state.clock += DEV_CODE_HAND_OVER_MS * 24;
+    state.clock += WAIT * 24;
     expect(await watcher.tick()).toBe(false);
     expect(state.switched).toEqual([]);
     expect(state.held).toEqual([]);
@@ -327,7 +340,7 @@ describe("server code pushed to a test home", () => {
       `pushed server code ${short(2)} replaces ${short(1)}, which had not switched yet`,
       `pushed server code ${short(2)} waits until its person has been away a while and no dog is working, so held turns start`,
     ]);
-    state.clock += DEV_CODE_HAND_OVER_MS * 2;
+    state.clock += WAIT * 2;
     expect(await watcher.tick()).toBe(false);
     expect(state.switched).toEqual([]);
     state.away = true;
@@ -348,7 +361,7 @@ describe("server code pushed to a test home", () => {
     await failing.first();
     state.pointer = pushes[1]!.hash;
     expect(await failing.tick()).toBe(false);
-    state.clock += DEV_CODE_HAND_OVER_MS * 12;
+    state.clock += WAIT * 12;
     expect(await failing.tick()).toBe(false);
     expect(switched).toEqual([]);
   });
@@ -427,7 +440,7 @@ describe("server code pushed to a test home", () => {
     state.when = HANDS_OVER;
     state.accept = false;
     expect(await watcher.tick()).toBe(false);
-    state.clock += DEV_CODE_HAND_OVER_MS;
+    state.clock += WAIT;
     expect(await watcher.tick()).toBe(false);
     expect(state.switched).toEqual(["code 2"]);
     expect(state.held.at(-1)).toBe("release");

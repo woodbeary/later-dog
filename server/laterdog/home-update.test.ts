@@ -9,14 +9,16 @@ function update() {
   const held: Array<{ holder: string; forMs: number }> = [];
   const lines: string[] = [];
   const noted: string[] = [];
+  const switching = { on: false };
   const home = createHomeUpdate({
     now: () => at,
     hold: (holder, forMs) => { held.push({ holder, forMs }); },
+    switching: () => switching.on,
     log: (line) => lines.push(line),
     noted: (event, fields) => noted.push(`${event} ${JSON.stringify(fields)}`),
   });
   const runtimeAsks = (times: number) => { for (let ask = 0; ask < times; ask += 1) { at += RELEASE_ASKS_EVERY_MS; home.activityAsked(); } };
-  return { home, held, lines, noted, runtimeAsks, pass: (ms: number) => { at += ms; } };
+  return { home, held, lines, noted, switching, runtimeAsks, pass: (ms: number) => { at += ms; } };
 }
 
 const working = { busy: true, restartCuts: true, nextAt: null };
@@ -92,5 +94,16 @@ describe("a release that waits on a home whose dogs are always working", () => {
     expect(home.answer(working)).toEqual(working);
     expect(home.view().restarting).toBe(false);
     expect(lines.at(-1)).toContain("nothing restarted this server");
+  });
+});
+
+describe("a release that hands running turns over", () => {
+  it("says nothing would be cut as soon as new turns are held for it, so it switches without waiting", () => {
+    const { home, switching } = update();
+    expect(home.answer(working)).toEqual(working);
+    switching.on = true;
+    expect(home.answer(working)).toEqual({ ...working, restartCuts: false });
+    switching.on = false;
+    expect(home.answer(working)).toEqual(working);
   });
 });
