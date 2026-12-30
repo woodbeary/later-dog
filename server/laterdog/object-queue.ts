@@ -1,3 +1,4 @@
+import type { TurnCause } from "./restart-pickup.ts";
 import { capabilitySecret, signCapabilitySync } from "./signed-capability-node.ts";
 
 export const QUEUE_ROUTE = "/api/internal/coordinator/queue";
@@ -21,6 +22,7 @@ export interface ObjectSlot {
   chat: string;
   since: number;
   planned?: boolean;
+  cause?: TurnCause;
 }
 
 export interface RestoredQueue {
@@ -191,11 +193,11 @@ export function reconcileRow(row: { id: string; sendId: string | null; status: O
   return { kind: "requeue" };
 }
 
-export function slotsByDog(turns: ReadonlyArray<{ botId: string; threadId: string; since: number; planned?: boolean }>): Map<string, ObjectSlot[]> {
+export function slotsByDog(turns: ReadonlyArray<{ botId: string; threadId: string; since: number; planned?: boolean; cause?: TurnCause }>): Map<string, ObjectSlot[]> {
   const byDog = new Map<string, ObjectSlot[]>();
   for (const turn of turns) {
     const list = byDog.get(turn.botId) ?? [];
-    list.push({ chat: turn.threadId, since: turn.since, ...(turn.planned ? { planned: true } : {}) });
+    list.push({ chat: turn.threadId, since: turn.since, ...(turn.planned ? { planned: true } : {}), ...(turn.cause ? { cause: turn.cause } : {}) });
     byDog.set(turn.botId, list);
   }
   return byDog;

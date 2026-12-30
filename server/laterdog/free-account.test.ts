@@ -36,4 +36,12 @@ describe("the single later.dog free account", () => {
     expect(freeAccountConfigPatch({ defaultModelSelection: { instanceId: "laterdogAi", model: "kimi-k2.6" } } as never)).toBeNull();
     expect(freeAccountConfigPatch({} as never)).toBeNull();
   });
+
+  it("puts a choice of the removed GLM 5.3 on the standing model, leaving other providers' GLM alone", () => {
+    const old = { instanceId: "laterdogAi", model: "glm-5.3", effort: "max" as const };
+    expect(onFreeAccount(old)).toEqual({ instanceId: "laterdogAi", model: "kimi-k2.6" });
+    const elsewhere = { instanceId: "zai", model: "glm-5.3" };
+    expect(onFreeAccount(elsewhere)).toBe(elsewhere);
+    expect(freeAccountConfigPatch({ defaultModelSelection: old } as never)).toEqual({ defaultModelSelection: { instanceId: "laterdogAi", model: "kimi-k2.6" } });
+  });
 });

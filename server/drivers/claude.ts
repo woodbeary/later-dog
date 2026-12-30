@@ -60,7 +60,7 @@ import {
 } from "./local-inject.ts";
 import { appendNative } from "./native.ts";
 import { claudeModelAnswered, claudeUsageLimit, rejectedRateLimit, type UsageLimit } from "../laterdog/usage-limit.ts";
-import { enginePlaceholder } from "../laterdog/engine-placeholder.ts";
+import { couldBecomeStopNotice, enginePlaceholder } from "../laterdog/engine-placeholder.ts";
 import { claudeModelChange } from "../laterdog/model-change.ts";
 import { claudeLiveReading, noteLiveReading } from "../laterdog/plan-readings.ts";
 import { chatEngineEnvironment } from "../laterdog/chat-environment.ts";
@@ -1140,6 +1140,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
         retryAbort: AbortController;
         settled: boolean;
         sawStreamDelta: boolean;
+        heldWords?: string;
         contextTokens?: number;
         usageModel?: string;
         awaitingInit?: boolean;
@@ -2071,8 +2072,16 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
             if (d.type === "text_delta" && typeof d.text === "string" && d.text) {
               const firstWords = startTimeline()?.firstWords();
               if (firstWords) notePlacement(DATA_DIR, `[engine] ${botId?.slice(0, 8) ?? "-"} ${threadId.slice(0, 8)} ${firstWords}`);
-              if (session.turn) session.turn.sawStreamDelta = true;
-              emit({ ...base(threadId, currentTurnId()), type: "content.delta", streamKind: "assistant_text", delta: d.text });
+              const words = (session.turn?.sawStreamDelta ? "" : session.turn?.heldWords ?? "") + d.text;
+              if (session.turn && !session.turn.sawStreamDelta && couldBecomeStopNotice(words)) {
+                session.turn.heldWords = words;
+                break;
+              }
+              if (session.turn) {
+                session.turn.sawStreamDelta = true;
+                session.turn.heldWords = undefined;
+              }
+              emit({ ...base(threadId, currentTurnId()), type: "content.delta", streamKind: "assistant_text", delta: words });
             } else if (d.type === "thinking_delta" && typeof d.thinking === "string" && d.thinking) {
               emit({ ...base(threadId, currentTurnId()), type: "content.delta", streamKind: "reasoning_text", delta: d.thinking });
             }
@@ -2128,6 +2137,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
               emit({ ...base(threadId, currentTurnId()), type: "runtime.error", message: text.trim() });
               break;
             }
+            if (session.turn && !o.parent_tool_use_id && text) session.turn.heldWords = undefined;
             if (text.trim() && !o.parent_tool_use_id && !enginePlaceholder(msg, text)) session.repliedSinceResult = true;
             if (text.trim() && !enginePlaceholder(msg, text)) {
               const synthetic = o.is_api_error_message === true || typeof o.error === "string" ? { synthetic: true } : {};

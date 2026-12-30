@@ -422,7 +422,6 @@ describe("OpenAI-compatible computer images", () => {
     ["cerebras", "gpt-oss-120b", false],
     ["cerebras", "qwen-3.8-27b", true],
     ["included", "gpt-oss-120b", false],
-    ["included", "glm-5.3", false],
     ["included", "qwen3.8-27b", true],
     ["included", "kimi-k2.6", true],
     ["included", "grok-4.3", true],

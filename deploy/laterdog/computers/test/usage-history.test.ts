@@ -282,15 +282,15 @@ describe("estimated spend", () => {
     const { w, run, spend, used, guest } = await service();
     expect((await startTrial(w, GUEST)).status).toBe(200);
     run.mockImplementation(async () => ({
-      id: "glm1",
+      id: "oss1",
       object: "chat.completion",
-      model: "@cf/zai-org/glm-5.3",
+      model: "@cf/openai/gpt-oss-120b",
       choices: [{ index: 0, message: { role: "assistant", content: "Done" } }],
       usage: { prompt_tokens: 44_800, completion_tokens: 200, total_tokens: 45_000, prompt_tokens_details: { cached_tokens: 44_000 } },
     }) as never);
-    expect((await w.fetch(apiRequest("POST", "/v1/ai/chat/completions", GUEST, { body: { ...chat, model: "glm-5.3" } }))).status).toBe(200);
-    expect(spend()).toEqual([expect.objectContaining({ service: "chat", provider: "cloudflare", units: 45_000, micros: 13_440 })]);
-    expect(used(guest, "ai_tokens")).toBe(9_171);
+    expect((await w.fetch(apiRequest("POST", "/v1/ai/chat/completions", GUEST, { body: { ...chat, model: "gpt-oss-120b" } }))).status).toBe(200);
+    expect(spend()).toEqual([expect.objectContaining({ service: "chat", provider: "cloudflare", units: 45_000, micros: 15_830 })]);
+    expect(used(guest, "ai_tokens")).toBe(45_000);
   });
 });
 

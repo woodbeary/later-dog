@@ -8,7 +8,7 @@ import { resetInstant } from "./usage-limit.ts";
 import type { ProviderSnapshot } from "../contracts.ts";
 import { checkUnknown } from "./cli-version.ts";
 import { NEARLY_EMPTY_PERCENT, roomTier } from "./account-spread.ts";
-import { choiceReadyAt, decideAccount, paysPastPlan, shownRoute, type AccountChoice, type AccountChoiceInput, type Blocked, type Ran } from "./account-choice.ts";
+import { choiceReadyAt, decideAccount, idleOn, paysPastPlan, shownRoute, type AccountChoice, type AccountChoiceInput, type Blocked, type Ran } from "./account-choice.ts";
 import { modelFamily } from "../../shared/model-family.ts";
 import { SETUP_STOP, limitHit, modelLimitName, modelRestKey, restModel, restOwner, sameModel } from "./account-limits.ts";
 import { sameModelId } from "./model-change.ts";
@@ -1069,13 +1069,19 @@ export class AccountBattery {
       const ran = new Map<string, Ran & { picked?: PickedModel }>(Object.entries(this.state.ran)
         .filter(([threadId, last]) => !this.pickedSince(threadId, last.at))
         .map(([threadId, last]) => [threadId, { on: last.on, model: last.model, picked: last.picked }]));
-      for (const [threadId, now] of running) ran.set(threadId, now);
+      const working = new Set<string>();
+      for (const [threadId, now] of running) {
+        ran.set(threadId, now);
+        working.add(threadId);
+      }
       for (const [threadId, last] of ran) {
         const chosen = selectionOf(threadId);
         if (!chosen) continue;
         const stale = !last.picked || !samePick(last.picked, chosen);
         if (!stale && last.on === chosen.instanceId && !sameModelId(last.model, chosen.model)) ranModel[threadId] = last.model;
-        const shown = shownRoute(this.decide(chosen, accounts, threadId), chosen, last);
+        const input = this.choiceInput(chosen, accounts, threadId);
+        const choice = decideAccount(input);
+        const shown = shownRoute(choice, chosen, working.has(threadId) ? last : idleOn(input, choice, last));
         if (!shown) continue;
         const { next, ...route } = shown;
         (next ? fromNextMessage : routed)[threadId] = stale && !sameModelId(route.model, chosen.model) ? { ...route, model: "" } : route;

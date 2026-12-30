@@ -246,6 +246,24 @@ describe("waking a dog when a job on its computer ends", () => {
     expect(jobs.unannounced()).toEqual([]);
   });
 
+  it("keeps the ending for the next start when later.dog is stopping as the turn starts", async () => {
+    let stopping = true;
+    const named: string[][] = [];
+    const { jobs, lines, wake } = setup({
+      start: async (_botId, _threadId, _prompt, _request, ids) => { named.push([...ids]); if (stopping) throw new Error("shutting down"); },
+      halted: () => stopping,
+    });
+    ended(jobs, "aaaa0001");
+    wake.deliver(); await flush();
+    expect(jobs.unannounced()).toHaveLength(1);
+    expect(lines()).toEqual([]);
+    stopping = false;
+    wake.deliver(); await flush();
+    expect(named).toEqual([["aaaa0001"], ["aaaa0001"]]);
+    expect(jobs.unannounced()).toEqual([]);
+    expect(lines()).toHaveLength(1);
+  });
+
   it("says when the turn could not start for any other reason", async () => {
     const { jobs, lines, wake } = setup({ start: async () => { throw new Error("engine missing"); } });
     ended(jobs, "aaaa0001");

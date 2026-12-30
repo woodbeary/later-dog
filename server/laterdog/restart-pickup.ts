@@ -14,6 +14,34 @@ export const PICKUP_RETRY_MS = 30_000;
 export const PICKUP_RETRY_FOR_MS = 4 * 60 * 60_000;
 export const PLANNED_PICKUP_TRIES = 3;
 export const PLANNED_PICKUP_CEILING = 12;
+export const CAUSE_NOTE_KEPT = 8_000;
+
+export type TurnCause =
+  | { kind: "message" }
+  | { kind: "redelivered"; at?: number }
+  | { kind: "note"; note: string; at?: number; jobs?: readonly string[] }
+  | { kind: "helpers"; helpers: readonly string[]; at?: number };
+
+export type NoteCause = Extract<TurnCause, { kind: "note" }>;
+
+export interface TurnStartFacts {
+  cardContinuation?: boolean;
+  compactOnly?: unknown;
+  automationSource?: unknown;
+  routineRunId?: unknown;
+  coordination?: { resumed: boolean };
+}
+
+export function turnCause(note: string, facts?: TurnStartFacts): TurnCause {
+  const woken = facts?.cardContinuation && !facts.compactOnly && !facts.automationSource && !facts.routineRunId && facts.coordination?.resumed !== false;
+  return woken ? { kind: "note", note } : { kind: "message" };
+}
+
+function keptCause(cause: TurnCause, at: number): TurnCause | undefined {
+  if (cause.kind === "message") return undefined;
+  const dated = { ...cause, at: cause.at ?? at };
+  return dated.kind === "note" ? { ...dated, note: dated.note.slice(0, CAUSE_NOTE_KEPT) } : dated;
+}
 
 export interface InflightTurn {
   threadId: string;
@@ -21,6 +49,8 @@ export interface InflightTurn {
   since: number;
   planned?: boolean;
   channel?: boolean;
+  helpers?: readonly string[];
+  cause?: TurnCause;
 }
 
 export interface InflightLedger {
@@ -46,6 +76,13 @@ export function restartPickupPrompt(text: string, cause: PickupCause = "restart"
     "This note is from later.dog, not typed by the person. Anything it already did (files written, commands run) is still in place, but its tool results may not be in this session. " +
     "Check the current state before you repeat anything, then carry on and finish with one clear answer. " +
     `${STOPPED_HELPERS_NOTE}]\n\n` + text;
+}
+
+export function restartNotePrompt(note: string, open: string | undefined, cause: PickupCause = "restart"): string {
+  return `[${STOPPED_BY[cause]} while you were acting on the note from later.dog below, so your turn stopped partway. ` +
+    "That note is from later.dog, not typed by the person. Anything already done (files written, commands run, messages sent) is still in place, but its tool results may not be in this session. " +
+    "Check what is already done before you repeat anything, then finish what the note asks without starting earlier work over. " +
+    `${STOPPED_HELPERS_NOTE}]\n\n${note}` + (open ? `\n\n(The person's message it follows, still without a final reply:\n${open})` : "");
 }
 
 export const CUT_HELPERS_NAMED = 8;
@@ -80,25 +117,35 @@ export function stoppedPickupLine(name: string): string {
   return `later.dog restarted while ${name} was working on this. You stopped it, so ${name} did not pick it up again.`;
 }
 
+const MAY_BE_DONE = "Some of it may already be done, so check first.";
+
+export function wakeLeftLine(name: string): string {
+  return `later.dog restarted while ${name} was carrying on, and ${name} has not picked it up again. ${MAY_BE_DONE} Send a message to carry on.`;
+}
+
 export function restartedAgainLine(name: string): string {
-  return `later.dog restarted again before ${name} finished this. Send it again to try once more.`;
+  return `later.dog restarted again before ${name} finished this. ${MAY_BE_DONE} Send it again to try once more.`;
 }
 
 export function notOwnerLine(name: string): string {
-  return `later.dog restarted before ${name} replied. Send your message again to retry.`;
+  return `later.dog restarted before ${name} replied. ${MAY_BE_DONE} Send your message again to retry.`;
 }
 
 export function tooOldLine(name: string): string {
-  return `later.dog was off for a while, so ${name} did not pick this up again. Send it again to carry on.`;
+  return `later.dog was off for a while, so ${name} did not pick this up again. ${MAY_BE_DONE} Send it again to carry on.`;
 }
 
 export function channelReplyCutLine(name: string): string {
-  return `later.dog restarted while ${name} was replying here, so that reply was cut. Send your message again to retry.`;
+  return `later.dog restarted while ${name} was replying here, so that reply was cut. ${MAY_BE_DONE} Send your message again to retry.`;
+}
+
+export function scheduledCallCutLine(name: string): string {
+  return `later.dog restarted during this scheduled call, so ${name} did not finish it. ${MAY_BE_DONE}`;
 }
 
 export function couldNotLine(name: string, reason: string): string {
   const why = reason.replace(/\s+/g, " ").trim().replace(/[.\s]+$/, "") || "it could not start";
-  return `later.dog restarted before ${name} replied and could not pick it up again: ${why}. Send it again to retry.`;
+  return `later.dog restarted before ${name} replied and could not pick it up again: ${why}. ${MAY_BE_DONE} Send it again to retry.`;
 }
 
 export function inFlight(task: InflightTask): boolean {
@@ -160,18 +207,26 @@ export function answeredBeforeADog(after: readonly Message[], carriesOnAfterLimi
   return from > 0 && answeredSince(after.slice(0, from), carriesOnAfterLimit, cutMidTurn);
 }
 
+function withoutRepliesToTeammates(rows: readonly Message[]): readonly Message[] {
+  const forTeammates = (message: Message) => message.roomRequest?.phase === "reply";
+  const turns = new Set(rows.flatMap((message) => forTeammates(message) && message.turnId ? [message.turnId] : []));
+  return rows.filter((message) => !forTeammates(message) && !(message.turnId && turns.has(message.turnId)));
+}
+
 export function answeredSince(after: readonly Message[], carriesOnAfterLimit = false, cutMidTurn = false): boolean {
   if (answeredBeforeADog(after, carriesOnAfterLimit, cutMidTurn)) return true;
-  const lastTurnId = after.findLast((message) => message.turnId && !message.tool?.statusLine)?.turnId;
-  return after.some((message) => !arrivedFromADog(message) && (message.role === "bot" && message.kind === "text"
+  const own = withoutRepliesToTeammates(after);
+  const lastTurnId = own.findLast((message) => message.turnId && !message.tool?.statusLine)?.turnId;
+  const lastToolCall = own.findLastIndex((message) => message.kind === "activity" && Boolean(message.tool?.itemId));
+  return own.some((message, index) => !arrivedFromADog(message) && (message.role === "bot" && message.kind === "text"
     ? finalWords(message, lastTurnId)
-    : answersPerson(message, carriesOnAfterLimit, cutMidTurn)));
+    : answersPerson(message, carriesOnAfterLimit, cutMidTurn) && !(message.tool?.ok === false && index < lastToolCall)));
 }
 
 const workedOn = (message: Message): boolean =>
   message.role === "bot" && (message.kind === "text" ? Boolean(message.text?.trim()) : Boolean(message.tool?.itemId));
 
-function triedTooOften(after: readonly Message[], planned: boolean): boolean {
+export function triedTooOften(after: readonly Message[], planned: boolean): boolean {
   const starts = after.flatMap((message, at) => (message.tool?.pickup === "restart" ? [at] : []));
   if (!planned) return starts.length >= 1;
   const fruitless = starts.filter((from, index) => !after.slice(from + 1, starts[index + 1]).some(workedOn)).length;
@@ -182,9 +237,10 @@ const writtenSince = (after: readonly Message[], since: number | undefined): rea
   since === undefined ? after : after.filter((message) => message.at >= since);
 
 export type PickupPlan =
-  | { kind: "none"; why: "no-message" | "from-a-dog" | "stopped" | "queued" | "busy" | "routine" | "answered" | "coordinated" }
+  | { kind: "none"; why: "no-message" | "from-a-dog" | "stopped" | "queued" | "busy" | "routine" | "answered" | "coordinated" | "redelivered" }
   | { kind: "resume"; source: Message }
-  | { kind: "helpers"; source: Message; helpers: readonly string[]; wrote: boolean }
+  | { kind: "note"; source: Message; note: NoteCause; open: string | undefined }
+  | { kind: "helpers"; source: Message; helpers: readonly string[]; wrote: boolean; note?: string }
   | { kind: "explain"; source: Message; line: string };
 
 export interface PickupInput {
@@ -196,10 +252,13 @@ export interface PickupInput {
   routine: (at: number) => boolean;
   carriesOnAfterLimit?: boolean;
   cutHelpers?: readonly CutHelper[];
+  keptHelpers?: readonly string[];
   errandSince?: number;
   planned?: boolean;
   since?: number;
   coordinated?: boolean;
+  cause?: TurnCause;
+  redelivered?: boolean;
   now: number;
 }
 
@@ -208,28 +267,41 @@ export function planPickup(input: PickupInput): PickupPlan {
   const at = path.findLastIndex((message) => message.role === "user");
   if (at === -1) return { kind: "none", why: "no-message" };
   const source = path[at]!;
-  if (source.peerAsk || source.aside) return { kind: "none", why: "from-a-dog" };
-  if (source.requestCancelled) return { kind: "none", why: "stopped" };
+  const cause = input.cause && input.cause.kind !== "message" && (input.cause.at === undefined || source.at <= input.cause.at) ? input.cause : undefined;
   const { errandSince } = input;
-  const theirs = (input.cutHelpers ?? []).filter((helper) => errandSince === undefined || helper.startedAt < errandSince);
   const errandTookTheTurn = errandSince !== undefined && source.at < errandSince;
+  const note = cause?.kind === "note" && !errandTookTheTurn ? cause : undefined;
+  const fromADog = Boolean(source.peerAsk || source.aside);
+  if (!note && fromADog) return { kind: "none", why: "from-a-dog" };
+  if (source.requestCancelled) return { kind: "none", why: "stopped" };
+  const theirs = [...new Set([
+    ...(input.keptHelpers ?? []),
+    ...(input.cutHelpers ?? []).filter((helper) => errandSince === undefined || helper.startedAt < errandSince).map((helper) => helper.label),
+    ...(cause?.kind === "helpers" ? cause.helpers : []),
+  ])];
   const owedBehindErrand = errandTookTheTurn && theirs.length > 0;
   if (input.queued || source.queued) return { kind: "none", why: "queued" };
   if (input.busy && !owedBehindErrand) return { kind: "none", why: "busy" };
-  if (input.routine(source.at)) return { kind: "none", why: "routine" };
+  const routine = input.routine(source.at);
+  if (!note && routine) return { kind: "none", why: "routine" };
   if (errandTookTheTurn && !theirs.length) return { kind: "none", why: "from-a-dog" };
   if (!input.owner && theirs.length) return { kind: "explain", source, line: helpersStoppedLine(name) };
   const after = path.slice(at + 1);
-  if (!owedBehindErrand && answeredBeforeADog(after, input.carriesOnAfterLimit, true)) return { kind: "none", why: "answered" };
-  const helpers = input.owner ? [...new Set(theirs.map((helper) => helper.label))] : [];
-  const carrying = helpers.length > 0;
+  if (!note && !owedBehindErrand && answeredBeforeADog(after, input.carriesOnAfterLimit, true)) return { kind: "none", why: "answered" };
+  const carrying = theirs.length > 0;
   if (!carrying && input.coordinated) return { kind: "none", why: "coordinated" };
-  if (!carrying && answeredSince(writtenSince(after, input.since), input.carriesOnAfterLimit, true)) return { kind: "none", why: "answered" };
-  if (triedTooOften(after, input.planned === true)) return { kind: "explain", source, line: carrying ? helpersStoppedLine(name) : restartedAgainLine(name) };
-  if (!input.owner) return { kind: "explain", source, line: notOwnerLine(name) };
-  const lastSeen = Math.max(source.at, ...after.map((message) => message.at));
-  if (input.now - lastSeen > PICKUP_MAX_AGE_MS) return { kind: "explain", source, line: carrying ? helpersStoppedLine(name) : tooOldLine(name) };
-  return carrying ? { kind: "helpers", source, helpers, wrote: after.some(toldThePerson) } : { kind: "resume", source };
+  if (!carrying && (cause?.kind === "redelivered" || (note && input.redelivered))) return { kind: "none", why: "redelivered" };
+  if (!carrying && !note && answeredSince(writtenSince(after, input.since), input.carriesOnAfterLimit, true)) return { kind: "none", why: "answered" };
+  const explain = (line: string): PickupPlan => ({ kind: "explain", source, line: carrying ? helpersStoppedLine(name) : note ? wakeLeftLine(name) : line });
+  if (triedTooOften(writtenSince(after, note?.at), input.planned === true)) return explain(restartedAgainLine(name));
+  if (!input.owner) return { kind: "explain", source, line: note ? wakeLeftLine(name) : notOwnerLine(name) };
+  const lastSeen = Math.max(source.at, cause?.at ?? 0, ...after.map((message) => message.at));
+  if (input.now - lastSeen > PICKUP_MAX_AGE_MS) return explain(tooOldLine(name));
+  if (carrying) return { kind: "helpers", source, helpers: theirs, wrote: after.some(toldThePerson), ...(note ? { note: note.note } : {}) };
+  if (!note) return { kind: "resume", source };
+  const before = after.filter((message) => note.at === undefined || message.at < note.at);
+  const open = fromADog || routine || answeredSince(before, true) ? undefined : source.text;
+  return { kind: "note", source, note, open };
 }
 
 function isInflightTurn(value: unknown): value is InflightTurn {
@@ -250,6 +322,8 @@ export function createInflightTurns(ledger: InflightLedger, options: { now?: () 
   }
   const open = new Map<string, InflightTurn>();
   const taken = new Set<string>();
+  const leftOut = new Set<string>();
+  const starting = new Map<string, TurnCause>();
 
   const save = () => {
     try { ledger.write([...leftovers, ...open.values()]); } catch (error) {
@@ -262,10 +336,13 @@ export function createInflightTurns(ledger: InflightLedger, options: { now?: () 
       let changed = false;
       const running = new Set<string>();
       for (const task of tasks) {
-        if (!inFlight(task)) continue;
+        if (!inFlight(task)) leftOut.delete(task.threadId);
+        if (!inFlight(task) || leftOut.has(task.threadId)) continue;
         running.add(task.threadId);
         if (open.get(task.threadId)?.botId === botId) continue;
-        open.set(task.threadId, { threadId: task.threadId, botId, since: now() });
+        const cause = starting.get(task.threadId);
+        starting.delete(task.threadId);
+        open.set(task.threadId, { threadId: task.threadId, botId, since: now(), ...(cause ? { cause } : {}) });
         changed = true;
       }
       if (!stopping()) {
@@ -276,6 +353,24 @@ export function createInflightTurns(ledger: InflightLedger, options: { now?: () 
         }
       }
       if (changed) save();
+    },
+
+    turnStarts(threadId: string, cause: TurnCause): void {
+      if (stopping()) return;
+      const kept = keptCause(cause, now());
+      const turn = open.get(threadId);
+      if (!turn || turn.channel) {
+        if (kept) starting.set(threadId, kept);
+        else starting.delete(threadId);
+        return;
+      }
+      const { cause: _earlier, ...rest } = turn;
+      open.set(threadId, kept ? { ...rest, cause: kept } : rest);
+      save();
+    },
+
+    leaveOut(threadId: string): void {
+      leftOut.add(threadId);
     },
 
     forget(botId: string): void {
@@ -307,6 +402,17 @@ export function createInflightTurns(ledger: InflightLedger, options: { now?: () 
       if (changed) save();
     },
 
+    keepHelpers(labels: ReadonlyMap<string, readonly string[]>): void {
+      let changed = false;
+      leftovers = leftovers.map((turn) => {
+        const cut = labels.get(turn.threadId);
+        if (!cut?.length) return turn;
+        changed = true;
+        return { ...turn, helpers: [...new Set([...(turn.helpers ?? []), ...cut])] };
+      });
+      if (changed) save();
+    },
+
     markPlanned(): void {
       if (!open.size && !taken.size) return;
       for (const [threadId, turn] of open) open.set(threadId, { ...turn, planned: true });
@@ -316,6 +422,10 @@ export function createInflightTurns(ledger: InflightLedger, options: { now?: () 
 
     cutByPlannedStop(threadId: string): boolean {
       return leftovers.some((turn) => turn.threadId === threadId && turn.planned === true);
+    },
+
+    waitsForPickup(threadId: string): boolean {
+      return leftovers.some((turn) => turn.threadId === threadId && !turn.channel);
     },
 
     adopt(turns: readonly InflightTurn[]): number {
@@ -357,12 +467,13 @@ export interface RestartPickupHost {
   errandSince?(threadId: string): number | undefined;
   append(threadId: string, message: NewMessage): Message;
   patch(threadId: string, messageId: string, patch: Partial<Message>): unknown;
-  start(botId: string, threadId: string, prompt: string, requestMessageId: string): Promise<unknown>;
+  start(botId: string, threadId: string, prompt: string, requestMessageId: string, cause: TurnCause): Promise<unknown>;
+  redelivers?(threadId: string, cause: TurnCause): boolean;
   blocked(error: unknown): boolean;
   stopped?(threadId: string): boolean;
   settled?(threadId: string): void;
   halted?(): boolean;
-  coordinated?(threadId: string): boolean;
+  coordinated?(threadId: string, since: number): boolean;
   now?: () => number;
   later?: (run: () => void, ms: number) => void;
   retryMs?: number;
@@ -387,21 +498,29 @@ export async function pickUpAfterRestart(host: RestartPickupHost, turns: readonl
   const outcomes: PickupOutcome[] = [];
   const seen = new Set<string>();
 
-  const stillWaiting = (threadId: string, sourceId: string, noticeId: string, helpers: boolean, since: number | undefined) => {
+  type Cut = Extract<PickupPlan, { kind: "helpers" }>;
+  type Woken = Extract<PickupPlan, { kind: "note" }>;
+  const stillWaiting = (threadId: string, sourceId: string, noticeId: string, plan: Cut | Woken | undefined, since: number | undefined) => {
     const path = host.path(threadId);
     const at = path.findLastIndex((message) => message.role === "user");
     if (at === -1 || path[at]!.id !== sourceId) return false;
-    return helpers
+    if (plan?.kind === "note") return true;
+    return plan
       ? !path.slice(path.findIndex((message) => message.id === noticeId) + 1).some(toldThePerson)
       : !answeredSince(writtenSince(path.slice(at + 1), since), host.carriesOnAfterLimit(), true);
   };
+  const promptFor = (source: Message, plan: Cut | Woken | undefined): [string, TurnCause] => {
+    if (plan?.kind === "note") return [restartNotePrompt(plan.note.note, plan.open, cause), plan.note];
+    if (!plan) return [restartPickupPrompt(source.text ?? "", cause), { kind: "message" }];
+    const noted = plan.note ? `\n\n(The note from later.dog you were acting on:\n${plan.note})` : "";
+    return [restartHelpersPrompt(source.text ?? "", plan.helpers, plan.wrote, cause) + noted, { kind: "helpers", helpers: plan.helpers }];
+  };
 
   type Attempt = { kind: "resumed" } | { kind: "waiting" } | { kind: "failed"; line: string };
-  type Cut = Extract<PickupPlan, { kind: "helpers" }>;
-  const attempt = async (dog: { botId: string; name: string }, threadId: string, source: Message, noticeId: string, until: number, since: number, cut?: Cut): Promise<Attempt> => {
+  const attempt = async (dog: { botId: string; name: string }, threadId: string, source: Message, noticeId: string, until: number, since: number, plan?: Cut | Woken): Promise<Attempt> => {
     try {
-      const prompt = cut ? restartHelpersPrompt(source.text ?? "", cut.helpers, cut.wrote, cause) : restartPickupPrompt(source.text ?? "", cause);
-      await host.start(dog.botId, threadId, prompt, source.id);
+      const [prompt, turnStartedBy] = promptFor(source, plan);
+      await host.start(dog.botId, threadId, prompt, source.id, turnStartedBy);
       log(`restart pickup: ${threadId} picked up again`);
       host.settled?.(threadId);
       return { kind: "resumed" };
@@ -415,17 +534,17 @@ export async function pickUpAfterRestart(host: RestartPickupHost, turns: readonl
             host.settled?.(threadId);
             return;
           }
-          if (!stillWaiting(threadId, source.id, noticeId, Boolean(cut), since) || host.queued(dog.botId, threadId)) {
+          if (!stillWaiting(threadId, source.id, noticeId, plan, since) || host.queued(dog.botId, threadId)) {
             host.settled?.(threadId);
             return;
           }
-          void attempt(dog, threadId, source, noticeId, until, since, cut);
+          void attempt(dog, threadId, source, noticeId, until, since, plan);
         }, retryMs);
         log(`restart pickup: ${threadId} waits for a free slot`);
         return { kind: "waiting" };
       }
       const reason = host.blocked(error) ? `${dog.name} stayed busy with other work` : reasonOf(error);
-      const line = cut ? helpersCouldNotLine(dog.name, reason) : couldNotLine(dog.name, reason);
+      const line = plan?.kind === "helpers" ? helpersCouldNotLine(dog.name, reason) : couldNotLine(dog.name, reason);
       host.patch(threadId, noticeId, { tool: { ...failedTurnTool(line, { written: true }), pickup: "restart" } });
       log(`restart pickup: ${threadId} could not start: ${reason}`);
       host.settled?.(threadId);
@@ -461,10 +580,13 @@ export async function pickUpAfterRestart(host: RestartPickupHost, turns: readonl
         routine: (at) => host.routine(turn.threadId, at),
         carriesOnAfterLimit: host.carriesOnAfterLimit(),
         cutHelpers: host.cutHelpers?.(turn.threadId),
+        keptHelpers: turn.helpers,
         errandSince: host.errandSince?.(turn.threadId),
         planned: turn.planned === true,
         since: turn.since,
-        coordinated: host.coordinated?.(turn.threadId),
+        coordinated: host.coordinated?.(turn.threadId, turn.since),
+        cause: turn.cause,
+        redelivered: turn.cause ? host.redelivers?.(turn.threadId, turn.cause) : false,
         now: now(),
       });
       if (plan.kind === "none") {
@@ -479,7 +601,7 @@ export async function pickUpAfterRestart(host: RestartPickupHost, turns: readonl
       const notice = host.append(turn.threadId, {
         role: "bot", kind: "activity", tool: { name: `recovery: ${plan.kind === "helpers" ? carryingHelpersNotice(dog.name, cause) : pickingUpNotice(dog.name, cause)}`, ok: true, pickup: "restart" },
       });
-      const result = await attempt(dog, turn.threadId, plan.source, notice.id, now() + retryFor, turn.since, plan.kind === "helpers" ? plan : undefined);
+      const result = await attempt(dog, turn.threadId, plan.source, notice.id, now() + retryFor, turn.since, plan.kind === "resume" ? undefined : plan);
       outcomes.push(result.kind === "failed"
         ? { threadId: turn.threadId, kind: "explained", line: result.line }
         : { threadId: turn.threadId, kind: result.kind, sourceId: plan.source.id });

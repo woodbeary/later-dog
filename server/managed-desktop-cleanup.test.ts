@@ -380,6 +380,7 @@ it("reattaches rebuilt personal providers before a Company restore failure", asy
     revokeAllInternalCapabilities: () => order.push("revoke-capabilities"),
     store: { bots: [] },
     groupSpeakers: new Map(),
+    inflightTurns: { running: () => [] },
     bus: {
       detachAll: () => order.push("detach"),
       attach: (instances: Array<{ instanceId: string }>) => order.push(`attach:${instances.map(instance => instance.instanceId).join(",")}`),

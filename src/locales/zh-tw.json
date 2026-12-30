@@ -1417,7 +1417,7 @@
   "chat.results.secureFillsOne": "安全填寫 1 次",
   "billing.why.macOff": "使用 later.dog Cloud，即使 Mac 關機，你的狗狗也會繼續工作。",
   "billing.why.phone": "你可以在 iPhone 上聯絡牠們。",
-  "billing.why.computer": "那裡的每隻狗狗都有一台閒置時自動休眠的雲端電腦，並在每日額度內提供語音、聽寫和內建 AI。",
+  "billing.why.computer": "那裡的每隻狗狗都有一台閒置時自動休眠的雲端電腦。狗狗使用你自己的 AI 登入或 API 金鑰。",
   "vm.plan.renews": "{date}續訂",
   "vm.plan.meter.time": "電腦使用時間",
   "vm.plan.meter.week": "本週",

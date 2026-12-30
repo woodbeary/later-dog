@@ -5,7 +5,7 @@ import { afterEach, expect, it } from "vitest";
 import { startTasks, startTasksInput, type TaskStarter } from "./dog-tasks.ts";
 import { markedRead } from "./read-text.ts";
 import { installTaskReturns, TASK_QUIET_MS, TASK_RETURN_DEADLINE_MS, TASK_RETURN_SETTLE_MS, type ChatMessage } from "./task-returns.ts";
-import { REPORT_RETRY_MS, REPORT_UNHEARD_MS } from "./report-delivery.ts";
+import { CUT_REPORT_NOTE, REPORT_RETRY_MS, REPORT_UNHEARD_MS } from "./report-delivery.ts";
 
 const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
@@ -305,8 +305,7 @@ const afterRetry = async (h: ReturnType<typeof home>) => {
 
 const returned = (h: ReturnType<typeof home>) => h.returns.list()[0]!.returnedAt !== undefined;
 
-const sent = async () => {
-  const h = home();
+const sent = async (h = home()) => {
   await one(h);
   h.chats.set("lead", []);
   await h.finish("task-flights", "Friday.");
@@ -349,6 +348,40 @@ it("sends the results again after a restart that cut the report turn before it a
     expect(h.resumed).toHaveLength(answered ? 1 : 2);
     expect(next.list()[0]!.returnedAt !== undefined).toBe(answered);
   }
+});
+
+it("passes the results on again after a release cut the turn passing them on, even one that had started writing, and says it may be partly told", async () => {
+  let cutting = false;
+  const h = home();
+  const released = { ...h.deps, cut: () => cutting, every: () => ({ stop: () => {} }) };
+  const first = installTaskReturns(released);
+  await startTasks(h.starter, dog, "lead", startTasksInput.parse({ tasks: [{ title: "flights", instruction: "Find flights." }] }), h.deps.now(), first);
+  h.chats.set("lead", []);
+  h.say("task-flights", { kind: "text", text: "Friday.", turnTerminal: true, turnSucceeded: true });
+  h.busy.delete("task-flights");
+  const pass = async (returns: typeof first) => { returns.watch(); await h.flush(); };
+  await pass(first);
+  expect(h.resumed).toHaveLength(1);
+  h.say("lead", { kind: "text", text: "Let me put that together.", turnId: "pass-on" });
+  await pass(first);
+  expect(first.list()[0]!.returnedAt).toBeUndefined();
+  cutting = true;
+  h.resumed[0]!.settled(false);
+  await h.drain();
+  await pass(first);
+  expect(h.resumed).toHaveLength(1);
+
+  cutting = false;
+  const next = installTaskReturns(released);
+  await pass(next);
+  expect(h.resumed).toHaveLength(2);
+  expect(h.resumed[1]!.text).toBe(CUT_REPORT_NOTE + h.resumed[0]!.text);
+  expect(h.resumed[1]!.line).toBeUndefined();
+  h.resumed[1]!.settled(true);
+  h.tick(REPORT_RETRY_MS.at(-1)!);
+  await pass(next);
+  expect(h.resumed).toHaveLength(2);
+  expect(next.list()[0]!.returnedAt).toBeDefined();
 });
 
 it("sends the results again when the report turn never ran, such as when a new message replaced it", async () => {

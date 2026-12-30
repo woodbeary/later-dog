@@ -125,7 +125,7 @@ export async function transcribeRoute(
     return { status, body: { error, ...(reason ? { reason } : {}) } };
   };
   if (!enabled) return refuse(409, "Sharper dictation is turned off.", "off");
-  if (!credential) return refuse(409, "No transcription service is set up. Add an ElevenLabs or xAI key, or start the free trial.", "no-service");
+  if (!credential) return refuse(409, "No transcription service is set up. Add an ElevenLabs or xAI key.", "no-service");
   const type = first(req.headers["content-type"])?.split(";")[0]?.trim().toLowerCase();
   if (!type || !WAV_TYPES.has(type)) return refuse(415, "Send the voice note as audio/wav.");
   const declared = first(req.headers["content-length"]);

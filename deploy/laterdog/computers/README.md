@@ -733,7 +733,10 @@ Measured).
 
 ## Included services and their allowances
 
-Trial, home and plan keys (`ldt_…`) may use later.dog's included AI, voice, dictation and decisions. Each has a daily
+Plan and owner keys (`ldt_…`) may use later.dog's included AI, voice, dictation and typing suggestions. Trial and free
+home keys may not: they are answered 403 `own_key_required`, `GET /v1/trial` says `ownKeyRequired`, and only room
+routing and screen checks stay included for them. A deployment that wants to pay for its free keys sets
+`AI_FOR_FREE_KEYS` to `1`; the limits below then apply to them. Each included service has a daily
 allowance per key and one for all keys together, reset at midnight UTC and kept in `TrialRegistry`.
 
 - Chat (`POST /v1/ai/chat/completions`): DeepSeek V4.1 Flash on Workers AI (`@cf/deepseek-ai/deepseek-v4.1-flash-1214`, `TRIAL_AI_WORKERS_MODEL`) first, xAI Grok when it does not answer. Cloudflare retired `@cf/deepseek-ai/deepseek-v4.1-flash-1017` on 2026-12-28 and the earlier Workers AI model K2.6 on 2026-11-20. A free
@@ -749,9 +752,10 @@ allowance per key and one for all keys together, reset at midnight UTC and kept 
   write a large file in one step, and at 8,000 tokens on Grok and Claude.
 - Each free model thinks as much as the person chose. `reasoning_effort` on the request is passed on when that model
   takes the level (`shared/free-models.ts`, checked against Cloudflare's catalog): DeepSeek V4.1 Flash takes `none`,
-  `low`, `high` and `max`, GLM 5.3 `low`, `high` and `max`, GPT-OSS 120B `low`, `medium` and `high`, and Qwen 3.8 27B
+  `low`, `high` and `max`, GPT-OSS 120B `low`, `medium` and `high`, and Qwen 3.8 27B
   `none`, `low`, `medium` and `xhigh`. Without one, DeepSeek answers without thinking and the others at their own
-  default (GLM `max`, GPT-OSS `medium`, Qwen `xhigh`); GLM and GPT-OSS cannot stop thinking. Grok answering in their
+  default (GPT-OSS `medium`, Qwen `xhigh`); GPT-OSS cannot stop thinking. A request for a removed model (GLM 5.3) is
+  answered exactly as one for DeepSeek, without its level. Grok answering in their
   place is never sent the level.
 - Message content is text or inline images: `image_url` parts whose URL is a base64 `data:` URL of a PNG, JPEG, WebP
   or GIF, which is all the desktop sends. Image links (`https://…`), audio, files and other part types get 400

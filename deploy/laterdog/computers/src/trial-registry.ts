@@ -10,6 +10,7 @@ import { type TrialRecord, trialListing } from "./trial";
 import { PROVIDERS, type Provider, type Service, type Spend, isSpend } from "./usage-cost";
 import { placedObject, reportPlacement } from "../../../../shared/placement";
 import { OWNER_BOX } from "./box-sleep";
+import { needsOwnKey, OWN_KEY_REQUIRED } from "./own-key";
 
 const RETRY_MS = 60 * MINUTE;
 const DAY_MS = 24 * 60 * MINUTE;
@@ -247,6 +248,7 @@ export class TrialRegistry extends DurableObject<Env> {
     if (!owner && sql.exec("SELECT 1 FROM trials WHERE key_sha256 = ? AND expires_at > ?", input.keySha256, now).toArray().length === 0) {
       return { ok: false, refusal: { status: 401, code: "unauthorized", message: "This free trial has ended or has not started yet." } };
     }
+    if (needsOwnKey(this.env, this.tierOf(input.keySha256), input.kind)) return { ok: false, refusal: OWN_KEY_REQUIRED };
     const amount = Math.max(1, Math.ceil(input.amount));
     const day = utcDay(now);
     this.prune(now);
