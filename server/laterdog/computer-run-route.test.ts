@@ -75,6 +75,32 @@ describe("a run_on_computer call", () => {
     expect(await call(() => !stopped, () => { stopped = true; })).toEqual({ status: 409, error: "This turn ended. Call run_on_computer with run_id abcd1234 to check on that command before running it again." });
   });
 
+  it("keeps the teammate request a run was first started for, through later calls and a reload, and names none otherwise", async () => {
+    const root = home();
+    const file = join(root, "computer-jobs.json");
+    const jobs = new ComputerJobs(file);
+    const started = (id: string) => ({ id, botId: "dog", command: "pnpm test", startedAt: 1 });
+    const call = (id: string, errand: (() => string | undefined) | undefined, again = false) => {
+      const runs = {
+        record: () => (again ? { ...started(id), folder: join(root, "site") } : null),
+        leftBehind: async () => [],
+        finish: async () => ({ ...outcome("running", null), id }),
+        run: async (_box: RunBox, input: { started?: (run: RunRecord) => void }) => { input.started?.(started(id) as RunRecord); return { ...outcome("running", null), id }; },
+      } as unknown as ComputerRuns;
+      const body = again ? { run_id: id } : { command: "pnpm test", folder: join(root, "site") };
+      return handleComputerRun({ botId: "dog", threadId: "t1", body, workingFolder: null, allowedRoots: [], home: root, ...(errand ? { errand } : {}) }, { runs, computer: async () => ({ box: {} as never }), jobs });
+    };
+    const kept = () => new ComputerJobs(file).live("t1").map((job) => [job.id, job.errandId]);
+    expect((await call("aaaa0001", () => "errand-1")).status).toBe(200);
+    expect((await call("bbbb0002", () => undefined)).status).toBe(200);
+    expect((await call("cccc0003", undefined)).status).toBe(200);
+    expect((await call("aaaa0001", () => "errand-2", true)).status).toBe(200);
+    expect((await call("bbbb0002", () => "errand-2", true)).status).toBe(200);
+    expect(kept()).toEqual([["aaaa0001", "errand-1"], ["bbbb0002", undefined], ["cccc0003", undefined]]);
+    jobs.started({ ...started("aaaa0001"), botId: "dog", threadId: "t1" });
+    expect(kept()[0]).toEqual(["aaaa0001", "errand-1"]);
+  });
+
   it("stops a run that was still starting when the person pressed Stop, and no other", async () => {
     const root = home();
     const jobs = new ComputerJobs(null);

@@ -111,6 +111,11 @@ export function helperViews(database: DatabaseSync, threadId: string, now: numbe
     .slice(0, HELPERS_SHOWN);
 }
 
+export function helperFromBeforeStillWorking(database: DatabaseSync, threadId: string, before: number): boolean {
+  const rows = database.prepare("SELECT json FROM native_runs WHERE thread_id = ? AND observation IN ('live', 'partial')").all(threadId) as Array<{ json: string }>;
+  return rows.some((row) => (JSON.parse(row.json) as NativeRun).actors.some((actor) => helperActor(actor) && openActor(actor.state) && actor.startedAt < before));
+}
+
 export function runningHelpers(database: DatabaseSync, threadId: string, now: number): HelperView[] {
   return helperViews(database, threadId, now).filter(helper => helper.alive);
 }

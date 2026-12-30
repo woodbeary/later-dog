@@ -172,7 +172,7 @@ import { openUnansweredCommands } from "./laterdog/unanswered-commands.ts";
 import { createScreenChecks } from "./laterdog/screen-checks.ts";
 import { controlEpoch, modelSight } from "./laterdog/settled-screen.ts";
 import { ComputerJobs, JOB_CHECK_MS } from "./laterdog/computer-jobs.ts";
-import { handoffWait, handoffWorkDone, olderWorkFields } from "./laterdog/chat-work.ts";
+import { errandForCommand, errandOver, handoffWait, olderWorkFields, runningErrand } from "./laterdog/chat-work.ts";
 import { createJobStop } from "./laterdog/stop-computer-jobs.ts";
 import { createStopAllRoute, stopChildren, type ChildStopHost, type StopReport } from "./laterdog/stop-children.ts";
 import { createJobWake, fromPerson } from "./laterdog/job-wake.ts";
@@ -181,7 +181,7 @@ import { letterWakeGate, markNotWoken, routineWakeGate, settleRoutineGate, shado
 import { answerInWords, answerOnCard, createTapLabels, tapLabelsDir, tapQuestion } from "./laterdog/tap-labels.ts";
 import { createMorningCheck, waitsForAnswer, LOW_DISK_BYTES, MORNING_CHECK_TICK_MS, MORNING_NOTE_ANSWER, type MorningFacts } from "./laterdog/morning-check.ts";
 import { createHelperPulse, lastHeardAt, PULSE_LOOKBACK_MS } from "./laterdog/helper-pulse.ts";
-import { readHelpers, runningHelpers } from "./laterdog/helper-report.ts";
+import { helperFromBeforeStillWorking, readHelpers, runningHelpers } from "./laterdog/helper-report.ts";
 import { createHelperStatusRoute } from "./routes/helper-status.ts";
 import { waitCapMs } from "./laterdog/run-wait.ts";
 import { CONTEXT_CARRY_TRIES, ContextCarryOn, START_FRESH_NOTE, STARTING_FRESH_LINE, afterCompaction, startFreshTool } from "./laterdog/compaction-continue.ts";
@@ -7086,10 +7086,8 @@ const jobWake = createJobWake(computerJobs, {
     !usageStranded(threadId) && teammateCanRun(botId, threadId) && !store.hasPendingRequest(threadId) && !delegatedNeedsYou(threadId) &&
     !waitingOnPerson(threadId) && store.taskByThread(botId, threadId)?.activity !== "waiting-on-you",
   path: (threadId) => store.activePath(threadId),
-  handoffDone: (threadId) => {
-    const at = store.activePath(threadId).findLast((message) => message.role === "user")?.at;
-    return handoffWorkDone(threadId, roomHandoffs.nodes.values(), at);
-  },
+  errandOver: (job) => errandOver(job, roomHandoffs.nodes, store.activePath(job.threadId)),
+  turnErrand: (threadId) => runningErrand(threadId, roomHandoffs.nodes.values())?.id,
   request: (threadId) => store.activePath(threadId).findLast((message) => message.role === "user")?.id,
   append: (threadId, message) => store.appendMessage(threadId, message),
   start: (botId, threadId, prompt, requestMessageId) => journaledWake({ source: "job", botId, threadId, trigger: "computer", rule: "result-waited-for" },
@@ -15768,6 +15766,8 @@ INTERNAL_ROUTES.push(createComputerRunRoute({
   runs: computerRuns,
   commands: (botId) => unansweredCommands.for(botId),
   jobs: computerJobs, stopJob: stopJobs,
+  errand: (threadId, capability) => errandForCommand(threadId, roomHandoffs.nodes.values(), (capability as InternalCapability).roomHandoffId,
+    (startedAt) => nativeRunDatabase.read((database) => helperFromBeforeStillWorking(database, threadId, startedAt))),
   attachments: (box, _botId, threadId, command) => carryAttachments(command, chatAttachments(threadId, async () => box)),
   ...(Number(process.env.LATERDOG_COMPUTER_RUN_WAIT_MS) > 0 ? { windowMs: Number(process.env.LATERDOG_COMPUTER_RUN_WAIT_MS) } : {}),
   computer: boat.heavyRunBox,

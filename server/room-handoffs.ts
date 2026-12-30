@@ -56,6 +56,7 @@ export const ROOM_HANDOFF_LIMITS = { depth: 4, requests: 24, executions: 48, idl
   resultQuietMs: RESULT_QUIET_MS, resultMaxWaitMs: RESULT_MAX_WAIT_MS, turnlessMs: TURNLESS_MS };
 const terminal = (n: RoomHandoff) => ["completed", "failed", "cancelled"].includes(n.status);
 export const awaitsReply = (n: RoomHandoff) => n.reply !== "none";
+export const servedInItsOwnTurn = (n: RoomHandoff) => Boolean(n.parentId) && !n.groupId && n.status === "running" && !n.joined && !n.foldedInto;
 export const queueOrder = (n: RoomHandoff) => n.orderAt ?? n.createdAt;
 export const QUEUE_STATUSES: readonly RoomHandoff["status"][] = ["running", "resume", "queued", "needs-you"];
 const addressOf = (n: RoomHandoff): RoomAddress => ({ groupId: n.groupId, threadId: n.threadId, botId: n.botId });
