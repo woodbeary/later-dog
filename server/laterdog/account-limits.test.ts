@@ -203,6 +203,105 @@ describe("a rest never outlives the limit it is based on", () => {
     advance(Date.parse(SESSION_RESET) - NOW + 1);
     expect(battery.status(ACCOUNTS).resting).not.toHaveProperty("daniel");
   });
+
+  it("clears a persisted unnamed ChatGPT rest once its exhausted 5-hour window resets and plenty of usage remains", () => {
+    const file = join(scratch(), "account-battery.json");
+    const codexAccount: BatteryAccount = {
+      instanceId: "codex", driverKind: "codex", displayName: "ChatGPT", enabled: true, eligible: true, signedIn: true,
+      models: ["gpt-6.1-sol"], defaultModel: "gpt-6.1-sol",
+    };
+    const codexConfig: AccountBatteryConfig = { enabled: true, auto: true, order: { codex: ["codex"] } };
+    const hitAt = "2026-12-31T20:25:52.707Z";
+    const oldSessionReset = "2026-12-31T21:31:46.000Z";
+    const wrongUntil = "2027-01-01T05:31:00.000Z";
+    const weekReset = "2027-01-07T01:28:55.000Z";
+    writeFileSync(file, JSON.stringify({
+      version: 1,
+      resting: {
+        codex: {
+          until: wrongUntil,
+          since: hitAt,
+          reading: JSON.stringify([99, oldSessionReset, 54, weekReset, false, false, 0]),
+          why: "usage",
+        },
+      },
+    }));
+    let now = Date.parse("2026-12-31T20:30:00.000Z");
+    let readAt = now;
+    const codexRow = (fiveHourUsed: number, fiveHourReset: string, weeklyUsed: number, credits?: PlanProviderRow["credits"]): PlanProviderRow => ({
+      id: "codex", name: "ChatGPT", driver: "codex", plan: "plus", ok: true, error: null,
+      fiveHour: window(fiveHourUsed, fiveHourReset), weekly: window(weeklyUsed, weekReset), extra: [], models: [],
+      credits: credits ?? { unlimited: false, balance: "0" },
+    });
+    let current = codexRow(99, oldSessionReset, 54);
+    const battery = new AccountBattery({
+      file, config: () => codexConfig, accounts: () => [codexAccount], now: () => now, usage: () => current, usageAt: () => readAt,
+    });
+    battery.noteReadings([codexAccount]);
+    expect(battery.status([codexAccount]).resting.codex?.until).toBe(wrongUntil);
+
+    current = codexRow(100, oldSessionReset, 54);
+    now = Date.parse("2026-12-31T20:40:00.000Z");
+    readAt = now;
+    battery.noteReadings([codexAccount]);
+    expect(battery.status([codexAccount]).resting.codex?.until).toBe(wrongUntil);
+
+    now = Date.parse("2026-12-31T21:36:44.515Z");
+    readAt = now;
+    current = codexRow(0, "2027-01-01T02:36:45.000Z", 54);
+    battery.noteReadings([codexAccount]);
+    expect(battery.status([codexAccount]).resting).toEqual({});
+    expect(battery.limitsOf(codexAccount, [codexAccount])).toEqual([]);
+    const reloaded = new AccountBattery({ file, config: () => codexConfig, accounts: () => [codexAccount], now: () => now });
+    expect(reloaded.status([codexAccount]).resting).toEqual({});
+  });
+
+  it("keeps an unnamed rest when another window is still full or when only a non-exhausted window rolled over, and clears it if credits become spendable", () => {
+    const codexAccount: BatteryAccount = {
+      instanceId: "codex", driverKind: "codex", displayName: "ChatGPT", enabled: true, eligible: true, signedIn: true,
+      models: ["gpt-6.1-sol"], defaultModel: "gpt-6.1-sol",
+    };
+    const codexConfig: AccountBatteryConfig = { enabled: true, auto: true, order: { codex: ["codex"] } };
+    const nextSession = "2026-11-15T04:49:00.000Z";
+    const rowOf = (fiveHour: number, weekly: number, fiveHourReset = SESSION_RESET, credits: PlanProviderRow["credits"] = { unlimited: false, balance: "0" }): PlanProviderRow => ({
+      id: "codex", name: "ChatGPT", driver: "codex", plan: "plus", ok: true, error: null,
+      fiveHour: window(fiveHour, fiveHourReset), weekly: window(weekly, WEEK_RESET), extra: [], models: [], credits,
+    });
+
+    let now = NOW;
+    let current = rowOf(99, 100);
+    const weeklyFull = new AccountBattery({ config: () => codexConfig, accounts: () => [codexAccount], now: () => now, usage: () => current, usageAt: () => now });
+    weeklyFull.markExhausted("codex", { resetsAt: MONDAY_NINE });
+    now = Date.parse(SESSION_RESET) + MINUTE;
+    current = rowOf(0, 100, nextSession);
+    weeklyFull.noteReadings([codexAccount]);
+    expect(weeklyFull.status([codexAccount]).resting).toHaveProperty("codex");
+    current = rowOf(0, 100, nextSession, { unlimited: false, balance: "25" });
+    weeklyFull.noteReadings([codexAccount]);
+    expect(weeklyFull.status([codexAccount]).resting).toEqual({});
+
+    now = NOW;
+    current = rowOf(10, 60);
+    const hiddenLimit = new AccountBattery({ config: () => codexConfig, accounts: () => [codexAccount], now: () => now, usage: () => current, usageAt: () => now });
+    hiddenLimit.markExhausted("codex", { resetsAt: MONDAY_NINE });
+    now = Date.parse(SESSION_RESET) + MINUTE;
+    current = rowOf(0, 60, nextSession);
+    hiddenLimit.noteReadings([codexAccount]);
+    expect(hiddenLimit.status([codexAccount]).resting).toHaveProperty("codex");
+  });
+
+  it("keeps a named session rest while usage is still climbing in the same window, then clears it once the window resets", () => {
+    const { battery, readings, advance } = home({ daniel: reading("daniel", 96, 40), avery: reading("avery", 10, 40) });
+    battery.markExhausted("daniel", { resetsAt: SESSION_RESET, kind: "session" });
+    advance(MINUTE);
+    readings.daniel = reading("daniel", 99, 40);
+    battery.noteReadings(ACCOUNTS);
+    expect(battery.status(ACCOUNTS).resting).toHaveProperty("daniel");
+    advance(MINUTE);
+    readings.daniel = reading("daniel", 0, 40, { fiveHour: window(0, "2026-11-15T04:49:00.000Z") });
+    battery.noteReadings(ACCOUNTS);
+    expect(battery.status(ACCOUNTS).resting).not.toHaveProperty("daniel");
+  });
 });
 
 describe("the plan usage report", () => {
