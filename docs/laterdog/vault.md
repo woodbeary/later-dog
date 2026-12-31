@@ -16,8 +16,9 @@ details (name, email, phone, address) for checkout, booking and sign-up pages.
   form from the vault. A box under it, **Let {dog} use it on {site} without
   asking**, adds `vault:{site}` to that dog's **Allowed without asking** list, where
   it can be removed.
-- When the person types a login into a form with a username and a password, **Save
-  this login to your vault** keeps it for next time.
+- When the person types a login into a form with a username and a password, or
+  a password for an account the page already shows, **Save this login to your vault**
+  keeps it for next time.
 - A form for a site that only looks like one with a saved login (paypa1.com for
   paypal.com, paypal-secure.com, a different ending, one letter off, lookalike
   characters) warns: "This is paypa1.com, not paypal.com, where your login is saved.

@@ -107,6 +107,107 @@ describe("the Secure Form card", () => {
     expect(dialog()).toBeNull();
   });
 
+  it("shows the known account in the row and below the dialog title, with a save offer", async () => {
+    const sent = later({ available: true, logins: [], lookalike: null });
+    mount(form({ title: "Sign in to example.com", fields: [{ id: "password", label: "Password", type: "password" }], account: "account@example.test" }));
+    expect(card().textContent).toContain("example.com · account@example.test");
+    press(openButton()!);
+    expect(dialog()?.querySelector("[data-secure-form-account]")?.textContent).toBe("account@example.test");
+    expect(document.querySelector("[data-secure-field=email]")).toBeNull();
+    await vi.waitFor(() => expect(document.querySelector<HTMLInputElement>("[data-vault-save]")?.checked).toBe(false));
+    press(document.querySelector<HTMLInputElement>("[data-vault-save]")!);
+    expect(document.querySelector<HTMLInputElement>("[data-vault-save]")!.checked).toBe(true);
+    type(input("password"), "fixture password");
+    press(continueButton());
+    await vi.waitFor(() => expect(dialog()).toBeNull());
+    expect(sent).toEqual([{ url: "/api/bots/pepper/secure-forms/form-1/submit", body: { threadId: "pepper-thread", values: { password: "fixture password" }, save: true, saveChoice: true } }]);
+  });
+
+  it("requires an explicit choice before updating a page-hinted saved account", async () => {
+    const sent = later({ available: true, logins: [KIT], lookalike: null });
+    mount(form({ fields: [{ id: "password", label: "Password", type: "password" }], account: KIT.username }));
+    press(openButton()!);
+    await vi.waitFor(() => expect(document.querySelector("[data-vault-type]")).not.toBeNull());
+    press(document.querySelector<HTMLButtonElement>("[data-vault-type]")!);
+    const box = document.querySelector<HTMLInputElement>("[data-vault-save]")!;
+    expect(box.checked).toBe(false);
+    expect(box.closest("label")!.textContent).toContain(KIT.username);
+    type(input("password"), "fixture password");
+    press(continueButton());
+    await vi.waitFor(() => expect(dialog()).toBeNull());
+    expect(sent).toEqual([{ url: "/api/bots/pepper/secure-forms/form-1/submit", body: { threadId: "pepper-thread", values: { password: "fixture password" } } }]);
+  });
+
+  it("records saveChoice false only when the person explicitly toggles the Save box", async () => {
+    const sent = later({ available: true, logins: [], lookalike: null });
+    mount(form({ fields: [{ id: "password", label: "Password", type: "password" }], account: "account@example.test" }));
+    press(openButton()!);
+    await vi.waitFor(() => expect(document.querySelector<HTMLInputElement>("[data-vault-save]")).not.toBeNull());
+    const box = document.querySelector<HTMLInputElement>("[data-vault-save]")!;
+    press(box);
+    press(box);
+    expect(box.checked).toBe(false);
+    type(input("password"), "fixture password");
+    press(continueButton());
+    await vi.waitFor(() => expect(dialog()).toBeNull());
+    expect(sent).toEqual([{ url: "/api/bots/pepper/secure-forms/form-1/submit", body: { threadId: "pepper-thread", values: { password: "fixture password" }, saveChoice: false } }]);
+  });
+
+  it("starts ticked on email+password after an email-only step and unticked for a hint after a username-less saved login failed", async () => {
+    later({ available: true, logins: [], lookalike: null });
+    mount(form({ tried: { username: "entered@example.test", usernameFromPerson: true } }));
+    press(openButton()!);
+    await vi.waitFor(() => expect(document.querySelector<HTMLInputElement>("[data-vault-save]")).not.toBeNull());
+    expect(document.querySelector<HTMLInputElement>("[data-vault-save]")!.checked).toBe(true);
+    flushSync(() => root?.unmount());
+    document.body.innerHTML = "";
+    mount(form({ fields: [{ id: "password", label: "Password", type: "password" }], account: "hint@example.test", tried: { login: "login-1", rejected: true } }));
+    press(openButton()!);
+    await vi.waitFor(() => expect(document.querySelector<HTMLInputElement>("[data-vault-save]")).not.toBeNull());
+    expect(document.querySelector<HTMLInputElement>("[data-vault-save]")!.checked).toBe(false);
+  });
+
+  it("offers no Save box for non-login password steps such as One-time password or Security token", async () => {
+    const sent = later({ available: true, logins: [], lookalike: null });
+    mount(form({ fields: [{ id: "password", label: "One-time password", type: "password" }], account: "account@example.test" }));
+    press(openButton()!);
+    await vi.waitFor(() => expect(dialog()).not.toBeNull());
+    expect(document.querySelector("[data-vault-save]")).toBeNull();
+    type(input("password"), "123456");
+    press(continueButton());
+    await vi.waitFor(() => expect(dialog()).toBeNull());
+    expect(sent).toEqual([{ url: "/api/bots/pepper/secure-forms/form-1/submit", body: { threadId: "pepper-thread", values: { password: "123456" } } }]);
+  });
+
+  it("keeps an explicit untick even when a rejected form refers to a saved login", async () => {
+    later({ available: true, logins: [KIT], lookalike: null });
+    mount(form({ tried: { username: KIT.username, login: KIT.id, save: false, rejected: true } }));
+    press(openButton()!);
+    await vi.waitFor(() => expect(document.querySelector("[data-vault-save]")).not.toBeNull());
+    expect(document.querySelector<HTMLInputElement>("[data-vault-save]")!.checked).toBe(false);
+  });
+
+  it("keeps an account-only password's opt-out and rejected save choice", async () => {
+    const sent = later({ available: true, logins: [], lookalike: null });
+    mount(form({ fields: [{ id: "password", label: "Password", type: "password" }], account: "account@example.test", tried: { rejected: true, username: "account@example.test" } }));
+    expect(card().textContent).toContain("example.com · account@example.test");
+    press(openButton()!);
+    await vi.waitFor(() => expect(document.querySelector<HTMLInputElement>("[data-vault-save]")).not.toBeNull());
+    expect(document.querySelector<HTMLInputElement>("[data-vault-save]")!.checked).toBe(false);
+    type(input("password"), "fixture password");
+    press(continueButton());
+    await vi.waitFor(() => expect(dialog()).toBeNull());
+    expect(sent).toEqual([{ url: "/api/bots/pepper/secure-forms/form-1/submit", body: { threadId: "pepper-thread", values: { password: "fixture password" } } }]);
+  });
+
+  it("still offers no save for a known account on a lookalike site", async () => {
+    later({ available: true, logins: [], lookalike: "example.org" });
+    mount(form({ fields: [{ id: "password", label: "Password", type: "password" }], account: "account@example.test" }));
+    press(openButton()!);
+    await vi.waitFor(() => expect(document.querySelector("[data-vault-lookalike]")).not.toBeNull());
+    expect(document.querySelector("[data-vault-save]")).toBeNull();
+  });
+
   it("closes for now from a quiet Not now beside Open, without opening the form", async () => {
     const sent = later();
     mount(form());
@@ -266,7 +367,7 @@ describe("the Secure Form card", () => {
     await vi.waitFor(() => expect(dialog()).toBeNull());
     expect(sent).toEqual([
       { url: "/api/bots/pepper/secure-forms/form-1/submit", body: { threadId: "pepper-thread", values: { email: "kit@example.com", password: " hunter2 " }, save: true } },
-      { url: "/api/bots/pepper/secure-forms/form-1/submit", body: { threadId: "pepper-thread", values: { email: "kit@example.com", password: "other" } } },
+      { url: "/api/bots/pepper/secure-forms/form-1/submit", body: { threadId: "pepper-thread", values: { email: "kit@example.com", password: "other" }, saveChoice: false } },
     ]);
   });
 

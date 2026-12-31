@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { detailsFill, detailsFromForm, detailValue, savesAsLogin, vaultAllowKey, vaultAllowSite, vaultFieldPlan, vaultSite } from "./vault.ts";
+import { detailsFill, detailsFromForm, detailValue, fullAccount, savesAsLogin, vaultAllowKey, vaultAllowSite, vaultFieldPlan, vaultSite } from "./vault.ts";
 
 describe("the site a login is saved for", () => {
   it.each([
@@ -83,5 +83,142 @@ describe("filling a form from the person's details", () => {
   it("never treats a form asking for contact details as a sign-in", () => {
     expect(vaultFieldPlan([{ id: "name", type: "text", autocomplete: "name" }, { id: "email", type: "email", autocomplete: "email" }])).toBeNull();
     expect(vaultFieldPlan([{ id: "email", type: "email", autocomplete: "email" }, { id: "password", type: "password" }])).toEqual({ username: "email", password: "password" });
+  });
+});
+
+
+describe("saving a password for an account already on the page", () => {
+  const password = [{ id: "password", type: "password" as const }];
+  it("accepts a known account and keeps code, contact and multiple-password forms out", () => {
+    expect(savesAsLogin(password, "account@example.test")).toBe(true);
+    expect(savesAsLogin(password, "")).toBe(false);
+    expect(savesAsLogin(password, "   ")).toBe(false);
+    expect(savesAsLogin([{ id: "code", type: "code" }], "account@example.test")).toBe(false);
+    expect(savesAsLogin([...password, { id: "code", type: "code" }], "account@example.test")).toBe(false);
+    expect(savesAsLogin([...password, { id: "new", type: "password" }], "account@example.test")).toBe(false);
+    expect(savesAsLogin([...password, { id: "name", type: "text", autocomplete: "name" }], "account@example.test")).toBe(false);
+  });
+});
+
+
+describe("a page account cannot turn a code into a login password", () => {
+  it.each([
+    { id: "pin", label: "PIN" },
+    { id: "verification_code", label: "Secret" },
+    { id: "secret", label: "One-time code" },
+    { id: "secret", label: "Security PIN" },
+    { id: "secret", label: "Passcode" },
+    { id: "password", label: "One-time password" },
+    { id: "one_time_password", label: "Password" },
+    { id: "pincode", label: "Pincode" },
+    { id: "password", label: "Pincode" },
+    { id: "otp2", label: "OTP2" },
+    { id: "password", label: "OTP2" },
+    { id: "password", label: "SMS password" },
+    { id: "sms_password", label: "Password" },
+    { id: "security_token", label: "Security token" },
+    { id: "password", label: "Security token" },
+    { id: "secret", label: "Password" },
+    { id: "password", label: "Temporary password" },
+    { id: "password", label: "App password" },
+    { id: "password", label: "Recovery password" },
+    { id: "password", label: "Transaction password" },
+    { id: "password", label: "2FA password" },
+  ])("leaves $id / $label out of saved-login filling and saving", ({ id, label }) => {
+    const fields = [{ id, label, type: "password" as const }];
+    expect(vaultFieldPlan(fields)).toBeNull();
+    expect(savesAsLogin(fields, "account@example.test")).toBe(false);
+  });
+
+  it.each([
+    { id: "password", label: "Password" },
+    { id: "pass", label: "Current password" },
+    { id: "login_password", label: "Login password" },
+    { id: "account_password", label: "Account password" },
+    { id: "pwd", label: "Sign-in password" },
+    { id: "passphrase", label: "Passphrase" },
+  ])("positively identifies $id / $label as a login password", ({ id, label }) => {
+    const fields = [{ id, label, type: "password" as const }];
+    expect(vaultFieldPlan(fields)).toEqual({ password: id });
+    expect(savesAsLogin(fields, "account@example.test")).toBe(true);
+  });
+
+  it.each([
+    { id: "security_answer", label: "Security answer" },
+    { id: "answer", label: "Security answer" },
+    { id: "username", label: "Security answer" },
+    { id: "security_answer", label: "Username" },
+    { id: "maiden_name", label: "Mother's maiden name" },
+    { id: "city", label: "Birth city" },
+    { id: "captcha", label: "CAPTCHA" },
+    { id: "card_number", label: "Card number" },
+    { id: "company", label: "Company" },
+  ])("never treats non-account text field $id / $label as a login username", ({ id, label }) => {
+    const lone = [{ id, label, type: "text" as const }];
+    expect(vaultFieldPlan(lone)).toBeNull();
+    expect(vaultFieldPlan([...lone, { id: "password", label: "Password", type: "password" }])).toBeNull();
+    expect(savesAsLogin([...lone, { id: "password", label: "Password", type: "password" }])).toBe(false);
+  });
+
+  it.each([
+    { id: "username", label: "Username", type: "text" as const },
+    { id: "user_name", label: "User name", type: "text" as const },
+    { id: "user_id", label: "User ID", type: "text" as const },
+    { id: "login", label: "Email, phone, or username", type: "text" as const },
+    { id: "phone", label: "Phone number", type: "text" as const },
+    { id: "mobile", label: "Mobile number", type: "text" as const },
+    { id: "e_mail", label: "E-mail address", type: "text" as const },
+    { id: "login_id", label: "Sign-in ID", type: "text" as const },
+    { id: "handle", label: "Handle", type: "text" as const },
+    { id: "email", label: "Email address", type: "email" as const },
+  ])("accepts real username/email/phone field $id / $label", (field) => {
+    expect(vaultFieldPlan([field])).toEqual({ username: field.id });
+    expect(vaultFieldPlan([field, { id: "password", label: "Password", type: "password" }])).toEqual({ username: field.id, password: "password" });
+    expect(savesAsLogin([field, { id: "password", label: "Password", type: "password" }])).toBe(true);
+  });
+
+  it("rejects non-login email fields such as a recovery email", () => {
+    expect(vaultFieldPlan([{ id: "recovery_email", label: "Recovery email", type: "email" }])).toBeNull();
+  });
+
+  it.each([
+    "k***@example.test",
+    "k•••@example.test",
+    "k…@example.test",
+    "k...@example.test",
+    "k..@example.test",
+    "kxxxxx@example.com",
+    "XXXXXX1234",
+    "XX-XX-1234",
+    "XX1234",
+    "(xxx) xxx-1234",
+    "k####@",
+    "###-###-1234",
+    "k○○○@",
+    "k〇〇〇@",
+    "k‥@",
+    "k×××@example.com",
+    "k???@example.com",
+    "kit@",
+    "[hidden]",
+    "(masked)",
+    "redacted",
+  ])("never offers to save an obscured account %s", (account) => {
+    expect(fullAccount(account)).toBeNull();
+    expect(savesAsLogin([{ id: "password", type: "password" }], account)).toBe(false);
+  });
+
+  it.each([
+    "kit@example.com",
+    "alexx@example.com",
+    "max.fox@example.com",
+    "user#1234",
+    "@kit_dev",
+    "+1 (555) 010-1234",
+    "x@example.com",
+    "j.smith+work@sub.example.co.uk",
+  ])("accepts unmasked account %s", (account) => {
+    expect(fullAccount(account)).toBe(account);
+    expect(savesAsLogin([{ id: "password", type: "password" }], account)).toBe(true);
   });
 });

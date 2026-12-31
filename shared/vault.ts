@@ -117,14 +117,64 @@ export function detailsFromForm(fields: readonly Pick<SecureFormField, "id" | "a
   }));
 }
 
-export function vaultFieldPlan(fields: readonly Pick<SecureFormField, "id" | "type" | "autocomplete">[]): VaultFieldPlan | null {
+const MASKED_ACCOUNT = /[*＊∗✱﹡⁎★☆×•●○◌◎◦◯〇∙⋅·‧・⬤⚫⚪…⋯‥■□▪▫█▓▒░]|#{2,}|\?{2,}|\.{3}|\.{2,}@|x{3,}|(?:^|[\s(-])x{2,}(?:[\s)-]|$)|^x{2,}\d{2,}$|@$|[[(](?:hidden|masked|redacted)[\])]|^(?:hidden|masked|redacted)$/iu;
+
+export function fullAccount(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const account = raw.trim();
+  return account && !MASKED_ACCOUNT.test(account) ? account : null;
+}
+
+type LoginField = Pick<SecureFormField, "id" | "type" | "autocomplete"> & Partial<Pick<SecureFormField, "label">>;
+
+const PASSWORD_CORE = new Set(["password", "pass", "passwd", "pwd", "pw", "passphrase"]);
+const PASSWORD_MODIFIERS = new Set(["login", "signin", "account", "user", "your", "my", "current", "enter", "type", "site", "main", "primary", "member", "the", "required"]);
+const USERNAME_CORE = new Set(["username", "user", "userid", "email", "mail", "phone", "mobile", "telephone", "tel", "login", "signin", "handle", "account", "identifier"]);
+const USERNAME_MODIFIERS = new Set(["address", "number", "id", "name", "or", "and", "your", "my", "enter", "type", "work", "personal", "business", "member", "cell", "the", "required", "primary", "main", "site"]);
+const NON_LOGIN_EMAIL = new Set(["recovery", "backup", "alternate", "secondary", "billing", "shipping", "support", "contact", "invite", "recipient"]);
+
+function fieldTokens(text: string): string[] {
+  return text
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .replaceAll("_", " ")
+    .toLowerCase()
+    .replace(/\bsign[\s-]+in\b/g, "signin")
+    .replace(/\blog[\s-]+in\b/g, "login")
+    .replace(/\be[\s-]+mail\b/g, "email")
+    .replace(/\buser[\s-]+name\b/g, "username")
+    .replace(/\buser[\s-]+id\b/g, "userid")
+    .match(/[\p{L}\p{N}]+/gu) ?? [];
+}
+
+function matchesPositive(text: string, core: ReadonlySet<string>, modifiers: ReadonlySet<string>): boolean {
+  const tokens = fieldTokens(text);
+  return tokens.some((token) => core.has(token)) && tokens.every((token) => core.has(token) || modifiers.has(token));
+}
+
+function isLoginPasswordField(field: LoginField): boolean {
+  if (field.type !== "password") return false;
+  if (!matchesPositive(field.id, PASSWORD_CORE, PASSWORD_MODIFIERS)) return false;
+  return field.label === undefined || matchesPositive(field.label, PASSWORD_CORE, PASSWORD_MODIFIERS);
+}
+
+function isLoginUsernameField(field: LoginField): boolean {
+  if (field.type === "email" || (field.type === "text" && field.autocomplete === "email")) {
+    const tokens = [...fieldTokens(field.id), ...(field.label ? fieldTokens(field.label) : [])];
+    return !tokens.some((token) => NON_LOGIN_EMAIL.has(token));
+  }
+  if (field.type !== "text") return false;
+  if (!matchesPositive(field.id, USERNAME_CORE, USERNAME_MODIFIERS)) return false;
+  return field.label === undefined || matchesPositive(field.label, USERNAME_CORE, USERNAME_MODIFIERS);
+}
+
+export function vaultFieldPlan(fields: readonly LoginField[]): VaultFieldPlan | null {
   if (asksForDetails(fields)) return null;
   const plan: VaultFieldPlan = {};
   for (const field of fields) {
-    if (field.type === "password") {
+    if (isLoginPasswordField(field)) {
       if (plan.password) return null;
       plan.password = field.id;
-    } else if (field.type === "email" || field.type === "text") {
+    } else if (isLoginUsernameField(field)) {
       if (plan.username) return null;
       plan.username = field.id;
     } else {
@@ -134,7 +184,7 @@ export function vaultFieldPlan(fields: readonly Pick<SecureFormField, "id" | "ty
   return plan.username || plan.password ? plan : null;
 }
 
-export function savesAsLogin(fields: readonly Pick<SecureFormField, "id" | "type" | "autocomplete">[]): boolean {
+export function savesAsLogin(fields: readonly LoginField[], account?: string): boolean {
   const plan = vaultFieldPlan(fields);
-  return Boolean(plan?.username && plan.password);
+  return Boolean(plan?.password && (plan.username || fullAccount(account)));
 }

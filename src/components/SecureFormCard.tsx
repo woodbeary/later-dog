@@ -73,9 +73,9 @@ export function SecureFormCard({
   const site = { host: card.host };
   if (settled) return <SettledRequest line={settled} site={site} glyph={Globe} data={{ "data-secure-form": status }} />;
   const named = card.title.toLowerCase().includes(card.host.toLowerCase());
-  const where = card.saved ? `${card.host} · ${card.saved.username || t("secureForm.noUsername")}` : named ? undefined : card.host;
+  const where = card.saved ? `${card.host} · ${card.saved.username || t("secureForm.noUsername")}` : card.account ? `${card.host} · ${card.account}` : named ? undefined : card.host;
   const subtitle = rejected
-    ? <span data-secure-form-rejected="" className="text-danger">{t("secureForm.rejected")}</span>
+    ? <span data-secure-form-rejected="" className="text-danger">{card.account ? `${where} · ${t("secureForm.rejected")}` : t("secureForm.rejected")}</span>
     : where;
   const notNow = async () => {
     if (closing) return;
@@ -203,7 +203,8 @@ export function SecureFormDialog({
   const [shown, setShown] = useState<Record<string, boolean>>({});
   const [sending, setSending] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [save, setSave] = useState(() => saveAtFirst(card));
+  const [saveChoice, setSaveChoice] = useState<boolean | undefined>(undefined);
+  const save = saveChoice ?? saveAtFirst(card);
   const [chosen, setChosen] = useState<SignInPhase | null>(null);
   useModalDialog(dialogRef, onClose);
   const ready = secureFormReady(card.fields, values);
@@ -212,10 +213,11 @@ export function SecureFormDialog({
   const forDetails = asksForDetails(card.fields);
   const fromDetails = details?.available ? detailsFill(card.fields, details.details) : {};
   const canUseDetails = Object.keys(fromDetails).length > 0;
-  const savable = forDetails ? details?.available === true : offers?.available === true && !offers.lookalike && savesAsLogin(card.fields);
+  const savable = forDetails ? details?.available === true : offers?.available === true && !offers.lookalike && savesAsLogin(card.fields, card.account);
   const tried = card.tried?.rejected ? card.tried : undefined;
   const focusAt = firstEmpty(card.fields, keptValues(card));
-  const saveLabel = forDetails ? t("secureForm.saveDetails") : savesOverAccount(card, saved, values) ? t("secureForm.saveUpdate") : t("secureForm.saveNew");
+  const saveAction = forDetails ? t("secureForm.saveDetails") : savesOverAccount(card, saved, values) ? t("secureForm.saveUpdate") : t("secureForm.saveNew");
+  const saveLabel = !forDetails && card.account ? `${saveAction} · ${card.account}` : saveAction;
   const submitLabel = tried ? t("secureForm.tryAgain") : asksForPassword(card.fields) ? t("secureForm.signIn") : t("secureForm.continue");
 
   const send = async (body: Record<string, unknown>) => {
@@ -237,7 +239,11 @@ export function SecureFormDialog({
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (!ready || sending !== null) return;
-    await send({ values: Object.fromEntries(card.fields.map((field) => [field.id, values[field.id] ?? ""])), ...(savable && save ? { save: true } : {}) });
+    await send({
+      values: Object.fromEntries(card.fields.map((field) => [field.id, values[field.id] ?? ""])),
+      ...(savable && save ? { save: true } : {}),
+      ...(!forDetails && savable && saveChoice !== undefined ? { saveChoice } : {}),
+    });
   };
 
   const fillFromVault = (login: VaultLogin) => {
@@ -272,6 +278,7 @@ export function SecureFormDialog({
           <X size={16} aria-hidden="true" />
         </button>
         <h2 id={titleId} className="pr-9 text-[16px] font-semibold leading-snug">{card.title}</h2>
+        {card.account && <p data-secure-form-account="" className="mt-1 break-words text-[13px] text-ink-secondary">{card.account}</p>}
         {tried && (
           <div role="alert" data-secure-form-retry="" className="mt-1.5 text-[13px] leading-[18px]">
             <p className="font-medium text-danger">{tried.login && tried.username ? t("secureForm.rejectedSaved", { username: tried.username }) : t("secureForm.rejected")}</p>
@@ -385,7 +392,7 @@ export function SecureFormDialog({
             </div>
             {savable && (
               <label className="mt-3.5 flex items-center gap-2 text-[12.5px] text-ink-secondary">
-                <input type="checkbox" checked={save} onChange={(event) => setSave(event.target.checked)} data-vault-save="" className="size-3.5 accent-[var(--color-accent)]" />
+                <input type="checkbox" checked={save} onChange={(event) => setSaveChoice(event.target.checked)} data-vault-save="" className="size-3.5 accent-[var(--color-accent)]" />
                 {saveLabel}
               </label>
             )}

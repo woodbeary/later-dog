@@ -13,14 +13,26 @@ export function keptValues(card: Pick<SecureFormCardData, "fields" | "tried">): 
   return username && plan?.username ? { [plan.username]: username } : {};
 }
 
-export function saveAtFirst(card: Pick<SecureFormCardData, "fields" | "tried">): boolean {
-  if (asksForDetails(card.fields)) return false;
-  return card.tried ? card.tried.save === true || card.tried.login !== undefined : true;
+function accountConfirmedByPerson(card: Pick<SecureFormCardData, "account" | "tried">): boolean {
+  return Boolean(card.account && card.tried?.usernameFromPerson && card.tried.username?.toLowerCase() === card.account.toLowerCase());
 }
 
-export function savesOverAccount(card: Pick<SecureFormCardData, "fields">, logins: readonly VaultLogin[], values: Readonly<Record<string, string>>): boolean {
+export function saveAtFirst(card: Pick<SecureFormCardData, "fields" | "tried" | "account" | "saveChoice">): boolean {
+  if (asksForDetails(card.fields)) return false;
+  if (card.tried?.save !== undefined) return card.tried.save;
+  if (card.saveChoice !== undefined) return card.saveChoice;
+  if (card.account) {
+    if (!accountConfirmedByPerson(card)) return false;
+    return card.tried?.login !== undefined || !card.tried?.rejected;
+  }
+  if (card.tried?.login !== undefined) return true;
+  if (!card.tried) return true;
+  return Boolean(card.tried.usernameFromPerson && !card.tried.rejected);
+}
+
+export function savesOverAccount(card: Pick<SecureFormCardData, "fields" | "account">, logins: readonly VaultLogin[], values: Readonly<Record<string, string>>): boolean {
   const plan = vaultFieldPlan(card.fields);
-  const typed = plan?.username ? (values[plan.username] ?? "").trim() : "";
+  const typed = plan?.username ? (values[plan.username] ?? "").trim() : card.account?.trim() ?? "";
   return typed !== "" && logins.some((login) => vaultAccount(login.site, login.username) === vaultAccount(login.site, typed));
 }
 

@@ -28,13 +28,16 @@ export const SECURE_SITE_SAID_CHARS = 160;
 
 export interface SecureFormTry {
   username?: string;
+  usernameFromPerson?: true;
   said?: string;
   login?: string;
-  save?: true;
+  save?: boolean;
   rejected?: true;
 }
 
 export interface SecureFormCardData {
+  account?: string;
+  saveChoice?: boolean;
   title: string;
   host: string;
   fields: SecureFormField[];

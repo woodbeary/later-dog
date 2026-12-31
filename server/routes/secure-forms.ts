@@ -18,7 +18,10 @@ export function createSecureFormRoutes(deps: SecureFormRouteDeps): RouteHandler 
       ? deps.forms.dismiss(m[1]!, threadId, m[2]!)
       : typeof body?.login === "string"
         ? deps.forms.useSaved(m[1]!, threadId, m[2]!, { login: body.login, always: body.always === true })
-        : deps.forms.submit(m[1]!, threadId, m[2]!, body?.values, { save: body?.save === true });
+        : deps.forms.submit(m[1]!, threadId, m[2]!, body?.values, {
+          save: body?.save === true,
+          ...(typeof body?.saveChoice === "boolean" ? { saveChoice: body.saveChoice } : {}),
+        });
     if (!submitted.ok) return json(res, submitted.status, { error: submitted.error });
     if (m[3] === "dismiss") deps.dismissed?.(m[1]!, threadId, m[2]!);
     return json(res, 200, { card: submitted.card, ...(submitted.saved === undefined ? {} : { saved: submitted.saved }) });

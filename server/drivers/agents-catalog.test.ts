@@ -31,6 +31,21 @@ describe("waiting for a cloud computer run", () => {
 });
 
 
+it("leaves passwords and codes to Secure Forms when a screen handoff is needed", async () => {
+  const { availableTools } = await import("./agents-catalog.ts");
+  const takeover = availableTools({} as never).find((tool) => tool.name === "request_takeover")!;
+  expect(takeover.description).toContain("a sign-in no Secure Form can fill");
+  expect(takeover.description).toContain("a password or a verification code goes there, never here");
+  expect(JSON.stringify(takeover.inputSchema)).toContain("Solve the CAPTCHA on iCloud");
+});
+
+
+it("keeps the CLI examples in request_device_approval", async () => {
+  const { availableTools } = await import("./agents-catalog.ts");
+  const description = availableTools({} as never).find((tool) => tool.name === "request_device_approval")!.description;
+  for (const example of ["codex login --device-auth", "wrangler or cf login", "gh auth login", "tailscale up"]) expect(description).toContain(example);
+});
+
 describe("stopping only named work", () => {
   it("offers an optional nonempty list of exact names and does not treat wait as cancellation", async () => {
     const { availableTools } = await import("./agents-catalog.ts");

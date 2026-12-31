@@ -620,12 +620,12 @@ const TOOL_DEFINITIONS = [
   {
     name: "request_takeover",
     description:
-      "Hand your screen to the person for a step only they can do on it: signing in (including a verification code), a CAPTCHA, a payment, or a final yes. First open the exact page and do everything else yourself, then call this. Never refuse or stop a task because a sign-in is needed, and never ask for passwords or codes in chat. The person gets a needs-you card with Take over and Skip. After calling, end the turn with one short line; later.dog wakes you when they hand the screen back, skip, or reply.",
+      "Hand your screen to the person for a step only they can do: a CAPTCHA, passkey, security key, payment, final yes, or a sign-in no Secure Form can fill. With request_secure_form, a password or a verification code goes there, never here. Open the page and do the rest first, then call this. Never stop for a sign-in or ask for passwords or codes in chat. Shows Take over and Skip; end your turn with one short line and later.dog wakes you when they return, skip, or reply.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
       properties: {
-        step: { type: "string", maxLength: 200, description: "What they should do, in a few plain words, for example \"Sign in to iCloud\"." },
+        step: { type: "string", maxLength: 200, description: "What they should do, in a few plain words, for example \"Solve the CAPTCHA on iCloud\"." },
         reason: { type: "string", enum: [...TAKEOVER_REASONS] },
       },
       required: ["step"],
