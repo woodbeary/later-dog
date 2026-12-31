@@ -1,15 +1,28 @@
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
-import { redactSecretsInText } from "../../shared/redact.ts";
+import { baseName, shellSteps, unwrapped } from "./mac-portable.ts";
 
 export const MAC_WORK_KEEP = 2000;
 const DAY_MS = 24 * 60 * 60_000;
-const LEAD = /^(?:(?:cd|source)\s+(?:"[^"]*"|'[^']*'|[^\s;&|]+)\s*(?:&&|;)\s*|(?:export\s+)?[A-Za-z_]\w*=(?:"[^"]*"|'[^']*'|[^\s;&|]*)\s*(?:;|&&)?\s*|(?:nice(?:\s+-n\s+\d+)?|nohup|time|env|exec)\s+|#[^\n]*\n\s*)/;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const BEFORE_THE_PROGRAM = new Set(["cd", "pushd", "export", "source", ".", "set"]);
+export const MAC_PROGRAMS: ReadonlySet<string> = new Set(`
+  ansible awk bash blender brew bun bundle bunx cargo cat cmake codesign cp curl date deno df ditto docker du eas echo electron-builder
+  eslint expo fastlane ffmpeg ffprobe file find git gh go gradle grep head heavy.sh jest ls make mdfind mkdir mocha mv mvn node
+  notarytool npm npx open osascript otool pbcopy pbpaste pip pip3 playwright plutil pnpm pod ps pytest python python3 rg rm rsync
+  ruby rustc say scp screencapture security sed sh simctl sips sleep sort ssh strings swift tail tar tsc uniq unzip uv vitest wc
+  wget whisper xcodebuild xcrun yarn zip zsh defaults
+`.split(/\s+/).filter(Boolean));
+
+function listed(name: unknown): string {
+  return typeof name === "string" && MAC_PROGRAMS.has(name) ? name : "other";
+}
 
 export interface MacWorkEntry {
   at: number;
   dog: string;
   program: string;
-  sentAway?: "build-or-test" | "mac-busy";
+  computer?: string;
+  sentAway?: boolean;
   long?: boolean;
   anyway?: boolean;
   load?: number;
@@ -24,13 +37,26 @@ export interface MacWorkDay extends MacWorkCounts {
 }
 
 export function macProgram(command: string): string {
-  let rest = redactSecretsInText(command).trim();
-  for (let before = ""; before !== rest;) {
-    before = rest;
-    rest = rest.replace(LEAD, "");
+  for (const step of shellSteps(command).steps) {
+    const program = unwrapped(step.words).rest[0];
+    if (program === undefined) continue;
+    const name = baseName(program).toLowerCase() || program;
+    if (!BEFORE_THE_PROGRAM.has(name)) return listed(name);
   }
-  const name = /^["']?([^\s"';&|()<>]+)/.exec(rest)?.[1]?.split("/").pop() ?? "";
-  return /^[A-Za-z][\w.+-]{0,31}$/.test(name) ? name : "other";
+  return "other";
+}
+
+function clean(row: MacWorkEntry): MacWorkEntry {
+  return {
+    at: row.at,
+    dog: row.dog,
+    program: listed(row.program),
+    ...(typeof row.computer === "string" && UUID.test(row.computer) ? { computer: row.computer } : {}),
+    ...(row.sentAway ? { sentAway: true } : {}),
+    ...(row.long === true ? { long: true } : {}),
+    ...(row.anyway === true ? { anyway: true } : {}),
+    ...(Number.isFinite(row.load) ? { load: row.load } : {}),
+  };
 }
 
 function saved(file: string): MacWorkEntry[] {
@@ -39,7 +65,7 @@ function saved(file: string): MacWorkEntry[] {
   return text.split("\n").flatMap((line) => {
     try {
       const row = JSON.parse(line) as MacWorkEntry;
-      return typeof row?.at === "number" && typeof row.dog === "string" && typeof row.program === "string" ? [row] : [];
+      return typeof row?.at === "number" && typeof row.dog === "string" ? [clean(row)] : [];
     } catch {
       return [];
     }
@@ -53,7 +79,7 @@ export function createMacWork(options: { file?: string; now?: () => number } = {
 
   return {
     add(entry: Omit<MacWorkEntry, "at">): void {
-      const row = { at: now(), ...entry };
+      const row = clean({ at: now(), ...entry });
       entries.push(row);
       const trim = entries.length > MAC_WORK_KEEP;
       if (trim) entries = entries.slice(-Math.floor(MAC_WORK_KEEP * 0.75));
@@ -65,8 +91,8 @@ export function createMacWork(options: { file?: string; now?: () => number } = {
         console.warn(`mac work: could not save (${(error as NodeJS.ErrnoException).code ?? "unknown"})`);
       }
     },
-    lastDay(): MacWorkDay | null {
-      const rows = entries.filter((row) => now() - row.at < DAY_MS);
+    lastDay(computers?: ReadonlySet<string>): MacWorkDay | null {
+      const rows = entries.filter((row) => now() - row.at < DAY_MS && (!computers || !row.computer || computers.has(row.computer)));
       if (!rows.length) return null;
       const none = (): MacWorkCounts => ({ commands: 0, long: 0, sent_to_cloud: 0, ran_on_mac_anyway: 0 });
       const day: MacWorkDay = { ...none(), long_programs: {}, by_dog: {} };

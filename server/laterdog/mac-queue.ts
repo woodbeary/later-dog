@@ -1,5 +1,6 @@
 import { redactSecretsInText } from "../../shared/redact.ts";
 import type { SharedComputerOperation } from "../shared-computers.ts";
+import { runsElsewhere } from "./mac-portable.ts";
 import { macProgram, type MacWorkEntry } from "./mac-work.ts";
 
 export const MAC_IN_FLIGHT = 6;
@@ -16,16 +17,11 @@ export const MAC_PORTABLE_REPEAT_MS = 15 * 60_000;
 export const MAC_RECONNECT_WAIT_MS = 90_000;
 export const MAC_AWAY_WAIT_MS = 25_000;
 export const MAC_RECENTLY_SEEN_MS = 10 * 60_000;
-export const MAC_BUSY_LOAD = 2;
-export const MAC_BUSY_LONG = 3;
-export const MAC_BUSY_SEEN_MS = 5 * 60_000;
-export const MAC_BUSY_NOTICE_MS = 15 * 60_000;
-export const MAC_LOAD_FRESH_MS = 2 * 60_000;
 
 export type MacCommandKind = "light" | "heavy" | "portable";
 
 const HEAVY = [
-  /\b(?:pnpm|npm|yarn|bun|npx)\s+(?:run\s+|-[\w-]+\s+\S+\s+)*(?:test|gate|verify|check|typecheck|lint|build|install|i|ci|e2e|bundle|dist|package|release|bench|train)\b/,
+  /\b(?:pnpm|npm|yarn|bun|npx)\s+(?:run\s+|-[\w-]+\s+\S+\s+)*(?:test|gate|verify|check|typecheck|lint|build|install|i|ci|e2e|bundle|dist|package|release|bench)\b/,
   /\b(?:vitest|jest|tsc|eslint|playwright|mocha|pytest)\b/,
   /\bnode\s+--test\b/,
   /\bcargo\s+(?:build|test|check|clippy)\b/,
@@ -45,23 +41,9 @@ const HEAVY = [
   /(?:^|[;&|(]\s*)["']?(?:[^\s"';&|]*\/)?(?:blender|ffmpeg)["']?(?=\s|$)/im,
 ];
 
-const NEEDS_MAC = [
-  /\bxcodebuild\b/, /\bxcrun\b/, /\bsimctl\b/, /\beas\b/, /\bexpo\s+(?:run:ios|prebuild|export)\b/, /\bpod\b/, /\bfastlane\b/,
-  /\bnotarytool\b/, /\bcodesign\b/, /\belectron-builder\b/, /\bswift\b/, /\bosascript\b/, /\bopen\s+-a\b/, /\.app\b/,
-  /\bios\b/i, /\bmacos\b/i, /\bdarwin\b/i, /\bmac\b/i, /\bdmg\b/i, /\bimessage\b/i, /\bkeychain\b/i, /\bsecurity\s+find-/,
-  /\basc\s/, /\bplutil\b/, /\bdefaults\s+(?:read|write)\b/,
-];
-
-const RENDERER_APP = /[^\s"';&|]*\.app\/Contents\/MacOS\/(?=(?:blender|ffmpeg)\b)/gi;
-
-function needsMac(command: string): boolean {
-  const rest = command.replace(RENDERER_APP, "");
-  return NEEDS_MAC.some((pattern) => pattern.test(rest));
-}
-
 export function macCommandKind(command: string): MacCommandKind {
-  if (!HEAVY.some((pattern) => pattern.test(command))) return "light";
-  return needsMac(command) ? "heavy" : "portable";
+  if (runsElsewhere(command)) return "portable";
+  return HEAVY.some((pattern) => pattern.test(command)) ? "heavy" : "light";
 }
 
 export interface MacAsker {
@@ -97,8 +79,6 @@ interface MacLine {
   heavyWake: Set<() => void>;
   freedAt: number;
   finished: number[];
-  load?: { perCore: number; at: number };
-  long: Map<string, number>;
 }
 
 export interface MacQueueView {
@@ -119,12 +99,8 @@ export function macQueueResult(report: Record<string, unknown>): unknown {
   return { content: [{ type: "text", text: JSON.stringify(report) }], isError: true };
 }
 
-export function busyNote(why: string): string {
-  return `Not run on the Mac: it is busy, ${why}. Run this on your own cloud computer (run_on_computer) and leave the Mac for what only it can do. If it needs this Mac (its apps, files or sign-ins), or you have no computer of your own, send the same command again and it runs here.`;
-}
-
 export function portableNote(): string {
-  return "Not run on the Mac: this looks like a build, test, render or release that does not need macOS, so it runs on your own cloud computer (run_on_computer) by default, which keeps the person's Mac free for what only it can do. A key your computer lacks may be saved in the vault (vault_secret list). If you have no computer of your own, or this step really needs this Mac (Xcode, simulators, its graphics chip, signing, the person's apps, files or sign-ins), send the same command again and it runs here.";
+  return "Not run on the Mac: this looks like a build, test, install, render or video conversion that does not need macOS, so it runs on your own cloud computer (run_on_computer) by default, which keeps the person's Mac free for what only it can do. If you have no computer of your own, or this step really needs this Mac (its files, apps, sign-ins, graphics chip or signing), send the same command again and it runs here.";
 }
 
 function shortCommand(command: string): string {
@@ -167,13 +143,12 @@ export function createMacQueue(options: MacQueueOptions = {}) {
   const record = options.record ?? (() => {});
   const lines = new Map<string, MacLine>();
   const sentAway = new Map<string, number>();
-  const busyTold = new Map<string, number>();
   let lastServed = "";
 
   const lineFor = (computer: string): MacLine => {
     let line = lines.get(computer);
     if (!line) {
-      line = { running: new Map(), waiting: new Map(), order: [], heavy: new Map(), line: [], heavyWake: new Set(), freedAt: 0, finished: [], long: new Map() };
+      line = { running: new Map(), waiting: new Map(), order: [], heavy: new Map(), line: [], heavyWake: new Set(), freedAt: 0, finished: [] };
       lines.set(computer, line);
     }
     return line;
@@ -302,10 +277,7 @@ export function createMacQueue(options: MacQueueOptions = {}) {
         holder.peek!(operation).catch(() => null),
         new Promise<null>((resolve) => { const timer = setTimeout(() => resolve(null), PEEK_WAIT_MS); timer.unref?.(); }),
       ]);
-      if (reportOf(result)?.running === false) {
-        line.long.delete(holder.commandId!);
-        releaseHeavy(line, holder.key);
-      }
+      if (reportOf(result)?.running === false) releaseHeavy(line, holder.key);
     }));
   };
 
@@ -348,30 +320,16 @@ export function createMacQueue(options: MacQueueOptions = {}) {
     return heavyBusyReport(line, asker.chat);
   };
 
-  const observe = (computer: string, operation: SharedComputerOperation, report: MacReport | null) => {
-    const line = lineFor(computer);
-    if (typeof report?.load_per_core === "number") line.load = { perCore: report.load_per_core, at: now() };
-    const commandId = operation.action === "run_command" ? report?.command_id : operation.command_id;
-    if (typeof commandId !== "string") return;
+  const observe = (computer: string, operation: SharedComputerOperation, result: unknown) => {
+    const line = lines.get(computer);
+    if (!line || !operation.command_id) return;
+    const report = reportOf(result);
     const ended = operation.action === "command_stop" || report?.running === false;
-    if (ended) line.long.delete(commandId);
-    else if (report?.running === true) line.long.set(commandId, now());
     for (const holder of Array.from(line.heavy.values())) {
-      if (holder.commandId !== commandId) continue;
+      if (holder.commandId !== operation.command_id) continue;
       holder.seen = now();
       if (ended) releaseHeavy(line, holder.key);
     }
-  };
-
-  const busyReason = (computer: string): string | null => {
-    const line = lines.get(computer);
-    if (!line) return null;
-    const at = now();
-    for (const [id, seen] of line.long) if (at - seen >= MAC_BUSY_SEEN_MS) line.long.delete(id);
-    if (line.load && at - line.load.at < MAC_LOAD_FRESH_MS && line.load.perCore >= MAC_BUSY_LOAD) {
-      return `with about ${Math.round(line.load.perCore)} times more work than its processor can do at once`;
-    }
-    return line.long.size >= MAC_BUSY_LONG ? `with ${line.long.size} long commands already running on it` : null;
   };
 
   return {
@@ -383,27 +341,21 @@ export function createMacQueue(options: MacQueueOptions = {}) {
         const kind = macCommandKind(operation.command);
         const written = operation.shown?.command ?? operation.command;
         const program = macProgram(written);
+        const on = operation.computer_id ? { computer: operation.computer_id } : {};
         let anyway = false;
-        if (redirectPortable) {
+        if (redirectPortable && kind === "portable" && !operation.shown) {
           const key = `${asker.chat}\n${operation.cwd ?? ""}\n${written.trim()}`;
           const at = now();
           for (const [old, when] of sentAway) if (at - when > MAC_PORTABLE_REPEAT_MS) sentAway.delete(old);
           anyway = sentAway.has(key);
-          const told = busyTold.get(asker.chat);
-          const busy = anyway || needsMac(operation.command) || (told !== undefined && at - told < MAC_BUSY_NOTICE_MS)
-            ? null
-            : busyReason(computer);
-          if (!anyway && (busy !== null || kind === "portable")) {
+          if (!anyway) {
             sentAway.set(key, at);
-            if (busy !== null) busyTold.set(asker.chat, at);
-            log(busy !== null
-              ? `mac queue: told ${asker.dog} the Mac is busy and to use its own computer`
-              : `mac queue: sent ${asker.dog}'s build or test to its own computer instead of the Mac`);
-            record({ dog: asker.dog, program, sentAway: busy !== null ? "mac-busy" : "build-or-test" });
-            return macQueueResult({ ran: false, needs_mac: false, note: busy !== null ? busyNote(busy) : portableNote() });
+            log(`mac queue: sent ${asker.dog}'s build or test to its own computer instead of the Mac`);
+            record({ dog: asker.dog, program, ...on, sentAway: true });
+            return macQueueResult({ ran: false, needs_mac: false, note: portableNote() });
           }
         }
-        ran = { dog: asker.dog, program, ...(kind !== "light" ? { long: true } : {}), ...(anyway ? { anyway } : {}) };
+        ran = { dog: asker.dog, program, ...on, ...(kind !== "light" ? { long: true } : {}), ...(anyway ? { anyway } : {}) };
         if (kind !== "light") {
           const claimed = await heavySlot(computer, asker, written, peek);
           if (typeof claimed !== "string") return macQueueResult(claimed);
@@ -424,10 +376,9 @@ export function createMacQueue(options: MacQueueOptions = {}) {
           if (holder && report?.running === true && typeof report.command_id === "string") holder.commandId = report.command_id;
           else releaseHeavy(line, heavyKey);
         }
-        observe(computer, operation, report);
+        observe(computer, operation, result);
         if (ran && typeof report?.command_id === "string") {
-          const load = lineFor(computer).load;
-          record({ ...ran, ...(report.running === true ? { long: true } : {}), ...(typeof report.load_per_core === "number" && load ? { load: load.perCore } : {}) });
+          record({ ...ran, ...(report.running === true ? { long: true } : {}), ...(typeof report.load_per_core === "number" ? { load: report.load_per_core } : {}) });
         }
         return result;
       } catch (error) {

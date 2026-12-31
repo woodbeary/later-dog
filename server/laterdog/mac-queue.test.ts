@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { SharedComputerOperation } from "../shared-computers.ts";
-import { createMacQueue, macCommandKind, macReconnectWaitMs, MAC_AWAY_WAIT_MS, MAC_BUSY_NOTICE_MS, MAC_BUSY_SEEN_MS, MAC_LOAD_FRESH_MS, MAC_PEEK_AFTER_MS, MAC_RECONNECT_WAIT_MS } from "./mac-queue.ts";
+import { createMacQueue, macCommandKind, macReconnectWaitMs, MAC_AWAY_WAIT_MS, MAC_PEEK_AFTER_MS, MAC_RECONNECT_WAIT_MS } from "./mac-queue.ts";
 import type { MacWorkEntry } from "./mac-work.ts";
 
 const MAC = "5b0f2c4e-7d1a-4e3b-9c8d-2a1b3c4d5e6f";
@@ -27,8 +27,70 @@ describe("which Mac commands need the Mac", () => {
     expect(macCommandKind("git status && git log -1")).toBe("light");
     expect(macCommandKind("echo 'make sure it works'")).toBe("light");
     expect(macCommandKind("cd repo && make")).toBe("portable");
-    expect(macCommandKind("cd ~/code/dog && pnpm train 12")).toBe("portable");
     expect(macCommandKind("/Applications/Xcode.app/Contents/Developer/usr/bin/xcodebuild build")).toBe("heavy");
+  });
+
+  it("sends away only work it can positively name as movable", () => {
+    for (const command of [
+      "pnpm install --frozen-lockfile && pnpm build 2>&1 | tail -20",
+      "python3 -m pytest -q",
+      "source ~/.nvm/nvm.sh && nvm use && npm ci",
+      "CI=1 cargo test",
+      "git status && pnpm run test:unit -- --reporter=dot",
+      "ffmpeg -i in.mov -vf scale=1280:-2 out.mp4",
+      "echo starting && pnpm test",
+      "echo starting > /dev/null && echo oops >&2 && pnpm test < input.txt > out.log 2>&1",
+      "blender -b shot.blend -P render_frames.py",
+    ]) expect(macCommandKind(command), command).toBe("portable");
+    for (const command of [
+      'git commit -m "fix vitest flake"',
+      'grep -r "pnpm test" ~/code',
+      "cat jest.config.js",
+      "ls node_modules/.bin/tsc",
+      "pnpm train 12",
+      "pnpm gate --remote",
+      "pnpm release when-quiet",
+      "pnpm build && git push",
+      "pnpm test && gh pr create",
+      "pnpm build && open dist/index.html",
+      "pnpm test && ./deploy.sh",
+      "GH_TOKEN=abc pnpm test",
+      "export NPM_TOKEN=abc && pnpm install",
+      "npm install -g eas-cli",
+      "pnpm add left-pad",
+      "ffmpeg -f avfoundation -i 1 out.mp4",
+      "ffmpeg -i in.mov -c:v h264_videotoolbox out.mp4",
+      "ffmpeg -i in.mov",
+      "blender --version",
+      "echo $(pnpm test)",
+      'bash -c "pnpm test"',
+      "python3 - <<'EOF'\nimport os\nos.system('pnpm test')\nEOF",
+      "E2E_URL=http://localhost:3000 npx playwright test",
+      "npx playwright test --headed",
+      "docker build --push .",
+      "pnpm build | pbcopy",
+      "pnpm test; security find-identity",
+      "eslint --fix src",
+      "pnpm lint --fix",
+      "npx vitest run -u",
+      "jest --watch",
+      "pnpm build:desktop",
+      "pnpm build:publish",
+      "pnpm run check:sign-in",
+      "cd ~/code/phone/ios && pnpm test",
+      "pnpm test | xargs rm",
+      "for f in *.mov; do ffmpeg -i $f $f.mp4; done",
+      "find . -name '*.mov' -exec ffmpeg -i {} out.mp4 ;",
+      "npm ci --//registry.npmjs.org/:_authToken=abc",
+      "pnpm test --token abc",
+      "pnpm install --otp=123456",
+      "docker build --secret id=npm,src=.npmrc .",
+      "ffmpeg -i in.mp4 -f flv rtmp://live.example/app/streamkey",
+      "echo alias >> ~/.zshrc && pnpm test",
+      "printf x > config.json && pnpm build",
+      "> notes.txt && pnpm test",
+      "pnpm test $'\\'' && open x #'",
+    ]) expect(macCommandKind(command), command).not.toBe("portable");
   });
 
   it("counts renders as long work by the program run, not by a mention", () => {
@@ -166,50 +228,19 @@ describe("the Mac queue", () => {
     expect(MAC_RECONNECT_WAIT_MS).toBeGreaterThan(60_000);
   });
 
-  it("tells a chat once that a loaded Mac is busy, and runs what needs the Mac or is sent again", async () => {
-    let clock = 9_000_000;
+  it("never sends away a command it cannot name as movable work, however busy the Mac is", async () => {
     const records: Omit<MacWorkEntry, "at">[] = [];
-    const queue = createMacQueue({ log: quiet, now: () => clock, record: (entry) => records.push(entry) });
+    const queue = createMacQueue({ log: quiet, record: (entry) => records.push(entry) });
     let id = 0;
-    const send = async () => report({ running: false, command_id: `b${++id}`, load_per_core: 3.2 });
-    const ask = (chat: string, command: string) => queue.run({ chat, dog: "Desk" }, op({ command }), send);
-    expect(read(await ask("a", "grep -r x ~/code"))).toMatchObject({ load_per_core: 3.2 });
-    const told = read(await ask("a", "python3 crunch.py"));
-    expect(told).toMatchObject({ ran: false, needs_mac: false });
-    expect(String(told.note)).toContain("about 3 times more work");
-    expect(read(await ask("a", "python3 crunch.py"))).toMatchObject({ running: false });
-    expect(read(await ask("a", "python3 other.py"))).toMatchObject({ running: false });
-    expect(read(await ask("b", "osascript -e 'beep'"))).toMatchObject({ running: false });
-    clock += MAC_LOAD_FRESH_MS;
-    expect(read(await ask("c", "python3 later.py"))).toMatchObject({ running: false });
-    clock += MAC_BUSY_NOTICE_MS;
-    await ask("a", "ls");
-    expect(read(await ask("a", "python3 again.py"))).toMatchObject({ ran: false });
-    expect(records.filter((entry) => entry.sentAway === "mac-busy").map((entry) => entry.program)).toEqual(["python3", "python3"]);
-    expect(records.filter((entry) => entry.anyway)).toEqual([expect.objectContaining({ program: "python3", load: 3.2 })]);
-  });
-
-  it("calls a Mac busy when several commands are still running on it, until they end or go unseen", async () => {
-    let clock = 3_000_000;
-    const records: Omit<MacWorkEntry, "at">[] = [];
-    const queue = createMacQueue({ log: quiet, now: () => clock, record: (entry) => records.push(entry) });
-    for (const id of ["r1", "r2", "r3"]) {
-      await queue.run({ chat: id, dog: "Speed" }, op({ command: `./scan-${id}.sh` }), async () => report({ running: true, command_id: id }));
+    const send = async () => report({ running: true, command_id: `b${++id}`, load_per_core: 9 });
+    const ask = async (command: string, extra: Partial<SharedComputerOperation> = {}) => read(await queue.run({ chat: "a", dog: "Desk" }, op({ command, ...extra }), send));
+    for (const command of ["du -sh ~", "du -sh ~/Library", "find ~ -name x"]) await ask(command);
+    for (const command of ["git push origin main", "gh pr create", "security find-generic-password -s x", "open report.pdf", "say done", "pbpaste", "ssh host uptime", "python3 sync.py"]) {
+      expect(await ask(command), command).toMatchObject({ running: true });
     }
-    expect(records).toEqual([1, 2, 3].map((n) => ({ dog: "Speed", program: `scan-r${n}.sh`, long: true })));
-    const told = read(await queue.run({ chat: "d", dog: "Desk" }, op({ command: "du -sh ~" }), async () => report({ running: false, command_id: "r4" })));
-    expect(String(told.note)).toContain("3 long commands already running");
-    await queue.run({ chat: "r1", dog: "Speed" }, op({ action: "command_output", command_id: "r1" }), async () => report({ running: false, command_id: "r1" }));
-    expect(read(await queue.run({ chat: "e", dog: "Desk" }, op({ command: "du -sh ~" }), async () => report({ running: false, command_id: "r5" })))).toMatchObject({ running: false });
-    await queue.run({ chat: "r1", dog: "Speed" }, op({ command: "./scan-more.sh" }), async () => report({ running: true, command_id: "r6" }));
-    clock += MAC_BUSY_SEEN_MS;
-    expect(read(await queue.run({ chat: "f", dog: "Desk" }, op({ command: "du -sh ~" }), async () => report({ running: false, command_id: "r7" })))).toMatchObject({ running: false });
+    expect(await ask("pnpm test", { shown: { command: "pnpm test", notes: [] } })).toMatchObject({ running: true });
+    expect(records.filter((entry) => entry.sentAway)).toEqual([]);
+    expect(records.at(-1)).toMatchObject({ program: "pnpm", load: 9, computer: MAC });
   });
 
-  it("never calls a Mac busy when it is the only computer", async () => {
-    const queue = createMacQueue({ log: quiet, redirectPortable: false });
-    const send = async () => report({ running: false, command_id: "x", load_per_core: 9 });
-    await queue.run({ chat: "a", dog: "A" }, op({ command: "ls" }), send);
-    expect(read(await queue.run({ chat: "a", dog: "A" }, op({ command: "python3 x.py" }), send))).toMatchObject({ running: false });
-  });
 });

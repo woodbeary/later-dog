@@ -2039,7 +2039,7 @@ async function macListing(capability: InternalCapability): Promise<Record<string
   }
   const computers = sharedComputers.list(principal);
   const offline = CLOUD_HOME && principal && computers.length === 0 ? sharedComputers.known(principal).filter((computer) => !computer.online) : [];
-  const day = macWork.lastDay();
+  const day = macWork.lastDay(new Set([...computers, ...sharedComputers.known(principal)].map((computer) => computer.id)));
   const work = day ? { last_24_hours: day } : {};
   if (offline.length) return { computers, offline: offline.map((computer) => ({ name: computer.name, lastSeenAt: new Date(computer.lastSeenAt).toISOString() })), note: macOffline(offline), ...work };
   return withConnectMac({ computers, ...work }, Boolean(CLOUD_HOME) && !macKnown());
