@@ -455,3 +455,25 @@ describe("request_device_approval", () => {
     }
   });
 });
+
+
+describe("stop_all", () => {
+  it("posts the exact scope and surfaces a refusal without changing it to stop everything", async () => {
+    const calls: Array<{ path: string; body: unknown }> = [];
+    const ctx = context({ client: {
+      api: async () => ({}),
+      apiResponse: async (path, init) => {
+        calls.push({ path, body: JSON.parse(String(init?.body)) });
+        return { ok: false, status: 400, body: { error: "Invalid stop scope." } };
+      },
+    } });
+    for (const args of [{ only: ["Draft", "run-1"] }, { only: [] }, {}]) {
+      expect(await callTool("stop_all", args, ctx)).toEqual({ text: "Invalid stop scope.", isError: true });
+    }
+    expect(calls).toEqual([
+      { path: "/api/internal/stop-all", body: { only: ["Draft", "run-1"] } },
+      { path: "/api/internal/stop-all", body: { only: [] } },
+      { path: "/api/internal/stop-all", body: {} },
+    ]);
+  });
+});

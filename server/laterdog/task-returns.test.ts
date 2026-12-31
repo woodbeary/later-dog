@@ -173,6 +173,18 @@ it("says a task stopped without a reply only after it has been quiet a while, an
   expect(h.resumed).toHaveLength(1);
 });
 
+it("drops only selected task returns and still delivers the unnamed task's result", async () => {
+  const h = home();
+  await startTasks(h.starter, dog, "lead", startTasksInput.parse({ tasks: [{ title: "draft", instruction: "a" }, { title: "report", instruction: "b" }] }), 1_000, h.returns);
+  expect(h.returns.stopFrom("dog-olive", "lead", ["task-draft"])).toBe(1);
+  expect(h.returns.list().find((record) => record.threadId === "task-draft")?.state).toBe("dropped");
+  expect(h.returns.list().find((record) => record.threadId === "task-report")?.state).toBe("running");
+  await h.finish("task-report", "The report is ready.");
+  expect(h.resumed).toHaveLength(1);
+  expect(h.resumed[0]!.text).toContain("The report is ready.");
+  expect(h.resumed[0]!.text).not.toContain('"title":"draft"');
+});
+
 it("drops a task that could not start, so nothing waits on it", async () => {
   const h = home();
   const failing: TaskStarter = { open: h.starter.open, run: async () => { throw new Error("no room"); } };

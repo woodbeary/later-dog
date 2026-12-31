@@ -29,3 +29,17 @@ describe("waiting for a cloud computer run", () => {
     expect(run).toContain("Run a server in the foreground, not through a command that starts it and returns, with wait_minutes 1.");
   });
 });
+
+
+describe("stopping only named work", () => {
+  it("offers an optional nonempty list of exact names and does not treat wait as cancellation", async () => {
+    const { availableTools } = await import("./agents-catalog.ts");
+    const stop = availableTools({} as never).find((tool) => tool.name === "stop_all")!;
+    expect(stop.description).toContain("case-insensitive exact");
+    expect(stop.description).toContain('"hold on" or "wait"');
+    expect(stop.inputSchema).toMatchObject({ type: "object", additionalProperties: false, properties: {
+      only: { type: "array", minItems: 1, maxItems: 100, items: { type: "string", minLength: 1, maxLength: 400 } },
+    } });
+    expect(stop.inputSchema.required ?? []).not.toContain("only");
+  });
+});

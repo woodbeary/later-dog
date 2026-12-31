@@ -15608,14 +15608,23 @@ INTERNAL_ROUTES.push(createDogTaskRoute({
 const swarms = installSwarm({ turnHold: swarmTurnHold, report: (botId, threadId, start) => journaledWake({ source: "helper-report", botId, threadId, trigger: "helpers", rule: "final-report" }, start), dataDir: DATA_DIR, store, machineSizes, threadStarters, accountBattery, batteryAccounts, openerFrom, startTurn, threadBusy, helping: helpersAtWork, waiting: accountWait, stopped: stoppedByPerson, markInternalTurn, unattended: isUnattended, capabilityActive: (capability) => internalCapabilityIsActive(capability as InternalCapability), dogThreadLimit: () => maxConcurrentBotThreads(cfg), changed: announceHelpersChanged, held: safeMode.holds, cut: () => companyShutdown || providerFleetReloading });
 const helpersOutsideSwarms = helpersWorkingIn;
 helpersWorkingIn = (threadId) => helpersOutsideSwarms(threadId) + swarms.runningFrom(threadId);
+const sentWorkToStop = (threadId: string) => [...new Map([
+  ...roomHandoffs.outstandingDirect(threadId), ...roomHandoffs.sentStillOpen(threadId),
+].map((node) => [node.id, node] as const)).values()];
 const childStop: ChildStopHost = {
-  stopSwarms: (botId, threadId) => { taskReturns.stopFrom(botId, threadId); return swarms.stopFrom(botId, threadId); },
+  swarms: (botId, threadId) => swarms.book.open().filter((record) => record.botId === botId && record.parentThreadId === threadId)
+    .map((record) => ({ id: record.id, goal: record.goal, threads: record.parts.flatMap((part) => part.threadId ? [part.threadId] : []) })),
+  jobs: (threadId) => computerJobs.live(threadId).map((job) => job.id),
+  teammates: (threadId) => sentWorkToStop(threadId).map((node) => ({ id: node.id, name: store.bot(node.botId)?.name ?? "A teammate", running: node.status !== "queued" })),
+  stopTaskReturns: (botId, threadId, only) => { taskReturns.stopFrom(botId, threadId, only); },
+  stopSwarms: (botId, threadId, only) => swarms.stopFrom(botId, threadId, only),
   childTasks: (botId, threadId) => store.tasks(botId)
     .filter((task) => !task.archivedAt && task.openedBy?.kind === "work" && task.openedBy.botId === botId && task.openedBy.threadId === threadId)
-    .map((task) => ({ threadId: task.threadId, title: task.title, busy: threadBusy(botId, task.threadId), waiting: accountWait(task.threadId), personWrote: personWroteIn(store.messagesTail(task.threadId, 200).messages) })),
+    .map((task) => ({ threadId: task.threadId, title: task.title, busy: threadBusy(botId, task.threadId), waiting: accountWait(task.threadId), swarmPart: Boolean(swarms.book.partOf(task.threadId)), personWrote: personWroteIn(store.messagesTail(task.threadId, 200).messages) })),
   stopTurn: (botId, threadId) => stopThreadTurn(botId, threadId, "person").finally(() => limitHold.release(threadId)),
   stopJobs,
-  stopTeammates: (threadId, byName) => roomHandoffs.outstandingDirect(threadId).map((node) => {
+  stopTeammates: (threadId, byName, only) => sentWorkToStop(threadId)
+    .filter((node) => only === undefined || only.includes(node.id)).map((node) => {
     const running = node.status !== "queued";
     roomHandoffs.cancelTree(node, `${byName} stopped this before it finished.`, "cancelled", "interrupted");
     return { name: store.bot(node.botId)?.name ?? "A teammate", running };
@@ -15630,7 +15639,7 @@ function stopForPerson(threadId: string): Promise<StopReport | undefined> {
 }
 INTERNAL_ROUTES.push(createStopAllRoute({
   active: (capability) => internalCapabilityIsActive(capability as InternalCapability),
-  stop: (dog, threadId) => stopChildren(childStop, dog, threadId, "dog"),
+  stop: (dog, threadId, only) => stopChildren(childStop, dog, threadId, "dog", only),
 }));
 INTERNAL_ROUTES.push(installPackTable({ dataDir: DATA_DIR, store, enabled: () => taskTableEnabled(cfg), active: (capability) => internalCapabilityIsActive(capability as InternalCapability), guestDriven: cloudGuestDriven }).route);
 INTERNAL_ROUTES.push(installCodeMap({ dataDir: DATA_DIR, enabled: () => codeMapEnabled(cfg), active: (capability) => internalCapabilityIsActive(capability as InternalCapability), guestDriven: cloudGuestDriven,

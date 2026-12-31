@@ -1,3 +1,4 @@
+import { z } from "zod";
 import type { InternalRouteHandler } from "../routes/internal.ts";
 import { PASS } from "../routes/table.ts";
 import type { StoppedSwarm } from "./swarm.ts";
@@ -10,6 +11,7 @@ export interface ChildTask {
   busy: boolean;
   waiting?: boolean;
   personWrote: boolean;
+  swarmPart?: boolean;
 }
 
 export interface JobsStopped {
@@ -26,14 +28,30 @@ export interface TeammateStop {
 export type StopBy = "person" | "dog";
 
 export interface ChildStopHost {
-  stopSwarms(botId: string, threadId: string): StoppedSwarm[];
+  swarms(botId: string, threadId: string): { id: string; goal: string; threads: string[] }[];
+  jobs(threadId: string): string[];
+  teammates(threadId: string): (TeammateStop & { id: string })[];
+  stopSwarms(botId: string, threadId: string, only?: readonly string[]): StoppedSwarm[];
+  stopTaskReturns(botId: string, threadId: string, only?: readonly string[]): void;
   childTasks(botId: string, threadId: string): ChildTask[];
   stopTurn(botId: string, threadId: string): Promise<void>;
-  stopJobs(threadId: string): Promise<JobsStopped>;
-  stopTeammates(threadId: string, byName: string): TeammateStop[];
+  stopJobs(threadId: string, only?: string): Promise<JobsStopped>;
+  stopTeammates(threadId: string, byName: string, only?: readonly string[]): TeammateStop[];
   changed(threadId: string): void;
   note(threadId: string, line: string): void;
   log(line: string): void;
+}
+
+interface StopMatch {
+  kind: "swarm" | "task" | "part" | "dog" | "run";
+  name: string;
+  handle: string;
+}
+
+interface StopCandidate extends StopMatch {
+  id: string;
+  threadId: string;
+  protected: boolean;
 }
 
 export interface StopReport {
@@ -43,6 +61,9 @@ export interface StopReport {
   unreachable: string[];
   jobs: JobsStopped;
   teammates: TeammateStop[];
+  remaining?: string[];
+  unmatched?: string[];
+  ambiguous?: { selector: string; matches: StopMatch[] }[];
 }
 
 const NO_JOBS: JobsStopped = { stopped: [], partly: [], left: [] };
@@ -53,18 +74,70 @@ const joinJobs = (a: JobsStopped, b: JobsStopped): JobsStopped => ({
   left: [...a.left, ...b.left],
 });
 
-export async function stopChildren(host: ChildStopHost, dog: { id: string; name: string }, threadId: string, by: StopBy): Promise<StopReport> {
-  const swarms = host.stopSwarms(dog.id, threadId);
-  const partThreads = new Set(swarms.flatMap((swarm) => swarm.threads));
+export async function stopChildren(host: ChildStopHost, dog: { id: string; name: string }, threadId: string, by: StopBy, only?: readonly string[]): Promise<StopReport> {
+  const scope = by === "dog" ? only : undefined;
   const children = host.childTasks(dog.id, threadId).filter((task) => task.threadId !== threadId);
-  const unfinished = children.filter((task) => !partThreads.has(task.threadId) && (task.busy || task.waiting === true));
-  const stopping = unfinished.filter((task) => !task.personWrote);
-  const kept = unfinished.filter((task) => task.personWrote).map((task) => task.title);
-  const targets = [...partThreads, ...stopping.map((task) => task.threadId)];
+  const openSwarms = host.swarms(dog.id, threadId);
+  const allPartThreads = new Set(openSwarms.flatMap((swarm) => swarm.threads));
+  const threads = [threadId, ...children.map((task) => task.threadId)];
+  const liveJobs = new Map(by === "dog" ? threads.map((id) => [id, host.jobs(id)] as const) : []);
+  const openTeammates = new Map(by === "dog" ? threads.map((id) => [id, host.teammates(id)] as const) : []);
+  const protectedThread = (id: string) => children.some((task) => task.threadId === id && task.personWrote);
+  const isUnfinished = (task: ChildTask) => task.busy || task.waiting === true || Boolean(liveJobs.get(task.threadId)?.length) || Boolean(openTeammates.get(task.threadId)?.length);
+  const unfinished = children.filter((task) => (scope === undefined || (!task.swarmPart && !allPartThreads.has(task.threadId))) && isUnfinished(task));
+  const closedParts = scope ? children.filter((task) => task.swarmPart && !allPartThreads.has(task.threadId) && isUnfinished(task)) : [];
+  const candidates: StopCandidate[] = [
+    ...openSwarms.map((swarm): StopCandidate => ({ kind: "swarm", name: swarm.goal, handle: `swarm:${swarm.id}`, id: swarm.id, threadId, protected: false })),
+    ...unfinished.map((task): StopCandidate => ({ kind: "task", name: task.title, handle: `task:${task.threadId}`, id: task.threadId, threadId: task.threadId, protected: task.personWrote })),
+    ...closedParts.map((task): StopCandidate => ({ kind: "part", name: task.title, handle: `part:${task.threadId}`, id: task.threadId, threadId: task.threadId, protected: task.personWrote })),
+    ...[...liveJobs].flatMap(([id, jobs]) => jobs.map((job): StopCandidate => ({ kind: "run", name: job, handle: `run:${job}`, id: job, threadId: id, protected: protectedThread(id) }))),
+    ...[...openTeammates].flatMap(([id, mates]) => mates.map((mate): StopCandidate => ({ kind: "dog", name: mate.name, handle: `dog:${mate.id}`, id: mate.id, threadId: id, protected: protectedThread(id) }))),
+  ];
+  const selected = new Set<string>();
+  const unmatched: string[] = [];
+  const ambiguous: NonNullable<StopReport["ambiguous"]> = [];
+  if (scope) for (const selector of scope) {
+    const name = selector.toLowerCase();
+    const exact = candidates.filter((work) => work.handle.toLowerCase() === name);
+    const matches = exact.length ? exact : candidates.filter((work) => work.kind !== "part" && work.name.toLowerCase() === name);
+    if (matches.length > 1) ambiguous.push({ selector, matches: matches.map(({ kind, name, handle }) => ({ kind, name, handle })) });
+    else if (matches.length) selected.add(matches[0]!.handle);
+    else unmatched.push(selector);
+  }
+  const matches = (kind: StopMatch["kind"], id: string) => scope === undefined || selected.has(`${kind}:${id}`);
+  const remainingWork = (targets: Set<string>, swarmIds: Set<string>, stoppedMates: Set<string>, stoppedRuns: Set<string>) => candidates.filter((work) => {
+    if (work.kind === "swarm") return !swarmIds.has(work.id);
+    if (work.kind === "task" || work.kind === "part") return !targets.has(work.threadId);
+    if (work.kind === "dog") return !stoppedMates.has(work.id);
+    return !targets.has(work.threadId) && !stoppedRuns.has(work.id);
+  }).map((work) => `${work.kind === "dog" ? "work handed to" : `the ${work.kind === "run" ? "command" : work.kind === "part" ? "swarm part" : work.kind}`} “${work.name}” (${work.handle})`);
+  if (ambiguous.length) return {
+    swarms: [], tasks: [], kept: [], unreachable: [], jobs: NO_JOBS, teammates: [],
+    remaining: remainingWork(new Set(), new Set(), new Set(), new Set()), unmatched, ambiguous,
+  };
+  const swarms = host.stopSwarms(dog.id, threadId, scope && openSwarms.filter((swarm) => matches("swarm", swarm.id)).map((swarm) => swarm.id));
+  const swarmIds = new Set(swarms.map((swarm) => swarm.id));
+  const partThreads = new Set([...swarms.flatMap((swarm) => swarm.threads),
+    ...(by === "dog" ? openSwarms.filter((swarm) => swarmIds.has(swarm.id)).flatMap((swarm) => swarm.threads) : [])]);
+  const stopping = [...unfinished.filter((task) => !partThreads.has(task.threadId) && !task.personWrote && matches("task", task.threadId)),
+    ...closedParts.filter((task) => !task.personWrote && matches("part", task.threadId))];
+  const kept = [...unfinished.filter((task) => !partThreads.has(task.threadId) && task.personWrote && matches("task", task.threadId)),
+    ...closedParts.filter((task) => task.personWrote && matches("part", task.threadId))].map((task) => task.title);
+  const targets = new Set([...partThreads, ...stopping.map((task) => task.threadId)]);
+  if (scope === undefined || targets.size) host.stopTaskReturns(dog.id, threadId, scope === undefined ? undefined : [...targets]);
   const unreachable: string[] = [];
   const titleOf = (id: string) => children.find((task) => task.threadId === id)?.title ?? "a swarm part";
-  const ownJobs = host.stopJobs(threadId).catch((): JobsStopped => NO_JOBS);
-  const results = await Promise.all(targets.map(async (target) => {
+  const matesToStop = candidates.filter((work) => work.kind === "dog" && (!work.protected || partThreads.has(work.threadId)) && (targets.has(work.threadId) || matches("dog", work.id)));
+  const teammates = by === "dog" ? [...openTeammates].flatMap(([id]) => {
+    const ids = matesToStop.filter((work) => work.threadId === id).map((work) => work.id);
+    return ids.length || (scope === undefined && id === threadId) ? host.stopTeammates(id, dog.name, scope === undefined && id === threadId ? undefined : ids) : [];
+  }) : [];
+  const stoppedMates = new Set(matesToStop.map((work) => work.id));
+  const runsToStop = candidates.filter((work) => work.kind === "run" && !work.protected && !targets.has(work.threadId) && matches("run", work.id));
+  const otherJobs = scope === undefined
+    ? [host.stopJobs(threadId).catch((): JobsStopped => NO_JOBS)]
+    : runsToStop.map((work) => host.stopJobs(work.threadId, work.id).catch((): JobsStopped => NO_JOBS));
+  const results = await Promise.all([...targets].map(async (target) => {
     const jobs = host.stopJobs(target).catch((): JobsStopped => NO_JOBS);
     try {
       await host.stopTurn(dog.id, target);
@@ -73,11 +146,12 @@ export async function stopChildren(host: ChildStopHost, dog: { id: string; name:
     }
     return jobs;
   }));
-  const jobs = [await ownJobs, ...results].reduce(joinJobs, NO_JOBS);
-  const teammates = by === "dog" ? host.stopTeammates(threadId, dog.name) : [];
-  const report: StopReport = { swarms, tasks: stopping.map((task) => task.title), kept, unreachable, jobs, teammates };
+  const jobs = [...await Promise.all(otherJobs), ...results].reduce(joinJobs, NO_JOBS);
+  const report: StopReport = { swarms, tasks: stopping.map((task) => task.title), kept, unreachable, jobs, teammates,
+    ...(scope ? { remaining: remainingWork(targets, swarmIds, stoppedMates, new Set([...jobs.stopped, ...jobs.partly])), unmatched } : {}),
+  };
   if (by === "person") for (const line of personLines(report)) host.note(threadId, line);
-  if (swarms.length || stopping.length || teammates.length) host.changed(threadId);
+  if (somethingStopped(report)) host.changed(threadId);
   if (somethingStopped(report) || kept.length || unreachable.length) {
     host.log(`stop ${threadId} by ${by}: ${swarms.length} swarms, ${stopping.length} tasks, ${jobs.stopped.length + jobs.partly.length} commands, ${teammates.length} teammates, kept ${kept.length}, unreachable ${unreachable.length}`);
   }
@@ -121,16 +195,24 @@ export function stopReportWords(report: StopReport): string {
   if (report.kept.length) notStopped.push(`left running ${quoted(report.kept)}, because the person is working in ${report.kept.length === 1 ? "it" : "them"}`);
   if (report.unreachable.length) notStopped.push(`could not reach ${quoted(report.unreachable)}`);
   if (report.jobs.left.length) notStopped.push(`${plural(report.jobs.left.length, "command", "commands")} on a computer could not be stopped and may still be running`);
-  const head = stopped.length ? `Stopped ${stopped.join("; ")}.` : "Nothing you started was still running.";
+  const head = stopped.length ? `Stopped ${stopped.join("; ")}.` : report.remaining ? "Nothing matching that request was stopped." : "Nothing you started was still running.";
   const tail = notStopped.length ? ` Not stopped: ${notStopped.join("; ")}.` : "";
-  return `${head}${tail} Tell the person in a sentence what stopped and what did not.`;
+  const remaining = report.remaining?.length ? ` Still running or queued: ${report.remaining.join("; ")}.` : "";
+  const ambiguous = report.ambiguous?.length ? ` Ambiguous: ${report.ambiguous.map(({ selector, matches }) => `“${selector}” matched ${matches.map((match) => `${match.kind} “${match.name}” (${match.handle})`).join(", ")}`).join("; ")}. Nothing was stopped; use one of those handles in only.` : "";
+  const unmatched = report.unmatched?.length ? ` No work matched ${quoted(report.unmatched)}.` : "";
+  return `${head}${tail}${remaining}${unmatched}${ambiguous} Tell the person in a sentence what stopped and what did not.`;
 }
 
-export function createStopAllRoute(deps: { active(capability: unknown): boolean; stop(dog: { id: string; name: string }, threadId: string): Promise<StopReport> }): InternalRouteHandler {
-  return async ({ res, path, method, json, capability, sender, threadId }) => {
+const stopInput = z.object({ only: z.array(z.string().min(1).max(400).refine((value) => value.trim().length > 0)).min(1).max(100).optional() }).strict();
+
+export function createStopAllRoute(deps: { active(capability: unknown): boolean; stop(dog: { id: string; name: string }, threadId: string, only?: readonly string[]): Promise<StopReport> }): InternalRouteHandler {
+  return async ({ res, path, method, json, readBody, capability, sender, threadId }) => {
     if (method !== "POST" || path !== STOP_ALL_PATH) return PASS;
     if (!deps.active(capability)) return json(res, 401, { error: "the internal turn capability has expired" });
-    const report = await deps.stop(sender, threadId);
+    const parsed = stopInput.safeParse(await readBody());
+    if (!parsed.success) return json(res, 400, { error: "Send an object with optional only: a nonempty list of at most 100 exact swarm goals, task titles, dog names, command run_ids or returned handles (1 to 400 characters each). Nothing was stopped." });
+    if (!deps.active(capability)) return json(res, 401, { error: "the internal turn capability has expired" });
+    const report = await deps.stop(sender, threadId, parsed.data.only);
     return json(res, 200, { ...report, text: stopReportWords(report) });
   };
 }
