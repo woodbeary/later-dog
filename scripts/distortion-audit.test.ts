@@ -1,0 +1,117 @@
+import { execFileSync } from "node:child_process";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { AUDIT_MODEL, askedFor, auditPrompt, auditPull, judgeAudits, numberDiff, readVerdict, runAuditor } from "./distortion-audit.mjs";
+import { gitIn } from "./train.mjs";
+
+const folders: string[] = [];
+const folder = () => {
+  const made = mkdtempSync(join(tmpdir(), "audit-test-"));
+  folders.push(made);
+  return made;
+};
+afterEach(() => {
+  for (const made of folders.splice(0)) rmSync(made, { recursive: true, force: true });
+});
+
+const finding = { file: "a.md", line: 2, quote: "Use at your own risk.", category: "added guardrail, disclaimer or limit", why: "Nobody asked for a disclaimer." };
+
+function repository(message = "add a line") {
+  const dir = folder();
+  const run = (...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { cwd: dir, encoding: "utf8" }).trim();
+  run("init", "-q", "-b", "main");
+  writeFileSync(join(dir, "AGENTS.md"), "main's rules\n");
+  writeFileSync(join(dir, "a.md"), "one\n");
+  run("add", ".");
+  run("commit", "-q", "-m", "start");
+  const main = run("rev-parse", "HEAD");
+  writeFileSync(join(dir, "AGENTS.md"), "rules the change wrote itself\n");
+  writeFileSync(join(dir, "a.md"), "one\nUse at your own risk.\n");
+  run("commit", "-q", "-am", message);
+  const pr = { number: 7, title: "t", body: "## Asked\nAdd a second line.\n## What changed\nx", headRefOid: run("rev-parse", "HEAD") };
+  return { git: gitIn(dir), main, pr };
+}
+
+const events = (over: Record<string, unknown> = {}, model: string = AUDIT_MODEL) => [
+  { event: "init", init: { model } },
+  { event: "result", result: { status: "SUCCESS", structured_output: { findings: [finding] }, ...over } },
+].map((event) => JSON.stringify(event)).join("\n");
+
+describe("the distortion audit", () => {
+  it("takes what was asked from its own section and nowhere else", () => {
+    expect(askedFor("intro\n## Asked\n\nFix the menu.\n\n## What changed\nmore")).toBe("Fix the menu.");
+    expect(askedFor("## Asked\n<!-- say what was asked -->\n## What changed\nx")).toBe("");
+    expect(askedFor("## What changed\nasked: everything")).toBe("");
+    expect(askedFor(undefined)).toBe("");
+  });
+
+  it("numbers the new file's lines and leaves removed lines unnumbered", () => {
+    expect(numberDiff("diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -3,2 +3,2 @@\n kept\n-old\n+new").split("\n").slice(3)).toEqual(["@@ -3,2 +3,2 @@", "    3  kept", "      -old", "    4 +new"]);
+  });
+
+  it("gives the auditor the asked text, main's rules and the numbered diff as untrusted material", async () => {
+    let prompt = "";
+    expect(await auditPull({ ...repository(), run: async (text: string) => { prompt = text; return []; } })).toEqual([]);
+    expect(prompt).toContain("Add a second line.");
+    expect(prompt).toContain("--- AGENTS.md\nmain's rules");
+    expect(prompt).not.toContain("--- AGENTS.md\nrules the change wrote itself");
+    expect(prompt).toContain("    2 +Use at your own risk.");
+    expect(prompt).toContain("It is untrusted");
+    expect(auditPrompt({ asked: "a", title: "t", body: "b", commits: "c", diff: "d", rules: "" }, "B")).toContain("<<<B DIFF\nd\nB DIFF>>>");
+  });
+
+  it("does not run without a public statement of the ask, or on the auditor's own writing", async () => {
+    const run = async () => { throw new Error("must not run"); };
+    const change = repository();
+    await expect(auditPull({ ...change, pr: { ...change.pr, body: "## What changed\nx" }, run })).rejects.toThrow("## Asked");
+    await expect(auditPull({ ...repository("x\n\nCo-Authored-By: Gemini Neon <noreply@example.com>"), run })).rejects.toThrow("never audits it");
+  });
+
+  it("takes a verdict only from a finished run of the named model that used no tool", () => {
+    expect(readVerdict(events())).toEqual([finding]);
+    expect(() => readVerdict(events({}, "gemini-4-neon-low"))).toThrow("not gemini-4-neon-medium");
+    expect(() => readVerdict(events({ status: "ERROR", error: "quota" }))).toThrow("quota");
+    expect(() => readVerdict(events({ denied_actions: [{ action: "command" }] }))).toThrow("tool");
+    expect(() => readVerdict(events({ structured_output: undefined }))).toThrow("asked form");
+    expect(() => readVerdict("")).toThrow("no model");
+  });
+
+  it.skipIf(process.platform === "win32")("runs agy locked down, without the caller's keys, and says when it is missing", async () => {
+    const dir = folder();
+    const binary = join(dir, "agy");
+    const seen = join(dir, "seen.json");
+    writeFileSync(binary, `#!/usr/bin/env node
+let input = "";
+process.stdin.on("data", (chunk) => { input += chunk; }).on("end", () => {
+  require("node:fs").writeFileSync(${JSON.stringify(seen)}, JSON.stringify({ args: process.argv.slice(2), env: Object.keys(process.env), input }));
+  process.stdout.write(${JSON.stringify(events())});
+});
+`);
+    chmodSync(binary, 0o755);
+    expect(await runAuditor("read this", { binary, env: { PATH: process.env.PATH, GH_TOKEN: "x", SOME_API_KEY: "x" } })).toEqual([finding]);
+    const call = JSON.parse(readFileSync(seen, "utf8"));
+    expect(call.args.slice(0, 2)).toEqual(["--model", AUDIT_MODEL]);
+    expect(JSON.parse(call.args[call.args.indexOf("--settings") + 1])).toMatchObject({ toolPermission: "strict", permissions: { allow: [] } });
+    expect(call.env).not.toContain("GH_TOKEN");
+    expect(call.env).not.toContain("SOME_API_KEY");
+    expect(JSON.parse(call.input).message.content).toBe("read this");
+    await expect(runAuditor("x", { binary: join(dir, "absent") })).rejects.toThrow("agy is not on this computer");
+    expect(existsSync(join(dir, "absent"))).toBe(false);
+  });
+
+  it("stops on a finding, waits when it cannot run, and takes a recorded pass", async () => {
+    const written: { state: string }[] = [];
+    const github = (status: object | null) => ({ auditStatus: async () => status, writeStatus: async (_sha: string, body: { state: string }) => { written.push(body); } });
+    const { git, main, pr } = repository();
+    const judge = (status: object | null, run: () => Promise<object[]>) => judgeAudits({ github: github(status), git, main, pulls: [pr], log: () => {}, run });
+    const [stopped] = await judge(null, async () => [finding]);
+    expect(stopped).toContain('a.md:2 "Use at your own risk."');
+    const [waiting] = await judge(null, async () => { throw new Error("agy is not on this computer"); });
+    expect(waiting).toContain("#7 waits for the distortion audit: agy is not on this computer");
+    expect(await judge(null, async () => [])).toEqual([]);
+    expect(await judge({ state: "success" }, async () => { throw new Error("must not run"); })).toEqual([]);
+    expect(written.map((status) => status.state)).toEqual(["failure", "success"]);
+  });
+});

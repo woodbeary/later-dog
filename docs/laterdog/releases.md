@@ -122,7 +122,7 @@ To find it, list `homes/` in `laterdog-homes-test` and pick the one whose `manif
 
 1. Fetches each pull request's head (`pull/<n>/head`) and checks it is the head GitHub names. Before building anything it
    refuses a head without a `second-look` status of `success` ([The second look](#the-second-look)), and reads it again
-   before it moves main.
+   before it moves main. It then audits each head for changes nobody asked for ([The distortion audit](#the-distortion-audit)).
 2. Builds `claude/train-<time>-<numbers>` from `origin/main` in a worktree under `LATERDOG_BUILD_DIR/trains`, merging
    the heads in order; a conflict stops it and names the pull request.
 3. Typechecks there (`tsc -b`, then the server with a 4 GB heap), pushes the branch and runs `pnpm gate --remote` on
@@ -160,6 +160,20 @@ gh api repos/woodbeary/later-dog/statuses/<head sha> -f state=success -f context
 ```
 
 The train stops a forgotten look. It cannot tell an honest record from a false one.
+
+## The distortion audit
+
+Before building, the train has AGY's `gemini-4-neon-medium` read each pull request's diff, commit messages and
+description against main's `AGENTS.md` and `CLAUDE.md`, and flag what nobody asked for: refusals or held work, morals or
+mission text, license, copyright or terms policing, skipped tools or assets, softened or altered copy, and added
+guardrails, disclaimers or limits. What was asked for, technical error handling, normal safety and the repository's own
+rules are not flagged. A finding stops the merge and shows file, line and quote.
+
+The description needs a `## Asked` section: what was asked, short and fit to publish. Without it, without a signed-in
+`agy`, or when a commit names the auditor's own model family as co-author, the merge waits and says why.
+
+The train runs the audit where it runs. Where `agy` is not signed in, run `pnpm distortion-audit <numbers>` on a computer
+where it is; it records a `distortion-audit` status on the head, which the train takes.
 
 ## The gate's verdict on the commit
 

@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { judgeAudits } from "./distortion-audit.mjs";
 import { gitHub, gitHubToken, judgeStatus, SECOND_LOOK_CONTEXT } from "./gate-status.mjs";
 import { RESULTS_FILE } from "./remote-gate.mjs";
 import { BUILD_DIR_ENV, DEFAULT_BUILD_DIR, preparePackages, wrapped } from "./release.mjs";
@@ -17,7 +18,8 @@ export const TRAIN_REPOSITORY = "woodbeary/later-dog";
 
 export const USAGE = `usage: pnpm train <pull request numbers> [--trailer "Token: value"]...
 
-Refuses a pull request whose head has no ${SECOND_LOOK_CONTEXT} status of success (docs/laterdog/releases.md).
+Refuses a pull request whose head has no ${SECOND_LOOK_CONTEXT} status of success (docs/laterdog/releases.md), or whose
+change holds something nobody asked for by the distortion audit (pnpm distortion-audit).
 Builds the pull requests' heads on top of origin/main in a worktree under ${BUILD_DIR_ENV} (default ${DEFAULT_BUILD_DIR}),
 typechecks it, runs pnpm gate --remote on it, and moves main, then dev and staging, to that exact head only when the gate
 passed it with origin/main unmoved and marked it with a gate status on GitHub.
@@ -103,7 +105,7 @@ export async function land({ git, head, main, log }) {
   return { merge: head, moved };
 }
 
-async function pullRequest(git, github, number) {
+export async function pullRequest(git, github, number) {
   const pr = await github.pull(number);
   if (pr.state !== "OPEN") throw new Error(`#${number} is ${pr.state.toLowerCase()}, not open`);
   if (pr.baseRefName !== "main") throw new Error(`#${number} is for ${pr.baseRefName}, not main`);
@@ -157,6 +159,8 @@ export async function train({ prs, trailers = [], log, github = trainGitHub() })
   const pulls = [];
   for (const number of prs) pulls.push(await pullRequest(git, github, number));
   await refuseUnlooked(github, pulls);
+  const distorted = await judgeAudits({ github, git, main, pulls, log });
+  if (distorted.length) throw new Error(`not merged: ${distorted.join("; ")}`);
   const branch = trainBranch(prs);
   const base = join(process.env[BUILD_DIR_ENV] ?? DEFAULT_BUILD_DIR, "trains");
   const dir = join(base, branch.replace(/\//g, "-"));

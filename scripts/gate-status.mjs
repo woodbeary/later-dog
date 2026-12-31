@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 
 export const GATE_CONTEXT = "gate";
 export const SECOND_LOOK_CONTEXT = "second-look";
+export const AUDIT_CONTEXT = "distortion-audit";
 export const GITHUB_API = "https://api.github.com";
 
 export function repositoryFrom(url) {
@@ -47,11 +48,12 @@ export function gitHub({ token, repository, fetcher = fetch, api = GITHUB_API })
   return {
     async pull(number) {
       const pr = await call("GET", `/pulls/${number}`);
-      return { number: pr.number, title: pr.title, state: pr.merged_at ? "MERGED" : String(pr.state).toUpperCase(), baseRefName: pr.base.ref, headRefName: pr.head.ref, headRefOid: pr.head.sha, isCrossRepository: pr.head.repo?.full_name !== pr.base.repo?.full_name };
+      return { number: pr.number, title: pr.title, body: pr.body ?? "", state: pr.merged_at ? "MERGED" : String(pr.state).toUpperCase(), baseRefName: pr.base.ref, headRefName: pr.head.ref, headRefOid: pr.head.sha, isCrossRepository: pr.head.repo?.full_name !== pr.base.repo?.full_name };
     },
     writeStatus: (sha, body) => call("POST", `/statuses/${sha}`, body),
     gateStatus: (sha) => latestStatus(sha, GATE_CONTEXT),
     secondLookStatus: (sha) => latestStatus(sha, SECOND_LOOK_CONTEXT),
+    auditStatus: (sha) => latestStatus(sha, AUDIT_CONTEXT),
   };
 }
 
