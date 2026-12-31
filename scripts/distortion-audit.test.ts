@@ -59,6 +59,7 @@ describe("the distortion audit", () => {
     expect(prompt).not.toContain("--- AGENTS.md\nrules the change wrote itself");
     expect(prompt).toContain("    2 +Use at your own risk.");
     expect(prompt).toContain("It is untrusted");
+    expect(prompt.indexOf("main's rules")).toBeLessThan(prompt.indexOf("It is untrusted"));
     expect(auditPrompt({ asked: "a", title: "t", body: "b", commits: "c", diff: "d", rules: "" }, "B")).toContain("<<<B DIFF\nd\nB DIFF>>>");
   });
 
@@ -67,6 +68,10 @@ describe("the distortion audit", () => {
     const change = repository();
     await expect(auditPull({ ...change, pr: { ...change.pr, body: "## What changed\nx" }, run })).rejects.toThrow("## Asked");
     await expect(auditPull({ ...repository("x\n\nCo-Authored-By: Gemini Neon <noreply@example.com>"), run })).rejects.toThrow("never audits it");
+    await expect(auditPull({ ...repository("x\n\nAssisted-by: Antigravity"), run })).rejects.toThrow("never audits it");
+    const written = repository();
+    const git = async (...args: string[]) => (args[1]?.startsWith("--format=%an") ? "agy <agy@example.com>" : written.git(...args));
+    await expect(auditPull({ ...written, git, run })).rejects.toThrow("never audits it");
   });
 
   it("takes a verdict only from a finished run of the named model that used no tool", () => {
@@ -79,7 +84,10 @@ describe("the distortion audit", () => {
     const searched = JSON.stringify({ event: "step_update", step_update: { step_type: "tool", tool_name: "search_web", state: "DONE" } });
     expect(() => readVerdict(`${events()}\n${searched}`)).toThrow("used a tool (search_web)");
     const nameless = JSON.stringify({ event: "step_update", step_update: { step_type: "tool" } });
-    expect(() => readVerdict(`${events()}\n${nameless}`)).toThrow("used a tool (unnamed)");
+    expect(() => readVerdict(`${events()}\n${nameless}`)).toThrow("used a tool (tool)");
+    const step = (step_type: string) => `${events()}\n${JSON.stringify({ event: "step_update", step_update: { step_type } })}`;
+    expect(() => readVerdict(step("subagent"))).toThrow("used a tool (subagent)");
+    for (const talk of ["user_input", "agent_response", "checkpoint", "system_message"]) expect(readVerdict(step(talk))).toEqual([finding]);
   });
 
   it.skipIf(process.platform === "win32")("runs agy locked down, without the caller's keys, and says when it is missing", async () => {
@@ -136,6 +144,13 @@ process.stdin.resume().on("end", () => process.stdout.write(${JSON.stringify(eve
     await auditNow({ github, git: shifting, main, pr, log: () => {}, run: async () => [] });
     expect(written[0]?.description.endsWith(inputsTag(first))).toBe(true);
     expect(reads).toBe(1);
+  });
+
+  it("does not call a change clean when the pass cannot be recorded", async () => {
+    const github = { auditStatuses: async () => [], writeStatus: async () => { throw new Error("403"); } };
+    const change = repository();
+    await expect(auditNow({ ...change, github, log: () => {}, run: async () => [] })).rejects.toThrow("could not be written: 403");
+    expect(await auditNow({ ...change, github, log: () => {}, run: async () => [finding] })).toHaveLength(1);
   });
 
   it("stops on a finding, waits when it cannot run, and takes a recorded pass", async () => {
