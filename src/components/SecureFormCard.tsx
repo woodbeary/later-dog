@@ -215,7 +215,8 @@ export function SecureFormDialog({
   const savable = forDetails ? details?.available === true : offers?.available === true && !offers.lookalike && savesAsLogin(card.fields, card.account);
   const tried = card.tried?.rejected ? card.tried : undefined;
   const focusAt = firstEmpty(card.fields, keptValues(card));
-  const saveLabel = forDetails ? t("secureForm.saveDetails") : savesOverAccount(card, saved, values) ? t("secureForm.saveUpdate") : t("secureForm.saveNew");
+  const saveAction = forDetails ? t("secureForm.saveDetails") : savesOverAccount(card, saved, values) ? t("secureForm.saveUpdate") : t("secureForm.saveNew");
+  const saveLabel = !forDetails && card.account ? `${saveAction} · ${card.account}` : saveAction;
   const submitLabel = tried ? t("secureForm.tryAgain") : asksForPassword(card.fields) ? t("secureForm.signIn") : t("secureForm.continue");
 
   const send = async (body: Record<string, unknown>) => {
@@ -237,7 +238,7 @@ export function SecureFormDialog({
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (!ready || sending !== null) return;
-    await send({ values: Object.fromEntries(card.fields.map((field) => [field.id, values[field.id] ?? ""])), ...(savable && save ? { save: true } : {}) });
+    await send({ values: Object.fromEntries(card.fields.map((field) => [field.id, values[field.id] ?? ""])), ...(savable && (!forDetails || save) ? { save } : {}) });
   };
 
   const fillFromVault = (login: VaultLogin) => {

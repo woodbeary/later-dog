@@ -13,9 +13,13 @@ export function keptValues(card: Pick<SecureFormCardData, "fields" | "tried">): 
   return username && plan?.username ? { [plan.username]: username } : {};
 }
 
-export function saveAtFirst(card: Pick<SecureFormCardData, "fields" | "tried" | "account">): boolean {
+export function saveAtFirst(card: Pick<SecureFormCardData, "fields" | "tried" | "account" | "saveChoice">): boolean {
   if (asksForDetails(card.fields)) return false;
-  return card.tried ? card.tried.save === true || card.tried.login !== undefined || Boolean(card.account && !card.tried.rejected) : true;
+  if (card.tried?.save !== undefined) return card.tried.save;
+  if (card.saveChoice !== undefined) return card.saveChoice;
+  if (card.tried?.login !== undefined) return true;
+  if (card.account) return Boolean(card.tried?.usernameFromPerson && card.tried.username?.toLowerCase() === card.account.toLowerCase() && !card.tried.rejected);
+  return !card.tried;
 }
 
 export function savesOverAccount(card: Pick<SecureFormCardData, "fields" | "account">, logins: readonly VaultLogin[], values: Readonly<Record<string, string>>): boolean {

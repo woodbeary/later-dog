@@ -8,7 +8,7 @@ describe("saving a password for the account on the page", () => {
   it.each([
     { patch: {}, expected: true },
     { patch: { tried: {} }, expected: false },
-    { patch: { account: "account@example.test", tried: {} }, expected: true },
+    { patch: { account: "account@example.test", tried: {} }, expected: false },
     { patch: { account: "account@example.test", tried: { rejected: true as const } }, expected: false },
     { patch: { tried: { save: true as const, rejected: true as const } }, expected: true },
     { patch: { tried: { login: "saved-login", rejected: true as const } }, expected: true },
@@ -24,5 +24,16 @@ describe("saving a password for the account on the page", () => {
     const fields = [{ id: "email", label: "Email", type: "email" as const }, ...card().fields];
     expect(savesOverAccount(card({ account: "other@example.test", fields }), logins, { email: "account@example.test" })).toBe(true);
     expect(savesOverAccount(card({ account: "account@example.test", fields }), logins, { email: "other@example.test" })).toBe(false);
+  });
+});
+
+
+describe("the person's account and save decision", () => {
+  it("requires an explicit save choice for a page-supplied account", () => {
+    expect(saveAtFirst(card({ account: "page@example.test" }))).toBe(false);
+  });
+
+  it.each([{}, { login: "saved-login" }, { rejected: true as const }])("keeps an explicit untick ahead of account/login/retry defaults: %s", (tried) => {
+    expect(saveAtFirst(card({ account: "account@example.test", tried: { ...tried, save: false } }))).toBe(false);
   });
 });

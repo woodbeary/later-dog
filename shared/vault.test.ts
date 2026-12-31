@@ -99,3 +99,22 @@ describe("saving a password for an account already on the page", () => {
     expect(savesAsLogin([...password, { id: "name", type: "text", autocomplete: "name" }], "account@example.test")).toBe(false);
   });
 });
+
+
+describe("a page account cannot turn a code into a login password", () => {
+  it.each([
+    { id: "pin", label: "PIN" },
+    { id: "verification_code", label: "Secret" },
+    { id: "secret", label: "One-time code" },
+    { id: "secret", label: "Security PIN" },
+    { id: "secret", label: "Passcode" },
+  ])("leaves $id / $label out of saved-login filling and saving", ({ id, label }) => {
+    const fields = [{ id, label, type: "password" as const }];
+    expect(vaultFieldPlan(fields)).toBeNull();
+    expect(savesAsLogin(fields, "account@example.test")).toBe(false);
+  });
+
+  it.each(["k***@example.test", "k•••@example.test", "k…@example.test", "k...@example.test", "[hidden]"])("never offers to save an obscured account %s", (account) => {
+    expect(savesAsLogin([{ id: "password", type: "password" }], account)).toBe(false);
+  });
+});

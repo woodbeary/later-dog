@@ -117,11 +117,21 @@ export function detailsFromForm(fields: readonly Pick<SecureFormField, "id" | "a
   }));
 }
 
-export function vaultFieldPlan(fields: readonly Pick<SecureFormField, "id" | "type" | "autocomplete">[]): VaultFieldPlan | null {
+export function fullAccount(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const account = raw.trim();
+  return account && !/[*＊•●∙⋅·…⋯■□█]|\.{3}|[[(](?:hidden|masked|redacted)[\])]|^(?:hidden|masked|redacted)$/iu.test(account) ? account : null;
+}
+
+type LoginField = Pick<SecureFormField, "id" | "type" | "autocomplete"> & Partial<Pick<SecureFormField, "label">>;
+
+export function vaultFieldPlan(fields: readonly LoginField[]): VaultFieldPlan | null {
   if (asksForDetails(fields)) return null;
   const plan: VaultFieldPlan = {};
   for (const field of fields) {
     if (field.type === "password") {
+      const name = `${field.id} ${field.label ?? ""}`.replace(/([a-z0-9])([A-Z])/g, "$1 $2");
+      if (/(?:^|[^a-z0-9])(?:pin|passcode|otp|totp|code|codes|cvv|cvc|2fa|mfa)(?:$|[^a-z0-9])/i.test(name)) return null;
       if (plan.password) return null;
       plan.password = field.id;
     } else if (field.type === "email" || field.type === "text") {
@@ -134,7 +144,7 @@ export function vaultFieldPlan(fields: readonly Pick<SecureFormField, "id" | "ty
   return plan.username || plan.password ? plan : null;
 }
 
-export function savesAsLogin(fields: readonly Pick<SecureFormField, "id" | "type" | "autocomplete">[], account?: string): boolean {
+export function savesAsLogin(fields: readonly LoginField[], account?: string): boolean {
   const plan = vaultFieldPlan(fields);
-  return Boolean(plan?.password && (plan.username || account?.trim()));
+  return Boolean(plan?.password && (plan.username || fullAccount(account)));
 }

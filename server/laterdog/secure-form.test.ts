@@ -114,6 +114,11 @@ describe("what a dog may ask for in a Secure Form", () => {
     for (const account of ["", "  ", null, 1]) expect(parseSecureFormInput({ ...input, account })).not.toHaveProperty("account");
   });
 
+  it.each(["k***@example.test", "k•••@example.test", "k…@example.test", "k...@example.test", "[redacted]"])("asks for the full account instead of accepting a masked hint %s", (account) => {
+    expect(parseSecureFormInput({ title: "Sign in", site: "example.com", fields: [SIGN_IN[1]!], account }))
+      .toEqual({ error: expect.stringContaining("full email or username") });
+  });
+
   it.each([
     { fields: SIGN_IN },
     { fields: [{ id: "user", label: "Username", type: "text" as const }, SIGN_IN[1]!] },
@@ -732,7 +737,7 @@ describe("a Secure Form from request to typing", () => {
   it("takes the person's values once and wakes the dog without them", () => {
     const { forms, card, patched, resumed } = chat();
     forms.desk("dog-1", "thread-1").open(INPUT);
-    const sending = { title: "Sign in to Example", host: "example.com", fields: SIGN_IN, status: "sending", until: 1_000_000 + SECURE_FORM_TTL_MS };
+    const sending = { title: "Sign in to Example", host: "example.com", fields: SIGN_IN, status: "sending", until: 1_000_000 + SECURE_FORM_TTL_MS, saveChoice: false };
     expect(forms.submit("dog-1", "thread-1", "form-1", SECRET)).toEqual({ ok: true, card: sending });
     expect(card("form-1")).toEqual(sending);
     expect(resumed).toEqual([{
@@ -1090,7 +1095,7 @@ describe("a Secure Form and the person's saved logins", () => {
       },
     };
     const card = (id: string) => messages.find((entry) => entry.id === id)?.secureForm;
-    return { forms: new SecureForms(host), patched, resumed, quiet, granted, saved, worked, alerts, savedDetails, card };
+    return { forms: new SecureForms(host), host, patched, resumed, quiet, granted, saved, worked, alerts, savedDetails, card };
   }
 
   it("fills the form from the login the person picks and wakes the dog without the values", () => {
@@ -1160,6 +1165,131 @@ describe("a Secure Form and the person's saved logins", () => {
       .toEqual({ ok: false, status: 400, error: "That saved login has no username to type here." });
   });
 
+  it.each([false, true])("keeps the account the person entered ahead of a later page hint, after next_step=%s", (nextStep) => {
+    const { forms, card, saved } = chat({ logins: [{ ...KIT, username: "page@example.test" }] });
+    const desk = forms.desk("dog-1", "thread-1");
+    desk.open({ ...INPUT, fields: [SIGN_IN[0]!] });
+    expect(forms.submit("dog-1", "thread-1", "form-1", { email: "entered@example.test" })).toMatchObject({ ok: true });
+    if (nextStep) expect(desk.result("form-1", "next_step")).toMatchObject({ ok: true });
+    desk.open({ ...INPUT, fields: [SIGN_IN[1]!], account: "page@example.test" });
+    expect(card("form-2")).toMatchObject({ account: "entered@example.test", tried: { username: "entered@example.test", usernameFromPerson: true } });
+    forms.submit("dog-1", "thread-1", "form-2", { password: "fixture password" }, { save: true });
+    expect(desk.result("form-2", "signed_in")).toMatchObject({ ok: true });
+    expect(saved).toEqual([{ site: INPUT.host, username: "entered@example.test", password: "fixture password", worked: true }]);
+    expect(saved.some((login) => login.username === "page@example.test")).toBe(false);
+  });
+
+  it("keeps an unchecked save choice through the next password form and permits a later explicit opt-in", () => {
+    const { forms, card, saved } = chat();
+    const desk = forms.desk("dog-1", "thread-1");
+    desk.open(INPUT);
+    forms.submit("dog-1", "thread-1", "form-1", { email: "entered@example.test", password: "fixture password" }, { save: false });
+    desk.result("form-1", "next_step");
+    desk.open({ ...INPUT, fields: [SIGN_IN[1]!], account: "page@example.test" });
+    expect(card("form-2")).toMatchObject({ account: "entered@example.test", tried: { username: "entered@example.test", save: false } });
+    forms.submit("dog-1", "thread-1", "form-2", { password: "wrong fixture" }, { save: false });
+    desk.result("form-2", "rejected");
+    expect(card("form-2")).toMatchObject({ tried: { save: false, rejected: true } });
+    expect(saved).toEqual([]);
+    forms.submit("dog-1", "thread-1", "form-2", { password: "corrected fixture" }, { save: true });
+    desk.result("form-2", "signed_in");
+    expect(saved).toEqual([{ site: INPUT.host, username: "entered@example.test", password: "corrected fixture", worked: true }]);
+  });
+
+  it("does not promote a page hint to a person-entered account when it carries an untick forward", () => {
+    const { forms, card, saved } = chat();
+    const desk = forms.desk("dog-1", "thread-1");
+    desk.open({ ...INPUT, fields: [SIGN_IN[1]!], account: "first@example.test" });
+    forms.submit("dog-1", "thread-1", "form-1", { password: "fixture password" }, { save: false });
+    desk.open({ ...INPUT, fields: [SIGN_IN[1]!], account: "next@example.test" });
+    expect(card("form-2")).toMatchObject({ account: "next@example.test", tried: { save: false } });
+    expect(card("form-2")?.tried).not.toHaveProperty("usernameFromPerson");
+    forms.submit("dog-1", "thread-1", "form-2", { password: "fixture password" }, { save: false });
+    desk.result("form-2", "signed_in");
+    expect(saved).toEqual([]);
+  });
+
+  it.each([{ id: "pin", label: "PIN" }, { id: "secret", label: "Verification code" }, { id: "secret", label: "Passcode" }])("never saves a password-typed $label over a login password", ({ id, label }) => {
+    const { forms, saved } = chat();
+    const desk = forms.desk("dog-1", "thread-1");
+    desk.open({ ...INPUT, fields: [{ id, label, type: "password" }], account: KIT.username });
+    expect(forms.useSaved("dog-1", "thread-1", "form-1", { login: KIT.id })).toMatchObject({ ok: false, status: 400 });
+    expect(forms.submit("dog-1", "thread-1", "form-1", { [id]: "482610" }, { save: true })).toMatchObject({ ok: true, saved: false });
+    desk.result("form-1", "signed_in");
+    expect(saved).toEqual([]);
+  });
+
+  it("keeps the real login password pending across a PIN that is typed as a password", () => {
+    const { forms, saved } = chat();
+    const desk = forms.desk("dog-1", "thread-1");
+    desk.open(INPUT);
+    forms.submit("dog-1", "thread-1", "form-1", { email: "entered@example.test", password: "fixture password" }, { save: true });
+    desk.typed("form-1", "email", true);
+    desk.typed("form-1", "password", true);
+    desk.open({ ...INPUT, fields: [{ id: "pin", label: "PIN", type: "password" }], account: "page@example.test" });
+    forms.submit("dog-1", "thread-1", "form-2", { pin: "482610" }, { save: true });
+    desk.result("form-2", "signed_in");
+    expect(saved).toEqual([{ site: INPUT.host, username: "entered@example.test", password: "fixture password", worked: true }]);
+  });
+
+  it("keeps a person-entered account ahead of a hint on an intervening PIN form", () => {
+    const { forms, card, saved } = chat();
+    const desk = forms.desk("dog-1", "thread-1");
+    desk.open({ ...INPUT, fields: [SIGN_IN[0]!] });
+    forms.submit("dog-1", "thread-1", "form-1", { email: "entered@example.test" });
+    desk.typed("form-1", "email", true);
+    desk.result("form-1", "next_step");
+    desk.open({ ...INPUT, fields: [{ id: "pin", label: "PIN", type: "password" }], account: "page@example.test" });
+    forms.submit("dog-1", "thread-1", "form-2", { pin: "482610" }, { save: true });
+    desk.typed("form-2", "pin", true);
+    desk.open({ ...INPUT, fields: [SIGN_IN[1]!], account: "page@example.test" });
+    expect(card("form-3")).toMatchObject({ account: "entered@example.test", tried: { usernameFromPerson: true } });
+    forms.submit("dog-1", "thread-1", "form-3", { password: "fixture password" }, { save: true });
+    desk.result("form-3", "signed_in");
+    expect(saved).toEqual([{ site: INPUT.host, username: "entered@example.test", password: "fixture password", worked: true }]);
+  });
+
+  it("retains an untick after restarting without retaining any credential values", () => {
+    const { forms, host, card, saved } = chat();
+    const desk = forms.desk("dog-1", "thread-1");
+    desk.open(INPUT);
+    forms.submit("dog-1", "thread-1", "form-1", { email: "entered@example.test", password: "fixture password" }, { save: false });
+    desk.result("form-1", "next_step");
+    vi.advanceTimersByTime(SECURE_FORM_TTL_MS + 1);
+    const restarted = new SecureForms(host);
+    expect(restarted.desk("dog-1", "thread-1").field("form-1", "password")).toMatchObject({ ok: false });
+    restarted.desk("dog-1", "thread-1").open(INPUT);
+    expect(card("form-2")).toMatchObject({ tried: { save: false } });
+    expect(card("form-2")?.tried).not.toHaveProperty("username");
+    restarted.submit("dog-1", "thread-1", "form-2", { email: "entered@example.test", password: "fixture password" }, { save: false });
+    restarted.desk("dog-1", "thread-1").result("form-2", "signed_in");
+    expect(saved).toEqual([]);
+  });
+
+  it("allows a later explicit opt-in to replace an old untick", () => {
+    const { forms, card } = chat();
+    const desk = forms.desk("dog-1", "thread-1");
+    desk.open(INPUT);
+    forms.submit("dog-1", "thread-1", "form-1", { email: "entered@example.test", password: "fixture password" }, { save: false });
+    desk.result("form-1", "signed_in");
+    desk.open(INPUT);
+    forms.submit("dog-1", "thread-1", "form-2", { email: "entered@example.test", password: "fixture password" }, { save: true });
+    desk.result("form-2", "signed_in");
+    desk.open(INPUT);
+    expect(card("form-3")?.tried?.save).not.toBe(false);
+  });
+
+  it("does not save an obscured username even when it is typed into the username box", () => {
+    const { forms, card, saved } = chat();
+    const desk = forms.desk("dog-1", "thread-1");
+    desk.open(INPUT);
+    forms.submit("dog-1", "thread-1", "form-1", { email: "k***@example.test", password: "fixture password" }, { save: true });
+    desk.result("form-1", "signed_in");
+    expect(saved).toEqual([]);
+    desk.open({ ...INPUT, fields: [SIGN_IN[1]!], account: "page@example.test" });
+    expect(card("form-2")?.tried?.save).not.toBe(true);
+  });
+
   it.each(["signed_in", "next_step"] as const)("saves a password for the known account only after %s", (result) => {
     const { forms, card, saved } = chat();
     const desk = forms.desk("dog-1", "thread-1");
@@ -1197,7 +1327,7 @@ describe("a Secure Form and the person's saved logins", () => {
     forms.submit("dog-1", "thread-1", "form-1", { password: "fixture password" });
     desk.result("form-1", "rejected");
     expect(card("form-1")).toMatchObject({ account: "account@example.test", tried: { username: "account@example.test", rejected: true } });
-    expect(card("form-1")?.tried).not.toHaveProperty("save");
+    expect(card("form-1")?.tried).toHaveProperty("save", false);
     forms.submit("dog-1", "thread-1", "form-1", { password: "fixture password" });
     desk.result("form-1", "signed_in");
     expect(saved).toEqual([]);
@@ -1258,8 +1388,8 @@ describe("a Secure Form and the person's saved logins", () => {
     expect(desk.result("form-1", "rejected", "  Incorrect email\nor password.  ")).toMatchObject({ ok: true, text: expect.stringContaining("Nothing was saved to their vault.") });
     expect(saved).toEqual([]);
     expect(card("form-1")).toEqual({
-      title: INPUT.title, host: INPUT.host, fields: SIGN_IN, status: "open",
-      tried: { username: "kit@example.com", save: true, rejected: true, said: "Incorrect email or password." },
+      title: INPUT.title, host: INPUT.host, fields: SIGN_IN, status: "open", until: 1_000_000 + SECURE_FORM_TTL_MS, saveChoice: true,
+      tried: { username: "kit@example.com", usernameFromPerson: true, save: true, rejected: true, said: "Incorrect email or password." },
     });
     expect(alerts).toEqual([{ botId: "dog-1", card: card("form-1") }]);
     expect(desk.field("form-1", "password")).toMatchObject({ ok: false });
