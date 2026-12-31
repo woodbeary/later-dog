@@ -403,8 +403,10 @@ const TOOL_DEFINITIONS = [
   },
   {
     name: "stop_all",
-    description: "When the person says stop or never mind, stop everything you started from this chat: swarm parts, tasks, commands on a computer and work handed to other dogs. Answers what stopped and what did not.",
-    inputSchema: { type: "object", additionalProperties: false, properties: {} },
+    description: 'Stop all here, or only case-insensitive exact goals/titles/names/run_ids. Not for "hold on" or "wait".',
+    inputSchema: { type: "object", additionalProperties: false, properties: {
+      only: { type: "array", minItems: 1, maxItems: 100, items: { type: "string", minLength: 1, maxLength: 400 } },
+    } },
   },
   {
     name: "check_helpers",

@@ -432,11 +432,11 @@ export class SwarmBook {
     return this.load().filter((record) => record.gatheredAt === undefined);
   }
 
-  stopFrom(botId: string, parentThreadId: string): StoppedSwarm[] {
+  stopFrom(botId: string, parentThreadId: string, only?: readonly string[]): StoppedSwarm[] {
     const now = this.now();
     const stopped: StoppedSwarm[] = [];
     for (const record of this.open()) {
-      if (record.botId !== botId || record.parentThreadId !== parentThreadId) continue;
+      if (record.botId !== botId || record.parentThreadId !== parentThreadId || (only && !only.some((goal) => goal.toLowerCase() === record.goal.toLowerCase()))) continue;
       const entry: StoppedSwarm = { id: record.id, goal: record.goal, total: record.parts.length, done: 0, stopped: 0, unstarted: 0, threads: [] };
       for (const part of record.parts) {
         if (part.state === "waiting" || part.state === "unstarted") {

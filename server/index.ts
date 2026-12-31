@@ -15601,13 +15601,19 @@ const swarms = installSwarm({ turnHold: swarmTurnHold, report: (botId, threadId,
 const helpersOutsideSwarms = helpersWorkingIn;
 helpersWorkingIn = (threadId) => helpersOutsideSwarms(threadId) + swarms.runningFrom(threadId);
 const childStop: ChildStopHost = {
-  stopSwarms: (botId, threadId) => { taskReturns.stopFrom(botId, threadId); return swarms.stopFrom(botId, threadId); },
+  swarms: (botId, threadId) => swarms.book.open().filter((record) => record.botId === botId && record.parentThreadId === threadId)
+    .map((record) => ({ goal: record.goal, threads: record.parts.flatMap((part) => part.threadId ? [part.threadId] : []) })),
+  jobs: (threadId) => computerJobs.live(threadId).map((job) => job.id),
+  teammates: (threadId) => roomHandoffs.outstandingDirect(threadId).map((node) => ({ name: store.bot(node.botId)?.name ?? "A teammate", running: node.status !== "queued" })),
+  stopTaskReturns: (botId, threadId, only) => { taskReturns.stopFrom(botId, threadId, only); },
+  stopSwarms: (botId, threadId, only) => swarms.stopFrom(botId, threadId, only),
   childTasks: (botId, threadId) => store.tasks(botId)
     .filter((task) => !task.archivedAt && task.openedBy?.kind === "work" && task.openedBy.botId === botId && task.openedBy.threadId === threadId)
     .map((task) => ({ threadId: task.threadId, title: task.title, busy: threadBusy(botId, task.threadId), waiting: accountWait(task.threadId), personWrote: personWroteIn(store.messagesTail(task.threadId, 200).messages) })),
   stopTurn: (botId, threadId) => stopThreadTurn(botId, threadId, "person").finally(() => limitHold.release(threadId)),
   stopJobs,
-  stopTeammates: (threadId, byName) => roomHandoffs.outstandingDirect(threadId).map((node) => {
+  stopTeammates: (threadId, byName, only) => roomHandoffs.outstandingDirect(threadId)
+    .filter((node) => only === undefined || only.some((name) => name.toLowerCase() === store.bot(node.botId)?.name.toLowerCase())).map((node) => {
     const running = node.status !== "queued";
     roomHandoffs.cancelTree(node, `${byName} stopped this before it finished.`, "cancelled", "interrupted");
     return { name: store.bot(node.botId)?.name ?? "A teammate", running };
@@ -15622,7 +15628,7 @@ function stopForPerson(threadId: string): Promise<StopReport | undefined> {
 }
 INTERNAL_ROUTES.push(createStopAllRoute({
   active: (capability) => internalCapabilityIsActive(capability as InternalCapability),
-  stop: (dog, threadId) => stopChildren(childStop, dog, threadId, "dog"),
+  stop: (dog, threadId, only) => stopChildren(childStop, dog, threadId, "dog", only),
 }));
 INTERNAL_ROUTES.push(installPackTable({ dataDir: DATA_DIR, store, enabled: () => taskTableEnabled(cfg), active: (capability) => internalCapabilityIsActive(capability as InternalCapability), guestDriven: cloudGuestDriven }).route);
 INTERNAL_ROUTES.push(installCodeMap({ dataDir: DATA_DIR, enabled: () => codeMapEnabled(cfg), active: (capability) => internalCapabilityIsActive(capability as InternalCapability), guestDriven: cloudGuestDriven,

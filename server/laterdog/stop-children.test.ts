@@ -5,26 +5,39 @@ import type { StoppedSwarm } from "./swarm.ts";
 const swarm = (threads: string[], extra: Partial<StoppedSwarm> = {}): StoppedSwarm =>
   ({ id: "s1", goal: "check every page", total: 10, done: 3, stopped: threads.length, unstarted: 10 - 3 - threads.length, threads, ...extra });
 
-function host(input: { swarms?: StoppedSwarm[]; tasks?: ChildTask[]; jobs?: Record<string, JobsStopped>; failTurn?: string[]; teammates?: { name: string; running: boolean }[] } = {}) {
+function host(input: { swarms?: StoppedSwarm[]; tasks?: ChildTask[]; jobs?: Record<string, JobsStopped>; failTurn?: string[]; teammates?: { name: string; running: boolean }[]; liveJobs?: Record<string, string[]>; openSwarms?: { goal: string; threads: string[] }[] } = {}) {
   const stoppedTurns: string[] = [];
   const jobCalls: string[] = [];
   const notes: Array<[string, string]> = [];
   const changed: string[] = [];
   const teammateCalls: Array<[string, string]> = [];
+  const jobScopes: Array<[string, string | undefined]> = [];
+  const taskReturns: Array<readonly string[] | undefined> = [];
+  const swarmScopes: Array<readonly string[] | undefined> = [];
+  const teammateScopes: Array<readonly string[] | undefined> = [];
+  const matches = (name: string, only?: readonly string[]) => only === undefined || only.some((value) => value.toLowerCase() === name.toLowerCase());
   const value: ChildStopHost = {
-    stopSwarms: () => input.swarms ?? [],
+    swarms: () => input.openSwarms ?? (input.swarms ?? []).map(({ goal, threads }) => ({ goal, threads })),
+    jobs: (threadId) => input.liveJobs?.[threadId] ?? [],
+    teammates: () => input.teammates ?? [],
+    stopTaskReturns: (_bot, _thread, only) => { taskReturns.push(only); },
+    stopSwarms: (_bot, _thread, only) => { swarmScopes.push(only); return (input.swarms ?? []).filter((swarm) => matches(swarm.goal, only)); },
     childTasks: () => input.tasks ?? [],
     stopTurn: async (_bot, threadId) => {
       if (input.failTurn?.includes(threadId)) throw new Error("unreachable");
       stoppedTurns.push(threadId);
     },
-    stopJobs: async (threadId) => { jobCalls.push(threadId); return input.jobs?.[threadId] ?? { stopped: [], partly: [], left: [] }; },
-    stopTeammates: (threadId, byName) => { teammateCalls.push([threadId, byName]); return input.teammates ?? []; },
+    stopJobs: async (threadId, only) => {
+      jobCalls.push(threadId); jobScopes.push([threadId, only]);
+      const result = input.jobs?.[threadId] ?? { stopped: input.liveJobs?.[threadId] ?? [], partly: [], left: [] };
+      return { stopped: result.stopped.filter((id) => only === undefined || id === only), partly: result.partly.filter((id) => only === undefined || id === only), left: result.left.filter((id) => only === undefined || id === only) };
+    },
+    stopTeammates: (threadId, byName, only) => { teammateCalls.push([threadId, byName]); teammateScopes.push(only); return (input.teammates ?? []).filter((mate) => matches(mate.name, only)); },
     changed: (threadId) => { changed.push(threadId); },
     note: (threadId, line) => { notes.push([threadId, line]); },
     log: () => undefined,
   };
-  return { value, stoppedTurns, jobCalls, notes, changed, teammateCalls };
+  return { value, stoppedTurns, jobCalls, notes, changed, teammateCalls, jobScopes, taskReturns, swarmScopes, teammateScopes };
 }
 
 const dog = { id: "dog", name: "Olive" };
@@ -98,6 +111,85 @@ describe("stopChildren", () => {
     );
   });
 
+  it("stops only exact task titles and leaves unrelated swarms, commands and teammates running", async () => {
+    const h = host({ swarms: [swarm(["p1"])], tasks: [task("p1", "Page 1"), task("t1", "Draft"), task("t2", "Draft later"), task("t3", "Mine now", true, true)], liveJobs: { lead: ["RUN-1"], t1: ["RUN-2"], t2: ["RUN-3"] }, teammates: [{ name: "Basil", running: true }] });
+    const report = await stopChildren(h.value, dog, "lead", "dog", ["dRaFt"]);
+    expect(h.stoppedTurns).toEqual(["t1"]);
+    expect(h.jobScopes).toEqual([["t1", undefined]]);
+    expect(h.taskReturns).toEqual([["t1"]]);
+    expect(report.tasks).toEqual(["Draft"]);
+    const text = stopReportWords(report);
+    for (const name of ["check every page", "Draft later", "Mine now", "RUN-1", "RUN-3", "Basil"]) expect(text).toContain(name);
+    expect(text).toContain("Still running or queued:");
+    expect(text).not.toContain("Nothing you started was still running");
+    expect(h.notes).toEqual([]);
+  });
+
+  it("stops a selected swarm and its commands without stopping another swarm or ordinary task", async () => {
+    const h = host({ swarms: [swarm(["p1"]), swarm(["p2"], { id: "s2", goal: "check every image" })], tasks: [task("p1", "Page 1"), task("p2", "Image 1"), task("t1", "Draft")], liveJobs: { lead: ["run-1"], p1: ["run-2"], p2: ["run-3"] } });
+    const report = await stopChildren(h.value, dog, "lead", "dog", ["CHECK EVERY PAGE"]);
+    expect(h.stoppedTurns).toEqual(["p1"]);
+    expect(h.jobScopes).toEqual([["p1", undefined]]);
+    expect(report.swarms.map((item) => item.goal)).toEqual(["check every page"]);
+    expect(report.tasks).toEqual([]);
+    expect(stopReportWords(report)).toContain("check every image");
+    expect(stopReportWords(report)).toContain("Draft");
+  });
+
+  it("also stops a selected swarm's command after its part's engine has settled", async () => {
+    const h = host({ swarms: [swarm([], { done: 2, stopped: 0, unstarted: 0 })], openSwarms: [{ goal: "check every page", threads: ["p1"] }], tasks: [task("p1", "Page 1", false), task("t1", "Draft")], liveJobs: { p1: ["run-1"], t1: ["run-2"] } });
+    const report = await stopChildren(h.value, dog, "lead", "dog", ["check every page"]);
+    expect(h.stoppedTurns).toEqual(["p1"]);
+    expect(h.jobScopes).toEqual([["p1", undefined]]);
+    expect(report.jobs.stopped).toEqual(["run-1"]);
+    expect(stopReportWords(report)).toContain("Draft");
+    expect(stopReportWords(report)).toContain("run-2");
+  });
+
+  it("stops exact run ids in this chat and child tasks without stopping their turns or other commands", async () => {
+    const h = host({ tasks: [task("t1", "Draft"), task("t2", "Person's task", true, true)], liveJobs: { lead: ["RUN-A", "RUN-AB"], t1: ["RUN-B", "RUN-BC"], t2: ["RUN-C"] } });
+    const report = await stopChildren(h.value, dog, "lead", "dog", ["run-a", "RUN-B", "run-c"]);
+    expect(h.stoppedTurns).toEqual([]);
+    expect(h.jobScopes).toEqual([["lead", "RUN-A"], ["t1", "RUN-B"]]);
+    expect(h.taskReturns).toEqual([]);
+    expect(report.jobs.stopped.sort()).toEqual(["RUN-A", "RUN-B"]);
+    expect(stopReportWords(report)).toContain("RUN-AB");
+    expect(stopReportWords(report)).toContain("RUN-BC");
+    expect(stopReportWords(report)).toContain("RUN-C");
+  });
+
+  it("matches only a whole teammate name and leaves other work running", async () => {
+    const h = host({ tasks: [task("t1", "Draft")], teammates: [{ name: "Basil", running: true }, { name: "Basil two", running: false }], liveJobs: { lead: ["run-1"] } });
+    const report = await stopChildren(h.value, dog, "lead", "dog", ["bAsIl"]);
+    expect(report.teammates).toEqual([{ name: "Basil", running: true }]);
+    expect(h.jobCalls).toEqual([]);
+    expect(h.stoppedTurns).toEqual([]);
+    expect(stopReportWords(report)).toContain("Basil two");
+    expect(stopReportWords(report)).toContain("Draft");
+    expect(stopReportWords(report)).toContain("run-1");
+  });
+
+  it("a missing exact match cancels nothing and reports what remains", async () => {
+    const h = host({ swarms: [swarm(["p1"])], tasks: [task("p1", "Page 1"), task("t1", "Draft")], teammates: [{ name: "Basil", running: true }], liveJobs: { lead: ["run-1"] } });
+    const report = await stopChildren(h.value, dog, "lead", "dog", ["check", "Draf", "Basi", "run"]);
+    expect(report.swarms).toEqual([]);
+    expect(report.tasks).toEqual([]);
+    expect(report.teammates).toEqual([]);
+    expect(h.stoppedTurns).toEqual([]);
+    expect(h.jobCalls).toEqual([]);
+    expect(h.taskReturns).toEqual([]);
+    expect(h.changed).toEqual([]);
+    expect(stopReportWords(report)).toContain("No work matched");
+    expect(stopReportWords(report)).toContain("Draft");
+  });
+
+  it("keeps the person's Stop broad even when called with a dog-only selector", async () => {
+    const h = host({ tasks: [task("t1", "Draft"), task("t2", "Report")] });
+    await stopChildren(h.value, dog, "lead", "person", ["Draft"]);
+    expect(h.stoppedTurns.sort()).toEqual(["t1", "t2"]);
+    expect(h.taskReturns).toEqual([undefined]);
+  });
+
   it("writes plain lines for the person", () => {
     const report: StopReport = { swarms: [], tasks: ["A", "B"], kept: [], unreachable: [], jobs: { stopped: [], partly: [], left: [] }, teammates: [] };
     expect(personLines(report)).toEqual(["Stopped the tasks this chat started: “A”, “B”"]);
@@ -105,14 +197,14 @@ describe("stopChildren", () => {
 });
 
 describe("the stop_all route", () => {
-  const ctx = (path: string, capability = true) => {
+  const ctx = (path: string, capability = true, body: unknown = {}) => {
     const sent: Array<[number, unknown]> = [];
     return {
       sent,
       value: {
         req: {} as never, res: {} as never, url: new URL(`http://x${path}`), path, method: "POST",
         json: ((_res: unknown, status: number, body: unknown) => { sent.push([status, body]); }) as never,
-        sender: { id: "dog", name: "Olive" } as never, threadId: "lead", capability, readBody: async () => ({}),
+        sender: { id: "dog", name: "Olive" } as never, threadId: "lead", capability, readBody: async () => body,
       },
     };
   };
@@ -133,4 +225,30 @@ describe("the stop_all route", () => {
     expect(expired.sent[0]![0]).toBe(401);
     expect(calls).toHaveLength(1);
   });
+
+  it("passes an exact selective scope and refuses every malformed body before stopping anything", async () => {
+    const calls: unknown[] = [];
+    const report: StopReport = { swarms: [], tasks: [], kept: [], unreachable: [], jobs: { stopped: [], partly: [], left: [] }, teammates: [] };
+    const route = createStopAllRoute({ active: () => true, stop: async (_sender, _thread, only) => { calls.push(only); return report; } });
+    const selective = ctx(STOP_ALL_PATH, true, { only: ["Draft", "RUN-1"] });
+    await route(selective.value as never);
+    expect(selective.sent[0]![0]).toBe(200);
+    expect(calls).toEqual([["Draft", "RUN-1"]]);
+    for (const body of [null, [], "Draft", 1, true, { only: null }, { only: "Draft" }, { only: [] }, { only: [1] }, { only: [""] }, { only: ["   "] }, { only: ["Draft", null] }, { only: ["x".repeat(401)] }, { only: Array(101).fill("Draft") }, { everything: true }, { only: ["Draft"], extra: true }]) {
+      const invalid = ctx(STOP_ALL_PATH, true, body);
+      await route(invalid.value as never);
+      expect(invalid.sent[0]![0], JSON.stringify(body)).toBe(400);
+      expect(calls).toHaveLength(1);
+    }
+    const broken = ctx(STOP_ALL_PATH);
+    broken.value.readBody = async () => { throw Object.assign(new Error("invalid JSON body"), { status: 400 }); };
+    await expect(route(broken.value as never)).rejects.toThrow("invalid JSON body");
+    expect(calls).toHaveLength(1);
+    const expired = ctx(STOP_ALL_PATH);
+    expired.value.readBody = async () => { expired.value.capability = false; return {}; };
+    const expiring = createStopAllRoute({ active: () => expired.value.capability, stop: async () => { throw new Error("must not stop"); } });
+    await expiring(expired.value as never);
+    expect(expired.sent[0]![0]).toBe(401);
+  });
+
 });

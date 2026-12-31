@@ -283,6 +283,18 @@ describe("SwarmBook.stopFrom", () => {
   });
 });
 
+it("stops only exact swarm goals from the calling chat, ignoring case", () => {
+  const book = new SwarmBook(join(temp(), "swarms.json"));
+  const selected = book.create("dog", "lead", { ...input(2), goal: "Check pages" });
+  const longer = book.create("dog", "lead", { ...input(2), goal: "Check pages later" });
+  const elsewhere = book.create("dog", "other-chat", { ...input(2), goal: "Check pages" });
+  expect(book.stopFrom("dog", "lead", ["Check"])).toEqual([]);
+  expect(book.stopFrom("dog", "lead", [])).toEqual([]);
+  expect(book.open().map((record) => record.id)).toEqual([selected.id, longer.id, elsewhere.id]);
+  expect(book.stopFrom("dog", "lead", ["cHeCk PaGeS"]).map((record) => record.id)).toEqual([selected.id]);
+  expect(book.open().map((record) => record.id)).toEqual([longer.id, elsewhere.id]);
+});
+
 describe("installSwarm", () => {
   it("leaves swarms from before a safe-mode start as they were, runs a new one, and picks the old ones up after a normal start", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: false });
