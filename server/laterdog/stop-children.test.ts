@@ -202,9 +202,9 @@ describe("stopChildren", () => {
     expect(stopReportWords(report)).toContain("run-1");
   });
 
-  it("keeps the person's Stop able to interrupt a busy task from a settled swarm", async () => {
+  it.each(["person", "dog"] as const)("keeps a broad stop able to interrupt a busy task from a settled swarm (by: %s)", async by => {
     const h = host({ tasks: [{ ...task("p1", "Notes"), swarmPart: true }] });
-    const report = await stopChildren(h.value, dog, "lead", "person");
+    const report = await stopChildren(h.value, dog, "lead", by);
     expect(h.stoppedTurns).toEqual(["p1"]);
     expect(report.tasks).toEqual(["Notes"]);
   });

@@ -83,7 +83,7 @@ export async function stopChildren(host: ChildStopHost, dog: { id: string; name:
   const liveJobs = new Map(by === "dog" ? threads.map((id) => [id, host.jobs(id)] as const) : []);
   const openTeammates = new Map(by === "dog" ? threads.map((id) => [id, host.teammates(id)] as const) : []);
   const protectedThread = (id: string) => children.some((task) => task.threadId === id && task.personWrote);
-  const unfinished = children.filter((task) => (by === "person" || (!task.swarmPart && !allPartThreads.has(task.threadId))) &&
+  const unfinished = children.filter((task) => (scope === undefined || (!task.swarmPart && !allPartThreads.has(task.threadId))) &&
     (task.busy || task.waiting === true || Boolean(liveJobs.get(task.threadId)?.length) || Boolean(openTeammates.get(task.threadId)?.length)));
   const candidates: StopCandidate[] = [
     ...openSwarms.map((swarm): StopCandidate => ({ kind: "swarm", name: swarm.goal, handle: `swarm:${swarm.id}`, id: swarm.id, threadId, protected: false })),
