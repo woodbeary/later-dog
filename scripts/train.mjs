@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { judgeAudits } from "./distortion-audit.mjs";
+import { judgeAudits, staleAudits } from "./distortion-audit.mjs";
 import { gitHub, gitHubToken, judgeStatus, SECOND_LOOK_CONTEXT } from "./gate-status.mjs";
 import { RESULTS_FILE } from "./remote-gate.mjs";
 import { BUILD_DIR_ENV, DEFAULT_BUILD_DIR, preparePackages, wrapped } from "./release.mjs";
@@ -195,6 +195,8 @@ export async function train({ prs, trailers = [], log, github = trainGitHub() })
     const unmarked = judgeStatus(await github.gateStatus(head), head);
     if (unmarked) throw new Error(`not merged: ${unmarked}; main moves only to a commit the gate marked`);
     await refuseUnlooked(github, pulls);
+    const stale = await staleAudits({ github, git, main: now, pulls });
+    if (stale.length) throw new Error(`not merged: ${stale.join("; ")}`);
     const { merge } = await land({ git: inTrain, head, main: now, log });
     for (const pr of pulls) {
       if (!await mergedOnGitHub(github, pr.number)) {

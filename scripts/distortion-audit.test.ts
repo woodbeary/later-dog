@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { AUDIT_MODEL, askedFor, auditPrompt, auditPull, inputsTag, judgeAudits, numberDiff, readVerdict, runAuditor } from "./distortion-audit.mjs";
+import { AUDIT_MODEL, askedFor, auditPrompt, auditPull, inputsTag, judgeAudits, numberDiff, readVerdict, runAuditor, staleAudits } from "./distortion-audit.mjs";
 import { gitIn } from "./train.mjs";
 
 const folders: string[] = [];
@@ -78,6 +78,8 @@ describe("the distortion audit", () => {
     expect(() => readVerdict("")).toThrow("no model");
     const searched = JSON.stringify({ event: "step_update", step_update: { step_type: "tool", tool_name: "search_web", state: "DONE" } });
     expect(() => readVerdict(`${events()}\n${searched}`)).toThrow("used a tool (search_web)");
+    const nameless = JSON.stringify({ event: "step_update", step_update: { step_type: "tool" } });
+    expect(() => readVerdict(`${events()}\n${nameless}`)).toThrow("used a tool (unnamed)");
   });
 
   it.skipIf(process.platform === "win32")("runs agy locked down, without the caller's keys, and says when it is missing", async () => {
@@ -117,9 +119,14 @@ process.stdin.resume().on("end", () => process.stdout.write(${JSON.stringify(eve
     const [waiting] = await judge(null, async () => { throw new Error("agy is not on this computer"); });
     expect(waiting).toContain("#7 waits for the distortion audit: agy is not on this computer");
     expect(await judge(null, async () => [])).toEqual([]);
-    expect(await judge({ state: "success", description: `ok ${inputsTag(pr)}` }, async () => { throw new Error("must not run"); })).toEqual([]);
+    const passed = { state: "success", description: `ok ${inputsTag(pr, "--- AGENTS.md\nmain's rules")}` };
+    expect(await judge(passed, async () => { throw new Error("must not run"); })).toEqual([]);
     expect(written.map((status) => status.state)).toEqual(["failure", "success"]);
-    const [edited] = await judge({ state: "success", description: `ok ${inputsTag({ ...pr, body: "## Asked\nSomething else." })}` }, async () => [finding]);
+    const [edited] = await judge({ state: "success", description: `ok ${inputsTag(pr, "older rules")}` }, async () => [finding]);
     expect(edited).toContain("fails the distortion audit");
+    const stale = (status: object, body: string) => staleAudits({ github: { ...github(status), pull: async () => ({ ...pr, body }) }, git, main, pulls: [pr] });
+    expect(await stale(passed, pr.body)).toEqual([]);
+    expect(await stale(passed, "## Asked\nSomething else.")).toEqual([expect.stringContaining("changed after the audit")]);
+    expect(await stale({ state: "failure" }, pr.body)).toEqual([expect.stringContaining("no longer holds")]);
   });
 });

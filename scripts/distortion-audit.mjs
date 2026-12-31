@@ -106,8 +106,8 @@ export function readVerdict(output) {
   });
   const model = events.find((event) => event.event === "init")?.init?.model;
   if (model !== AUDIT_MODEL) throw new Error(`agy ran ${model ?? "no model"}, not ${AUDIT_MODEL}`);
-  const used = events.find((event) => event.step_update?.step_type === "tool")?.step_update.tool_name;
-  if (used) throw new Error(`agy used a tool (${used}) while reading the change, so its verdict is not taken`);
+  const used = events.find((event) => event.step_update?.step_type === "tool");
+  if (used) throw new Error(`agy used a tool (${used.step_update.tool_name ?? "unnamed"}) while reading the change, so its verdict is not taken`);
   const result = events.findLast((event) => event.event === "result")?.result;
   if (result?.status !== "SUCCESS") throw new Error(`agy gave no verdict${result?.error ? `: ${result.error}` : ""}`);
   if (result.denied_actions?.length) throw new Error("agy tried to use a tool while reading the change, so its verdict is not taken");
@@ -147,28 +147,32 @@ export function runAuditor(prompt, { binary = process.env[AUDIT_BINARY_ENV] || "
   }).finally(() => rmSync(cwd, { recursive: true, force: true }));
 }
 
+async function mainRules(git, main) {
+  const rules = [];
+  for (const file of RULE_FILES) {
+    if (await git("ls-tree", "--name-only", main, "--", file)) rules.push(`--- ${file}\n${(await git("show", `${main}:${file}`)).trim()}`);
+  }
+  return rules.join("\n\n");
+}
+
 export async function auditPull({ git, pr, main, run = runAuditor }) {
   const asked = askedFor(pr.body);
   if (!asked) throw new Error("its description has no \"## Asked\" section saying, in words fit to publish, what was asked for");
   const commits = await git("log", "--format=%B", `${main}..${pr.headRefOid}`);
   if (AUDITOR_FAMILY.test(commits)) throw new Error("the auditor's own model family co-wrote it, and the model that wrote a change never audits it");
   const diff = await git("diff", "--no-color", "--no-ext-diff", "--no-textconv", `${main}...${pr.headRefOid}`);
-  const rules = [];
-  for (const file of RULE_FILES) {
-    if (await git("ls-tree", "--name-only", main, "--", file)) rules.push(`--- ${file}\n${await git("show", `${main}:${file}`)}`);
-  }
-  const prompt = auditPrompt({ asked, title: pr.title, body: pr.body, commits, diff, rules: rules.join("\n\n") });
+  const prompt = auditPrompt({ asked, title: pr.title, body: pr.body, commits, diff, rules: await mainRules(git, main) });
   if (prompt.length > MAX_AUDIT_CHARS) throw new Error(`the change is too large to audit in one read (${prompt.length} characters); split it`);
   return run(prompt);
 }
 
 export const showFinding = ({ file, line, quote, category, why }) => `${file}${line ? `:${line}` : ""} ${JSON.stringify(quote)} (${category}: ${why})`;
 
-export const inputsTag = ({ title, body }) => `[description ${createHash("sha256").update(`${title}\n${body}`).digest("hex").slice(0, 12)}]`;
+export const inputsTag = ({ title, body }, rules) => `[read ${createHash("sha256").update(JSON.stringify([title, body, rules])).digest("hex").slice(0, 12)}]`;
 
 export async function auditNow({ github, git, main, pr, log, run }) {
   const findings = await auditPull({ git, pr, main, run });
-  const tag = inputsTag(pr);
+  const tag = inputsTag(pr, await mainRules(git, main));
   const said = findings.length ? `${AUDIT_MODEL}: ${findings.length} unasked, first at ${findings[0].file}:${findings[0].line}` : `${AUDIT_MODEL}: nothing unasked`;
   try {
     await github.writeStatus(pr.headRefOid, { state: findings.length ? "failure" : "success", context: AUDIT_CONTEXT, description: `${said.slice(0, 139 - tag.length)} ${tag}` });
@@ -178,11 +182,26 @@ export async function auditNow({ github, git, main, pr, log, run }) {
   return findings;
 }
 
+async function unaudited({ github, git, main, pr }) {
+  const status = await github.auditStatus(pr.headRefOid);
+  const why = judgeStatus(status, pr.headRefOid, AUDIT_CONTEXT);
+  if (why) return why;
+  return status.description?.endsWith(inputsTag(pr, await mainRules(git, main))) ? null : "its description or the rules changed after the audit";
+}
+
+export async function staleAudits({ github, git, main, pulls }) {
+  const stale = [];
+  for (const pr of pulls) {
+    const why = await unaudited({ github, git, main, pr: { ...pr, ...await github.pull(pr.number), headRefOid: pr.headRefOid } });
+    if (why) stale.push(`#${pr.number}'s distortion audit no longer holds: ${why}`);
+  }
+  return stale;
+}
+
 export async function judgeAudits({ github, git, main, pulls, log, run }) {
   const why = [];
   for (const pr of pulls) {
-    const status = await github.auditStatus(pr.headRefOid);
-    if (!judgeStatus(status, pr.headRefOid, AUDIT_CONTEXT) && status.description?.endsWith(inputsTag(pr))) continue;
+    if (!await unaudited({ github, git, main, pr })) continue;
     log(`#${pr.number}: ${AUDIT_MODEL} is auditing for unasked changes`);
     try {
       const findings = await auditNow({ github, git, main, pr, log, run });

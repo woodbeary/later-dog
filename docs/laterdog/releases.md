@@ -173,7 +173,7 @@ The description needs a `## Asked` section: what was asked, short and fit to pub
 `agy`, or when a commit names the auditor's own model family as co-author, the merge waits and says why.
 
 The train runs the audit where it runs. Where `agy` is not signed in, run `pnpm distortion-audit <numbers>` on a computer
-where it is; it records a `distortion-audit` status on the head, which the train takes until the description changes. A run
+where it is; it records a `distortion-audit` status on the head, which the train takes until the description or main's rules change and checks again before landing. A run
 where the auditor used any tool, or that did not exit cleanly, gives no verdict.
 
 ## The gate's verdict on the commit
