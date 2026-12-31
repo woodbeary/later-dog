@@ -1,10 +1,11 @@
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { AUDIT_CONTEXT, judgeStatus } from "./gate-status.mjs";
+import { promisify } from "node:util";
+import { AUDIT_CONTEXT, gitHub, gitHubToken, judgeStatus, repositoryFrom } from "./gate-status.mjs";
 
 export { AUDIT_CONTEXT };
 export const AUDIT_MODEL = "gemini-4-neon-medium";
@@ -190,15 +191,19 @@ if (import.meta.main) {
     process.stderr.write("usage: pnpm distortion-audit <pull request numbers>\n");
     process.exit(2);
   }
-  const { gitIn, pullRequest, trainGitHub } = await import("./train.mjs");
-  const git = gitIn(fileURLToPath(new URL("..", import.meta.url)));
+  const cwd = fileURLToPath(new URL("..", import.meta.url));
+  const git = async (...args) => (await promisify(execFile)("git", args, { cwd, maxBuffer: 64 << 20 })).stdout.trim();
   const log = (line) => process.stdout.write(`audit: ${line}\n`);
   try {
-    const github = trainGitHub();
+    const token = gitHubToken();
+    if (!token) throw new Error("no GitHub credential: set GH_TOKEN, or sign gh in");
+    const github = gitHub({ token, repository: repositoryFrom(await git("remote", "get-url", "origin")) });
     await git("fetch", "--quiet", "origin", "main");
     const main = await git("rev-parse", "origin/main");
     for (const number of numbers) {
-      const pr = await pullRequest(git, github, number);
+      const pr = await github.pull(number);
+      await git("fetch", "--quiet", "origin", `pull/${number}/head`);
+      if (await git("rev-parse", "FETCH_HEAD") !== pr.headRefOid) throw new Error(`#${number}'s head moved while it was fetched; run it again`);
       const findings = await auditNow({ github, git, main, pr, log });
       log(`#${number}: ${findings.length ? `${findings.length} unasked` : "nothing unasked"}`);
       for (const finding of findings) log(`  ${showFinding(finding)}`);

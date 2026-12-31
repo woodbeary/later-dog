@@ -105,7 +105,7 @@ export async function land({ git, head, main, log }) {
   return { merge: head, moved };
 }
 
-export async function pullRequest(git, github, number) {
+async function pullRequest(git, github, number) {
   const pr = await github.pull(number);
   if (pr.state !== "OPEN") throw new Error(`#${number} is ${pr.state.toLowerCase()}, not open`);
   if (pr.baseRefName !== "main") throw new Error(`#${number} is for ${pr.baseRefName}, not main`);
