@@ -199,21 +199,22 @@ describe("Google limits through the ACP core", () => {
     const dir = folder();
     const executable = join(dir, "fake-antigravity.ts");
     copyFileSync(FAKE_ACP, executable);
-    copyFileSync(FAKE_ACP, join(dir, process.platform === "win32" ? "localharness_external.exe" : "localharness_external"));
     chmodSync(executable, 0o755);
-    chmodSync(join(dir, "localharness_external"), 0o755);
     const failure = join(dir, "failure.json");
     writeFileSync(failure, JSON.stringify(rpc));
     const instanceId = "antigravity-limit";
-    const tokens = join(antigravityProfileDirectory(instanceId), "antigravity-acp");
+    const tokens = join(antigravityProfileDirectory(instanceId), "antigravity-cli");
     mkdirSync(tokens, { recursive: true });
-    writeFileSync(join(tokens, "acp_token.json"), '{"client_id":"fixture-client","refresh_token":"fixture-refresh"}', { mode: 0o600 });
+    writeFileSync(join(tokens, "antigravity-oauth-token"), JSON.stringify({
+      token: { access_token: "fixture-access", token_type: "Bearer", refresh_token: "fixture-refresh", expiry: "2027-01-01T00:00:00Z" },
+      auth_method: "consumer",
+    }), { mode: 0o600 });
     instance = await AntigravityDriver.create({
       instanceId, displayName: "Antigravity", enabled: true, config: { cli: executable, fullAuto: false },
-      environment: { FAKE_ACP_AUTH_METHOD: "oauth-personal", FAKE_ACP_MODELS: "gemini-3.8-flash-high", FAKE_ACP_MODES: "default,yolo,auto_edit", FAKE_ACP_RPC_FAILURE_FILE: failure, TEMP: dir, TMP: dir },
+      environment: { FAKE_ACP_AUTH_METHOD: "oauth-personal", FAKE_ACP_MODELS: "gemini-4-neon", FAKE_ACP_MODES: "default,auto,accept-edits", FAKE_ACP_RPC_FAILURE_FILE: failure, TEMP: dir, TMP: dir },
     });
     recorder = recordEvents(instance.adapter);
-    const { turnId } = await instance.adapter.sendTurn({ threadId: "agy-thread", text: "go", cwd: dir, resumeCursor: "fake-acp-session", model: "gemini-3.8-flash-high" });
+    const { turnId } = await instance.adapter.sendTurn({ threadId: "agy-thread", text: "go", cwd: dir, resumeCursor: "fake-acp-session", model: "gemini-4-neon" });
     await recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId);
     return recorder.events.filter((event) => event.type === "runtime.error");
   };

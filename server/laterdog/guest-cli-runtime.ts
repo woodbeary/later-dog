@@ -35,7 +35,7 @@ export function guestCliBinary(runtime: GuestDriverRuntime): string {
   }
   const dir = runtimeDirectory(runtime);
   if (runtime.kind === "package") return posix.join(dir, "node_modules", ".bin", runtime.binary);
-  return posix.join(dir, runtime.kind === "antigravity" ? "agy_acp_server.par" : runtime.kind === "cursor" ? "cursor-agent" : "grok");
+  return posix.join(dir, runtime.kind === "antigravity" ? "antigravity" : runtime.kind === "cursor" ? "cursor-agent" : "grok");
 }
 
 export function guestCliPreparation(runtime: GuestDriverRuntime): string {
@@ -60,7 +60,7 @@ export function guestCliPreparation(runtime: GuestDriverRuntime): string {
     };
     const vars = (arch: "x64" | "arm64") => { const [url, sha] = source(arch); return "url=" + quote(url!) + "; sha=" + quote(sha!); };
     const extract = runtime.kind === "cursor" ? 'tar --strip-components=1 --no-same-owner --no-same-permissions -xzf "$tmp/archive" -C "$tmp"'
-      : runtime.kind === "antigravity" ? 'unzip -joq "$tmp/archive" "*agy_acp_server.par" "*localharness_external" -d "$tmp" && chmod 755 "$tmp/agy_acp_server.par" "$tmp/localharness_external"'
+      : runtime.kind === "antigravity" ? 'tar --no-same-owner --no-same-permissions -xzf "$tmp/archive" -C "$tmp" && chmod 755 "$tmp/antigravity"'
       : 'mv "$tmp/archive" "$tmp/grok" && chmod 755 "$tmp/grok"';
     install = [
       'case "$(uname -m)" in x86_64|amd64) ' + vars("x64") + ';; aarch64|arm64) ' + vars("arm64") + ';; *) exit 1;; esac',

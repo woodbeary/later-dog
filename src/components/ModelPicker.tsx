@@ -470,6 +470,7 @@ export function ModelPicker({
   const rootRef = useRef<HTMLDivElement>(null);
   const [placement, setPlacement] = useState<{ left: number; maxHeight: number }>();
   const refreshingRef = useRef(false);
+  const autoRefreshedRef = useRef(new Set<string>());
   const tappedAccountRef = useRef<string | undefined>(undefined);
   const lastClaudeIdRef = useRef<string | null>(null);
   const lastOpenaiIdRef = useRef<string | null>(null);
@@ -569,8 +570,21 @@ export function ModelPicker({
   }, [displayedInstanceId, refreshInstanceModels, refreshInstances]);
 
   useEffect(() => {
-    if (open) refreshLocalInstances();
+    if (open) {
+      refreshLocalInstances();
+    } else {
+      autoRefreshedRef.current.clear();
+    }
   }, [open, refreshLocalInstances]);
+
+  useEffect(() => {
+    if (!open || !railInstance) return;
+    if (railInstance.driverKind !== "antigravityAgent") return;
+    if (needsCli(railInstance) || needsSignIn(railInstance)) return;
+    if (autoRefreshedRef.current.has(railInstance.instanceId)) return;
+    autoRefreshedRef.current.add(railInstance.instanceId);
+    void refreshInstanceModels(railInstance.instanceId).catch(() => {});
+  }, [open, railInstance, refreshInstanceModels]);
 
   useEffect(() => {
     if (!open) return;

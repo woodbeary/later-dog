@@ -176,7 +176,7 @@ it.skipIf(process.platform !== "linux")("keeps the conversations a Google engine
       environment: { LATERDOG_GUEST_CLI_PROFILE: JSON.stringify({ sessionPath: saved }) },
     });
     try {
-      await writeFile(join(antigravityProfileDirectory("google", privateData), "antigravity-acp", "conversations", "one.db"), "kept");
+      await writeFile(join(antigravityProfileDirectory("google", privateData), "antigravity-cli", "conversations", "one.db"), "kept");
     } finally {
       await native.dispose();
     }

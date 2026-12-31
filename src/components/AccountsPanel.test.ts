@@ -961,8 +961,8 @@ describe("Google accounts in the Add account sheet", () => {
     expect(fixture.api).toHaveBeenCalledWith("/api/instances/antigravity-1/auth/start", { method: "POST" });
     expect(opened).toHaveBeenCalledWith(google, "_blank", "noopener,noreferrer");
 
-    const landed = "http://localhost:51121/oauth-callback?state=fixture&code=4%2Ffixture";
-    await type(sheet()!.querySelector<HTMLInputElement>('input[placeholder^="http://127.0.0.1"]')!, landed);
+    const landed = "https://antigravity.google/oauth-callback?state=fixture&code=4%2Ffixture";
+    await type(sheet()!.querySelector<HTMLInputElement>('input[placeholder^="https://antigravity.google"]')!, landed);
     fixture.api.mockResolvedValueOnce({ ok: true });
     await click(button("Send redirect to server", sheet()!));
     expect(fixture.api).toHaveBeenCalledWith("/api/instances/antigravity-1/auth/complete", { method: "POST", body: JSON.stringify({ flowId: "flow-1", callbackUrl: landed }) });

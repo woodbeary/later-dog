@@ -49,7 +49,7 @@ describe("the task image", () => {
   it("starts from the desktop image the computers Worker pins, and the pinned Antigravity release", () => {
     expect(desktopImageFrom(read("../deploy/laterdog/computers/wrangler.jsonc"))).toMatch(/dogcomputer-desktop@sha256:[0-9a-f]{64}$/);
     const release = antigravityFromSource(read("../server/drivers/antigravity-release.ts"));
-    expect(release.url).toContain("linux-x86_64");
+    expect(release.url).toContain("cli_linux_x64.tar.gz");
     expect(release.sha256).toMatch(/^[0-9a-f]{64}$/);
   });
 
