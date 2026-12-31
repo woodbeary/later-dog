@@ -199,7 +199,7 @@ if (import.meta.main) {
     if (!token) throw new Error("no GitHub credential: set GH_TOKEN, or sign gh in");
     const github = gitHub({ token, repository: repositoryFrom(await git("remote", "get-url", "origin")) });
     await git("fetch", "--quiet", "origin", "main");
-    const main = await git("rev-parse", "origin/main");
+    const main = await git("rev-parse", "FETCH_HEAD");
     for (const number of numbers) {
       const pr = await github.pull(number);
       await git("fetch", "--quiet", "origin", `pull/${number}/head`);
