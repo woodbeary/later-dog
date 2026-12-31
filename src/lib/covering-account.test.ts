@@ -23,4 +23,9 @@ describe("a send while the saved account is signed out", () => {
     expect(anotherAccountCovers(out, "t", battery({ order: { claudeAgent: ["other"] } }), [out, account("other")])).toBe(false);
     expect(anotherAccountCovers(out, "t", battery({ resting: { other: { until: "2999-01-01T00:00:00Z" } } }), [out, account("other")])).toBe(false);
   });
+
+  it("counts an account again once its limit has reset", () => {
+    const reset = battery({ resting: { other: { until: "2000-01-01T00:00:00Z" } } });
+    expect(anotherAccountCovers(out, "t", reset, [out, account("other")])).toBe(true);
+  });
 });
