@@ -565,18 +565,21 @@ export class RoomHandoffs {
     }
     return undefined;
   }
-  outstandingDirect(threadId: string): RoomHandoff[] {
+  sentDirect(threadId: string): RoomHandoff[] {
     return [...this.nodes.values()].filter(node => {
-      if (terminal(node) || !node.parentId || !awaitsReply(node)) return false;
+      if (terminal(node) || !node.parentId) return false;
       const parent = this.nodes.get(node.parentId);
       return Boolean(parent && !parent.groupId && parent.threadId === threadId);
     });
   }
+  outstandingDirect(threadId: string): RoomHandoff[] {
+    return this.sentDirect(threadId).filter(awaitsReply);
+  }
   sentStillOpen(threadId: string): RoomHandoff[] {
-    return [...this.nodes.values()].filter(node => {
-      if (terminal(node) || !node.parentId || node.letGo) return false;
-      const parent = this.nodes.get(node.parentId);
-      return Boolean(parent && !parent.groupId && parent.threadId === threadId && (!terminal(parent) || parent.status === "completed"));
+    return this.sentDirect(threadId).filter(node => {
+      if (node.letGo) return false;
+      const parent = this.nodes.get(node.parentId!);
+      return Boolean(parent && (!terminal(parent) || parent.status === "completed"));
     });
   }
   handedOut(threadId: string): RoomHandoff[] {

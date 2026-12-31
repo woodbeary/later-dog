@@ -15608,9 +15608,7 @@ INTERNAL_ROUTES.push(createDogTaskRoute({
 const swarms = installSwarm({ turnHold: swarmTurnHold, report: (botId, threadId, start) => journaledWake({ source: "helper-report", botId, threadId, trigger: "helpers", rule: "final-report" }, start), dataDir: DATA_DIR, store, machineSizes, threadStarters, accountBattery, batteryAccounts, openerFrom, startTurn, threadBusy, helping: helpersAtWork, waiting: accountWait, stopped: stoppedByPerson, markInternalTurn, unattended: isUnattended, capabilityActive: (capability) => internalCapabilityIsActive(capability as InternalCapability), dogThreadLimit: () => maxConcurrentBotThreads(cfg), changed: announceHelpersChanged, held: safeMode.holds, cut: () => companyShutdown || providerFleetReloading });
 const helpersOutsideSwarms = helpersWorkingIn;
 helpersWorkingIn = (threadId) => helpersOutsideSwarms(threadId) + swarms.runningFrom(threadId);
-const sentWorkToStop = (threadId: string) => [...new Map([
-  ...roomHandoffs.outstandingDirect(threadId), ...roomHandoffs.sentStillOpen(threadId),
-].map((node) => [node.id, node] as const)).values()];
+const sentWorkToStop = (threadId: string) => roomHandoffs.sentDirect(threadId);
 const childStop: ChildStopHost = {
   swarms: (botId, threadId) => swarms.book.open().filter((record) => record.botId === botId && record.parentThreadId === threadId)
     .map((record) => ({ id: record.id, goal: record.goal, threads: record.parts.flatMap((part) => part.threadId ? [part.threadId] : []) })),
