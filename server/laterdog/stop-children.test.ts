@@ -202,6 +202,33 @@ describe("stopChildren", () => {
     expect(stopReportWords(report)).toContain("run-1");
   });
 
+  it("lists a busy part from a closed swarm and accepts its handle without treating its title as an ordinary task", async () => {
+    const input = { tasks: [{ ...task("p1", "Notes"), swarmPart: true }, task("t1", "Draft")], liveJobs: { p1: ["run-1"] } };
+    const h = host(input);
+    const report = await stopChildren(h.value, dog, "lead", "dog", ["Missing"]);
+    expect(h.stoppedTurns).toEqual([]);
+    expect(h.jobCalls).toEqual([]);
+    expect(report.remaining).toContain("the swarm part “Notes” (part:p1)");
+    const selected = host(input);
+    const stopped = await stopChildren(selected.value, dog, "lead", "dog", ["PART:P1"]);
+    expect(selected.stoppedTurns).toEqual(["p1"]);
+    expect(selected.jobScopes).toEqual([["p1", undefined]]);
+    expect(stopped.tasks).toEqual(["Notes"]);
+    expect(stopped.jobs.stopped).toEqual(["run-1"]);
+    expect(stopped.unmatched).toEqual([]);
+    expect(stopped.remaining).toEqual(["the task “Draft” (task:t1)"]);
+  });
+
+  it("keeps a closed swarm part protected after the person takes over its task", async () => {
+    const h = host({ tasks: [{ ...task("p1", "Notes", true, true), swarmPart: true }] });
+    const report = await stopChildren(h.value, dog, "lead", "dog", ["part:p1"]);
+    expect(h.stoppedTurns).toEqual([]);
+    expect(h.jobCalls).toEqual([]);
+    expect(report.kept).toEqual(["Notes"]);
+    expect(report.unmatched).toEqual([]);
+    expect(report.remaining).toContain("the swarm part “Notes” (part:p1)");
+  });
+
   it.each(["person", "dog"] as const)("keeps a broad stop able to interrupt a busy task from a settled swarm (by: %s)", async by => {
     const h = host({ tasks: [{ ...task("p1", "Notes"), swarmPart: true }] });
     const report = await stopChildren(h.value, dog, "lead", by);

@@ -15604,11 +15604,14 @@ INTERNAL_ROUTES.push(createDogTaskRoute({
 const swarms = installSwarm({ turnHold: swarmTurnHold, report: (botId, threadId, start) => journaledWake({ source: "helper-report", botId, threadId, trigger: "helpers", rule: "final-report" }, start), dataDir: DATA_DIR, store, machineSizes, threadStarters, accountBattery, batteryAccounts, openerFrom, startTurn, threadBusy, helping: helpersAtWork, waiting: accountWait, stopped: stoppedByPerson, markInternalTurn, unattended: isUnattended, capabilityActive: (capability) => internalCapabilityIsActive(capability as InternalCapability), dogThreadLimit: () => maxConcurrentBotThreads(cfg), changed: announceHelpersChanged, held: safeMode.holds, cut: () => companyShutdown || providerFleetReloading });
 const helpersOutsideSwarms = helpersWorkingIn;
 helpersWorkingIn = (threadId) => helpersOutsideSwarms(threadId) + swarms.runningFrom(threadId);
+const sentWorkToStop = (threadId: string) => [...new Map([
+  ...roomHandoffs.outstandingDirect(threadId), ...roomHandoffs.sentStillOpen(threadId),
+].map((node) => [node.id, node] as const)).values()];
 const childStop: ChildStopHost = {
   swarms: (botId, threadId) => swarms.book.open().filter((record) => record.botId === botId && record.parentThreadId === threadId)
     .map((record) => ({ id: record.id, goal: record.goal, threads: record.parts.flatMap((part) => part.threadId ? [part.threadId] : []) })),
   jobs: (threadId) => computerJobs.live(threadId).map((job) => job.id),
-  teammates: (threadId) => roomHandoffs.sentStillOpen(threadId).map((node) => ({ id: node.id, name: store.bot(node.botId)?.name ?? "A teammate", running: node.status !== "queued" })),
+  teammates: (threadId) => sentWorkToStop(threadId).map((node) => ({ id: node.id, name: store.bot(node.botId)?.name ?? "A teammate", running: node.status !== "queued" })),
   stopTaskReturns: (botId, threadId, only) => { taskReturns.stopFrom(botId, threadId, only); },
   stopSwarms: (botId, threadId, only) => swarms.stopFrom(botId, threadId, only),
   childTasks: (botId, threadId) => store.tasks(botId)
@@ -15616,7 +15619,7 @@ const childStop: ChildStopHost = {
     .map((task) => ({ threadId: task.threadId, title: task.title, busy: threadBusy(botId, task.threadId), waiting: accountWait(task.threadId), swarmPart: Boolean(swarms.book.partOf(task.threadId)), personWrote: personWroteIn(store.messagesTail(task.threadId, 200).messages) })),
   stopTurn: (botId, threadId) => stopThreadTurn(botId, threadId, "person").finally(() => limitHold.release(threadId)),
   stopJobs,
-  stopTeammates: (threadId, byName, only) => roomHandoffs.sentStillOpen(threadId)
+  stopTeammates: (threadId, byName, only) => sentWorkToStop(threadId)
     .filter((node) => only === undefined || only.includes(node.id)).map((node) => {
     const running = node.status !== "queued";
     roomHandoffs.cancelTree(node, `${byName} stopped this before it finished.`, "cancelled", "interrupted");

@@ -43,7 +43,7 @@ export interface ChildStopHost {
 }
 
 interface StopMatch {
-  kind: "swarm" | "task" | "dog" | "run";
+  kind: "swarm" | "task" | "part" | "dog" | "run";
   name: string;
   handle: string;
 }
@@ -83,11 +83,13 @@ export async function stopChildren(host: ChildStopHost, dog: { id: string; name:
   const liveJobs = new Map(by === "dog" ? threads.map((id) => [id, host.jobs(id)] as const) : []);
   const openTeammates = new Map(by === "dog" ? threads.map((id) => [id, host.teammates(id)] as const) : []);
   const protectedThread = (id: string) => children.some((task) => task.threadId === id && task.personWrote);
-  const unfinished = children.filter((task) => (scope === undefined || (!task.swarmPart && !allPartThreads.has(task.threadId))) &&
-    (task.busy || task.waiting === true || Boolean(liveJobs.get(task.threadId)?.length) || Boolean(openTeammates.get(task.threadId)?.length)));
+  const isUnfinished = (task: ChildTask) => task.busy || task.waiting === true || Boolean(liveJobs.get(task.threadId)?.length) || Boolean(openTeammates.get(task.threadId)?.length);
+  const unfinished = children.filter((task) => (scope === undefined || (!task.swarmPart && !allPartThreads.has(task.threadId))) && isUnfinished(task));
+  const closedParts = scope ? children.filter((task) => task.swarmPart && !allPartThreads.has(task.threadId) && isUnfinished(task)) : [];
   const candidates: StopCandidate[] = [
     ...openSwarms.map((swarm): StopCandidate => ({ kind: "swarm", name: swarm.goal, handle: `swarm:${swarm.id}`, id: swarm.id, threadId, protected: false })),
     ...unfinished.map((task): StopCandidate => ({ kind: "task", name: task.title, handle: `task:${task.threadId}`, id: task.threadId, threadId: task.threadId, protected: task.personWrote })),
+    ...closedParts.map((task): StopCandidate => ({ kind: "part", name: task.title, handle: `part:${task.threadId}`, id: task.threadId, threadId: task.threadId, protected: task.personWrote })),
     ...[...liveJobs].flatMap(([id, jobs]) => jobs.map((job): StopCandidate => ({ kind: "run", name: job, handle: `run:${job}`, id: job, threadId: id, protected: protectedThread(id) }))),
     ...[...openTeammates].flatMap(([id, mates]) => mates.map((mate): StopCandidate => ({ kind: "dog", name: mate.name, handle: `dog:${mate.id}`, id: mate.id, threadId: id, protected: protectedThread(id) }))),
   ];
@@ -97,7 +99,7 @@ export async function stopChildren(host: ChildStopHost, dog: { id: string; name:
   if (scope) for (const selector of scope) {
     const name = selector.toLowerCase();
     const exact = candidates.filter((work) => work.handle.toLowerCase() === name);
-    const matches = exact.length ? exact : candidates.filter((work) => work.name.toLowerCase() === name);
+    const matches = exact.length ? exact : candidates.filter((work) => work.kind !== "part" && work.name.toLowerCase() === name);
     if (matches.length > 1) ambiguous.push({ selector, matches: matches.map(({ kind, name, handle }) => ({ kind, name, handle })) });
     else if (matches.length) selected.add(matches[0]!.handle);
     else unmatched.push(selector);
@@ -105,10 +107,10 @@ export async function stopChildren(host: ChildStopHost, dog: { id: string; name:
   const matches = (kind: StopMatch["kind"], id: string) => scope === undefined || selected.has(`${kind}:${id}`);
   const remainingWork = (targets: Set<string>, swarmIds: Set<string>, stoppedMates: Set<string>, stoppedRuns: Set<string>) => candidates.filter((work) => {
     if (work.kind === "swarm") return !swarmIds.has(work.id);
-    if (work.kind === "task") return !targets.has(work.threadId);
+    if (work.kind === "task" || work.kind === "part") return !targets.has(work.threadId);
     if (work.kind === "dog") return !stoppedMates.has(work.id);
     return !targets.has(work.threadId) && !stoppedRuns.has(work.id);
-  }).map((work) => `${work.kind === "dog" ? "work handed to" : `the ${work.kind === "run" ? "command" : work.kind}`} “${work.name}” (${work.handle})`);
+  }).map((work) => `${work.kind === "dog" ? "work handed to" : `the ${work.kind === "run" ? "command" : work.kind === "part" ? "swarm part" : work.kind}`} “${work.name}” (${work.handle})`);
   if (ambiguous.length) return {
     swarms: [], tasks: [], kept: [], unreachable: [], jobs: NO_JOBS, teammates: [],
     remaining: remainingWork(new Set(), new Set(), new Set(), new Set()), unmatched, ambiguous,
@@ -117,8 +119,10 @@ export async function stopChildren(host: ChildStopHost, dog: { id: string; name:
   const swarmIds = new Set(swarms.map((swarm) => swarm.id));
   const partThreads = new Set([...swarms.flatMap((swarm) => swarm.threads),
     ...(by === "dog" ? openSwarms.filter((swarm) => swarmIds.has(swarm.id)).flatMap((swarm) => swarm.threads) : [])]);
-  const stopping = unfinished.filter((task) => !partThreads.has(task.threadId) && !task.personWrote && matches("task", task.threadId));
-  const kept = unfinished.filter((task) => !partThreads.has(task.threadId) && task.personWrote && matches("task", task.threadId)).map((task) => task.title);
+  const stopping = [...unfinished.filter((task) => !partThreads.has(task.threadId) && !task.personWrote && matches("task", task.threadId)),
+    ...closedParts.filter((task) => !task.personWrote && matches("part", task.threadId))];
+  const kept = [...unfinished.filter((task) => !partThreads.has(task.threadId) && task.personWrote && matches("task", task.threadId)),
+    ...closedParts.filter((task) => task.personWrote && matches("part", task.threadId))].map((task) => task.title);
   const targets = new Set([...partThreads, ...stopping.map((task) => task.threadId)]);
   if (scope === undefined || targets.size) host.stopTaskReturns(dog.id, threadId, scope === undefined ? undefined : [...targets]);
   const unreachable: string[] = [];

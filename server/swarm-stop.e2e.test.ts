@@ -227,3 +227,25 @@ it.each([true, false])("stops an idle task and its running delegation (selective
   await expect.poll(async () => (await f.api("/api/bots?messages=0")).bots.find((bot: any) => bot.id === worker.id).busy, { timeout: 30_000 }).toBe(false);
   expect((await f.children()).find((task: any) => task.threadId === child.threadId).waitingForTeammates).toBe(false);
 }), 180_000);
+
+it.each([true, false])("stops a delegation after the person stopped its parent request (selective: %s)", selective => reviewStop(async f => {
+  const worker = (await f.cli("new-bot", "--name", "Worker")).bot;
+  f.plan[worker.id] = { gateFile: f.gateFile, reply: "Checked." };
+  f.rules.push({ includes: "ASK-WORKER-BEFORE-STOP", steps: [{ tool: "coordinate_bots", arguments: { bot_ids: [worker.id], message: "Check the outline." } }], reply: "Handed over." });
+  writeFileSync(join(f.session.info.dataDir, "room-plan.json"), JSON.stringify(f.plan));
+  await f.cli("send", "--bot", f.dog.id, "--task", f.lead, "--text", "ASK-WORKER-BEFORE-STOP");
+  await expect.poll(() => f.nodes().some((node: any) => node.botId === worker.id && node.status === "running"), { timeout: 30_000 }).toBe(true);
+  await expect.poll(async () => (await f.readDog()).tasks.find((task: any) => task.threadId === f.lead).waitingForTeammates, { timeout: 30_000 }).toBe(true);
+  const work = f.nodes().find((node: any) => node.botId === worker.id && node.status === "running");
+  expect(work.parentId).toBeDefined();
+  expect((await f.api(`/api/bots/${f.dog.id}/interrupt`, { threadId: f.lead })).ok).toBe(true);
+  await expect.poll(() => f.nodes().find((node: any) => node.id === work.parentId).status, { timeout: 30_000 }).toBe("cancelled");
+  expect(f.nodes().find((node: any) => node.id === work.id).status).toBe("running");
+  expect((await f.api("/api/bots?messages=0")).bots.find((bot: any) => bot.id === worker.id).busy).toBe(true);
+  await f.send([{ tool: "stop_all", arguments: selective ? { only: ["Worker"] } : {} }]);
+  expect(f.answer()).toContain("Stopped work you handed to Worker.");
+  expect(f.answer()).not.toContain("No work matched");
+  expect(f.answer()).not.toContain("Nothing you started");
+  await expect.poll(() => f.nodes().find((node: any) => node.id === work.id).status, { timeout: 30_000 }).toBe("cancelled");
+  await expect.poll(async () => (await f.api("/api/bots?messages=0")).bots.find((bot: any) => bot.id === worker.id).busy, { timeout: 30_000 }).toBe(false);
+}), 180_000);
