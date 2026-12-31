@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { SharedComputerOperation } from "../shared-computers.ts";
 import { createMacQueue, macCommandKind, macReconnectWaitMs, MAC_AWAY_WAIT_MS, MAC_PEEK_AFTER_MS, MAC_RECONNECT_WAIT_MS } from "./mac-queue.ts";
+import type { MacWorkEntry } from "./mac-work.ts";
 
 const MAC = "5b0f2c4e-7d1a-4e3b-9c8d-2a1b3c4d5e6f";
 const op = (fields: Partial<SharedComputerOperation>): SharedComputerOperation => ({ computer_id: MAC, action: "run_command", ...fields } as SharedComputerOperation);
@@ -17,15 +18,106 @@ function gate() {
 describe("which Mac commands need the Mac", () => {
   it("sends builds, tests and checks elsewhere and keeps macOS work on the Mac", () => {
     expect(macCommandKind("cd ~/code/dog && pnpm test server/foo.test.ts")).toBe("portable");
-    expect(macCommandKind("~/laterdog-wt/heavy.sh pnpm -C /tmp/x verify")).toBe("portable");
-    expect(macCommandKind("nice -n 15 npx vitest run")).toBe("portable");
+    expect(macCommandKind("~/laterdog-wt/heavy.sh pnpm -C /tmp/x verify")).not.toBe("portable");
+    expect(macCommandKind("nice -n 15 npx vitest run")).not.toBe("portable");
     expect(macCommandKind("pnpm --filter server typecheck")).toBe("portable");
     expect(macCommandKind("cd phone && npx eas update --branch main")).toBe("heavy");
     expect(macCommandKind("xcodebuild -scheme App test")).toBe("heavy");
     expect(macCommandKind("pnpm dist:mac")).toBe("heavy");
     expect(macCommandKind("git status && git log -1")).toBe("light");
     expect(macCommandKind("echo 'make sure it works'")).toBe("light");
-    expect(macCommandKind("cd repo && make")).toBe("portable");
+    expect(macCommandKind("cd repo && make")).not.toBe("portable");
+    expect(macCommandKind("/Applications/Xcode.app/Contents/Developer/usr/bin/xcodebuild build")).toBe("heavy");
+  });
+
+  it("sends away only work it can positively name as movable", () => {
+    for (const command of [
+      "pnpm install --frozen-lockfile && pnpm build", "python3 -m pytest -q", "pnpm exec vitest run tests",
+      "cargo test --workspace", "go test ./...", "blender -b shot.blend -a",
+    ]) expect(macCommandKind(command), command).toBe("portable");
+    for (const command of [
+      "pnpm install --frozen-lockfile && pnpm build 2>&1 | tail -20",
+      "source ~/.nvm/nvm.sh && nvm use && npm ci",
+      "CI=1 cargo test",
+      "git status && pnpm run test:unit -- --reporter=dot",
+      "ffmpeg -i in.mov -vf scale=1280:-2 out.mp4",
+      "echo starting && pnpm test",
+      "echo starting > /dev/null && echo oops >&2 && pnpm test < input.txt > out.log 2>&1",
+      "blender -b shot.blend -P render_frames.py",
+      'git commit -m "fix vitest flake"',
+      'grep -r "pnpm test" ~/code',
+      "cat jest.config.js",
+      "ls node_modules/.bin/tsc",
+      "pnpm train 12",
+      "pnpm gate --remote",
+      "pnpm release when-quiet",
+      "pnpm build && git push",
+      "pnpm test && gh pr create",
+      "pnpm build && open dist/index.html",
+      "pnpm test && ./deploy.sh",
+      "GH_TOKEN=abc pnpm test",
+      "export NPM_TOKEN=abc && pnpm install",
+      "npm install -g eas-cli",
+      "pnpm add left-pad",
+      "ffmpeg -f avfoundation -i 1 out.mp4",
+      "ffmpeg -i in.mov -c:v h264_videotoolbox out.mp4",
+      "ffmpeg -i in.mov",
+      "blender --version",
+      "echo $(pnpm test)",
+      'bash -c "pnpm test"',
+      "python3 - <<'EOF'\nimport os\nos.system('pnpm test')\nEOF",
+      "E2E_URL=http://localhost:3000 npx playwright test",
+      "npx playwright test --headed",
+      "docker build --push .",
+      "pnpm build | pbcopy",
+      "pnpm test; security find-identity",
+      "eslint --fix src",
+      "pnpm lint --fix",
+      "npx vitest run -u",
+      "jest --watch",
+      "pnpm build:desktop",
+      "pnpm build:publish",
+      "pnpm run check:sign-in",
+      "cd ~/code/phone/ios && pnpm test",
+      "pnpm test | xargs rm",
+      "for f in *.mov; do ffmpeg -i $f $f.mp4; done",
+      "find . -name '*.mov' -exec ffmpeg -i {} out.mp4 ;",
+      "npm ci --//registry.npmjs.org/:_authToken=abc",
+      "pnpm test --token abc",
+      "pnpm install --otp=123456",
+      "docker build --secret id=npm,src=.npmrc .",
+      "ffmpeg -i in.mp4 -f flv rtmp://live.example/app/streamkey",
+      "echo alias >> ~/.zshrc && pnpm test",
+      "printf x > config.json && pnpm build",
+      "> notes.txt && pnpm test",
+      "pnpm test $'\\'' && open x #'",
+    ]) expect(macCommandKind(command), command).not.toBe("portable");
+  });
+
+  it("never redirects a command that depends on its working folder", async () => {
+    expect(macCommandKind("pnpm test", "/Users/member/Library/project")).not.toBe("portable");
+    const queue = createMacQueue({ log: quiet });
+    const sent: SharedComputerOperation[] = [];
+    const operation = op({ command: "pnpm test", cwd: "/Users/member/Library/project" });
+    const result = await queue.run({ chat: "a", dog: "Desk" }, operation, async received => { sent.push(received); return report({ output: "tested" }); });
+    expect(read(result)).toEqual({ output: "tested" });
+    expect(sent).toEqual([operation]);
+  });
+
+  it.each([
+    "AWS_PROFILE=sample pnpm test", "KUBECONFIG=sample pnpm test", "DATABASE_URL=sample pnpm test", "STRIPE_SK=sample pnpm test",
+    "docker build --output=type=registry .", "npm run build -- --deploy", "pnpm build -p always",
+    "git show HEAD:file > file && pnpm test", "pnpm test | tee -a ~/.zshrc", "npm install --location=global",
+    "ffmpeg -i in.mov -c:a aac_at out.mp4", "pnpm test test_keychain.test.ts",
+  ])("keeps the strict Mac-only case here: %s", command => {
+    expect(macCommandKind(command)).not.toBe("portable");
+  });
+
+  it("counts renders as long work by the program run, not by a mention", () => {
+    expect(macCommandKind("cd ~/film && /Applications/Blender.app/Contents/MacOS/Blender -b shot.blend -a")).toBe("portable");
+    expect(macCommandKind('cd ~/film && "/Applications/Blender.app/Contents/MacOS/Blender" -b shot.blend -a')).not.toBe("portable");
+    expect(macCommandKind("ffmpeg -i in.mov out.mp4")).toBe("portable");
+    expect(macCommandKind("ls ~/blender && cat ffmpeg.log")).toBe("light");
   });
 });
 
@@ -156,4 +248,20 @@ describe("the Mac queue", () => {
     expect(macReconnectWaitMs([{ lastSeenAt: now - 3 * 60 * 60_000 }], now)).toBe(MAC_AWAY_WAIT_MS);
     expect(MAC_RECONNECT_WAIT_MS).toBeGreaterThan(60_000);
   });
+
+  it("never sends away a command it cannot name as movable work, however busy the Mac is", async () => {
+    const records: Omit<MacWorkEntry, "at">[] = [];
+    const queue = createMacQueue({ log: quiet, record: (entry) => records.push(entry) });
+    let id = 0;
+    const send = async () => report({ running: true, command_id: `b${++id}`, load_per_core: 9 });
+    const ask = async (command: string, extra: Partial<SharedComputerOperation> = {}) => read(await queue.run({ chat: "a", dog: "Desk" }, op({ command, ...extra }), send));
+    for (const command of ["du -sh ~", "du -sh ~/Library", "find ~ -name x"]) await ask(command);
+    for (const command of ["git push origin main", "gh pr create", "security find-generic-password -s x", "open report.pdf", "say done", "pbpaste", "ssh host uptime", "python3 sync.py"]) {
+      expect(await ask(command), command).toMatchObject({ running: true });
+    }
+    expect(await ask("pnpm test", { shown: { command: "pnpm test", notes: [] } })).toMatchObject({ running: true });
+    expect(records.filter((entry) => entry.sentAway)).toEqual([]);
+    expect(records.at(-1)).toMatchObject({ program: "pnpm", load: 9, computer: MAC });
+  });
+
 });

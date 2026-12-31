@@ -1,5 +1,7 @@
 import { redactSecretsInText } from "../../shared/redact.ts";
 import type { SharedComputerOperation } from "../shared-computers.ts";
+import { runsElsewhere } from "./mac-portable.ts";
+import { macProgram, type MacWorkEntry } from "./mac-work.ts";
 
 export const MAC_IN_FLIGHT = 6;
 export const MAC_BACKLOG = 64;
@@ -36,18 +38,12 @@ const HEAVY = [
   /\bnotarytool\b/,
   /\belectron-builder\b/,
   /\bswift\s+(?:build|test)\b/,
+  /(?:^|[;&|(]\s*)["']?(?:[^\s"';&|]*\/)?(?:blender|ffmpeg)["']?(?=\s|$)/im,
 ];
 
-const NEEDS_MAC = [
-  /\bxcodebuild\b/, /\bxcrun\b/, /\bsimctl\b/, /\beas\b/, /\bexpo\s+(?:run:ios|prebuild|export)\b/, /\bpod\b/, /\bfastlane\b/,
-  /\bnotarytool\b/, /\bcodesign\b/, /\belectron-builder\b/, /\bswift\b/, /\bosascript\b/, /\bopen\s+-a\b/, /\.app\b/,
-  /\bios\b/i, /\bmacos\b/i, /\bdarwin\b/i, /\bmac\b/i, /\bdmg\b/i, /\bimessage\b/i, /\bkeychain\b/i, /\bsecurity\s+find-/,
-  /\basc\s/, /\bplutil\b/, /\bdefaults\s+(?:read|write)\b/,
-];
-
-export function macCommandKind(command: string): MacCommandKind {
-  if (!HEAVY.some((pattern) => pattern.test(command))) return "light";
-  return NEEDS_MAC.some((pattern) => pattern.test(command)) ? "heavy" : "portable";
+export function macCommandKind(command: string, cwd = ""): MacCommandKind {
+  if (runsElsewhere(command, cwd)) return "portable";
+  return HEAVY.some((pattern) => pattern.test(command)) ? "heavy" : "light";
 }
 
 export interface MacAsker {
@@ -66,6 +62,7 @@ export interface MacQueueOptions {
   heavyLine?: number;
   heavyWaitMs?: number;
   redirectPortable?: boolean;
+  record?: (entry: Omit<MacWorkEntry, "at">) => void;
 }
 
 interface Holder { chat: string; dog: string; action: string; since: number }
@@ -103,7 +100,7 @@ export function macQueueResult(report: Record<string, unknown>): unknown {
 }
 
 export function portableNote(): string {
-  return "Not run on the Mac: this looks like a build, test or check that does not need macOS, so it runs on your own cloud computer (run_on_computer) by default, which keeps the person's Mac free for what only it can do. If you have no computer of your own, or this step really needs this Mac (Xcode, simulators, publishing from the Mac, the person's apps, files or sign-ins), send the same command again and it runs here.";
+  return "Not run on the Mac: this looks like a build, test, install, render or video conversion that does not need macOS, so it runs on your own cloud computer (run_on_computer) by default, which keeps the person's Mac free for what only it can do. If you have no computer of your own, or this step really needs this Mac (its files, apps, sign-ins, graphics chip or signing), send the same command again and it runs here.";
 }
 
 function shortCommand(command: string): string {
@@ -115,12 +112,14 @@ function minutes(ms: number): number {
   return Math.max(0, Math.round(ms / 6_000) / 10);
 }
 
-function reportOf(result: unknown): { running?: unknown; command_id?: unknown } | null {
+interface MacReport { running?: unknown; command_id?: unknown; load_per_core?: unknown }
+
+function reportOf(result: unknown): MacReport | null {
   const text = (result as { content?: { text?: unknown }[] } | null)?.content?.[0]?.text;
   if (typeof text !== "string") return null;
   try {
     const parsed: unknown = JSON.parse(text);
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed as { running?: unknown; command_id?: unknown } : null;
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed as MacReport : null;
   } catch {
     return null;
   }
@@ -141,8 +140,9 @@ export function createMacQueue(options: MacQueueOptions = {}) {
   const heavyLine = options.heavyLine ?? MAC_HEAVY_LINE;
   const heavyWaitMs = options.heavyWaitMs ?? MAC_HEAVY_WAIT_MS;
   const redirectPortable = options.redirectPortable ?? true;
+  const record = options.record ?? (() => {});
   const lines = new Map<string, MacLine>();
-  const portableAsked = new Map<string, number>();
+  const sentAway = new Map<string, number>();
   let lastServed = "";
 
   const lineFor = (computer: string): MacLine => {
@@ -336,19 +336,26 @@ export function createMacQueue(options: MacQueueOptions = {}) {
     async run(asker: MacAsker, operation: SharedComputerOperation, send: Send, peek?: Peek): Promise<unknown> {
       const computer = operation.computer_id ?? "mac";
       let heavyKey: string | null = null;
+      let ran: Omit<MacWorkEntry, "at"> | null = null;
       if (operation.action === "run_command" && operation.command) {
-        const kind = macCommandKind(operation.command);
+        const kind = macCommandKind(operation.command, operation.cwd);
         const written = operation.shown?.command ?? operation.command;
-        if (kind === "portable" && redirectPortable) {
+        const program = macProgram(written);
+        const on = operation.computer_id ? { computer: operation.computer_id } : {};
+        let anyway = false;
+        if (redirectPortable && kind === "portable" && !operation.shown) {
           const key = `${asker.chat}\n${operation.cwd ?? ""}\n${written.trim()}`;
           const at = now();
-          for (const [old, when] of portableAsked) if (at - when > MAC_PORTABLE_REPEAT_MS) portableAsked.delete(old);
-          if (!portableAsked.has(key)) {
-            portableAsked.set(key, at);
+          for (const [old, when] of sentAway) if (at - when > MAC_PORTABLE_REPEAT_MS) sentAway.delete(old);
+          anyway = sentAway.has(key);
+          if (!anyway) {
+            sentAway.set(key, at);
             log(`mac queue: sent ${asker.dog}'s build or test to its own computer instead of the Mac`);
+            record({ dog: asker.dog, program, ...on, sentAway: true });
             return macQueueResult({ ran: false, needs_mac: false, note: portableNote() });
           }
         }
+        ran = { dog: asker.dog, program, ...on, ...(kind !== "light" ? { long: true } : {}), ...(anyway ? { anyway } : {}) };
         if (kind !== "light") {
           const claimed = await heavySlot(computer, asker, written, peek);
           if (typeof claimed !== "string") return macQueueResult(claimed);
@@ -362,14 +369,17 @@ export function createMacQueue(options: MacQueueOptions = {}) {
       }
       try {
         const result = await send(operation);
+        const report = reportOf(result);
         if (heavyKey) {
-          const report = reportOf(result);
           const line = lineFor(computer);
           const holder = line.heavy.get(heavyKey);
           if (holder && report?.running === true && typeof report.command_id === "string") holder.commandId = report.command_id;
           else releaseHeavy(line, heavyKey);
         }
         observe(computer, operation, result);
+        if (ran && typeof report?.command_id === "string") {
+          record({ ...ran, ...(report.running === true ? { long: true } : {}), ...(typeof report.load_per_core === "number" ? { load: report.load_per_core } : {}) });
+        }
         return result;
       } catch (error) {
         if (heavyKey) releaseHeavy(lineFor(computer), heavyKey);
