@@ -45,3 +45,16 @@ it("keeps every device-code handoff rule in the shorter description", async () =
   const description = availableTools({} as never).find((tool) => tool.name === "request_device_approval")!.description;
   for (const rule of ["For every CLI device-code sign-in", "start it in the background", "pid or check", "Never paste the link or code in chat", "card shows the code and closes on sign-in", "End your turn after calling", "wakes you then or when they ask for a new code", "expired code never wakes you", "never refresh it yourself"]) expect(description).toContain(rule);
 });
+
+describe("stopping only named work", () => {
+  it("offers an optional nonempty list of exact names and does not treat wait as cancellation", async () => {
+    const { availableTools } = await import("./agents-catalog.ts");
+    const stop = availableTools({} as never).find((tool) => tool.name === "stop_all")!;
+    expect(stop.description).toContain("case-insensitive exact");
+    expect(stop.description).toContain('"hold on" or "wait"');
+    expect(stop.inputSchema).toMatchObject({ type: "object", additionalProperties: false, properties: {
+      only: { type: "array", minItems: 1, maxItems: 100, items: { type: "string", minLength: 1, maxLength: 400 } },
+    } });
+    expect(stop.inputSchema.required ?? []).not.toContain("only");
+  });
+});

@@ -186,8 +186,8 @@ export function installSwarm(deps: SwarmWiring) {
     return Boolean(result);
   };
 
-  const stopFrom = (botId: string, parentThreadId: string) => {
-    const stopped = book.stopFrom(botId, parentThreadId);
+  const stopFrom = (botId: string, parentThreadId: string, only?: readonly string[]) => {
+    const stopped = book.stopFrom(botId, parentThreadId, only);
     if (!stopped.length) return stopped;
     for (const swarm of stopped) note(`${swarm.id.slice(0, 8)} stopped from ${parentThreadId.slice(0, 8)}: ${swarm.done} done, ${swarm.stopped} stopped, ${swarm.unstarted} never started`);
     deps.changed?.(parentThreadId);

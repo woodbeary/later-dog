@@ -2152,8 +2152,16 @@ describe("harness HTTP API", () => {
       rmSync(oneShotTextDump, { force: true });
       const sent = await api("POST", `/api/bots/${bot.id}/messages`, { text: firstMessage });
       expect(sent.status).toBe(202);
-      await expect.poll(() => existsSync(oneShotTextDump), { timeout: 5_000 }).toBe(true);
-      const seen = JSON.parse(readFileSync(oneShotTextDump, "utf8"));
+      let seen: { argv: string[]; prompt: string } | undefined;
+      await expect.poll(() => {
+        try {
+          seen = JSON.parse(readFileSync(oneShotTextDump, "utf8"));
+          return true;
+        } catch {
+          return false;
+        }
+      }, { timeout: 5_000 }).toBe(true);
+      if (!seen) throw new Error("The one-shot fixture never wrote its JSON dump.");
       const outputAt = seen.argv.indexOf("--output-format");
       expect(outputAt).toBeGreaterThan(-1);
       expect(seen.argv[outputAt + 1]).toBe("text");
