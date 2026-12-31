@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { AUDIT_MODEL, askedFor, auditInputs, auditPrompt, auditPull, inputsTag, judgeAudits, numberDiff, readVerdict, runAuditor, staleAudits } from "./distortion-audit.mjs";
+import { AUDIT_MODEL, askedFor, auditInputs, auditNow, auditPrompt, auditPull, inputsTag, judgeAudits, numberDiff, readVerdict, runAuditor, staleAudits } from "./distortion-audit.mjs";
 import { gitIn } from "./train.mjs";
 
 const folders: string[] = [];
@@ -107,6 +107,18 @@ process.stdin.resume().on("end", () => process.stdout.write(${JSON.stringify(eve
     await expect(runAuditor("x", { binary, env: { PATH: process.env.PATH } })).rejects.toThrow("did not finish cleanly");
     await expect(runAuditor("x", { binary: join(dir, "absent") })).rejects.toThrow("agy is not on this computer");
     expect(existsSync(join(dir, "absent"))).toBe(false);
+  });
+
+  it("tags a verdict with the same reading the auditor was given", async () => {
+    const written: { description: string }[] = [];
+    const github = { auditStatuses: async () => [], writeStatus: async (_sha: string, body: { description: string }) => { written.push(body); } };
+    const { git, main, pr } = repository();
+    const first = await auditInputs({ git, pr, main });
+    let reads = 0;
+    const shifting = async (...args: string[]) => (args[0] === "diff" && reads++ > 0 ? "another diff" : git(...args));
+    await auditNow({ github, git: shifting, main, pr, log: () => {}, run: async () => [] });
+    expect(written[0]?.description.endsWith(inputsTag(first))).toBe(true);
+    expect(reads).toBe(1);
   });
 
   it("stops on a finding, waits when it cannot run, and takes a recorded pass", async () => {

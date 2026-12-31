@@ -169,10 +169,10 @@ export async function auditInputs({ git, pr, main }) {
   };
 }
 
-export async function auditPull({ git, pr, main, run = runAuditor }) {
+export async function auditPull({ git, pr, main, run = runAuditor, read }) {
   const asked = askedFor(pr.body);
   if (!asked) throw new Error("its description has no \"## Asked\" section saying, in words fit to publish, what was asked for");
-  const { commits, diff, rules } = await auditInputs({ git, pr, main });
+  const { commits, diff, rules } = read ?? await auditInputs({ git, pr, main });
   if (AUDITOR_FAMILY.test(commits)) throw new Error("the auditor's own model family co-wrote it, and the model that wrote a change never audits it");
   const prompt = auditPrompt({ asked, title: pr.title, body: pr.body, commits, diff, rules });
   if (prompt.length > MAX_AUDIT_CHARS) throw new Error(`the change is too large to audit in one read (${prompt.length} characters); split it`);
@@ -183,17 +183,17 @@ export const showFinding = ({ file, line, quote, category, why }) => `${file}${l
 
 export const inputsTag = ({ title, body, commits, diff, rules }) => `[read ${createHash("sha256").update(JSON.stringify([title, body, commits, diff, rules])).digest("hex").slice(0, 12)}]`;
 
-async function recorded({ github, git, main, pr }) {
-  const tag = inputsTag(await auditInputs({ git, pr, main }));
-  const same = (await github.auditStatuses(pr.headRefOid)).filter((status) => status.description?.endsWith(tag));
+async function recorded(github, sha, tag) {
+  const same = (await github.auditStatuses(sha)).filter((status) => status.description?.endsWith(tag));
   return same.find((status) => status.state === "failure") ?? same.find((status) => status.state === "success");
 }
 
 export async function auditNow({ github, git, main, pr, log, run }) {
-  const earlier = await recorded({ github, git, main, pr });
+  const read = await auditInputs({ git, pr, main });
+  const tag = inputsTag(read);
+  const earlier = await recorded(github, pr.headRefOid, tag);
   if (earlier?.state === "failure") return [`recorded earlier: ${earlier.description}`];
-  const findings = await auditPull({ git, pr, main, run });
-  const tag = inputsTag(await auditInputs({ git, pr, main }));
+  const findings = await auditPull({ git, pr, main, run, read });
   const [first] = findings;
   const said = first ? `${AUDIT_MODEL}: ${findings.length} unasked, ${first.file}:${first.line} ${JSON.stringify(first.quote)}` : `${AUDIT_MODEL}: nothing unasked`;
   try {
@@ -205,7 +205,7 @@ export async function auditNow({ github, git, main, pr, log, run }) {
 }
 
 async function unaudited({ github, git, main, pr }) {
-  const status = await recorded({ github, git, main, pr });
+  const status = await recorded(github, pr.headRefOid, inputsTag(await auditInputs({ git, pr, main })));
   return status ? judgeStatus(status, pr.headRefOid, AUDIT_CONTEXT) : `${pr.headRefOid.slice(0, 12)} has no audit of what it holds now`;
 }
 
