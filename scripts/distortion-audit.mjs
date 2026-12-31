@@ -28,7 +28,7 @@ const LOCKED_SETTINGS = {
 };
 const TEXT_FIELDS = ["file", "quote", "category", "why"];
 const DIFF_ARGS = [
-  "--no-color", "--no-ext-diff", "--no-textconv", "--full-index", "--ignore-submodules=none", "--diff-algorithm=myers",
+  "--no-color", "--no-ext-diff", "--no-textconv", "--text", "--full-index", "--ignore-submodules=none", "--diff-algorithm=myers",
   "--indent-heuristic", "--find-renames", "--unified=3", "--inter-hunk-context=0", "--src-prefix=a/", "--dst-prefix=b/",
 ];
 const VERDICT_SCHEMA = {
@@ -159,11 +159,22 @@ async function mainRules(git, main) {
   return rules.join("\n\n");
 }
 
+const BINARY_FILE = /\.(png|jpe?g|gif|webp|ico|icns|woff2?|ttf|otf|zip|gz|pdf|mp[34]|mov|wav|dmg|node|wasm)$/i;
+const NUL = String.fromCharCode(0);
+
+export function readable(diff) {
+  return diff.split(/(?=^diff --git )/m).map((file) => {
+    if (!file.includes(NUL)) return file;
+    const header = file.split("\n")[0];
+    return BINARY_FILE.test(header) ? `${header}\n(binary content not shown)\n` : file.replaceAll(NUL, "\\0");
+  }).join("");
+}
+
 export async function auditInputs({ git, pr, main }) {
   return {
     title: pr.title,
     body: pr.body,
-    diff: await git("diff", ...DIFF_ARGS, `${main}...${pr.headRefOid}`),
+    diff: readable(await git("diff", ...DIFF_ARGS, `${main}...${pr.headRefOid}`)),
     commits: await git("log", "--format=%B", `${main}..${pr.headRefOid}`),
     rules: await mainRules(git, main),
   };

@@ -109,6 +109,23 @@ process.stdin.resume().on("end", () => process.stdout.write(${JSON.stringify(eve
     expect(existsSync(join(dir, "absent"))).toBe(false);
   });
 
+  it("shows the text of a file the change marks as binary, and leaves real binaries out", async () => {
+    const dir = folder();
+    const run = (...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { cwd: dir, encoding: "utf8" }).trim();
+    run("init", "-q", "-b", "main");
+    run("commit", "-q", "--allow-empty", "-m", "start");
+    const main = run("rev-parse", "HEAD");
+    writeFileSync(join(dir, ".gitattributes"), "*.md -diff\n");
+    writeFileSync(join(dir, "a.md"), "Use at your own risk.\n");
+    writeFileSync(join(dir, "shot.png"), Buffer.from([137, 80, 78, 71, 0, 0, 7]));
+    run("add", ".");
+    run("commit", "-q", "-m", "add");
+    const { diff } = await auditInputs({ git: gitIn(dir), pr: { title: "t", body: "b", headRefOid: run("rev-parse", "HEAD") }, main });
+    expect(diff).toContain("+Use at your own risk.");
+    expect(diff).toContain("(binary content not shown)");
+    expect(diff).not.toContain(String.fromCharCode(0));
+  });
+
   it("tags a verdict with the same reading the auditor was given", async () => {
     const written: { description: string }[] = [];
     const github = { auditStatuses: async () => [], writeStatus: async (_sha: string, body: { description: string }) => { written.push(body); } };
