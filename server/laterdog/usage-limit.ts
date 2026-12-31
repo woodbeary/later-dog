@@ -55,15 +55,15 @@ export function rejectedRateLimit(info: unknown, now: number = Date.now()): Usag
   return { ...(resetsAt ? { resetsAt } : {}), ...(kind ? { kind } : {}) };
 }
 
-function zoneOrLocal(zone: string | undefined): string {
-  const local = Intl.DateTimeFormat().resolvedOptions().timeZone;
-  if (!zone) return local;
-  try {
-    new Intl.DateTimeFormat("en-US", { timeZone: zone });
-    return zone;
-  } catch {
-    return local;
+function zoneOrLocal(zone: string | undefined, fallback?: string): string {
+  for (const candidate of [zone, fallback]) {
+    if (!candidate) continue;
+    try {
+      new Intl.DateTimeFormat("en-US", { timeZone: candidate });
+      return candidate;
+    } catch {}
   }
+  return Intl.DateTimeFormat().resolvedOptions().timeZone;
 }
 
 function wallClock(zone: string, at: number) {
@@ -93,7 +93,7 @@ export function nextMidnightIn(zone: string, now: number = Date.now()): string |
 
 const RESET_WORDS = /(?:\bresets?\s+(?:at\s+|on\s+)?|\btry again (?:at|on)\s+)(?:(?<month>jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(?<day>\d{1,2})(?:st|nd|rd|th)?,?\s+(?:\d{4},?\s+)?(?:at\s+)?)?(?<hour>\d{1,2})(?::(?<minute>\d{2}))?\s*(?<meridiem>am|pm)\b(?:\s*\((?<zone>[^)\n]{1,64})\))?/i;
 
-export function parseResetWords(text: string, now: number = Date.now()): string | undefined {
+export function parseResetWords(text: string, now: number = Date.now(), defaultZone?: string): string | undefined {
   const match = RESET_WORDS.exec(text);
   if (!match?.groups) return undefined;
   const { month, day, hour, minute, meridiem, zone } = match.groups;
@@ -101,7 +101,7 @@ export function parseResetWords(text: string, now: number = Date.now()): string 
   const minutes = minute ? Number(minute) : 0;
   if (clock < 1 || clock > 12 || minutes > 59) return undefined;
   const hours = (clock % 12) + (meridiem!.toLowerCase() === "pm" ? 12 : 0);
-  const tz = zoneOrLocal(zone?.trim());
+  const tz = zoneOrLocal(zone?.trim(), defaultZone?.trim());
   const today = wallClock(tz, now);
   let at: number;
   if (month) {
@@ -152,8 +152,10 @@ export function claudeUsageLimit(
 export interface CodexRateLimitWindow { usedPercent?: number | null; windowDurationMins?: number | null; resetsAt?: number | null }
 export interface CodexRateLimits { primary?: CodexRateLimitWindow | null; secondary?: CodexRateLimitWindow | null }
 
-const CODEX_LIMIT_WORDS = /\byou'?ve hit your usage limit\b|usage_limit_(?:reached|exceeded)\b/i;
+const CODEX_LIMIT_WORDS = /\byou['’]?ve hit your usage limit\b|usage_limit_(?:reached|exceeded)\b/i;
 const RETRY_IN = /\btry again in\s+((?:\d+\s*(?:days?|hours?|hrs?|minutes?|mins?)[\s,]*(?:and\s+)?)+)/i;
+const WINDOW_MATCH_TOLERANCE_MS = 120_000;
+const NEAR_FULL_PERCENT = 95;
 
 function retryInWords(text: string, now: number): string | undefined {
   const words = RETRY_IN.exec(text)?.[1];
@@ -174,18 +176,28 @@ export function saysUsageLimit(text: string): boolean {
   return LIMIT_WORDS.test(text) || CODEX_LIMIT_WORDS.test(text);
 }
 
-export function codexUsageLimit(error: { message?: unknown; codexErrorInfo?: unknown }, windows?: CodexRateLimits, now: number = Date.now()): UsageLimit | null {
+export function codexUsageLimit(
+  error: { message?: unknown; codexErrorInfo?: unknown },
+  windows?: CodexRateLimits,
+  now: number = Date.now(),
+  defaultZone?: string,
+): UsageLimit | null {
   const text = typeof error.message === "string" ? error.message : "";
   if (error.codexErrorInfo !== "usageLimitExceeded" && !CODEX_LIMIT_WORDS.test(text)) return null;
-  const binding = [windows?.primary, windows?.secondary]
-    .flatMap((window) => {
-      if (!window || (window.usedPercent ?? 0) < 99.5) return [];
-      const resetsAt = resetInstant(window.resetsAt, now);
-      return resetsAt ? [{ resetsAt, kind: codexWindowKind(window.windowDurationMins) }] : [];
-    })
+  const candidates = [windows?.primary, windows?.secondary].flatMap((window) => {
+    if (!window) return [];
+    const resetsAt = resetInstant(window.resetsAt, now);
+    return resetsAt ? [{ resetsAt, usedPercent: window.usedPercent ?? 0, kind: codexWindowKind(window.windowDurationMins) }] : [];
+  });
+  const binding = candidates
+    .filter((window) => window.usedPercent >= 99.5)
     .sort((a, b) => a.resetsAt.localeCompare(b.resetsAt))
     .at(-1);
-  const resetsAt = binding?.resetsAt ?? parseResetWords(text, now) ?? retryInWords(text, now);
-  const kind = binding?.kind;
+  const spoken = parseResetWords(text, now, defaultZone) ?? retryInWords(text, now);
+  const matched = !binding && spoken
+    ? candidates.find((window) => window.usedPercent >= NEAR_FULL_PERCENT && Math.abs(Date.parse(window.resetsAt) - Date.parse(spoken)) <= WINDOW_MATCH_TOLERANCE_MS)
+    : undefined;
+  const resetsAt = binding?.resetsAt ?? matched?.resetsAt ?? spoken;
+  const kind = binding?.kind ?? matched?.kind;
   return { ...(resetsAt ? { resetsAt } : {}), ...(kind ? { kind } : {}) };
 }

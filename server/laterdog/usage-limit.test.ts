@@ -52,6 +52,14 @@ describe("parseResetWords", () => {
     expect(parseResetWords("resets soon", NOW)).toBeUndefined();
     expect(parseResetWords("You've hit your session limit", NOW)).toBeUndefined();
   });
+
+  it("uses the caller's default zone for a missing or invalid zone, while an explicit valid zone still wins", () => {
+    const at = Date.parse("2026-12-31T20:25:52.713Z");
+    expect(parseResetWords("or try again at 9:31 PM.", at, "UTC")).toBe("2026-12-31T21:31:00.000Z");
+    expect(parseResetWords("or try again at 9:31 PM.", at, "America/Los_Angeles")).toBe("2027-01-01T05:31:00.000Z");
+    expect(parseResetWords("or try again at 9:31 PM (America/Los_Angeles).", at, "UTC")).toBe("2027-01-01T05:31:00.000Z");
+    expect(parseResetWords("or try again at 9:31 PM (Mars/Olympus_Mons).", at, "UTC")).toBe("2026-12-31T21:31:00.000Z");
+  });
 });
 
 describe("resetInstant", () => {
@@ -152,6 +160,27 @@ describe("codexUsageLimit", () => {
     expect(codexUsageLimit({ message: "You've hit your usage limit. Try again in 2 days 3 hours 5 minutes." }, undefined, NOW))
       .toEqual({ resetsAt: new Date(NOW + (2 * 24 * 60 + 3 * 60 + 5) * 60_000).toISOString() });
     expect(codexUsageLimit({ message: "You've hit your usage limit.", codexErrorInfo: "usageLimitExceeded" }, undefined, NOW)).toEqual({});
+  });
+
+  it("parses Codex's curly-apostrophe message in the Codex process's timezone and matches a near-full window at that reset", () => {
+    const at = Date.parse("2026-12-31T20:25:52.713Z");
+    const curly = "You’ve hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit https://chatgpt.com/settings/usage to purchase more credits or try again at 9:31 PM.";
+    expect(codexUsageLimit({ message: curly }, undefined, at, "UTC")).toEqual({ resetsAt: "2026-12-31T21:31:00.000Z" });
+    const nearFull = {
+      primary: { usedPercent: 99, windowDurationMins: 300, resetsAt: Date.parse("2026-12-31T21:31:46.000Z") / 1000 },
+      secondary: { usedPercent: 54, windowDurationMins: 10_080, resetsAt: Date.parse("2027-01-07T01:28:55.000Z") / 1000 },
+    };
+    expect(codexUsageLimit({ message: curly, codexErrorInfo: "usageLimitExceeded" }, nearFull, at, "UTC")).toEqual({
+      resetsAt: "2026-12-31T21:31:46.000Z",
+      kind: "session",
+    });
+    const notFull = {
+      primary: { usedPercent: 40, windowDurationMins: 300, resetsAt: Date.parse("2026-12-31T21:31:46.000Z") / 1000 },
+      secondary: { usedPercent: 54, windowDurationMins: 10_080, resetsAt: Date.parse("2027-01-07T01:28:55.000Z") / 1000 },
+    };
+    expect(codexUsageLimit({ message: curly, codexErrorInfo: "usageLimitExceeded" }, notFull, at, "UTC")).toEqual({
+      resetsAt: "2026-12-31T21:31:00.000Z",
+    });
   });
 
   it("knows the ChatGPT plan's code, and nothing that is not a reached limit", () => {

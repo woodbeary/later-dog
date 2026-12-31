@@ -497,6 +497,71 @@ export function withReadings(
 
 const KINDS_A_READING_SHOWS: ReadonlySet<string | undefined> = new Set([undefined, "usage", "session", "weekly"]);
 const KINDS_OF_ONE_WINDOW: ReadonlySet<string | undefined> = new Set(["session", "weekly"]);
+const RESET_ROLL_TOLERANCE_MS = 60_000;
+
+interface SavedQuotaReading {
+  windows: Array<{ usedPercent: number; resetsAt: string | null }>;
+  paid: boolean;
+}
+
+function savedQuotaReading(value: string | undefined): SavedQuotaReading | undefined {
+  if (!value) return undefined;
+  try {
+    const parsed: unknown = JSON.parse(value);
+    if (!Array.isArray(parsed) || parsed.length < 5 || (parsed.length - 3) % 2 !== 0) return undefined;
+    const paid = parsed[parsed.length - 3];
+    if (typeof paid !== "boolean") return undefined;
+    const windows: Array<{ usedPercent: number; resetsAt: string | null }> = [];
+    for (let i = 0; i < parsed.length - 3; i += 2) {
+      const used = parsed[i];
+      const reset = parsed[i + 1];
+      if (typeof used !== "number" || !Number.isFinite(used) || (reset !== null && typeof reset !== "string")) return undefined;
+      windows.push({ usedPercent: used, resetsAt: reset });
+    }
+    return { windows, paid };
+  } catch {
+    return undefined;
+  }
+}
+
+function windowReset(before: { usedPercent: number; resetsAt: string | null }, after: Reading, now: number): boolean {
+  if (after.usedPercent === null) return false;
+  const beforeReset = before.resetsAt ? Date.parse(before.resetsAt) : Number.NaN;
+  const afterReset = after.resetsAt ? Date.parse(after.resetsAt) : Number.NaN;
+  const passed = Number.isFinite(beforeReset) && beforeReset <= now;
+  const rolled = Number.isFinite(beforeReset) && Number.isFinite(afterReset) && afterReset > beforeReset + RESET_ROLL_TOLERANCE_MS;
+  return passed || rolled || after.usedPercent <= NEARLY_EMPTY_PERCENT;
+}
+
+function unnamedRestReset(row: PlanProviderRow | undefined, rest: Rest, now: number): boolean {
+  const reading = quotaReading(row, rest);
+  if (!reading?.hasRoom || reading.key === rest.reading) return false;
+  const saved = savedQuotaReading(rest.reading);
+  const current = readingsUnder(row, rest);
+  if (!saved || saved.windows.length !== current.length) return false;
+  if (!saved.paid && creditsSpendable(row?.credits)) return true;
+  const nearFull = 100 - NEARLY_EMPTY_PERCENT;
+  return saved.windows.some((before, index) => {
+    const after = current[index]!;
+    return before.usedPercent >= nearFull && after.usedPercent !== null && after.usedPercent < nearFull && windowReset(before, after, now);
+  });
+}
+
+function namedRestStillClimbing(row: PlanProviderRow | undefined, rest: Rest, now: number): boolean {
+  const saved = savedQuotaReading(rest.reading);
+  const current = readingsUnder(row, rest);
+  if (!saved || saved.windows.length !== current.length) return false;
+  if (restModel(rest) === undefined && !saved.paid && creditsSpendable(row?.credits)) return false;
+  return saved.windows.every((before, index) => {
+    const after = current[index]!;
+    if (after.usedPercent === null || after.usedPercent < before.usedPercent) return false;
+    const beforeReset = before.resetsAt ? Date.parse(before.resetsAt) : Number.NaN;
+    const afterReset = after.resetsAt ? Date.parse(after.resetsAt) : Number.NaN;
+    const passed = Number.isFinite(beforeReset) && beforeReset <= now;
+    const rolled = Number.isFinite(beforeReset) && Number.isFinite(afterReset) && afterReset > beforeReset + RESET_ROLL_TOLERANCE_MS;
+    return !passed && !rolled;
+  });
+}
 
 function quotaReading(row: PlanProviderRow | undefined, rest: Pick<Rest, "kind" | "model">) {
   const readings = readingsUnder(row, rest);
@@ -532,9 +597,9 @@ export function readingsDisprove(
       const left = leftUnder(row, rest, now);
       return left !== undefined && left > NEARLY_EMPTY_PERCENT;
     }
-    if (restModel(rest) === undefined && !KINDS_OF_ONE_WINDOW.has(rest.kind)) return false;
+    if (restModel(rest) === undefined && !KINDS_OF_ONE_WINDOW.has(rest.kind)) return unnamedRestReset(row, rest, now);
     const reading = quotaReading(row, rest);
-    return reading?.hasRoom === true && reading.key !== rest.reading;
+    return reading?.hasRoom === true && reading.key !== rest.reading && !namedRestStillClimbing(row, rest, now);
   }).map(([key]) => key);
 }
 

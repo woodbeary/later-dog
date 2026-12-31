@@ -266,3 +266,22 @@ it("after a first start that never saved its session, the retry fetches it from 
   const wrong = await planCodexRemote({ ...input, cursor: other, recover: async () => ({ name: name.replace(cursor, other), bytes }) });
   expect(wrong.plan && wrong.fresh).toBe(true);
 });
+
+it("forwards TZ into the remote Codex launch environment so reset times match the home's clock", async () => {
+  const scratch = mkdtempSync(join(tmpdir(), "codex-tz-plan-"));
+  onTestFinished(() => rmSync(scratch, { recursive: true, force: true }));
+  const workspace = join(scratch, "task-workspaces", "dog", "chat");
+  const account = join(scratch, "account");
+  const pkg = join(scratch, "node_modules", "@openai", "codex");
+  for (const path of [workspace, account, join(pkg, "bin")]) mkdirSync(path, { recursive: true });
+  const cli = join(pkg, "bin", "codex.js");
+  writeFileSync(cli, "");
+  writeFileSync(join(pkg, "package.json"), JSON.stringify({ name: "@openai/codex", version: "0.163.0" }));
+  writeFileSync(join(account, "auth.json"), JSON.stringify({ tokens: { account_id: "selected", access_token: "scoped" } }));
+  const base = { dataDir: scratch, botId: "dog", threadId: "chat", instanceId: "provider", cli, cwd: workspace,
+    opener: { proxyPath: "/proxy", open: async () => { throw new Error("unnecessary"); } }, guardShell: false, refresh: async () => {} };
+  const withZone = await planCodexRemote({ ...base, env: { CODEX_HOME: account, TZ: "America/Los_Angeles" } });
+  expect(withZone.plan?.launch.env.TZ).toBe("America/Los_Angeles");
+  const withoutZone = await planCodexRemote({ ...base, env: { CODEX_HOME: account } });
+  expect(withoutZone.plan?.launch.env.TZ).toBeUndefined();
+});

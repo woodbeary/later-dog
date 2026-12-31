@@ -111,10 +111,11 @@ export async function planCodexRemote(input: CodexPlacement) {
   const hookEnv = { ...proxyEnv, LATERDOG_HOOK_URL: input.env.LATERDOG_HOOK_URL ?? "", LATERDOG_HOOK_TOKEN_FILE: input.env.LATERDOG_HOOK_TOKEN_FILE ?? "", LATERDOG_REQUIRE_HOOK_REPLY: "1" };
   const mcp: Record<string, StdioSpec> = Object.create(null);
   const configFiles = ["config.toml"];
+  const tz = proxyEnv.TZ?.trim();
   const plan: PlacedEnginePlan = {
     cli, threadId: input.threadId, stagingDir, mkdirs: [cwd, sessions],
     launch: {
-      cli: `${bin}/codex`, args: [], cwd, env: { PATH: `${bin}:/usr/local/bin:/usr/bin:/bin`, HOME: "/home/dog", CODEX_HOME: stagingDir },
+      cli: `${bin}/codex`, args: [], cwd, env: { PATH: `${bin}:/usr/local/bin:/usr/bin:/bin`, HOME: "/home/dog", CODEX_HOME: stagingDir, ...(tz ? { TZ: tz } : {}) },
       roots: [{ id: "workspace", path: cwd, writable: true, streamedTree: input.required }, { id: "config", path: stagingDir, writable: false, files: configFiles }, { id: "sessions", path: sessions, writable: true, transcript: true, files: bound ? [bound.path] : [] }],
       outputIds: ["workspace", "sessions"], requireCompleteCheckpoint: true, ephemeralCodexHome: stagingDir, mcp, hookEnv, proxyEnv,
       hooks: input.guardShell ? [`${quoted(process.execPath)} ${quoted(SPAWNED_PROXIES.hook)}`] : [],

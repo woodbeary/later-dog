@@ -1410,7 +1410,8 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
       };
       const turnError = (error: { message?: unknown; codexErrorInfo?: unknown }) => {
         const raw = String(error.message);
-        const limit = codexUsageLimit(error, state.rateLimits);
+        const limitZone = remote ? (remote.plan.launch.env.TZ?.trim() || "UTC") : (env.TZ?.trim() || undefined);
+        const limit = codexUsageLimit(error, state.rateLimits, Date.now(), limitZone);
         if (limit) {
           state.usageLimited = true;
           const message = codexUserError(raw, plan);
