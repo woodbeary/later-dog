@@ -27,6 +27,10 @@ const LOCKED_SETTINGS = {
   permissions: { allow: [], deny: ["command(*)", "write_file(*)", "read_file(*)", "read_url(*)", "execute_url(*)", "mcp(*)"] },
 };
 const TEXT_FIELDS = ["file", "quote", "category", "why"];
+const DIFF_ARGS = [
+  "--no-color", "--no-ext-diff", "--no-textconv", "--full-index", "--ignore-submodules=none", "--diff-algorithm=myers",
+  "--indent-heuristic", "--find-renames", "--unified=3", "--inter-hunk-context=0", "--src-prefix=a/", "--dst-prefix=b/",
+];
 const VERDICT_SCHEMA = {
   type: "object",
   properties: {
@@ -159,7 +163,7 @@ export async function auditInputs({ git, pr, main }) {
   return {
     title: pr.title,
     body: pr.body,
-    base: await git("merge-base", main, pr.headRefOid),
+    diff: await git("diff", ...DIFF_ARGS, `${main}...${pr.headRefOid}`),
     commits: await git("log", "--format=%B", `${main}..${pr.headRefOid}`),
     rules: await mainRules(git, main),
   };
@@ -168,9 +172,8 @@ export async function auditInputs({ git, pr, main }) {
 export async function auditPull({ git, pr, main, run = runAuditor }) {
   const asked = askedFor(pr.body);
   if (!asked) throw new Error("its description has no \"## Asked\" section saying, in words fit to publish, what was asked for");
-  const { commits, rules } = await auditInputs({ git, pr, main });
+  const { commits, diff, rules } = await auditInputs({ git, pr, main });
   if (AUDITOR_FAMILY.test(commits)) throw new Error("the auditor's own model family co-wrote it, and the model that wrote a change never audits it");
-  const diff = await git("diff", "--no-color", "--no-ext-diff", "--no-textconv", `${main}...${pr.headRefOid}`);
   const prompt = auditPrompt({ asked, title: pr.title, body: pr.body, commits, diff, rules });
   if (prompt.length > MAX_AUDIT_CHARS) throw new Error(`the change is too large to audit in one read (${prompt.length} characters); split it`);
   return run(prompt);
@@ -178,16 +181,17 @@ export async function auditPull({ git, pr, main, run = runAuditor }) {
 
 export const showFinding = ({ file, line, quote, category, why }) => `${file}${line ? `:${line}` : ""} ${JSON.stringify(quote)} (${category}: ${why})`;
 
-export const inputsTag = ({ title, body, base, commits, rules }) => `[read ${createHash("sha256").update(JSON.stringify([title, body, base, commits, rules])).digest("hex").slice(0, 12)}]`;
+export const inputsTag = ({ title, body, commits, diff, rules }) => `[read ${createHash("sha256").update(JSON.stringify([title, body, commits, diff, rules])).digest("hex").slice(0, 12)}]`;
 
 async function recorded({ github, git, main, pr }) {
-  const status = await github.auditStatus(pr.headRefOid);
-  return { status, current: Boolean(status?.description?.endsWith(inputsTag(await auditInputs({ git, pr, main })))) };
+  const tag = inputsTag(await auditInputs({ git, pr, main }));
+  const same = (await github.auditStatuses(pr.headRefOid)).filter((status) => status.description?.endsWith(tag));
+  return same.find((status) => status.state === "failure") ?? same.find((status) => status.state === "success");
 }
 
 export async function auditNow({ github, git, main, pr, log, run }) {
-  const { status, current } = await recorded({ github, git, main, pr });
-  if (current && status.state === "failure") return [`recorded earlier: ${status.description}`];
+  const earlier = await recorded({ github, git, main, pr });
+  if (earlier?.state === "failure") return [`recorded earlier: ${earlier.description}`];
   const findings = await auditPull({ git, pr, main, run });
   const tag = inputsTag(await auditInputs({ git, pr, main }));
   const [first] = findings;
@@ -201,10 +205,8 @@ export async function auditNow({ github, git, main, pr, log, run }) {
 }
 
 async function unaudited({ github, git, main, pr }) {
-  const { status, current } = await recorded({ github, git, main, pr });
-  const why = judgeStatus(status, pr.headRefOid, AUDIT_CONTEXT);
-  if (why) return why;
-  return current ? null : "what it read has changed since the audit";
+  const status = await recorded({ github, git, main, pr });
+  return status ? judgeStatus(status, pr.headRefOid, AUDIT_CONTEXT) : `${pr.headRefOid.slice(0, 12)} has no audit of what it holds now`;
 }
 
 export async function staleAudits({ github, git, main, pulls }) {

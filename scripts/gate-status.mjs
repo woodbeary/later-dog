@@ -53,7 +53,14 @@ export function gitHub({ token, repository, fetcher = fetch, api = GITHUB_API })
     writeStatus: (sha, body) => call("POST", `/statuses/${sha}`, body),
     gateStatus: (sha) => latestStatus(sha, GATE_CONTEXT),
     secondLookStatus: (sha) => latestStatus(sha, SECOND_LOOK_CONTEXT),
-    auditStatus: (sha) => latestStatus(sha, AUDIT_CONTEXT),
+    auditStatuses: async (sha) => {
+      const found = [];
+      for (let page = 1; ; page += 1) {
+        const statuses = await call("GET", `/commits/${sha}/statuses?per_page=100&page=${page}`);
+        found.push(...statuses.filter((status) => status.context === AUDIT_CONTEXT));
+        if (statuses.length < 100) return found;
+      }
+    },
   };
 }
 

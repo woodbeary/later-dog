@@ -111,7 +111,7 @@ process.stdin.resume().on("end", () => process.stdout.write(${JSON.stringify(eve
 
   it("stops on a finding, waits when it cannot run, and takes a recorded pass", async () => {
     const written: { state: string }[] = [];
-    const github = (status: object | null) => ({ auditStatus: async () => status, writeStatus: async (_sha: string, body: { state: string }) => { written.push(body); } });
+    const github = (status: object | object[] | null) => ({ auditStatuses: async () => [status].flat().filter(Boolean), writeStatus: async (_sha: string, body: { state: string }) => { written.push(body); } });
     const { git, main, pr } = repository();
     const judge = (status: object | null, run: () => Promise<object[]>) => judgeAudits({ github: github(status), git, main, pulls: [pr], log: () => {}, run });
     const [stopped] = await judge(null, async () => [finding]);
@@ -123,17 +123,19 @@ process.stdin.resume().on("end", () => process.stdout.write(${JSON.stringify(eve
     const passed = { state: "success", description: `ok ${inputsTag(read)}` };
     expect(await judge(passed, async () => { throw new Error("must not run"); })).toEqual([]);
     expect(written.map((status) => status.state)).toEqual(["failure", "success"]);
-    for (const older of [{ ...read, rules: "older rules" }, { ...read, base: "another base" }, { ...read, commits: "other commits" }]) {
+    for (const older of [{ ...read, rules: "older rules" }, { ...read, diff: "another diff" }, { ...read, commits: "other commits" }]) {
       const [again] = await judge({ state: "success", description: `ok ${inputsTag(older)}` }, async () => [finding]);
       expect(again).toContain("fails the distortion audit");
     }
     written.length = 0;
     const [kept] = await judge({ state: "failure", description: `a.md:2 ${inputsTag(read)}` }, async () => { throw new Error("must not run"); });
     expect(kept).toContain("recorded earlier: a.md:2");
+    const [hidden] = await judge([passed, { state: "success", description: "ok [read other]" }, { state: "failure", description: `a.md:2 ${inputsTag(read)}` }], async () => { throw new Error("must not run"); });
+    expect(hidden).toContain("recorded earlier: a.md:2");
     expect(written).toEqual([]);
     const stale = (status: object, live: object) => staleAudits({ github: { ...github(status), pull: async () => ({ ...pr, ...live }) }, git, main, pulls: [pr] });
     expect(await stale(passed, {})).toEqual([]);
-    expect(await stale(passed, { body: "## Asked\nSomething else." })).toEqual([expect.stringContaining("has changed since the audit")]);
+    expect(await stale(passed, { body: "## Asked\nSomething else." })).toEqual([expect.stringContaining("no audit of what it holds now")]);
     for (const live of [{ state: "CLOSED" }, { baseRefName: "other" }, { headRefOid: main }]) {
       expect(await stale(passed, live)).toEqual([expect.stringContaining("closed, retargeted or pushed to")]);
     }
