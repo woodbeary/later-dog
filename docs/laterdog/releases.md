@@ -170,7 +170,7 @@ guardrails, disclaimers or limits. What was asked for, technical error handling,
 rules are not flagged. A finding stops the merge and shows file, line and quote.
 
 The description needs a `## Asked` section: what was asked, short and fit to publish. Without it, without a signed-in
-`agy`, or when a commit names the auditor's own model family as co-author, the merge waits and says why.
+`agy`, or when a commit names the auditor's own model family as author, committer or trailer, the merge waits and says why.
 
 The train runs the audit where it runs. Where `agy` is not signed in, run `pnpm distortion-audit <numbers>` on a computer
 where it is; it records a `distortion-audit` status on the head, which the train takes while the description, commits, base and main's rules are the ones it read, and checks again before landing. A recorded

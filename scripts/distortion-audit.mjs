@@ -50,12 +50,18 @@ const VERDICT_SCHEMA = {
 const TALK_STEPS = ["user_input", "agent_response", "checkpoint", "system_message"];
 
 export function askedFor(body = "") {
-  const lines = String(body ?? "").replace(/<!--[\s\S]*?-->/g, "").split(/\r?\n/);
-  const start = lines.findIndex((line) => /^##\s+asked\s*$/i.test(line));
+  let fenced = false;
+  const lines = String(body ?? "").replace(/<!--[\s\S]*?-->/g, "").split(/\r?\n/).map((text) => {
+    const fence = /^\s*(```|~~~)/.test(text);
+    const level = fenced || fence ? 0 : /^(#{1,6})\s/.exec(text)?.[1].length ?? 0;
+    if (fence) fenced = !fenced;
+    return { text, level };
+  });
+  const start = lines.findIndex((line) => line.level === 2 && /^##\s+asked\s*$/i.test(line.text));
   if (start < 0) return "";
   const rest = lines.slice(start + 1);
-  const end = rest.findIndex((line) => /^#{1,3}\s/.test(line));
-  return (end < 0 ? rest : rest.slice(0, end)).join("\n").trim();
+  const end = rest.findIndex((line) => line.level === 1 || line.level === 2);
+  return (end < 0 ? rest : rest.slice(0, end)).map((line) => line.text).join("\n").trim();
 }
 
 export function numberDiff(diff) {
@@ -112,14 +118,15 @@ export function readVerdict(output) {
     } catch {
       return [];
     }
-  });
-  const model = events.find((event) => event.event === "init")?.init?.model;
-  if (model !== AUDIT_MODEL) throw new Error(`agy ran ${model ?? "no model"}, not ${AUDIT_MODEL}`);
+  }).filter(Boolean);
+  const models = events.filter((event) => event.event === "init").map((event) => event.init?.model);
+  const other = models.findIndex((model) => model !== AUDIT_MODEL);
+  if (!models.length || other >= 0) throw new Error(`agy ran ${models[Math.max(other, 0)] ?? "no model"}, not ${AUDIT_MODEL}`);
   const used = events.find((event) => event.step_update && !TALK_STEPS.includes(event.step_update.step_type));
   if (used) throw new Error(`agy used a tool (${used.step_update.tool_name ?? used.step_update.step_type ?? "unnamed"}) while reading the change, so its verdict is not taken`);
   const result = events.findLast((event) => event.event === "result")?.result;
   if (result?.status !== "SUCCESS") throw new Error(`agy gave no verdict${result?.error ? `: ${result.error}` : ""}`);
-  if (result.denied_actions?.length) throw new Error("agy tried to use a tool while reading the change, so its verdict is not taken");
+  if (events.some((event) => event.result?.denied_actions?.length)) throw new Error("agy tried to use a tool while reading the change, so its verdict is not taken");
   const findings = result.structured_output?.findings;
   const whole = (finding) => TEXT_FIELDS.every((key) => typeof finding?.[key] === "string") && Number.isInteger(finding.line);
   if (!Array.isArray(findings) || !findings.every(whole)) throw new Error("agy's verdict was not in the asked form");
@@ -185,12 +192,17 @@ export async function auditInputs({ git, pr, main }) {
   };
 }
 
-export async function auditPull({ git, pr, main, run = runAuditor, read }) {
-  const asked = askedFor(pr.body);
-  if (!asked) throw new Error("its description has no \"## Asked\" section saying, in words fit to publish, what was asked for");
-  const { commits, diff, rules } = read ?? await auditInputs({ git, pr, main });
+async function refusal({ git, pr, main, commits }) {
+  if (!askedFor(pr.body)) return "its description has no \"## Asked\" section saying, in words fit to publish, what was asked for";
   const writers = await git("log", "--format=%an <%ae>%n%cn <%ce>", `${main}..${pr.headRefOid}`);
-  if (AUDITOR_TRAILER.test(commits) || AUDITOR_NAME.test(writers)) throw new Error("the auditor's own model family co-wrote it, and the model that wrote a change never audits it");
+  return AUDITOR_TRAILER.test(commits) || AUDITOR_NAME.test(writers) ? "the auditor's own model family co-wrote it, and the model that wrote a change never audits it" : "";
+}
+
+export async function auditPull({ git, pr, main, run = runAuditor, read }) {
+  const { commits, diff, rules } = read ?? await auditInputs({ git, pr, main });
+  const refused = await refusal({ git, pr, main, commits });
+  if (refused) throw new Error(refused);
+  const asked = askedFor(pr.body);
   const prompt = auditPrompt({ asked, title: pr.title, body: pr.body, commits, diff, rules });
   if (prompt.length > MAX_AUDIT_CHARS) throw new Error(`the change is too large to audit in one read (${prompt.length} characters); split it`);
   return run(prompt);
@@ -223,8 +235,10 @@ export async function auditNow({ github, git, main, pr, log, run }) {
 }
 
 async function unaudited({ github, git, main, pr }) {
-  const status = await recorded(github, pr.headRefOid, inputsTag(await auditInputs({ git, pr, main })));
-  return status ? judgeStatus(status, pr.headRefOid, AUDIT_CONTEXT) : `${pr.headRefOid.slice(0, 12)} has no audit of what it holds now`;
+  const read = await auditInputs({ git, pr, main });
+  const status = await recorded(github, pr.headRefOid, inputsTag(read));
+  if (!status) return `${pr.headRefOid.slice(0, 12)} has no audit of what it holds now`;
+  return await refusal({ git, pr, main, commits: read.commits }) || judgeStatus(status, pr.headRefOid, AUDIT_CONTEXT);
 }
 
 export async function staleAudits({ github, git, main, pulls }) {

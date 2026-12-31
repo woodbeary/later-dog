@@ -45,6 +45,8 @@ describe("the distortion audit", () => {
     expect(askedFor("## Asked\n<!-- say what was asked -->\n## What changed\nx")).toBe("");
     expect(askedFor("## What changed\nasked: everything")).toBe("");
     expect(askedFor(undefined)).toBe("");
+    expect(askedFor("## Asked\n### Goal\nFix it.\n```sh\n# build\n```\n## What changed\nx")).toBe("### Goal\nFix it.\n```sh\n# build\n```");
+    expect(askedFor("```md\n## Asked\n```\n## Asked\nReal ask.")).toBe("Real ask.");
   });
 
   it("numbers the new file's lines and leaves removed lines unnumbered", () => {
@@ -81,6 +83,10 @@ describe("the distortion audit", () => {
     expect(() => readVerdict(events({ denied_actions: [{ action: "command" }] }))).toThrow("tool");
     expect(() => readVerdict(events({ structured_output: undefined }))).toThrow("asked form");
     expect(() => readVerdict("")).toThrow("no model");
+    expect(readVerdict(`null\n${events()}`)).toEqual([finding]);
+    expect(() => readVerdict(`${events()}\n${JSON.stringify({ event: "init", init: { model: "gemini-4-neon-low" } })}`)).toThrow("not gemini-4-neon-medium");
+    const denied = JSON.stringify({ event: "result", result: { status: "SUCCESS", denied_actions: [{ action: "command" }] } });
+    expect(() => readVerdict(`${denied}\n${events()}`)).toThrow("tool");
     const searched = JSON.stringify({ event: "step_update", step_update: { step_type: "tool", tool_name: "search_web", state: "DONE" } });
     expect(() => readVerdict(`${events()}\n${searched}`)).toThrow("used a tool (search_web)");
     const nameless = JSON.stringify({ event: "step_update", step_update: { step_type: "tool" } });
@@ -144,6 +150,13 @@ process.stdin.resume().on("end", () => process.stdout.write(${JSON.stringify(eve
     await auditNow({ github, git: shifting, main, pr, log: () => {}, run: async () => [] });
     expect(written[0]?.description.endsWith(inputsTag(first))).toBe(true);
     expect(reads).toBe(1);
+  });
+
+  it("does not take a recorded pass on the auditor's own writing", async () => {
+    const change = repository("x\n\nCo-Authored-By: Gemini Neon <noreply@example.com>");
+    const passed = { state: "success", description: `ok ${inputsTag(await auditInputs(change))}` };
+    const github = { auditStatuses: async () => [passed], writeStatus: async () => {}, pull: async () => change.pr };
+    expect(await staleAudits({ ...change, github, pulls: [change.pr] })).toEqual([expect.stringContaining("never audits it")]);
   });
 
   it("does not call a change clean when the pass cannot be recorded", async () => {
