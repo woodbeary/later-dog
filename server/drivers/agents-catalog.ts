@@ -450,10 +450,10 @@ const TOOL_DEFINITIONS = [
   {
     name: "dog_accounts",
     description:
-      "For work you do for the owner, for any of the owner's dogs. With no arguments: every dog's plan account, where each runs right now, and each account's session and weekly usage, in one view. With dogs and account: put those dogs on that account and pin them there (\"put task and nextdoor on daniel\"); they and the helpers they start stay on it and move only when it runs out. Assignments persist and apply at once, with an Undo in the chat. When a dog is stuck (needs setup, signed out, an engine error), move it here instead of making a new dog. Confirm in one line what moved.",
+      "For work you do for the owner, for any of the owner's dogs. With no arguments: every dog's plan account, where each runs right now, and each account's session and weekly usage, in one view. With dogs and account: put those dogs on that account and pin them there (\"put task and nextdoor on Work\"); they and the helpers they start stay on it and move only when it runs out. Assignments persist and apply at once, with an Undo in the chat. When a dog is stuck (needs setup, signed out, an engine error), move it here instead of making a new dog. Confirm in one line what moved.",
     inputSchema: { type: "object", additionalProperties: false, properties: {
       dogs: { type: "array", items: { type: "string", minLength: 1, maxLength: 200 }, maxItems: 100, description: "Dog names or ids to put on the account." },
-      account: { type: "string", minLength: 1, maxLength: 200, description: "The account's name, e.g. daniel." },
+      account: { type: "string", minLength: 1, maxLength: 200, description: "The account's name, e.g. Work." },
     } },
   },
   {
@@ -655,7 +655,7 @@ const TOOL_DEFINITIONS = [
     description:
       "Connect one of the owner's Google accounts for read-only Gmail. The owner gets a card that opens Google's own consent page on their phone or Mac, where they approve with their passkey; never open that page in your own browser. End the turn after calling; later.dog wakes you when it connects. With no account, lists what is connected.",
     inputSchema: { type: "object", additionalProperties: false, properties: {
-      account: { type: "string", maxLength: 320, description: "The Gmail address to connect, for example lopez731@gmail.com." },
+      account: { type: "string", maxLength: 320, description: "The Gmail address to connect, for example name@example.com." },
       list: { type: "boolean", description: "Only list connected accounts; post no card." },
     } },
   },
@@ -681,7 +681,7 @@ const TOOL_DEFINITIONS = [
     description: "Find the newest emailed sign-in code from a sender and save it straight to the owner's vault under name, without showing it to you. You get the name and a fingerprint; type it with the vault field of a command. Codes stay out of chat.",
     inputSchema: { type: "object", additionalProperties: false, required: ["from", "name"], properties: {
       from: { type: "string", minLength: 1, maxLength: 200, description: "Sender address or domain, for example nextdoor.com." },
-      name: { type: "string", minLength: 1, maxLength: 120, description: "Vault item to save it as, for example nextdoor/jacob-reply/CODE." },
+      name: { type: "string", minLength: 1, maxLength: 120, description: "Vault item to save it as, for example nextdoor/reply/CODE." },
       within_minutes: { type: "integer", minimum: 1, maximum: 1440, description: "How far back to look; default 15." },
       digits: { type: "integer", minimum: 4, maximum: 10, description: "Code length; default 6." },
       account: { type: "string", maxLength: 320, description: "Which connected Google account, by email. Needed only when more than one is connected." },

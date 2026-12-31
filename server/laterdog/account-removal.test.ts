@@ -5,11 +5,11 @@ const account = (instanceId: string, driverKind: string, signedIn = true, availa
   ({ instanceId, driverKind, available, signedIn, models: ["claude-fable-5-1", "claude-opus-5-5"], defaultModel: "claude-opus-5-5" });
 
 describe("removing an account the dogs use", () => {
-  const leaving = account("claude-anthony-copy", "claudeAgent", false);
-  const accounts = [leaving, account("claude", "claudeAgent", false), account("claude-anthony", "claudeAgent"), account("codex", "codex")];
+  const leaving = account("claude-avery-copy", "claudeAgent", false);
+  const accounts = [leaving, account("claude", "claudeAgent", false), account("claude-avery", "claudeAgent"), account("codex", "codex")];
 
   it("moves them to a signed-in account of the same engine first", () => {
-    expect(replacementAccount(leaving, accounts)?.instanceId).toBe("claude-anthony");
+    expect(replacementAccount(leaving, accounts)?.instanceId).toBe("claude-avery");
   });
 
   it("falls back to any signed-in account, and to none when nothing else is signed in", () => {
@@ -18,10 +18,10 @@ describe("removing an account the dogs use", () => {
   });
 
   it("keeps the model and effort on the same engine, and takes the other engine's default across engines", () => {
-    const selection = { instanceId: "claude-anthony-copy", model: "claude-fable-5-1", effort: "xhigh" as const };
-    expect(selectionMovedTo(selection, "claudeAgent", account("claude-anthony", "claudeAgent")))
-      .toEqual({ instanceId: "claude-anthony", model: "claude-fable-5-1", effort: "xhigh" });
-    expect(selectionMovedTo({ ...selection, model: "claude-retired" }, "claudeAgent", account("claude-anthony", "claudeAgent")).model).toBe("claude-opus-5-5");
+    const selection = { instanceId: "claude-avery-copy", model: "claude-fable-5-1", effort: "xhigh" as const };
+    expect(selectionMovedTo(selection, "claudeAgent", account("claude-avery", "claudeAgent")))
+      .toEqual({ instanceId: "claude-avery", model: "claude-fable-5-1", effort: "xhigh" });
+    expect(selectionMovedTo({ ...selection, model: "claude-retired" }, "claudeAgent", account("claude-avery", "claudeAgent")).model).toBe("claude-opus-5-5");
     expect(selectionMovedTo(selection, "claudeAgent", { ...account("codex", "codex"), models: ["gpt-6-astra"], defaultModel: "gpt-6-astra" }))
       .toEqual({ instanceId: "codex", model: "gpt-6-astra" });
   });

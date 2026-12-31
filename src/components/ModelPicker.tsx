@@ -494,12 +494,15 @@ export function ModelPicker({
 
   const selection = bot.modelSelection;
   const active = instances.find((instance) => instance.instanceId === selection.instanceId);
-  const pickerInstances = signedInModelInstances(instances, selection.instanceId);
   const battery = config?.accountBattery;
   const runningRoute = battery?.routed?.[threadId ?? bot.threadId];
   const shownRoute = runningRoute ?? battery?.fromNextMessage?.[threadId ?? bot.threadId];
   const routed = shownRoute && shownRoute.from === selection.instanceId && shownRoute.on !== selection.instanceId ? shownRoute : undefined;
-  const covering = routed === runningRoute ? routed : undefined;
+  const chosenGone = Boolean(routed && active && needsSignIn(active));
+  const chosenId = chosenGone && routed ? routed.on : selection.instanceId;
+  const chosenModel = chosenGone && routed?.model ? routed.model : selection.model;
+  const pickerInstances = signedInModelInstances(instances, chosenId);
+  const covering = routed === runningRoute || chosenGone ? routed : undefined;
   const inUse = instances.find((instance) => instance.instanceId === covering?.on) ?? active;
   const running = routed ? instances.find((instance) => instance.instanceId === routed.on) : undefined;
   const switcherAccounts = subscriptionAccounts(instances, battery)
@@ -519,13 +522,13 @@ export function ModelPicker({
   const claudeAccounts = byAccountOrder(pickerInstances.filter(isClaudeAccount));
   const openaiAccounts = byAccountOrder(pickerInstances.filter((instance) => signInFamily(instance) === "openai"));
   const openaiRailInstance = openaiAccounts.find((instance) => instance.instanceId === lastOpenaiIdRef.current)
-    ?? openaiAccounts.find((instance) => instance.instanceId === selection.instanceId) ?? openaiAccounts[0];
+    ?? openaiAccounts.find((instance) => instance.instanceId === chosenId) ?? openaiAccounts[0];
   const multipleClaudeAccounts = instances.filter(isClaudeAccount).length > 1;
   const showActiveAccount = (multipleClaudeAccounts && isClaudeAccount(active)) || Boolean(active?.snapshot.chatgptPlan);
   const claudeRailInstance = claudeAccounts.find((instance) => instance.instanceId === lastClaudeIdRef.current)
-    ?? claudeAccounts.find((instance) => instance.instanceId === selection.instanceId) ?? claudeAccounts[0];
+    ?? claudeAccounts.find((instance) => instance.instanceId === chosenId) ?? claudeAccounts[0];
   const railInstance =
-    pickerInstances.find((instance) => instance.instanceId === (railId ?? selection.instanceId)) ?? pickerInstances[0];
+    pickerInstances.find((instance) => instance.instanceId === (railId ?? chosenId)) ?? pickerInstances[0];
   const displayedInstanceId = railInstance?.instanceId;
   const hasOfficialModels = Boolean(railInstance?.snapshot.chatgptPlan || railInstance?.models.options.some((option) => !option.custom));
   const customOnly = isCustomOnly(railInstance);
@@ -658,7 +661,7 @@ export function ModelPicker({
 
   const official = railInstance?.models.options.filter((option) => !option.custom) ?? [];
   const custom = railInstance?.models.options.filter((option) => option.custom) ?? [];
-  const currentModel = selection.instanceId === railInstance?.instanceId ? selection.model : undefined;
+  const currentModel = chosenId === railInstance?.instanceId ? chosenModel : undefined;
   const filteredOfficial = filterCustomModels(official, query);
   const compactOfficial = railInstance
     ? suggestedModels(official, railInstance.models.default, currentModel, COMPACT_MODEL_COUNT)
@@ -683,7 +686,7 @@ export function ModelPicker({
 
   const simpleOpensOn = (accounts: InstanceInfo[], lastId: string | null) =>
     accounts.find((account) => account.instanceId === lastId)
-      ?? accounts.find((account) => account.instanceId === selection.instanceId)
+      ?? accounts.find((account) => account.instanceId === chosenId)
       ?? accounts.find((account) => !needsCli(account) && !needsSignIn(account))
       ?? accounts[0];
   const simpleProviders = (() => {
@@ -722,7 +725,7 @@ export function ModelPicker({
       return;
     }
     browseSimple(account);
-    if (account.instanceId === selection.instanceId || needsCli(account) || needsSignIn(account)) return;
+    if (account.instanceId === chosenId || needsCli(account) || needsSignIn(account)) return;
     const model = [selection.model, account.models.default].find((id) => account.models.options.some((option) => option.id === id))
       ?? account.models.options.find((option) => !option.custom)?.id;
     if (model) pick(account, model, true, true);
@@ -734,12 +737,12 @@ export function ModelPicker({
     return family === "claude" ? claudeAccounts : family === "openai" ? openaiAccounts : [provider.target];
   };
   const accountRows: AccountMenuRow[] = simpleProviders.flatMap((provider) => {
-    const shown = familyMembers(provider).filter((member) => signedInNow(member) || member.instanceId === selection.instanceId);
+    const shown = familyMembers(provider).filter((member) => signedInNow(member) || member.instanceId === chosenId);
     const ordered = shown.filter((member) => accountRank.has(member.instanceId));
     return shown.map((member) => ({
       instance: member,
       label: member.displayName,
-      selected: member.instanceId === selection.instanceId,
+      selected: member.instanceId === chosenId,
       inUse: Boolean(routed && member.instanceId === routed.on),
       provider: usage.report?.providers.find((entry) => entry.id === member.instanceId),
       rest: activeRest(restsForModel, member.instanceId, usage.now),
@@ -754,7 +757,7 @@ export function ModelPicker({
       requestAccountSignIn(account.instanceId);
       return;
     }
-    if (account.instanceId === selection.instanceId) return;
+    if (account.instanceId === chosenId) return;
     const model = modelForAccount(selection, account);
     if (model) pick(account, model, true, true);
   };
@@ -763,7 +766,7 @@ export function ModelPicker({
     return own.length > 0 ? own : instance.models.options;
   };
   const inUseGroup: ModelMenuGroup[] = simpleProviders.flatMap((provider) => {
-    const chosen = familyMembers(provider).find((member) => member.instanceId === selection.instanceId);
+    const chosen = familyMembers(provider).find((member) => member.instanceId === chosenId);
     const models = chosen ? menuModels(chosen) : [];
     return chosen && models.length > 0 ? [{ instance: chosen, label: provider.label, models }] : [];
   });
@@ -774,7 +777,7 @@ export function ModelPicker({
     const models = menuModels(instance);
     return models.length > 0 ? [{ instance, label: provider.label, models }] : [];
   });
-  const showSwitcher = simpleView && shownAccounts(switcherAccounts, selection.instanceId).length > 1;
+  const showSwitcher = simpleView && shownAccounts(switcherAccounts, chosenId).length > 1;
   const manage = () => {
     setOpen(false);
     dispatch({ type: "toggleAppSettings", open: true, section: "general" });
@@ -795,7 +798,7 @@ export function ModelPicker({
     <ModelRow
       key={option.id}
       option={option}
-      current={selection.instanceId === railInstance?.instanceId && selection.model === option.id}
+      current={chosenId === railInstance?.instanceId && chosenModel === option.id}
       defaultId={railInstance?.models.default ?? ""}
       onPick={() => railInstance && pick(railInstance, option.id)}
     />
@@ -803,9 +806,10 @@ export function ModelPicker({
 
   const ranModel = routed ? undefined : battery?.ranModel?.[threadId ?? bot.threadId];
   const shownModel = !selection.instanceId ? t("model.choose") : covering?.model ? modelLabel(inUse, covering.model) : ranModel ? modelLabel(active, ranModel) : modelLabel(active, selection.model);
+  const summaryAccount = chosenGone ? inUse : active;
   const summary = active
-    ? `${active.displayName} · ${modelLabel(active, selection.model)}${
-        modelProvider(active, selection.model) ? ` · ${modelProvider(active, selection.model)}` : ""
+    ? `${summaryAccount?.displayName ?? active.displayName} · ${modelLabel(summaryAccount ?? active, chosenModel)}${
+        modelProvider(summaryAccount ?? active, chosenModel) ? ` · ${modelProvider(summaryAccount ?? active, chosenModel)}` : ""
       }${selectedVariantLabel ? ` · ${selectedVariantLabel}` : shownEffortName ? ` · ${shownEffortName} effort` : ""}`
     : shownModel;
   const chosenDepth = selectedVariantLabel ?? shownEffortName;
@@ -820,7 +824,7 @@ export function ModelPicker({
     : null;
   const otherEngine = crossEngine(active, inUse);
   const chosenFree = Boolean(active && active.enabled !== false && signedInNow(active) && !activeRest(restsForModel, active.instanceId, usage.now));
-  const routedWords = routed ? routedLine(active, running, !covering, chosenFree) : null;
+  const routedWords = routed && !chosenGone ? routedLine(active, running, !covering, chosenFree) : null;
   const chatAccountName = inUse && otherEngine ? withEngine(inUse) : null;
   const chatEffortName = selectedVariantLabel
     ?? (shownEffortName && !effortIsDefault(active, selection.model, selection.effort) ? shownEffortName : null);
@@ -829,7 +833,7 @@ export function ModelPicker({
   const openMenu = () => {
     if (active && isClaudeAccount(active)) lastClaudeIdRef.current = active.instanceId;
     if (active && signInFamily(active) === "openai") lastOpenaiIdRef.current = active.instanceId;
-    const initial = pickerInstances.find((instance) => instance.instanceId === selection.instanceId) ?? pickerInstances[0];
+    const initial = pickerInstances.find((instance) => instance.instanceId === chosenId) ?? pickerInstances[0];
     setRailId(initial?.instanceId ?? null);
     setOpen((wasOpen) => {
       const next = !wasOpen;
@@ -1005,8 +1009,8 @@ export function ModelPicker({
                   <p className={CHAT_MENU_HEADING}>{t("model.simple.model")}</p>
                   <ModelMenu
                     groups={modelGroups}
-                    currentInstanceId={selection.instanceId}
-                    currentModel={selection.model}
+                    currentInstanceId={chosenId}
+                    currentModel={chosenModel}
                     onPick={(instance, model) => pick(instance, model)}
                   />
                 </section>
@@ -1027,7 +1031,7 @@ export function ModelPicker({
             </FadingScroll>
           ) : showSwitcher && page === "accounts" ? (
             <div data-model-accounts className="flex min-h-0 flex-col overflow-y-auto">
-              <AccountSwitcher accounts={switcherAccounts} currentId={selection.instanceId} report={usage.report}
+              <AccountSwitcher accounts={switcherAccounts} currentId={chosenId} report={usage.report}
                 now={usage.now} resting={restsForModel} onPick={switchAccount} />
               <button type="button" data-model-line autoFocus={cameBack} onClick={() => setPage("models")}
                 className="flex shrink-0 items-center gap-2 border-t border-hairline/40 px-3 py-2.5 text-left hover:bg-raised-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus">

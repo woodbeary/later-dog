@@ -70,6 +70,7 @@ import { CallButton } from "./CallView";
 import { AddAccountSheet } from "./AccountsPanel";
 import { ComposerPlusMenu } from "./ComposerPlusMenu";
 import { needsCli, needsSignIn } from "./EngineSetup";
+import { anotherAccountCovers } from "@/lib/covering-account";
 import { signInFamily } from "@/lib/engine-rail";
 import { ReplyQuote } from "./ReplyQuote";
 import {
@@ -695,7 +696,7 @@ export function Composer({
     if (isRepeatSend(lastSend.current, sendKey, Date.now())) return;
     forgetClosedAnswer(threadId);
     const account = !group && bot ? instances.find((instance) => instance.instanceId === bot.modelSelection.instanceId) : undefined;
-    if (!signedInNow && account?.snapshot && signInFamily(account) && (needsSignIn(account) || needsCli(account))) {
+    if (!signedInNow && account?.snapshot && signInFamily(account) && (needsSignIn(account) || needsCli(account)) && !anotherAccountCovers(account, threadId, config?.accountBattery, instances)) {
       sendAfterSignIn.current = () => send(true, deliver);
       setSigningIn(account.instanceId);
       return;

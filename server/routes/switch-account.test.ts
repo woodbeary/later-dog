@@ -16,10 +16,10 @@ const account = (instanceId: string, email: string, extra: Partial<BatteryAccoun
   models: ["claude-opus-5-5"], ...extra,
 });
 const ACCOUNTS = [
-  account("claude", "adam@txtclaw.com"),
-  account("claude-jacob", "jacob@txtclaw.com"),
-  account("claude-daniel", "daniel@txtclaw.com"),
-  account("claude-anthony", "anthony@txtclaw.com", { enabled: false }),
+  account("claude", "abel@example.com"),
+  account("claude-jacob", "jacob@example.com"),
+  account("claude-daniel", "daniel@example.com"),
+  account("claude-avery", "avery@example.com", { enabled: false }),
 ];
 const SENDER = { id: "olivia", name: "olivia site" } as BotRecord;
 const servers: Server[] = [];
@@ -65,8 +65,8 @@ describe("switch to an account by name from the chat", () => {
     expect((matchAccount("daniel", ACCOUNTS) as BatteryAccount).instanceId).toBe("claude-daniel");
     expect((matchAccount("switch to Daniel", ACCOUNTS) as BatteryAccount).instanceId).toBe("claude-daniel");
     expect((matchAccount("continue with jacob", ACCOUNTS) as BatteryAccount).instanceId).toBe("claude-jacob");
-    expect((matchAccount("adam@txtclaw.com", ACCOUNTS) as BatteryAccount).instanceId).toBe("claude");
-    expect((matchAccount("a", ACCOUNTS) as BatteryAccount[]).map((each) => each.instanceId)).toEqual(["claude", "claude-anthony"]);
+    expect((matchAccount("abel@example.com", ACCOUNTS) as BatteryAccount).instanceId).toBe("claude");
+    expect((matchAccount("a", ACCOUNTS) as BatteryAccount[]).map((each) => each.instanceId)).toEqual(["claude", "claude-avery"]);
     expect(matchAccount("bob", ACCOUNTS)).toEqual([]);
   });
 
@@ -86,8 +86,8 @@ describe("switch to an account by name from the chat", () => {
 
   it("refuses an account that is off or unknown, naming the ones there are, and leaves group chats to the person", async () => {
     const { ask, saved } = await serve();
-    expect(await ask("anthony")).toEqual({ status: 409, body: { error: "anthony is switched off, so this chat stays where it is. The accounts here are adam, jacob, daniel, anthony." } });
-    expect(await ask("bob")).toEqual({ status: 404, body: { error: 'No account called "bob". The accounts here are adam, jacob, daniel, anthony.' } });
+    expect(await ask("avery")).toEqual({ status: 409, body: { error: "avery is switched off, so this chat stays where it is. The accounts here are abel, jacob, daniel, avery." } });
+    expect(await ask("bob")).toEqual({ status: 404, body: { error: 'No account called "bob". The accounts here are abel, jacob, daniel, avery.' } });
     expect(saved).toEqual([]);
     expect((await (await serve({ group: true })).ask("daniel")).status).toBe(409);
   });

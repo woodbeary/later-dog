@@ -87,7 +87,7 @@ describe("site icon hosts", () => {
   it("finds the site a step names, never one inside an email address or a file name", () => {
     expect(siteNamedIn("Solve the puzzle on example.com")).toBe("example.com");
     expect(siteNamedIn("Sign in to https://dash.cloudflare.com/login, then hand it back")).toBe("dash.cloudflare.com");
-    expect(siteNamedIn("Sign in to Cloudflare (lopez@gmail.com), then hand it back")).toBeNull();
+    expect(siteNamedIn("Sign in to Cloudflare (owner@example.com), then hand it back")).toBeNull();
     expect(siteNamedIn("Open README.md and node.js")).toBeNull();
     expect(siteNamedIn("Sign in to the trailer booking site")).toBeNull();
   });

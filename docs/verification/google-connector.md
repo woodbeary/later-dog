@@ -26,7 +26,7 @@ password is its client secret. No secret is returned through the dog tools.
 Official protocol reference: https://developers.google.com/identity/protocols/oauth2/web-server
 
 Pending live qualification: configure the OAuth client securely, activate the
-server bundle, approve lopez731@gmail.com on Jacob's own phone/Mac and observe the
+server bundle, approve the owner's Google account on their own phone or Mac and observe the
 callback plus a real Gmail read. Fixture success does not establish inbox access.
 Consent state is in memory; a home restart requires a fresh connection card.
 

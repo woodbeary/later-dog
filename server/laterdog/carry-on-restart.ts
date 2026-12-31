@@ -28,7 +28,7 @@ export function carryOnAfterRestart(input: RestartInput): RestartOutcome {
   if (waitsOnPerson(battery.decide(selection, accounts, threadId))) return "needs-you";
   if (battery.restOf(to, accounts, selectionOnAccount(selection, to, accounts, battery.preferredFor(threadId)).model)) return "waiting";
   if (input.full) return "full";
-  battery.arrive(threadId, selection, to.instanceId, accounts);
+  battery.arrive(threadId, selection, to.instanceId, accounts, false);
   const name = to.displayName || to.instanceId;
   input.write({ name: `recovery: ${carryOnNotice(name)}`, ok: true, carry: { from: limit.tool?.quota?.instanceId ?? selection.instanceId, to: to.instanceId } }, limit.id);
   void input.start(CONTINUE_AFTER_RESET, request.id).catch((error: unknown) => {

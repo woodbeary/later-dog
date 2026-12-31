@@ -19,3 +19,8 @@ export function createdDogModel(creator: DogCreator): ModelSelection | null {
   const model = offered.find(option => helper.kind === "model" && option.id === helper.model) ?? offered[0];
   return model ? { instanceId: creator.selection.instanceId, model: model.id } : null;
 }
+
+export function makerSelection(saved: ModelSelection, signedOut: (instanceId: string) => boolean, running: () => ModelSelection): ModelSelection | null {
+  const on = signedOut(saved.instanceId) ? running() : saved;
+  return signedOut(on.instanceId) ? null : on;
+}

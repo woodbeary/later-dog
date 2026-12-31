@@ -20,7 +20,7 @@ const restsOnlyItsModel = (limit: OneModelLimit) => async () => {
   const { dataDir, url, logPath } = fixture.info;
   const gate = join(dataDir, "model-limit-reached");
   const danielPrompts = join(dataDir, "daniel-prompts.jsonl");
-  const anthonyPrompts = join(dataDir, "anthony-prompts.jsonl");
+  const averyPrompts = join(dataDir, "avery-prompts.jsonl");
   const evidence: unknown[] = [{ url }];
   let server: ChildProcess | undefined;
   const api = async (method: string, path: string, body?: unknown): Promise<any> => {
@@ -51,12 +51,12 @@ const restsOnlyItsModel = (limit: OneModelLimit) => async () => {
         FAKE_CLAUDE_REPLIES: JSON.stringify(["hello from daniel"]),
       },
     };
-    config.instances["claude-anthony"] = {
-      driver: "claudeAgent", displayName: "anthony",
-      config: { cli, configDir: join(dataDir, "providers", "anthony") },
-      environment: { FAKE_CLAUDE_MODE: "happy", FAKE_CLAUDE_PROMPTS: anthonyPrompts, FAKE_CLAUDE_TOOL_CALLS: "[]", FAKE_CLAUDE_REPLIES: JSON.stringify(["hello from anthony"]) },
+    config.instances["claude-avery"] = {
+      driver: "claudeAgent", displayName: "avery",
+      config: { cli, configDir: join(dataDir, "providers", "avery") },
+      environment: { FAKE_CLAUDE_MODE: "happy", FAKE_CLAUDE_PROMPTS: averyPrompts, FAKE_CLAUDE_TOOL_CALLS: "[]", FAKE_CLAUDE_REPLIES: JSON.stringify(["hello from avery"]) },
     };
-    config.accountBattery = { enabled: true, order: { claudeAgent: ["claude", "claude-anthony"] } };
+    config.accountBattery = { enabled: true, order: { claudeAgent: ["claude", "claude-avery"] } };
     writeFileSync(configPath, JSON.stringify(config));
     const log = openSync(logPath, "a", 0o600);
     server = spawn(process.execPath, ["--experimental-strip-types", fileURLToPath(new URL("./index.ts", import.meta.url))], {
@@ -86,11 +86,11 @@ const restsOnlyItsModel = (limit: OneModelLimit) => async () => {
 
     writeFileSync(gate, `${limit.name} is used up on daniel`);
     const limited = await dog(`${limit.name} dog`, limit.model);
-    const limitedRows = await limited.reply("LIMITED_TURN_1", anthonyPrompts);
+    const limitedRows = await limited.reply("LIMITED_TURN_1", averyPrompts);
     evidence.push({ limitedRows });
-    expect(limitedRows.findLast((row) => row.role === "bot" && row.kind === "text")?.text).toBe("hello from anthony");
+    expect(limitedRows.findLast((row) => row.role === "bot" && row.kind === "text")?.text).toBe("hello from avery");
     expect.soft(limitedRows.filter((row) => row.tool?.name?.startsWith("recovery: Switched to")).map((row) => row.tool.name)).toEqual([
-      expect.stringMatching(new RegExp(`^recovery: Switched to anthony — daniel hit its ${limit.name} limit, resets `)),
+      expect.stringMatching(new RegExp(`^recovery: Switched to avery — daniel hit its ${limit.name} limit, resets `)),
     ]);
     expect(jsonLines(danielPrompts)).toHaveLength(1);
 
@@ -104,7 +104,7 @@ const restsOnlyItsModel = (limit: OneModelLimit) => async () => {
     expect.soft(daniel).not.toHaveProperty("restingUntil");
     expect.soft(daniel.limitsHit).toEqual([{ limit: "model", model: limit.name, label: limit.label, until: expect.any(String) }]);
     expect.soft(Date.parse(daniel.limitsHit?.[0]?.until)).toBeGreaterThan(Date.now() + 39 * 3600_000);
-    expect.soft(usage.providers.find((row: any) => row.id === "claude-anthony").limitsHit).toEqual([]);
+    expect.soft(usage.providers.find((row: any) => row.id === "claude-avery").limitsHit).toEqual([]);
     expect.soft(usage.providers.map((row: any) => row.id)).not.toContain("claudeApi");
 
     const sonnet = await dog("Sonnet dog", SONNET);
@@ -113,9 +113,9 @@ const restsOnlyItsModel = (limit: OneModelLimit) => async () => {
     expect(sonnetRows.some((row) => row.tool?.name?.startsWith("recovery:"))).toBe(false);
     expect(jsonLines(danielPrompts)).toHaveLength(2);
 
-    await limited.reply("LIMITED_TURN_2", anthonyPrompts);
+    await limited.reply("LIMITED_TURN_2", averyPrompts);
     expect(jsonLines(danielPrompts)).toHaveLength(2);
-    expect(jsonLines(anthonyPrompts)).toHaveLength(2);
+    expect(jsonLines(averyPrompts)).toHaveLength(2);
   } finally {
     const evidencePath = `${logPath}.model-limit.json`;
     writeFileSync(evidencePath, JSON.stringify(evidence, null, 2));

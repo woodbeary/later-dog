@@ -15,7 +15,7 @@ vi.mock("@/state/store", async (importOriginal) => {
   const original = await importOriginal<typeof import("@/state/store")>();
   return {
     ...original,
-    useStore: () => ({ state: { ...original.initialState, instances: menu.instances, config: { profile: { name: "Anthony" } } }, dispatch: menu.dispatch }),
+    useStore: () => ({ state: { ...original.initialState, instances: menu.instances, config: { profile: { name: "Avery" } } }, dispatch: menu.dispatch }),
   };
 });
 vi.mock("@/lib/updater", () => ({ useUpdaterState: () => menu.updater }));

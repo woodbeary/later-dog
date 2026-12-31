@@ -58,8 +58,8 @@ describe("a sign-in error on one copy of an account that is still signed in", ()
     process.env.FAKE_CLAUDE_PROMPTS = join(scratch, "prompts.jsonl");
     process.env.FAKE_CLAUDE_RETRY_SCALE = "0.001";
     instance = await ClaudeDriver.create({
-      instanceId: "adam",
-      displayName: "adam",
+      instanceId: "abel",
+      displayName: "abel",
       environment: {},
       enabled: true,
       config: { cli: FAKE_CLI, permissionMode: "acceptEdits" },
@@ -85,18 +85,18 @@ describe("a sign-in error on one copy of an account that is still signed in", ()
     expect(prompts()).toEqual(["Check the rates", "Check the rates", "Check the rates", "Check the rates"]);
     expect(errors()).toEqual([]);
     expect(recorder.events.filter((event) => event.type === "turn.completed")).toHaveLength(1);
-    expect(await retriedSame()).toEqual([{ account: "adam", cause: "refresh-lock-busy", outcome: "ok", stopReason: "end_turn" }]);
+    expect(await retriedSame()).toEqual([{ account: "abel", cause: "refresh-lock-busy", outcome: "ok", stopReason: "end_turn" }]);
   });
 
   it("starts a fresh engine on the same account after a revoked copy while the home still holds the sign-in, with no sign-in line", async () => {
     vi.mocked(claudeSignedInAtHome).mockReturnValue(true);
     await create({ revoked: 1 });
     expect(await finish("t-revoked", "Check the rates")).toMatchObject({ ok: true });
-    expect(vi.mocked(claudeSignedInAtHome)).toHaveBeenCalledWith("adam", expect.any(Object));
+    expect(vi.mocked(claudeSignedInAtHome)).toHaveBeenCalledWith("abel", expect.any(Object));
     expect(prompts()).toEqual(["Check the rates", "Check the rates"]);
     expect(errors()).toEqual([]);
     expect(JSON.stringify(recorder.events.filter((event) => event.type !== "native.observed"))).not.toContain("OAuth token revoked");
-    expect(await retriedSame()).toEqual([{ account: "adam", cause: "token-revoked", outcome: "ok", stopReason: "end_turn" }]);
+    expect(await retriedSame()).toEqual([{ account: "abel", cause: "token-revoked", outcome: "ok", stopReason: "end_turn" }]);
   });
 
   it("falls back to the sign-in line when the fresh engine is refused the same way", async () => {
@@ -105,14 +105,14 @@ describe("a sign-in error on one copy of an account that is still signed in", ()
     expect(await finish("t-twice", "Check the rates")).toMatchObject({ ok: false, stopReason: "auth_required" });
     expect(prompts()).toEqual(["Check the rates", "Check the rates"]);
     expect(errors()).toEqual([expect.objectContaining({ setup: true, cause: "token-revoked" })]);
-    expect(await retriedSame()).toEqual([{ account: "adam", cause: "token-revoked", outcome: "failed-again", stopReason: "auth_required" }]);
+    expect(await retriedSame()).toEqual([{ account: "abel", cause: "token-revoked", outcome: "failed-again", stopReason: "auth_required" }]);
   });
 
   it("falls back to the sign-in line when the fresh engine also finds the refresh lock busy", async () => {
     await create({ lock: 4 });
     expect(await finish("t-lock-twice", "Check the rates")).toMatchObject({ ok: false, stopReason: "auth_required" });
     expect(prompts()).toHaveLength(4);
-    expect(errors()).toEqual([expect.objectContaining({ message: "adam needs signing in again.", setup: true, cause: "refresh-lock-busy" })]);
+    expect(errors()).toEqual([expect.objectContaining({ message: "abel needs signing in again.", setup: true, cause: "refresh-lock-busy" })]);
   });
 
   it("waits for a sign-in being renewed at the moment of the refusal, then carries on with no sign-in line", async () => {
@@ -143,8 +143,8 @@ describe("a sign-in error on one copy of an account that is still signed in", ()
     await create({ revoked: 2 });
     expect(await finish("t-gone", "Check the rates")).toMatchObject({ ok: false, stopReason: "auth_required" });
     expect(prompts()).toEqual(["Check the rates", "Check the rates"]);
-    expect(errors()).toEqual([expect.objectContaining({ message: "adam needs signing in again. Sign in to Claude to carry on.", setup: true, cause: "token-revoked" })]);
-    expect(await retriedSame()).toEqual([{ account: "adam", cause: "token-revoked", outcome: "no-new-sign-in" }]);
+    expect(errors()).toEqual([expect.objectContaining({ message: "abel needs signing in again. Sign in to Claude to carry on.", setup: true, cause: "token-revoked" })]);
+    expect(await retriedSame()).toEqual([{ account: "abel", cause: "token-revoked", outcome: "no-new-sign-in" }]);
   });
 
   it("stops retrying after three in an hour, however often the sign-in changes", async () => {

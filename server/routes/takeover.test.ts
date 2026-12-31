@@ -46,7 +46,7 @@ describe("take-over request card", () => {
   });
 
   it("leaves the site out when the step names none", async () => {
-    const request = await ask("Sign in to Cloudflare (lopez@gmail.com), then hand it back");
+    const request = await ask("Sign in to Cloudflare (owner@example.com), then hand it back");
     expect(request).toBeDefined();
     expect(request).not.toHaveProperty("site");
   });
