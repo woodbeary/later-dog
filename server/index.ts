@@ -654,6 +654,7 @@ import { RepeatDetector, callKey, repeatedCallLine } from "./repeat-detector.ts"
 import { permissionCallKey } from "./laterdog/repeated-tool-call.ts";
 import { SameAnswerLoop, sameAnswerLine, sameAnswerNote, type SameAnswerLoopFound } from "./laterdog/same-answer-loop.ts";
 import { redactSecretsInText } from "./redact.ts";
+import { maskValues } from "./laterdog/vault-refs.ts";
 import * as vps from "./vps-computer.ts";
 import { RoutineManager, type Routine, type RoutineGoalStatus, type RoutineRun, type RoutineRunOn, type RoutineRunTrigger } from "./routines.ts";
 import { CalendarCallManager, type CalendarCall } from "./calendar-calls.ts";
@@ -974,6 +975,8 @@ import { ChatsAtHand } from "./laterdog/chats-at-hand.ts";
 import { firstShownRows } from "./laterdog/shown-slices.ts";
 import { FileLinks, sendMessageFile } from "./laterdog/file-links.ts";
 import { createFileLinkRoutes } from "./routes/file-links.ts";
+import { createAsideRoutes } from "./routes/aside.ts";
+import { createAside } from "./laterdog/aside.ts";
 import { cloudVaultKey, testVaultKey, VaultStore } from "./laterdog/vault.ts";
 import { transcribeRoute } from "./laterdog/transcribe.ts";
 import { pickTranscriber, xaiVoice } from "./laterdog/transcribe-xai.ts";
@@ -1002,7 +1005,7 @@ import { pickedConversationBackUp, RESUME_REJECTED } from "../shared/resume-pick
 import { decodeInjectId } from "./drivers/local-inject.ts";
 import { withDroppedSummary } from "./laterdog/rebuild-summary.ts";
 import { foldReason, keptContext, personLine, writeHistorySummary } from "./laterdog/history-summary.ts";
-import { dogWriter } from "./laterdog/dog-writer.ts";
+import { APPROVAL_REVIEW_MODEL, dogWriter } from "./laterdog/dog-writer.ts";
 import { countsAsTurn } from "./laterdog/usage-turn.ts";
 import { memoryWriterModel } from "./laterdog/upkeep-model.ts";
 import { reportingUsage, summaryUsageRow } from "./laterdog/summary-usage.ts";
@@ -7269,12 +7272,13 @@ bus.subscribe((event: RuntimeEvent) => {
   }
 });
 
-function upkeepEngine(botId: string, purpose: "memory" | "skill" | "specialize"): UpkeepEngine | null {
+function upkeepEngine(botId: string, purpose: "memory" | "skill" | "specialize" | "aside"): UpkeepEngine | null {
   const bot = store.bot(botId);
   const instance = bot ? registry.get(bot.modelSelection.instanceId) : undefined;
   if (!bot || !instance || policyModelRefusal(instance)) return null;
-  const generate = dogWriter(instance, memoryWriterModel(instance.driverKind, bot.modelSelection.model,
-    { custom: Boolean((providerConfigs()[instance.instanceId]?.config as { managed?: boolean } | undefined)?.managed) || decodeInjectId(bot.modelSelection.model) !== null }), bot.id);
+  const custom = Boolean((providerConfigs()[instance.instanceId]?.config as { managed?: boolean } | undefined)?.managed) || decodeInjectId(bot.modelSelection.model) !== null;
+  const quick = purpose === "aside" && !custom && instance.driverKind === "claudeAgent";
+  const generate = dogWriter(instance, quick ? APPROVAL_REVIEW_MODEL : memoryWriterModel(instance.driverKind, bot.modelSelection.model, { custom }), bot.id);
   return generate ? {
     generateText: async (prompt, options) => {
       assertWithinBudget(cfg, DATA_DIR);
@@ -7291,7 +7295,7 @@ function upkeepEngine(botId: string, purpose: "memory" | "skill" | "specialize")
         ...(usage.cachedInput !== undefined ? { cachedInput: usage.cachedInput } : {}),
         costUsd: usage.costUsd ?? null,
         trigger: { kind: "bot", botId: bot.id },
-        ...(purpose === "specialize" ? { purpose } : {}),
+        ...(purpose === "specialize" || purpose === "aside" ? { purpose } : {}),
       }, usage.input !== undefined && usage.output !== undefined, bot.threadId) });
     },
   } : {};
@@ -15266,6 +15270,25 @@ ROUTES.push(createNeedsYouDismissRoute({
 }));
 ROUTES.push(createVaultRoutes({ vault: vaultStore }));
 ROUTES.push(createVaultCardRoute({ save: saveVaultCard }));
+ROUTES.push(createAsideRoutes({
+  task: requestedTaskBot,
+  refusal: (auth, threadId) => (visibleTo(viewerFor(auth)).thread(threadId) ? cloudGuestSendRefusal(auth, threadId) : "This conversation is not yours."),
+  answer: createAside({
+    work: (botId, threadId) => {
+      const bot = store.bot(botId);
+      return bot ? {
+        name: bot.name,
+        busy: threadBusy(botId, threadId),
+        since: turnStartedAt.get(threadId) ?? null,
+        plan: dogPlans.get(threadId)?.items ?? [],
+        queued: (publicBotQueuedMessages()[threadId] ?? []).map((row) => row.text),
+        messages: store.activePath(threadId),
+      } : null;
+    },
+    writer: (botId) => upkeepEngine(botId, "aside")?.generateText ?? null,
+    hide: (text) => maskValues(redactSecretsInText(text), vaultStore.savedValues().filter((value) => value.length >= 4)),
+  }),
+}));
 ROUTES.push(createDogActivityRoutes({
   threads: (botId) => {
     const bot = store.bot(botId);
@@ -21814,7 +21837,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise
 
     if (method === "GET" && path === "/api/health") {
       return json(res, 200, { app: "laterdog", pid: process.pid, ...safeMode.health(), static: Boolean(STATIC_DIR), ...(CLOUD_HOME ? { cloudHomeBuild: await cloudHomeBuild } : {}), capabilities: {
-        guardedMessages: 1, rewindForgets: 1, guardedRequests: 1, guardedFullAccess: 1, guardedOnBehalfOf: 1, notNow: 1,
+        guardedMessages: 1, rewindForgets: 1, guardedRequests: 1, guardedFullAccess: 1, guardedOnBehalfOf: 1, notNow: 1, aside: 1,
         ...(sharedWorkspaceFullAccessEnabled() ? { sharedWorkspaceFullAccess: 1 } : {}),
       } });
     }
