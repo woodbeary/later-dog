@@ -839,12 +839,12 @@ describe("Accounts", () => {
     await click(button("Add account"));
     await click(button("ChatGPT", sheet()!));
     expect(sheet()?.getAttribute("aria-label")).toBe("Name this ChatGPT account");
-    await type(sheet()!.querySelector<HTMLInputElement>("input")!, "Anthony");
-    const added = { ...codexLogin({ authenticated: false }), instanceId: "codex-anthony", displayName: "Anthony" };
-    fixture.api.mockResolvedValueOnce({ instanceId: "codex-anthony", instances: [...fixture.state.instances, added] });
+    await type(sheet()!.querySelector<HTMLInputElement>("input")!, "Avery");
+    const added = { ...codexLogin({ authenticated: false }), instanceId: "codex-avery", displayName: "Avery" };
+    fixture.api.mockResolvedValueOnce({ instanceId: "codex-avery", instances: [...fixture.state.instances, added] });
     await click(button("Continue", sheet()!));
-    expect(fixture.api).toHaveBeenCalledWith("/api/instances/chatgpt-accounts", { method: "POST", body: JSON.stringify({ displayName: "Anthony" }) });
-    expect(lastSignIn()).toMatchObject({ kind: "device", props: { instanceId: "codex-anthony", browserPkce: false, autoStart: true } });
+    expect(fixture.api).toHaveBeenCalledWith("/api/instances/chatgpt-accounts", { method: "POST", body: JSON.stringify({ displayName: "Avery" }) });
+    expect(lastSignIn()).toMatchObject({ kind: "device", props: { instanceId: "codex-avery", browserPkce: false, autoStart: true } });
   });
 
   it("keeps the half-added account listed when the sign-in is cancelled, ready to sign in later", async () => {

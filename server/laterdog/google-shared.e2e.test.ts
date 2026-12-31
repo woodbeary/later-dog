@@ -17,7 +17,7 @@ const MACHINE = "h0123456789abcdef01234567";
 const HOST = `${MACHINE}-home.later.dog`;
 const ROUTE_TOKEN = randomBytes(32).toString("base64url");
 const SHARED = { clientId: "123456-shared.apps.googleusercontent.com", redirectUri: "https://accounts.later.dog/google-oauth/callback" };
-const EMAIL = "lopez731@gmail.com";
+const EMAIL = "owner@example.com";
 const secret = randomBytes(32).toString("base64url");
 
 interface Seen { url: string; method: string; headers: Record<string, string | string[] | undefined>; body: string }

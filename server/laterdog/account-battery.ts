@@ -299,6 +299,7 @@ const stateSchema = z.object({
   ran: z.record(z.string(), z.object({ on: z.string(), model: z.string(), at: z.string(), picked: z.object({ instanceId: z.string(), model: z.string() }).optional() })).default({}),
   chose: z.record(z.string(), z.string()).default({}),
   credited: z.record(z.string(), z.object({ on: z.string(), until: z.string() })).default({}),
+  toldSignedOut: z.array(z.string()).default([]),
 });
 type BatteryState = z.output<typeof stateSchema>;
 
@@ -310,7 +311,7 @@ export interface PickedModel {
 const samePick = (a: PickedModel, b: PickedModel): boolean =>
   a.instanceId === b.instanceId && sameModelId(a.model, b.model);
 
-const emptyState = (): BatteryState => ({ version: 1, resting: {}, away: {}, placed: {}, hand: {}, ran: {}, chose: {}, credited: {} });
+const emptyState = (): BatteryState => ({ version: 1, resting: {}, away: {}, placed: {}, hand: {}, ran: {}, chose: {}, credited: {}, toldSignedOut: [] });
 
 function readState(file: string | undefined): BatteryState {
   if (!file || !existsSync(file)) return emptyState();
@@ -580,6 +581,10 @@ export function chosenModelOn(account: BatteryAccount, accounts: readonly Batter
   if (exact) return exact.model;
   return preferred?.find((entry) => accounts.find((candidate) => candidate.instanceId === entry.instanceId)?.driverKind === account.driverKind &&
     account.models.includes(entry.model))?.model;
+}
+
+export function passesOnAccount(account: BatteryAccount | undefined, own: BatteryAccount | undefined, current: string): boolean {
+  return Boolean(account?.eligible && account.signedIn !== false && own && own.driverKind === account.driverKind && account.instanceId !== current);
 }
 
 export function selectionOnAccount(
@@ -1237,6 +1242,11 @@ export class AccountBattery {
     const find = (instanceId: string) => accounts.find((account) => account.instanceId === instanceId);
     const name = (instanceId: string) => find(instanceId)?.displayName || instanceId;
     const away = this.state.away[threadId];
+    const told = this.state.toldSignedOut.includes(selection.instanceId);
+    if (told && find(selection.instanceId)?.signedIn !== false) {
+      this.state.toldSignedOut = this.state.toldSignedOut.filter((id) => id !== selection.instanceId);
+      this.save();
+    }
     this.place(threadId, ranOn === selection.instanceId ? ranOn : undefined, selection.instanceId);
     const paying = this.payingNotice(threadId, ranOn, name(ranOn));
     if (ranOn === selection.instanceId) {
@@ -1259,6 +1269,13 @@ export class AccountBattery {
     this.state.away[threadId] = away?.from === selection.instanceId
       ? { ...away, on: ranOn, why: away.why ?? why }
       : { from: selection.instanceId, at: new Date(this.now()).toISOString(), on: ranOn, why };
+    if (why === "signedOut") {
+      if (this.state.toldSignedOut.includes(selection.instanceId)) {
+        this.save();
+        return paying;
+      }
+      this.state.toldSignedOut.push(selection.instanceId);
+    }
     this.save();
     const engines = rest && Date.parse(rest.until) > this.now() && recharges(from, rest) ? crossEngineNotice(from, find(ranOn), "Running") : undefined;
     return joined(engines ?? routedNotice({

@@ -31,9 +31,9 @@ afterEach(() => {
 const claude = (instanceId: string): BatteryAccount => ({
   instanceId, driverKind: "claudeAgent", displayName: instanceId, enabled: true, eligible: true, signedIn: true, models: ["claude-opus-5"],
 });
-const ACCOUNTS = [claude("adam"), claude("daniel")];
-const CONFIG: AccountBatteryConfig = { enabled: true, order: { claudeAgent: ["adam", "daniel"] } };
-const DOG = { instanceId: "adam", model: "claude-opus-5" };
+const ACCOUNTS = [claude("abel"), claude("daniel")];
+const CONFIG: AccountBatteryConfig = { enabled: true, order: { claudeAgent: ["abel", "daniel"] } };
+const DOG = { instanceId: "abel", model: "claude-opus-5" };
 
 describe("account trouble causes", () => {
   it("tells a busy refresh lock, a revoked sign-in, a missing sign-in and any other rejection apart", () => {
@@ -61,18 +61,18 @@ describe("account trouble causes", () => {
 describe("a sign-in error on an account the home still holds", () => {
   const token = (expiresAt: number) => () => ({ kind: "token" as const, expiresAt, refreshable: true });
   const home = { platform: "linux" as const, now: () => NOW, signedOut: () => false };
-  const env = { HOME: "/home/dog", CLAUDE_CONFIG_DIR: "/home/dog/accounts/adam" };
+  const env = { HOME: "/home/dog", CLAUDE_CONFIG_DIR: "/home/dog/accounts/abel" };
 
   it("counts the account signed in when its saved sign-in has time left and no check marked it signed out", () => {
-    expect(claudeSignedInAtHome("adam", env, { ...home, read: token(NOW + 60 * 60_000) })).toBe(true);
+    expect(claudeSignedInAtHome("abel", env, { ...home, read: token(NOW + 60 * 60_000) })).toBe(true);
   });
 
   it("does not count it signed in when the saved sign-in is gone, nearly over, marked signed out, behind an API key, or on a Mac", () => {
-    expect(claudeSignedInAtHome("adam", env, { ...home, read: () => ({ kind: "none" }) })).toBe(false);
-    expect(claudeSignedInAtHome("adam", env, { ...home, read: token(NOW + 60_000) })).toBe(false);
-    expect(claudeSignedInAtHome("adam", env, { ...home, read: token(NOW + 60 * 60_000), signedOut: () => true })).toBe(false);
-    expect(claudeSignedInAtHome("adam", { ...env, ANTHROPIC_API_KEY: "sk-test" }, { ...home, read: token(NOW + 60 * 60_000) })).toBe(false);
-    expect(claudeSignedInAtHome("adam", env, { ...home, platform: "darwin", read: token(NOW + 60 * 60_000) })).toBe(false);
+    expect(claudeSignedInAtHome("abel", env, { ...home, read: () => ({ kind: "none" }) })).toBe(false);
+    expect(claudeSignedInAtHome("abel", env, { ...home, read: token(NOW + 60_000) })).toBe(false);
+    expect(claudeSignedInAtHome("abel", env, { ...home, read: token(NOW + 60 * 60_000), signedOut: () => true })).toBe(false);
+    expect(claudeSignedInAtHome("abel", { ...env, ANTHROPIC_API_KEY: "sk-test" }, { ...home, read: token(NOW + 60 * 60_000) })).toBe(false);
+    expect(claudeSignedInAtHome("abel", env, { ...home, platform: "darwin", read: token(NOW + 60 * 60_000) })).toBe(false);
   });
 
   it("retries once on the same account after the refresh lock stays busy, or when the home says signed in, and never twice", () => {
@@ -93,28 +93,28 @@ describe("the account journal", () => {
   it("notes a sign-in bench with its cause, rest, dog, chat and error class, then the switch", async () => {
     const dir = bound();
     const battery = new AccountBattery({ config: () => CONFIG, accounts: () => ACCOUNTS, now: () => NOW });
-    battery.trackTurn("heloc-chat", { generation: "g", instanceId: "adam", requestMessageId: "ask", rerun: async () => undefined });
-    const next = battery.nextAccount({ threadId: "heloc-chat", generation: "g", stopReason: "setup", ranOn: "adam", selection: DOG, accounts: ACCOUNTS,
+    battery.trackTurn("heloc-chat", { generation: "g", instanceId: "abel", requestMessageId: "ask", rerun: async () => undefined });
+    const next = battery.nextAccount({ threadId: "heloc-chat", generation: "g", stopReason: "setup", ranOn: "abel", selection: DOG, accounts: ACCOUNTS,
       why: { cause: "token-revoked", errorClass: "auth", botId: "heloc" } });
-    expect(next).toMatchObject({ from: { instanceId: "adam" }, to: { instanceId: "daniel" }, reason: "setup" });
-    battery.noteSwitch("heloc-chat", "adam", "daniel", "signIn");
+    expect(next).toMatchObject({ from: { instanceId: "abel" }, to: { instanceId: "daniel" }, reason: "setup" });
+    battery.noteSwitch("heloc-chat", "abel", "daniel", "signIn");
     const found = await entries(dir, "account.");
     expect(found.map((entry) => entry.kind)).toEqual(["account.needs-setup", "account.benched", "account.switched"]);
     expect(found[1]).toMatchObject({ source: "home", kind: "account.benched", threadId: "heloc-chat", botId: "heloc",
-      fields: { account: "adam", cause: "token-revoked", restMinutes: SETUP_REST_MS / 60_000, errorClass: "auth" } });
-    expect(found[2]).toMatchObject({ threadId: "heloc-chat", fields: { account: "adam", fromAccount: "adam", toAccount: "daniel", why: "signIn" } });
+      fields: { account: "abel", cause: "token-revoked", restMinutes: SETUP_REST_MS / 60_000, errorClass: "auth" } });
+    expect(found[2]).toMatchObject({ threadId: "heloc-chat", fields: { account: "abel", fromAccount: "abel", toAccount: "daniel", why: "signIn" } });
   });
 
   it("notes a usage-limit bench, its recovery and a sign-in that came back", async () => {
     const dir = bound();
     const battery = new AccountBattery({ config: () => CONFIG, accounts: () => ACCOUNTS, now: () => NOW });
-    battery.markExhausted("adam", { resetsAt: new Date(NOW + 90 * 60_000).toISOString() }, undefined, { threadId: "t1", botId: "heloc" });
-    battery.recovered("adam", NOW + 1);
+    battery.markExhausted("abel", { resetsAt: new Date(NOW + 90 * 60_000).toISOString() }, undefined, { threadId: "t1", botId: "heloc" });
+    battery.recovered("abel", NOW + 1);
     battery.needsSetup("daniel", { cause: "sign-in-missing" });
     battery.signedInAgain("daniel", "account-keeper");
     const found = await entries(dir, "account.");
     expect(found.map((entry) => [entry.kind, entry.fields?.account])).toEqual([
-      ["account.benched", "adam"], ["account.recovered", "adam"], ["account.needs-setup", "daniel"], ["account.benched", "daniel"], ["account.signed-in-again", "daniel"],
+      ["account.benched", "abel"], ["account.recovered", "abel"], ["account.needs-setup", "daniel"], ["account.benched", "daniel"], ["account.signed-in-again", "daniel"],
     ]);
     expect(found[0]).toMatchObject({ threadId: "t1", botId: "heloc", fields: { cause: "usage-limit", restMinutes: 90, estimated: false } });
     expect(found[4]!.fields).toEqual({ account: "daniel", via: "account-keeper" });
@@ -123,7 +123,7 @@ describe("the account journal", () => {
   it("keeps message text, sign-in values and emails out of every entry", async () => {
     const dir = bound();
     const battery = new AccountBattery({ config: () => CONFIG, accounts: () => ACCOUNTS, now: () => NOW });
-    battery.needsSetup("adam", { cause: signInCause("OAuth token revoked for jacob@example.com"), errorClass: errorClass("OAuth token revoked for jacob@example.com") });
+    battery.needsSetup("abel", { cause: signInCause("OAuth token revoked for jacob@example.com"), errorClass: errorClass("OAuth token revoked for jacob@example.com") });
     const shown = JSON.stringify(await entries(dir));
     expect(shown).not.toContain("example.com");
     expect(shown).not.toContain("OAuth");
@@ -132,7 +132,7 @@ describe("the account journal", () => {
   it("notes a sign-in check by the account keeper when it finds something new, with what it found and the minutes left", async () => {
     const dir = bound();
     let expiresAt = NOW + 3 * 60 * 60_000;
-    const keeper = createAccountKeeper({ now: () => NOW, accounts: () => [{ instanceId: "adam", kind: "claude", handedOver: false, read: () => ({ expiresAt, refreshable: true }) }] });
+    const keeper = createAccountKeeper({ now: () => NOW, accounts: () => [{ instanceId: "abel", kind: "claude", handedOver: false, read: () => ({ expiresAt, refreshable: true }) }] });
     await keeper.check();
     await keeper.check();
     await keeper.check();
@@ -141,8 +141,8 @@ describe("the account journal", () => {
     await keeper.check();
     const checked = await entries(dir, "account.sign-in-checked");
     expect(checked.map((entry) => entry.fields)).toEqual([
-      { account: "adam", by: "account-keeper", engine: "claude", ok: true, found: "fresh", ran: false, failures: 0, setAside: false, expiresInMinutes: 180 },
-      { account: "adam", by: "account-keeper", engine: "claude", ok: false, found: "signed-out", ran: false, failures: 0, setAside: false, expiresInMinutes: -1 },
+      { account: "abel", by: "account-keeper", engine: "claude", ok: true, found: "fresh", ran: false, failures: 0, setAside: false, expiresInMinutes: 180 },
+      { account: "abel", by: "account-keeper", engine: "claude", ok: false, found: "signed-out", ran: false, failures: 0, setAside: false, expiresInMinutes: -1 },
     ]);
   });
 
@@ -150,7 +150,7 @@ describe("the account journal", () => {
     const dir = bound();
     let renewals = 0;
     const keeper = createAccountKeeper({ now: () => NOW, accounts: () => [{
-      instanceId: "adam", kind: "claude", handedOver: false,
+      instanceId: "abel", kind: "claude", handedOver: false,
       read: () => ({ expiresAt: NOW + 60 * 60_000, refreshable: true }),
       renew: async () => { renewals += 1; },
     }] });
@@ -169,19 +169,19 @@ describe("the account journal", () => {
       read: () => saved,
       run: async () => { saved = { kind: "token", expiresAt: NOW + 8 * 60 * 60_000, refreshable: true }; },
     });
-    expect(await refresh.ensure("adam", { command: "claude", env: { HOME: "/home/dog" } })).toBe("renewed");
+    expect(await refresh.ensure("abel", { command: "claude", env: { HOME: "/home/dog" } })).toBe("renewed");
     saved = { kind: "none" };
-    expect(await refresh.ensure("adam", { command: "claude", env: { HOME: "/home/dog" } })).toBe("signed-out");
+    expect(await refresh.ensure("abel", { command: "claude", env: { HOME: "/home/dog" } })).toBe("signed-out");
     const found = await entries(dir, "account.sign-in-checked");
     expect(found.map((entry) => entry.fields)).toEqual([
-      { account: "adam", by: "sign-in-refresh", ok: true, found: "renewed", ran: true, expiresInMinutes: 480 },
-      { account: "adam", by: "sign-in-refresh", ok: false, found: "signed-out", ran: false, expiresInMinutes: null },
+      { account: "abel", by: "sign-in-refresh", ok: true, found: "renewed", ran: true, expiresInMinutes: 480 },
+      { account: "abel", by: "sign-in-refresh", ok: false, found: "signed-out", ran: false, expiresInMinutes: null },
     ]);
   });
 });
 
 describe("the turn record", () => {
-  const event = (fields: Record<string, unknown>) => ({ eventId: "e", provider: "claudeAgent", providerInstanceId: "adam", threadId: "heloc-chat", turnId: "turn-1", createdAt: "", ...fields }) as unknown as RuntimeEvent;
+  const event = (fields: Record<string, unknown>) => ({ eventId: "e", provider: "claudeAgent", providerInstanceId: "abel", threadId: "heloc-chat", turnId: "turn-1", createdAt: "", ...fields }) as unknown as RuntimeEvent;
 
   it("writes one entry for a failed turn with its account, model, time, first output, tool calls and error class, and no message text", () => {
     let now = NOW;
@@ -193,11 +193,11 @@ describe("the turn record", () => {
     records.observe(event({ type: "content.delta", streamKind: "assistant_text", delta: "Rates today are" }), context);
     records.observe(event({ type: "item.started", itemType: "tool", itemId: "a", title: "Bash" }), context);
     records.observe(event({ type: "item.started", itemType: "tool", itemId: "b", title: "Read" }), context);
-    records.observe(event({ type: "runtime.error", message: "adam needs signing in again.", setup: true, cause: "refresh-lock-busy" }), context);
+    records.observe(event({ type: "runtime.error", message: "abel needs signing in again.", setup: true, cause: "refresh-lock-busy" }), context);
     now += 3_800;
     records.observe(event({ type: "turn.completed", ok: false, stopReason: "auth_required" }), context);
     expect(noted).toEqual([{ kind: TURN_FAILED_KIND, details: { threadId: "heloc-chat", botId: "heloc", fields: {
-      account: "adam", model: "claude-opus-5", stopReason: "auth_required", totalMs: 5_000, firstOutputMs: 1_200, toolCalls: 2, errorClass: "refresh-lock-busy",
+      account: "abel", model: "claude-opus-5", stopReason: "auth_required", totalMs: 5_000, firstOutputMs: 1_200, toolCalls: 2, errorClass: "refresh-lock-busy",
     } } }]);
     expect(JSON.stringify(noted)).not.toContain("Rates today");
     expect(records.openTurns()).toBe(0);

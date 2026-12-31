@@ -16,8 +16,8 @@ const claude = (instanceId: string): BatteryAccount => ({
   instanceId, driverKind: "claudeAgent", displayName: instanceId, email: `${instanceId}@example.test`, enabled: true, eligible: true, signedIn: true,
   models: [FABLE, OPUS], defaultModel: FABLE,
 });
-const ACCOUNTS = [claude("jacob"), claude("daniel"), claude("anthony")];
-const CONFIG: AccountBatteryConfig = { enabled: true, auto: true, order: { claudeAgent: ["jacob", "daniel", "anthony"] } };
+const ACCOUNTS = [claude("jacob"), claude("daniel"), claude("avery")];
+const CONFIG: AccountBatteryConfig = { enabled: true, auto: true, order: { claudeAgent: ["jacob", "daniel", "avery"] } };
 
 const window = (usedPercent: number, resetsAt: string) => ({ available: true, usedPercent, remainingPercent: 100 - usedPercent, resetsAt });
 const reading = (id: string, fiveHour: number, weekly: number, weekReset = WEEK_RESET): PlanProviderRow => ({
@@ -27,7 +27,7 @@ const reading = (id: string, fiveHour: number, weekly: number, weekReset = WEEK_
 const READINGS: Record<string, PlanProviderRow> = {
   jacob: reading("jacob", 0, 100, JACOB_WEEK_RESET),
   daniel: reading("daniel", 0, 69),
-  anthony: reading("anthony", 12, 40),
+  avery: reading("avery", 12, 40),
 };
 
 const engineRefusal = (info: Record<string, unknown> | undefined, text: string, apiError = "usage_limit_reached") => ({
@@ -65,7 +65,7 @@ describe("daniel's case: one model's own weekly allowance is used up while the a
     expect(battery.status(ACCOUNTS).resting).not.toHaveProperty("daniel");
     expect(battery.status(ACCOUNTS).resting.jacob?.until).toBe(JACOB_WEEK_RESET);
     expect(battery.route({ instanceId: "daniel", model: OPUS }, ACCOUNTS, "opus-dog")).toEqual({ instanceId: "daniel", model: OPUS });
-    expect(battery.route({ instanceId: "daniel", model: FABLE }, ACCOUNTS, "fable-dog")).toEqual({ instanceId: "anthony", model: FABLE });
+    expect(battery.route({ instanceId: "daniel", model: FABLE }, ACCOUNTS, "fable-dog")).toEqual({ instanceId: "avery", model: FABLE });
     expect(battery.restOf(claude("daniel"), ACCOUNTS, FABLE)?.until).toBe(MONDAY_NINE);
 
     const report = withRestingUntil({ fetchedAt: new Date(NOW).toISOString(), providers: Object.values(READINGS) }, restOf);

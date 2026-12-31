@@ -21,7 +21,7 @@ export function firstHelloPrompt(personName: string | undefined, dogName: string
     : [
       `later.dog first meeting: ${setUp} Say hello first, in one warm message of one or two sentences:`,
       `greet ${person === "the person" ? "them" : person} by name, say it is good to meet them, and say what you guess you are here for from ${guess}`,
-      `(for a dog named "taskrabbit replies": "Hey Jacob, good to meet you! Sounds like I'm here to help with your TaskRabbit replies, so let's figure out what that should look like.").`,
+      `(for a dog named "taskrabbit replies": "Hey Sam, good to meet you! Sounds like I'm here to help with your TaskRabbit replies, so let's figure out what that should look like.").`,
     ];
   return [
     ...hello,

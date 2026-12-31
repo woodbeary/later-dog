@@ -22,7 +22,7 @@ async function serve(active = true) {
     active: () => active,
     refresh: async (fresh) => { refreshed.push(fresh); },
     accounts: () => [{
-      account: { instanceId: "claude-daniel", driverKind: "claudeAgent", displayName: "Claude", email: "daniel@txtclaw.com", enabled: true, eligible: true, models: [] },
+      account: { instanceId: "claude-daniel", driverKind: "claudeAgent", displayName: "Claude", email: "daniel@example.com", enabled: true, eligible: true, models: [] },
       row: { id: "claude-daniel", name: "Claude", driver: "claude", plan: null, ok: true, error: null, extra: [], models: [],
         fiveHour: { available: true, usedPercent: 30, remainingPercent: 70, resetsAt: "2026-11-06T09:00:00Z" },
         weekly: { available: true, usedPercent: 21, remainingPercent: 79, resetsAt: "2026-11-08T09:00:00Z" } },

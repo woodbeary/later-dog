@@ -939,7 +939,7 @@ import { forgetAccountFolder } from "./laterdog/account-folder.ts";
 import { newChatGptAccount } from "./laterdog/chatgpt-accounts.ts";
 import { createGeminiKeyAccountSchema, newAntigravityAccount, newGeminiKeyAccount } from "./laterdog/google-accounts.ts";
 import {
-  AccountBattery, BATTERY_DRIVERS, SETUP_STOP, earlierTrouble, foldedTroubleTool, troubleKind, percentLeft, CONTINUE_AFTER_SWITCH, CONTINUE_AFTER_RESET, noteForResumedSession, carryOnNotice, checkBatteryConfig, crossEngineNotice, googleKeyUse, limitRowToReplace, planResetAt, recharges, selectionOnAccount, switchNotice, withoutAccount,
+  AccountBattery, BATTERY_DRIVERS, SETUP_STOP, earlierTrouble, foldedTroubleTool, troubleKind, percentLeft, CONTINUE_AFTER_SWITCH, CONTINUE_AFTER_RESET, noteForResumedSession, carryOnNotice, checkBatteryConfig, crossEngineNotice, googleKeyUse, limitRowToReplace, planResetAt, recharges, passesOnAccount, selectionOnAccount, switchNotice, withoutAccount,
   type BatteryAccount, type BatteryRerun, type BatteryTurn,
 } from "./laterdog/account-battery.ts";
 import { carriesOn, carryOnAfterReset, type CarryOnInput, type CarryOnRows } from "./laterdog/carry-on.ts";
@@ -6000,8 +6000,10 @@ function morningFacts(): MorningFacts {
     return last ? [{ routineId: routine.id, name: routine.name, status: last.status }] : [];
   });
   const used = new Set(dogs.map((bot) => bot.modelSelection.instanceId));
+  const accounts = batteryAccounts();
+  const covered = (instanceId: string) => dogs.every((bot) => bot.modelSelection.instanceId !== instanceId || accountBattery.decide(bot.modelSelection, accounts, bot.threadId).kind === "covering");
   const signedOut = registry.instances().filter((instance) => {
-    if (!instance.enabled || !used.has(instance.instanceId)) return false;
+    if (!instance.enabled || !used.has(instance.instanceId) || covered(instance.instanceId)) return false;
     const snapshot = registry.lastSnapshot(instance.instanceId);
     return accountKeeper.signedOut(instance.instanceId) || claudeSignInRefresh.signedOut(instance.instanceId) ||
       (snapshot?.state === "available" && snapshot.authenticated === false && !snapshot.checkFailed);
@@ -15660,7 +15662,7 @@ function onCreatorsAccount(selection: ModelSelection, creator: BotRecord, thread
   const on = parent.modelSelection.instanceId;
   const account = accounts.find((candidate) => candidate.instanceId === on);
   const own = accounts.find((candidate) => candidate.instanceId === selection.instanceId);
-  if (!account?.eligible || !own || own.driverKind !== account.driverKind || on === selection.instanceId) return selection;
+  if (!account || !passesOnAccount(account, own, selection.instanceId)) return selection;
   return selectionOnAccount(selection, account, accounts, undefined);
 }
 

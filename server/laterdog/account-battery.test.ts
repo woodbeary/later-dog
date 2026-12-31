@@ -7,8 +7,7 @@ import { removeTempDir } from "../testing/cleanup.ts";
 import {
   AccountBattery, AccountTroubles, DEFAULT_REST_MS, earlierTrouble, foldedTroubleTool, troubleKind, USAGE_REFRESH_WAIT_MS, batteryEnabled, creditsNotice, homeNotice, pastPlan, chosenModelOn, crossEngineNotice, engineName, selectionOnAccount, batterySequence, batteryOrder, checkBatteryConfig, effectiveOrder, limitRowToReplace, percentLeft, planResetAt, recharges, resetLabel, routeSelection, usedUpRest,
   routedNotice, switchNotice, withoutAccount,
-  type AccountBatteryConfig, type BatteryAccount, type Rest,
-} from "./account-battery.ts";
+  type AccountBatteryConfig, type BatteryAccount, type Rest, passesOnAccount } from "./account-battery.ts";
 
 const NOW = Date.parse("2026-10-07T18:30:00Z");
 const HOUR = 3600_000;
@@ -345,12 +344,12 @@ describe("most available first", () => {
   });
 
   describe("when an account runs out", () => {
-    const adam = account("claude", { displayName: "adam" });
-    const anthony = account("claude-anthony", { displayName: "anthony" });
+    const abel = account("claude", { displayName: "abel" });
+    const avery = account("claude-avery", { displayName: "avery" });
     const daniel = account("claude-daniel", { displayName: "daniel" });
     const jacob = account("claude-jacob", { displayName: "jacob" });
-    const accounts = [adam, anthony, daniel, jacob];
-    const sequence = ["claude", "claude-jacob", "claude-anthony", "claude-daniel"];
+    const accounts = [abel, avery, daniel, jacob];
+    const sequence = ["claude", "claude-jacob", "claude-avery", "claude-daniel"];
     const config = (auto: boolean): AccountBatteryConfig => ({ enabled: true, order: { claudeAgent: sequence }, sequence, auto });
     const onDaniel = { ...SELECTION, instanceId: "claude-daniel" };
     const ranOut = (instance: AccountBattery) => {
@@ -361,17 +360,17 @@ describe("most available first", () => {
     };
 
     it("moves the chat to the account with the most left, never one that is almost empty, whatever the saved order", () => {
-      const readings: Record<string, PlanProviderRow> = { claude: reading("claude", 99, 40), "claude-anthony": reading("claude-anthony", 20, 30) };
+      const readings: Record<string, PlanProviderRow> = { claude: reading("claude", 99, 40), "claude-avery": reading("claude-avery", 20, 30) };
       for (const auto of [true, false]) {
-        expect(ranOut(new AccountBattery({ config: () => config(auto), now: () => NOW, usage: (id) => readings[id] }))).toBe("claude-anthony");
+        expect(ranOut(new AccountBattery({ config: () => config(auto), now: () => NOW, usage: (id) => readings[id] }))).toBe("claude-avery");
       }
-      readings["claude-anthony"] = reading("claude-anthony", 97, 30);
-      expect(ranOut(new AccountBattery({ config: () => config(true), now: () => NOW, usage: (id) => readings[id] }))).toBe("claude-anthony");
+      readings["claude-avery"] = reading("claude-avery", 97, 30);
+      expect(ranOut(new AccountBattery({ config: () => config(true), now: () => NOW, usage: (id) => readings[id] }))).toBe("claude-avery");
     });
 
     it("ranks an account it has no reading for ahead of one known to be almost empty", () => {
       const readings: Record<string, PlanProviderRow> = { claude: reading("claude", 99, 40) };
-      expect(ranOut(new AccountBattery({ config: () => config(true), now: () => NOW, usage: (id) => readings[id] }))).toBe("claude-anthony");
+      expect(ranOut(new AccountBattery({ config: () => config(true), now: () => NOW, usage: (id) => readings[id] }))).toBe("claude-avery");
     });
 
     it("reads usage again before choosing when its readings are missing or old, rather than going by the saved order", async () => {
@@ -379,13 +378,13 @@ describe("most available first", () => {
       const readAt: Record<string, number> = {};
       const refreshUsage = vi.fn(async () => {
         readings.claude = reading("claude", 99, 40);
-        readings["claude-anthony"] = reading("claude-anthony", 20, 30);
+        readings["claude-avery"] = reading("claude-avery", 20, 30);
         for (const id of Object.keys(readings)) readAt[id] = NOW;
       });
       const instance = new AccountBattery({ config: () => config(true), now: () => NOW, usage: (id) => readings[id], usageAt: (id) => readAt[id], refreshUsage });
       await instance.freshenUsage(accounts);
       expect(refreshUsage).toHaveBeenCalledTimes(1);
-      expect(ranOut(instance)).toBe("claude-anthony");
+      expect(ranOut(instance)).toBe("claude-avery");
       await instance.freshenUsage(accounts);
       expect(refreshUsage).toHaveBeenCalledTimes(1);
     });
@@ -925,6 +924,23 @@ describe("AccountBattery", () => {
     expect(instance.arrive("thread-2", SELECTION, "claude-b", off)).toBe("Running on claude-b — claude is turned off.");
     expect(instance.arrive("thread-3", SELECTION, "claude-b", ACCOUNTS)).toBe("Running on claude-b instead of claude.");
     expect(instance.status(ACCOUNTS).routed).toEqual({});
+  });
+
+  it("says an account is signed out once, not in every conversation, and again after it was signed in", () => {
+    const instance = new AccountBattery({ config: () => ON, now: () => NOW });
+    const signedOut = [account("claude", { signedIn: false }), account("claude-b")];
+    expect(instance.arrive("thread-1", SELECTION, "claude-b", signedOut)).toBe("Running on claude-b — claude isn't signed in.");
+    expect(instance.arrive("thread-2", SELECTION, "claude-b", signedOut)).toBeUndefined();
+    expect(instance.arrive("thread-3", SELECTION, "claude", ACCOUNTS)).toBeUndefined();
+    expect(instance.arrive("thread-4", SELECTION, "claude-b", signedOut)).toBe("Running on claude-b — claude isn't signed in.");
+  });
+
+  it("starts a new dog on its maker's account only while that account is signed in", () => {
+    expect(passesOnAccount(account("claude-b"), account("claude"), "claude")).toBe(true);
+    expect(passesOnAccount(account("claude-b", { signedIn: false }), account("claude"), "claude")).toBe(false);
+    expect(passesOnAccount(account("claude-b", { eligible: false }), account("claude"), "claude")).toBe(false);
+    expect(passesOnAccount(account("claude-b", { driverKind: "codex" }), account("claude"), "claude")).toBe(false);
+    expect(passesOnAccount(account("claude"), account("claude"), "claude")).toBe(false);
   });
 
   it("forgets where a conversation runs when that account is removed, still owing the move back", () => {

@@ -28,8 +28,8 @@ const chats = Array.from({ length: 200 }, (_, index) => `chat-${index}`);
 
 describe("spreading new chats across healthy accounts", () => {
   it("places chats on each account in proportion to the room it has left instead of draining one", () => {
-    const accounts = [claude("jacob"), claude("daniel"), claude("anthony")];
-    const { kept } = battery(accounts, { jacob: 70, daniel: 10, anthony: 10 });
+    const accounts = [claude("jacob"), claude("daniel"), claude("avery")];
+    const { kept } = battery(accounts, { jacob: 70, daniel: 10, avery: 10 });
     const counts = new Map<string, number>();
     for (const chat of chats) {
       const run = kept.route(on("jacob"), accounts, chat).instanceId;
@@ -38,7 +38,7 @@ describe("spreading new chats across healthy accounts", () => {
     expect(counts.get("jacob")).toBeGreaterThan(10);
     expect(counts.get("jacob")).toBeLessThan(60);
     expect(counts.get("daniel")).toBeGreaterThan(55);
-    expect(counts.get("anthony")).toBeGreaterThan(55);
+    expect(counts.get("avery")).toBeGreaterThan(55);
   });
 
   it("keeps every chat on its own account when the room is within the gap", () => {

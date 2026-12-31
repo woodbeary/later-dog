@@ -499,7 +499,9 @@ export function ModelPicker({
   const runningRoute = battery?.routed?.[threadId ?? bot.threadId];
   const shownRoute = runningRoute ?? battery?.fromNextMessage?.[threadId ?? bot.threadId];
   const routed = shownRoute && shownRoute.from === selection.instanceId && shownRoute.on !== selection.instanceId ? shownRoute : undefined;
-  const covering = routed === runningRoute ? routed : undefined;
+  const chosenGone = Boolean(routed && active && needsSignIn(active));
+  const chosenId = chosenGone && routed ? routed.on : selection.instanceId;
+  const covering = routed === runningRoute || chosenGone ? routed : undefined;
   const inUse = instances.find((instance) => instance.instanceId === covering?.on) ?? active;
   const running = routed ? instances.find((instance) => instance.instanceId === routed.on) : undefined;
   const switcherAccounts = subscriptionAccounts(instances, battery)
@@ -734,12 +736,12 @@ export function ModelPicker({
     return family === "claude" ? claudeAccounts : family === "openai" ? openaiAccounts : [provider.target];
   };
   const accountRows: AccountMenuRow[] = simpleProviders.flatMap((provider) => {
-    const shown = familyMembers(provider).filter((member) => signedInNow(member) || member.instanceId === selection.instanceId);
+    const shown = familyMembers(provider).filter((member) => signedInNow(member) || member.instanceId === chosenId);
     const ordered = shown.filter((member) => accountRank.has(member.instanceId));
     return shown.map((member) => ({
       instance: member,
       label: member.displayName,
-      selected: member.instanceId === selection.instanceId,
+      selected: member.instanceId === chosenId,
       inUse: Boolean(routed && member.instanceId === routed.on),
       provider: usage.report?.providers.find((entry) => entry.id === member.instanceId),
       rest: activeRest(restsForModel, member.instanceId, usage.now),
@@ -774,7 +776,7 @@ export function ModelPicker({
     const models = menuModels(instance);
     return models.length > 0 ? [{ instance, label: provider.label, models }] : [];
   });
-  const showSwitcher = simpleView && shownAccounts(switcherAccounts, selection.instanceId).length > 1;
+  const showSwitcher = simpleView && shownAccounts(switcherAccounts, chosenId).length > 1;
   const manage = () => {
     setOpen(false);
     dispatch({ type: "toggleAppSettings", open: true, section: "general" });
@@ -803,8 +805,9 @@ export function ModelPicker({
 
   const ranModel = routed ? undefined : battery?.ranModel?.[threadId ?? bot.threadId];
   const shownModel = !selection.instanceId ? t("model.choose") : covering?.model ? modelLabel(inUse, covering.model) : ranModel ? modelLabel(active, ranModel) : modelLabel(active, selection.model);
+  const summaryAccount = chosenGone ? inUse : active;
   const summary = active
-    ? `${active.displayName} · ${modelLabel(active, selection.model)}${
+    ? `${summaryAccount?.displayName ?? active.displayName} · ${modelLabel(active, selection.model)}${
         modelProvider(active, selection.model) ? ` · ${modelProvider(active, selection.model)}` : ""
       }${selectedVariantLabel ? ` · ${selectedVariantLabel}` : shownEffortName ? ` · ${shownEffortName} effort` : ""}`
     : shownModel;
@@ -820,7 +823,7 @@ export function ModelPicker({
     : null;
   const otherEngine = crossEngine(active, inUse);
   const chosenFree = Boolean(active && active.enabled !== false && signedInNow(active) && !activeRest(restsForModel, active.instanceId, usage.now));
-  const routedWords = routed ? routedLine(active, running, !covering, chosenFree) : null;
+  const routedWords = routed && !chosenGone ? routedLine(active, running, !covering, chosenFree) : null;
   const chatAccountName = inUse && otherEngine ? withEngine(inUse) : null;
   const chatEffortName = selectedVariantLabel
     ?? (shownEffortName && !effortIsDefault(active, selection.model, selection.effort) ? shownEffortName : null);
@@ -1027,7 +1030,7 @@ export function ModelPicker({
             </FadingScroll>
           ) : showSwitcher && page === "accounts" ? (
             <div data-model-accounts className="flex min-h-0 flex-col overflow-y-auto">
-              <AccountSwitcher accounts={switcherAccounts} currentId={selection.instanceId} report={usage.report}
+              <AccountSwitcher accounts={switcherAccounts} currentId={chosenId} report={usage.report}
                 now={usage.now} resting={restsForModel} onPick={switchAccount} />
               <button type="button" data-model-line autoFocus={cameBack} onClick={() => setPage("models")}
                 className="flex shrink-0 items-center gap-2 border-t border-hairline/40 px-3 py-2.5 text-left hover:bg-raised-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus">

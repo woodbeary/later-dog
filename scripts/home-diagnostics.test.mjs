@@ -78,8 +78,8 @@ describe("reading the arguments", () => {
 
 describe("printing what the home kept", () => {
   it("puts each entry on one line with its dog, chat, fields and note", () => {
-    expect(entryLine({ at: "2026-12-07T21:13:02.481Z", source: "home", kind: "account.benched", botId: "heloc", threadId: "0123456789abcdef", fields: { account: "adam", cause: "refresh failed" }, note: "benched for 30 min" }))
-      .toBe('2026-12-07T21:13:02Z  home     account.benched  dog heloc  chat 01234567  account=adam cause="refresh failed"  · benched for 30 min');
+    expect(entryLine({ at: "2026-12-07T21:13:02.481Z", source: "home", kind: "account.benched", botId: "heloc", threadId: "0123456789abcdef", fields: { account: "abel", cause: "refresh failed" }, note: "benched for 30 min" }))
+      .toBe('2026-12-07T21:13:02Z  home     account.benched  dog heloc  chat 01234567  account=abel cause="refresh failed"  · benched for 30 min');
   });
 
   it("lists a trace's events under its entry, timed from the start", () => {

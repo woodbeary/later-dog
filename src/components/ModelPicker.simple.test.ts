@@ -1210,6 +1210,17 @@ describe("the message field's one AI menu", () => {
     expect(picked).not.toContain("has room again");
   });
 
+  it("shows the account the chat runs on, and no trace of a signed-out one it was saved on", () => {
+    fixture.instances = [{ ...claude(false), displayName: "Old" }, { ...work(), displayName: "Work" }];
+    fixture.battery = { enabled: true, auto: true, order: {}, sequence: ["claude-work", "claude"],
+      routed: { "thread-scout": { from: "claude", on: "claude-work", model: "claude-opus-5-5" } }, resting: {} };
+    expect(renderPart(bot()).html).not.toContain("Old");
+    const opened = openPart(bot());
+    expect(opened.html).not.toContain("data-model-routed");
+    const rows = accountMenu(opened)!.props.rows;
+    expect(rows.map((row) => [row.instance.instanceId, row.selected])).toEqual([["claude-work", true]]);
+  });
+
   it("lets the menu reorder accounts once the server keeps an order", () => {
     fixture.instances = [claude(), work(), codex];
     const rows = () => accountMenu(renderPart(bot()))!.props.rows.map((row) => [row.instance.instanceId, row.movable]);

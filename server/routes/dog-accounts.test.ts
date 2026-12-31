@@ -15,13 +15,13 @@ const account = (instanceId: string, email: string, extra: Partial<BatteryAccoun
   instanceId, driverKind: "claudeAgent", displayName: "Claude", email, enabled: true, eligible: true, signedIn: true,
   models: ["claude-opus-5-5"], ...extra,
 });
-const ACCOUNTS = [account("claude", "adam@txtclaw.com"), account("claude-daniel", "daniel@txtclaw.com"), account("claude-anthony", "anthony@txtclaw.com")];
+const ACCOUNTS = [account("claude", "abel@example.com"), account("claude-daniel", "daniel@example.com"), account("claude-avery", "avery@example.com")];
 const window = (usedPercent: number) => ({ available: true, usedPercent, remainingPercent: 100 - usedPercent, resetsAt: "2026-11-07T20:00:00Z" });
 const row = (id: string, session: number, weekly: number) => ({ id, name: "Claude", plan: "max", ok: true, fiveHour: window(session), weekly: window(weekly) }) as never;
 const USAGE: AccountUsageInput[] = [
   { account: ACCOUNTS[0]!, row: row("claude", 99, 80), rest: undefined },
   { account: ACCOUNTS[1]!, row: row("claude-daniel", 30, 40), rest: undefined },
-  { account: ACCOUNTS[2]!, row: row("claude-anthony", 20, 10), rest: undefined },
+  { account: ACCOUNTS[2]!, row: row("claude-avery", 20, 10), rest: undefined },
 ];
 const dog = (id: string, name: string, instanceId: string): BotRecord => ({ id, name, threadId: `${id}-chat`, modelSelection: { instanceId, model: "claude-opus-5-5" } }) as BotRecord;
 const servers: Server[] = [];
@@ -31,7 +31,7 @@ afterEach(async () => {
 });
 
 async function serve(sender: BotRecord, owner = true) {
-  const dogs = [dog("clover", "Clover", "claude-anthony"), dog("task", "task", "claude"), dog("nextdoor", "nextdoor", "claude"), dog("olivia", "olivia site", "claude-daniel")];
+  const dogs = [dog("clover", "Clover", "claude-avery"), dog("task", "task", "claude"), dog("nextdoor", "nextdoor", "claude"), dog("olivia", "olivia site", "claude-daniel")];
   const assigned: string[] = [];
   const route = createDogAccountsRoute({
     active: () => true,
@@ -41,7 +41,7 @@ async function serve(sender: BotRecord, owner = true) {
     accounts: () => ACCOUNTS,
     usage: () => USAGE,
     refresh: async () => undefined,
-    runsOn: (bot) => (bot.id === "nextdoor" ? "claude-anthony" : undefined),
+    runsOn: (bot) => (bot.id === "nextdoor" ? "claude-avery" : undefined),
     busy: (bot) => bot.id === "task",
     assign: (bot, to) => {
       assigned.push(`${bot.id}->${to.instanceId}`);
@@ -69,18 +69,18 @@ async function serve(sender: BotRecord, owner = true) {
 
 describe("the main dog sees and assigns every dog's account", () => {
   it("shows every dog's account, where it runs now, and each account's session and weekly usage", async () => {
-    const { call } = await serve(dog("clover", "Clover", "claude-anthony"));
+    const { call } = await serve(dog("clover", "Clover", "claude-avery"));
     const { status, body } = await call();
     expect(status).toBe(200);
     expect(body.text).toContain("- daniel [id: claude-daniel, Claude]: ready; 5-hour 30% used");
     expect(body.text).toContain("7-day 40% used");
-    expect(body.text).toContain("- task [id: task, working]: adam");
-    expect(body.text).toContain("- nextdoor [id: nextdoor]: adam, running on anthony for now");
-    expect(body.text).toContain("- Clover [id: clover, main dog]: anthony");
+    expect(body.text).toContain("- task [id: task, working]: abel");
+    expect(body.text).toContain("- nextdoor [id: nextdoor]: abel, running on avery for now");
+    expect(body.text).toContain("- Clover [id: clover, main dog]: avery");
   });
 
   it("puts task and nextdoor on daniel, pinned, and shows them there", async () => {
-    const { call, assigned } = await serve(dog("clover", "Clover", "claude-anthony"));
+    const { call, assigned } = await serve(dog("clover", "Clover", "claude-avery"));
     const { status, body } = await call({ dogs: ["task", "nextdoor"], account: "daniel" });
     expect(status).toBe(200);
     expect(assigned).toEqual(["task->claude-daniel", "nextdoor->claude-daniel"]);
@@ -90,7 +90,7 @@ describe("the main dog sees and assigns every dog's account", () => {
   });
 
   it("names a dog or account it can't find instead of guessing", async () => {
-    const { call, assigned } = await serve(dog("clover", "Clover", "claude-anthony"));
+    const { call, assigned } = await serve(dog("clover", "Clover", "claude-avery"));
     expect((await call({ dogs: ["nobody"], account: "daniel" })).body.text).toContain('No dog called "nobody".');
     expect((await call({ dogs: ["task"], account: "bob" })).status).toBe(404);
     expect(assigned).toEqual([]);

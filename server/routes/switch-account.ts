@@ -36,7 +36,7 @@ export function createSwitchAccountRoute(deps: SwitchAccountRouteDeps): Internal
       });
     }
     const chat = deps.chat(sender, threadId);
-    if (!chat) return json(res, 409, { error: "Only your own chats can switch accounts this way. In a group chat, Jacob picks the account from the chat header." });
+    if (!chat) return json(res, 409, { error: "Only your own chats can switch accounts this way. In a group chat, the person picks the account from the chat header." });
     const why = unusable(found);
     if (why) return json(res, 409, { error: `${accountLabel(found)} is ${why}, so this chat stays where it is. The accounts here are ${accountNames(listed)}.` });
     const next = selectionOnAccount(chat.modelSelection, found, accounts, deps.preferred(threadId));

@@ -544,7 +544,7 @@
     },
     {
       "name": "dog_accounts",
-      "description": "For work you do for the owner, for any of the owner's dogs. With no arguments: every dog's plan account, where each runs right now, and each account's session and weekly usage, in one view. With dogs and account: put those dogs on that account and pin them there (\"put task and nextdoor on daniel\"); they and the helpers they start stay on it and move only when it runs out. Assignments persist and apply at once, with an Undo in the chat. When a dog is stuck (needs setup, signed out, an engine error), move it here instead of making a new dog. Confirm in one line what moved.",
+      "description": "For work you do for the owner, for any of the owner's dogs. With no arguments: every dog's plan account, where each runs right now, and each account's session and weekly usage, in one view. With dogs and account: put those dogs on that account and pin them there (\"put task and nextdoor on Work\"); they and the helpers they start stay on it and move only when it runs out. Assignments persist and apply at once, with an Undo in the chat. When a dog is stuck (needs setup, signed out, an engine error), move it here instead of making a new dog. Confirm in one line what moved.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -563,7 +563,7 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 200,
-            "description": "The account's name, e.g. daniel."
+            "description": "The account's name, e.g. Work."
           }
         }
       }
