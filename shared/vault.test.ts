@@ -85,3 +85,17 @@ describe("filling a form from the person's details", () => {
     expect(vaultFieldPlan([{ id: "email", type: "email", autocomplete: "email" }, { id: "password", type: "password" }])).toEqual({ username: "email", password: "password" });
   });
 });
+
+
+describe("saving a password for an account already on the page", () => {
+  const password = [{ id: "password", type: "password" as const }];
+  it("accepts a known account and keeps code, contact and multiple-password forms out", () => {
+    expect(savesAsLogin(password, "account@example.test")).toBe(true);
+    expect(savesAsLogin(password, "")).toBe(false);
+    expect(savesAsLogin(password, "   ")).toBe(false);
+    expect(savesAsLogin([{ id: "code", type: "code" }], "account@example.test")).toBe(false);
+    expect(savesAsLogin([...password, { id: "code", type: "code" }], "account@example.test")).toBe(false);
+    expect(savesAsLogin([...password, { id: "new", type: "password" }], "account@example.test")).toBe(false);
+    expect(savesAsLogin([...password, { id: "name", type: "text", autocomplete: "name" }], "account@example.test")).toBe(false);
+  });
+});

@@ -106,6 +106,23 @@ describe("what a dog may ask for in a Secure Form", () => {
     expect(parseSecureFormInput({ title: "Sign in", site: "example.com", fields: [field] })).toEqual({ error: expect.stringContaining("Each field needs an id") });
   });
 
+  it("keeps a cleaned known account only for a password form without a username field", () => {
+    const password: SecureFormField[] = [{ id: "password", label: "Password", type: "password" }];
+    const input = { title: "Sign in", site: "example.com", fields: password, account: "  account@example.test\n " };
+    expect(parseSecureFormInput(input)).toEqual({ title: "Sign in", host: "example.com", fields: password, account: "account@example.test" });
+    expect(parseSecureFormInput({ ...input, account: "x".repeat(300) })).toMatchObject({ account: "x".repeat(254) });
+    for (const account of ["", "  ", null, 1]) expect(parseSecureFormInput({ ...input, account })).not.toHaveProperty("account");
+  });
+
+  it.each([
+    { fields: SIGN_IN },
+    { fields: [{ id: "user", label: "Username", type: "text" as const }, SIGN_IN[1]!] },
+    { fields: [{ id: "code", label: "Code", type: "code" as const }] },
+    { fields: CHECKOUT },
+  ])("drops an account when the requested fields ask for a username or no password: $fields", ({ fields }) => {
+    expect(parseSecureFormInput({ title: "Sign in", site: "example.com", fields, account: "account@example.test" })).not.toHaveProperty("account");
+  });
+
   it("refuses the same field twice", () => {
     expect(parseSecureFormInput({ title: "Sign in", site: "example.com", fields: [...SIGN_IN, SIGN_IN[0]] }))
       .toEqual({ error: "Field ids must be unique; email appears twice." });
@@ -1141,6 +1158,72 @@ describe("a Secure Form and the person's saved logins", () => {
     forms.desk("dog-1", "thread-1").open(INPUT);
     expect(forms.useSaved("dog-1", "thread-1", "form-1", { login: "login-1" }))
       .toEqual({ ok: false, status: 400, error: "That saved login has no username to type here." });
+  });
+
+  it.each(["signed_in", "next_step"] as const)("saves a password for the known account only after %s", (result) => {
+    const { forms, card, saved } = chat();
+    const desk = forms.desk("dog-1", "thread-1");
+    const account = "account@example.test";
+    desk.open({ ...INPUT, fields: [SIGN_IN[1]!], account });
+    expect(card("form-1")).toMatchObject({ status: "open", account });
+    expect(forms.submit("dog-1", "thread-1", "form-1", { password: "fixture password" }, { save: true })).toMatchObject({ ok: true, card: { account, vault: "pending" } });
+    expect(saved).toEqual([]);
+    expect(desk.result("form-1", result).ok).toBe(true);
+    expect(saved).toEqual([{ site: INPUT.host, username: account, password: "fixture password", worked: true }]);
+    expect(card("form-1")).toMatchObject({ account, vault: "saved" });
+  });
+
+  it("retains the known account and remembered username through rejection and retry", () => {
+    const { forms, card, saved, alerts } = chat();
+    const desk = forms.desk("dog-1", "thread-1");
+    const account = "account@example.test";
+    desk.open({ ...INPUT, fields: [SIGN_IN[1]!], account });
+    forms.submit("dog-1", "thread-1", "form-1", { password: "wrong fixture" }, { save: true });
+    desk.result("form-1", "rejected", "Try again");
+    expect(saved).toEqual([]);
+    expect(card("form-1")).toMatchObject({ status: "open", account, tried: { username: account, rejected: true, save: true } });
+    expect(alerts[0]!.card.account).toBe(account);
+    forms.submit("dog-1", "thread-1", "form-1", { password: "right fixture" }, { save: true });
+    expect(card("form-1")).toMatchObject({ status: "sending", account });
+    desk.result("form-1", "signed_in");
+    expect(saved).toEqual([{ site: INPUT.host, username: account, password: "right fixture", worked: true }]);
+    expect(JSON.stringify(card("form-1"))).not.toContain("right fixture");
+  });
+
+  it("remembers the known account without saving when the person opts out", () => {
+    const { forms, card, saved } = chat();
+    const desk = forms.desk("dog-1", "thread-1");
+    desk.open({ ...INPUT, fields: [SIGN_IN[1]!], account: "account@example.test" });
+    forms.submit("dog-1", "thread-1", "form-1", { password: "fixture password" });
+    desk.result("form-1", "rejected");
+    expect(card("form-1")).toMatchObject({ account: "account@example.test", tried: { username: "account@example.test", rejected: true } });
+    expect(card("form-1")?.tried).not.toHaveProperty("save");
+    forms.submit("dog-1", "thread-1", "form-1", { password: "fixture password" });
+    desk.result("form-1", "signed_in");
+    expect(saved).toEqual([]);
+  });
+
+  it("keeps the known account pending through a separate code form", () => {
+    const { forms, card, saved } = chat();
+    const desk = forms.desk("dog-1", "thread-1");
+    desk.open({ ...INPUT, fields: [SIGN_IN[1]!], account: "account@example.test" });
+    forms.submit("dog-1", "thread-1", "form-1", { password: "fixture password" }, { save: true });
+    desk.typed("form-1", "password", true);
+    desk.open({ ...INPUT, fields: [{ id: "code", label: "Code", type: "code" }] });
+    forms.submit("dog-1", "thread-1", "form-2", { code: "123456" });
+    expect(saved).toEqual([]);
+    desk.result("form-2", "signed_in");
+    expect(saved).toEqual([{ site: INPUT.host, username: "account@example.test", password: "fixture password", worked: true }]);
+    expect(card("form-1")).toMatchObject({ account: "account@example.test", vault: "saved" });
+  });
+
+  it("prefers a typed username over an account carried on the card", () => {
+    const { forms, saved } = chat();
+    const desk = forms.desk("dog-1", "thread-1");
+    desk.open({ ...INPUT, account: "old@example.test" });
+    forms.submit("dog-1", "thread-1", "form-1", { email: "typed@example.test", password: "fixture password" }, { save: true });
+    desk.result("form-1", "signed_in");
+    expect(saved).toEqual([{ site: INPUT.host, username: "typed@example.test", password: "fixture password", worked: true }]);
   });
 
   it("saves what the person typed only when they ask, only a username with a password, and only once the site let the dog in", () => {

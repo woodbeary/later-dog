@@ -134,7 +134,7 @@ export function vaultFieldPlan(fields: readonly Pick<SecureFormField, "id" | "ty
   return plan.username || plan.password ? plan : null;
 }
 
-export function savesAsLogin(fields: readonly Pick<SecureFormField, "id" | "type" | "autocomplete">[]): boolean {
+export function savesAsLogin(fields: readonly Pick<SecureFormField, "id" | "type" | "autocomplete">[], account?: string): boolean {
   const plan = vaultFieldPlan(fields);
-  return Boolean(plan?.username && plan.password);
+  return Boolean(plan?.password && (plan.username || account?.trim()));
 }

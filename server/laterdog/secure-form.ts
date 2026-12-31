@@ -38,12 +38,13 @@ export const SECURE_FORM_TOOLS = [
   {
     name: "request_secure_form",
     description:
-      "Ask the person for details only they know (an email or username, a password, a one-time code) with a sealed Secure Form card, to sign in on this cloud computer. Open the sign-in page in the browser first; site is the host shown in its address bar, for example accounts.google.com. Ask for everything the sign-in needs in one form: the email or username and the password together, even when the site asks for the password on a later page. The values stay ready for ten minutes, so type the email, continue, then type the password from the same form. Ask again only for what can't be known up front, such as a one-time code that arrives later. Name the step plainly, for example \"Sign in to iCloud\". When the site turns the details down, say so with secure_form_result instead of asking again: the person gets the same form back. The values are never given to you. End your turn right after; later.dog wakes you when they press Continue, then type each value with fill_secure_field. Ask the same way for their contact details on a checkout, booking or sign-up page: one field per box on the page, each with its autocomplete name (name, given-name, family-name, email, tel, organization, street-address, address-line1, address-line2, address-level2 for the city, address-level1 for the state or region, postal-code, country-name) so they can fill it from the details saved in their vault, and optional: true on boxes the page doesn't require.",
+      "Ask for sign-in details only the person knows (an email or username, a password, a one-time code) in a sealed Secure Form on this cloud computer. Open the sign-in page first; site is its address-bar host, such as accounts.google.com. Ask for the username and password together, even on separate pages. Values stay ready for ten minutes: type the username, continue, then the password from that form. Ask again only for details not known up front, such as a later one-time code. When the page already shows the account and wants only the password, pass that email or username as account, so the login can still be saved. Give a plain title, such as \"Sign in to iCloud\". If rejected, call secure_form_result instead of asking again: the same form comes back. The values are never given to you. End your turn after calling; later.dog wakes you on Continue, then type each value with fill_secure_field. For checkout, booking or sign-up contact details, ask one field per page box with its autocomplete name (name, given-name, family-name, email, tel, organization, street-address, address-line1, address-line2, address-level2 for the city, address-level1 for the state or region, postal-code, country-name) to fill from saved vault details, and optional: true where the page does not require it.",
     inputSchema: {
       type: "object",
       properties: {
         title: { type: "string", minLength: 1, maxLength: TITLE_CHARS },
         site: { type: "string", minLength: 3, maxLength: 253 },
+        account: { type: "string", maxLength: 254, description: "Only for a form asking the password alone: the email or username the page already shows." },
         tried: { type: "string", maxLength: 240, description: "Only after a sign-in form came back with a connected app to try first: what you tried there and why it falls short." },
         fields: {
           type: "array",
@@ -105,6 +106,7 @@ export const SECURE_FORM_PROMPT =
   " Its browser stays signed in to the sites you sign in to, so you can come back later still signed in.";
 
 export interface SecureFormInput {
+  account?: string;
   title: string;
   host: string;
   fields: SecureFormField[];
@@ -140,7 +142,8 @@ export function parseSecureFormInput(raw: Record<string, unknown>): SecureFormIn
     if (field.optional === true && type !== "text" && type !== "email") return { error: "Only text and email fields can be optional." };
     fields.push({ id, label, type, ...(autocomplete ? { autocomplete } : {}), ...(field.optional === true ? { optional: true } : {}) });
   }
-  return { title, host, fields };
+  const account = fields.some((field) => field.type === "password") && !fields.some((field) => field.type === "email" || field.type === "text") ? clean(raw.account, 254) : "";
+  return { title, host, fields, ...(account ? { account } : {}) };
 }
 
 export function parseSecureValues(fields: readonly SecureFormField[], raw: unknown): Map<string, string> | { error: string } {
@@ -614,7 +617,7 @@ export class SecureForms {
     const key = formKey(threadId, messageId);
     this.drop(key);
     this.forgetAttempt(key);
-    const next: SecureFormCardData = { title: card.title, host: card.host, fields: card.fields.map(bareField), status };
+    const next: SecureFormCardData = { title: card.title, host: card.host, ...(card.account ? { account: card.account } : {}), fields: card.fields.map(bareField), status };
     this.host.patch(threadId, messageId, next);
     return next;
   }
@@ -629,7 +632,7 @@ export class SecureForms {
   private send(botId: string, threadId: string, messageId: string, card: SecureFormCardData, values: Map<string, string>, saved?: { username: string; login: string }, save?: LoginToSave | null): SecureFormCardData {
     this.hold(botId, threadId, messageId, values);
     const plan = vaultFieldPlan(card.fields);
-    const username = saved?.username ?? (plan?.username ? values.get(plan.username) : undefined);
+    const username = saved?.username ?? (plan?.username ? values.get(plan.username) : undefined) ?? card.account;
     this.remember({ botId, threadId, messageId, site: vaultSite(card.host), ...(username ? { username } : {}), ...(saved ? { login: saved.login } : {}), ...(save ? { save } : {}) });
     const next = this.sending(card, saved, values, Boolean(save));
     this.host.patch(threadId, messageId, next);
@@ -662,8 +665,8 @@ export class SecureForms {
 
   private loginToSave(card: SecureFormCardData, values: Map<string, string>): LoginToSave | null {
     const plan = vaultFieldPlan(card.fields);
-    if (!this.host.savedLogins || !plan?.username || !plan.password || !savesAsLogin(card.fields)) return null;
-    const username = values.get(plan.username);
+    if (!this.host.savedLogins || !plan?.password || !savesAsLogin(card.fields, card.account)) return null;
+    const username = (plan.username ? values.get(plan.username) : undefined) ?? card.account;
     const password = values.get(plan.password);
     return username && password ? { site: card.host, username, password } : null;
   }
@@ -730,7 +733,7 @@ export class SecureForms {
     const key = formKey(threadId, formId);
     const attempt = this.forgetAttempt(key);
     this.drop(key);
-    const username = attempt?.username ?? card.saved?.username;
+    const username = attempt?.username ?? card.saved?.username ?? card.account;
     const login = attempt?.login ?? card.saved?.login;
     const tried: SecureFormTry = {
       ...(username ? { username } : {}),
@@ -739,7 +742,7 @@ export class SecureForms {
       rejected: true,
       ...(said ? { said } : {}),
     };
-    const next: SecureFormCardData = { title: card.title, host: card.host, fields: card.fields.map(bareField), status: "open", tried };
+    const next: SecureFormCardData = { title: card.title, host: card.host, ...(card.account ? { account: card.account } : {}), fields: card.fields.map(bareField), status: "open", tried };
     this.host.patch(threadId, formId, next);
     this.host.alert?.(botId, threadId, next);
     return {
@@ -757,7 +760,7 @@ export class SecureForms {
 
   private sending(card: SecureFormCardData, saved?: { username: string; login: string }, values?: ReadonlyMap<string, string>, saving = false): SecureFormCardData {
     const fields = card.fields.map((field) => (values && field.optional && !values.has(field.id) ? { ...bareField(field), filled: true } : bareField(field)));
-    return { title: card.title, host: card.host, fields, status: "sending", until: this.now() + SECURE_FORM_TTL_MS, ...(saved ? { saved } : {}), ...(saving ? { vault: "pending" as const } : {}) };
+    return { title: card.title, host: card.host, ...(card.account ? { account: card.account } : {}), fields, status: "sending", until: this.now() + SECURE_FORM_TTL_MS, ...(saved ? { saved } : {}), ...(saving ? { vault: "pending" as const } : {}) };
   }
 
   private saveDetails(card: SecureFormCardData, values: Map<string, string>): boolean {
@@ -798,7 +801,7 @@ export class SecureForms {
       this.forgetAttempt(key);
       this.host.patch(threadId, message.id, { ...card, status: "superseded", ...(card.vault === "pending" ? { vault: "unsure" as const } : {}) });
     }
-    const card: SecureFormCardData = { title: input.title, host: input.host, fields: input.fields.map(bareField), status: "open", ...(tried ? { tried } : {}) };
+    const card: SecureFormCardData = { title: input.title, host: input.host, ...(input.account ? { account: input.account } : {}), fields: input.fields.map(bareField), status: "open", ...(tried ? { tried } : {}) };
     return { formId: this.host.append(botId, threadId, card) };
   }
 

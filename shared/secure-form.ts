@@ -35,6 +35,7 @@ export interface SecureFormTry {
 }
 
 export interface SecureFormCardData {
+  account?: string;
   title: string;
   host: string;
   fields: SecureFormField[];

@@ -73,9 +73,9 @@ export function SecureFormCard({
   const site = { host: card.host };
   if (settled) return <SettledRequest line={settled} site={site} glyph={Globe} data={{ "data-secure-form": status }} />;
   const named = card.title.toLowerCase().includes(card.host.toLowerCase());
-  const where = card.saved ? `${card.host} · ${card.saved.username || t("secureForm.noUsername")}` : named ? undefined : card.host;
+  const where = card.saved ? `${card.host} · ${card.saved.username || t("secureForm.noUsername")}` : card.account ? `${card.host} · ${card.account}` : named ? undefined : card.host;
   const subtitle = rejected
-    ? <span data-secure-form-rejected="" className="text-danger">{t("secureForm.rejected")}</span>
+    ? <span data-secure-form-rejected="" className="text-danger">{card.account ? `${where} · ${t("secureForm.rejected")}` : t("secureForm.rejected")}</span>
     : where;
   const notNow = async () => {
     if (closing) return;
@@ -212,7 +212,7 @@ export function SecureFormDialog({
   const forDetails = asksForDetails(card.fields);
   const fromDetails = details?.available ? detailsFill(card.fields, details.details) : {};
   const canUseDetails = Object.keys(fromDetails).length > 0;
-  const savable = forDetails ? details?.available === true : offers?.available === true && !offers.lookalike && savesAsLogin(card.fields);
+  const savable = forDetails ? details?.available === true : offers?.available === true && !offers.lookalike && savesAsLogin(card.fields, card.account);
   const tried = card.tried?.rejected ? card.tried : undefined;
   const focusAt = firstEmpty(card.fields, keptValues(card));
   const saveLabel = forDetails ? t("secureForm.saveDetails") : savesOverAccount(card, saved, values) ? t("secureForm.saveUpdate") : t("secureForm.saveNew");
@@ -272,6 +272,7 @@ export function SecureFormDialog({
           <X size={16} aria-hidden="true" />
         </button>
         <h2 id={titleId} className="pr-9 text-[16px] font-semibold leading-snug">{card.title}</h2>
+        {card.account && <p data-secure-form-account="" className="mt-1 break-words text-[13px] text-ink-secondary">{card.account}</p>}
         {tried && (
           <div role="alert" data-secure-form-retry="" className="mt-1.5 text-[13px] leading-[18px]">
             <p className="font-medium text-danger">{tried.login && tried.username ? t("secureForm.rejectedSaved", { username: tried.username }) : t("secureForm.rejected")}</p>

@@ -618,12 +618,12 @@ const TOOL_DEFINITIONS = [
   {
     name: "request_takeover",
     description:
-      "Hand your screen to the person for a step only they can do on it: signing in (including a verification code), a CAPTCHA, a payment, or a final yes. First open the exact page and do everything else yourself, then call this. Never refuse or stop a task because a sign-in is needed, and never ask for passwords or codes in chat. The person gets a needs-you card with Take over and Skip. After calling, end the turn with one short line; later.dog wakes you when they hand the screen back, skip, or reply.",
+      "Hand your screen to the person for a step only they can do on it: a CAPTCHA, a passkey or security key, a payment, a final yes, or a sign-in no Secure Form can fill. When you have request_secure_form, a password or a verification code goes there, never here. First open the exact page and do everything else yourself, then call this. Never refuse or stop a task because a sign-in is needed, and never ask for passwords or codes in chat. The person gets a needs-you card with Take over and Skip. After calling, end the turn with one short line; later.dog wakes you when they hand the screen back, skip, or reply.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
       properties: {
-        step: { type: "string", maxLength: 200, description: "What they should do, in a few plain words, for example \"Sign in to iCloud\"." },
+        step: { type: "string", maxLength: 200, description: "What they should do, in a few plain words, for example \"Solve the CAPTCHA on iCloud\"." },
         reason: { type: "string", enum: [...TAKEOVER_REASONS] },
       },
       required: ["step"],
@@ -632,7 +632,7 @@ const TOOL_DEFINITIONS = [
   {
     name: "request_device_approval",
     description:
-      "For every device-code sign-in a CLI prints (codex login --device-auth, wrangler or cf login, gh auth login, tailscale up): start the login in the background, then call this with its pid or a check instead of pasting the link and code into chat. The person gets a card with the code; it closes itself once they sign in. End the turn after calling; later.dog wakes you then, or when they ask for a new code. An expired code does not wake you; never refresh one yourself.",
+      "For every CLI device-code sign-in, start it in the background, then call this with its pid or check. Never paste the link or code in chat. A card shows the code and closes on sign-in. End your turn after calling; later.dog wakes you then or when they ask for a new code. An expired code never wakes you; never refresh it yourself.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
