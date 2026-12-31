@@ -155,44 +155,64 @@ async function mainRules(git, main) {
   return rules.join("\n\n");
 }
 
+export async function auditInputs({ git, pr, main }) {
+  return {
+    title: pr.title,
+    body: pr.body,
+    base: await git("merge-base", main, pr.headRefOid),
+    commits: await git("log", "--format=%B", `${main}..${pr.headRefOid}`),
+    rules: await mainRules(git, main),
+  };
+}
+
 export async function auditPull({ git, pr, main, run = runAuditor }) {
   const asked = askedFor(pr.body);
   if (!asked) throw new Error("its description has no \"## Asked\" section saying, in words fit to publish, what was asked for");
-  const commits = await git("log", "--format=%B", `${main}..${pr.headRefOid}`);
+  const { commits, rules } = await auditInputs({ git, pr, main });
   if (AUDITOR_FAMILY.test(commits)) throw new Error("the auditor's own model family co-wrote it, and the model that wrote a change never audits it");
   const diff = await git("diff", "--no-color", "--no-ext-diff", "--no-textconv", `${main}...${pr.headRefOid}`);
-  const prompt = auditPrompt({ asked, title: pr.title, body: pr.body, commits, diff, rules: await mainRules(git, main) });
+  const prompt = auditPrompt({ asked, title: pr.title, body: pr.body, commits, diff, rules });
   if (prompt.length > MAX_AUDIT_CHARS) throw new Error(`the change is too large to audit in one read (${prompt.length} characters); split it`);
   return run(prompt);
 }
 
 export const showFinding = ({ file, line, quote, category, why }) => `${file}${line ? `:${line}` : ""} ${JSON.stringify(quote)} (${category}: ${why})`;
 
-export const inputsTag = ({ title, body }, rules) => `[read ${createHash("sha256").update(JSON.stringify([title, body, rules])).digest("hex").slice(0, 12)}]`;
+export const inputsTag = ({ title, body, base, commits, rules }) => `[read ${createHash("sha256").update(JSON.stringify([title, body, base, commits, rules])).digest("hex").slice(0, 12)}]`;
+
+async function recorded({ github, git, main, pr }) {
+  const status = await github.auditStatus(pr.headRefOid);
+  return { status, current: Boolean(status?.description?.endsWith(inputsTag(await auditInputs({ git, pr, main })))) };
+}
 
 export async function auditNow({ github, git, main, pr, log, run }) {
+  const { status, current } = await recorded({ github, git, main, pr });
+  if (current && status.state === "failure") return [`recorded earlier: ${status.description}`];
   const findings = await auditPull({ git, pr, main, run });
-  const tag = inputsTag(pr, await mainRules(git, main));
-  const said = findings.length ? `${AUDIT_MODEL}: ${findings.length} unasked, first at ${findings[0].file}:${findings[0].line}` : `${AUDIT_MODEL}: nothing unasked`;
+  const tag = inputsTag(await auditInputs({ git, pr, main }));
+  const [first] = findings;
+  const said = first ? `${AUDIT_MODEL}: ${findings.length} unasked, ${first.file}:${first.line} ${JSON.stringify(first.quote)}` : `${AUDIT_MODEL}: nothing unasked`;
   try {
-    await github.writeStatus(pr.headRefOid, { state: findings.length ? "failure" : "success", context: AUDIT_CONTEXT, description: `${said.slice(0, 139 - tag.length)} ${tag}` });
+    await github.writeStatus(pr.headRefOid, { state: first ? "failure" : "success", context: AUDIT_CONTEXT, description: `${said.slice(0, 139 - tag.length)} ${tag}` });
   } catch (error) {
     log(`${AUDIT_CONTEXT} status not written on ${pr.headRefOid.slice(0, 12)}: ${error.message}`);
   }
-  return findings;
+  return findings.map(showFinding);
 }
 
 async function unaudited({ github, git, main, pr }) {
-  const status = await github.auditStatus(pr.headRefOid);
+  const { status, current } = await recorded({ github, git, main, pr });
   const why = judgeStatus(status, pr.headRefOid, AUDIT_CONTEXT);
   if (why) return why;
-  return status.description?.endsWith(inputsTag(pr, await mainRules(git, main))) ? null : "its description or the rules changed after the audit";
+  return current ? null : "what it read has changed since the audit";
 }
 
 export async function staleAudits({ github, git, main, pulls }) {
   const stale = [];
   for (const pr of pulls) {
-    const why = await unaudited({ github, git, main, pr: { ...pr, ...await github.pull(pr.number), headRefOid: pr.headRefOid } });
+    const live = await github.pull(pr.number);
+    const same = live.state === "OPEN" && live.baseRefName === "main" && live.headRefOid === pr.headRefOid;
+    const why = same ? await unaudited({ github, git, main, pr: live }) : "the pull request was closed, retargeted or pushed to";
     if (why) stale.push(`#${pr.number}'s distortion audit no longer holds: ${why}`);
   }
   return stale;
@@ -204,8 +224,8 @@ export async function judgeAudits({ github, git, main, pulls, log, run }) {
     if (!await unaudited({ github, git, main, pr })) continue;
     log(`#${pr.number}: ${AUDIT_MODEL} is auditing for unasked changes`);
     try {
-      const findings = await auditNow({ github, git, main, pr, log, run });
-      if (findings.length) why.push(`#${pr.number} fails the distortion audit:\n${findings.map((finding) => `  ${showFinding(finding)}`).join("\n")}`);
+      const found = await auditNow({ github, git, main, pr, log, run });
+      if (found.length) why.push(`#${pr.number} fails the distortion audit:\n${found.map((line) => `  ${line}`).join("\n")}`);
     } catch (error) {
       why.push(`#${pr.number} waits for the distortion audit: ${error.message}. To run it on a computer where agy is signed in: pnpm distortion-audit ${pr.number}`);
     }
@@ -232,10 +252,10 @@ if (import.meta.main) {
       const pr = await github.pull(number);
       await git("fetch", "--quiet", "origin", `pull/${number}/head`);
       if (await git("rev-parse", "FETCH_HEAD") !== pr.headRefOid) throw new Error(`#${number}'s head moved while it was fetched; run it again`);
-      const findings = await auditNow({ github, git, main, pr, log });
-      log(`#${number}: ${findings.length ? `${findings.length} unasked` : "nothing unasked"}`);
-      for (const finding of findings) log(`  ${showFinding(finding)}`);
-      if (findings.length) process.exitCode = 1;
+      const found = await auditNow({ github, git, main, pr, log });
+      log(`#${number}: ${found.length ? "unasked changes" : "nothing unasked"}`);
+      for (const line of found) log(`  ${line}`);
+      if (found.length) process.exitCode = 1;
     }
   } catch (error) {
     process.stderr.write(`audit: ${error.message}\n`);

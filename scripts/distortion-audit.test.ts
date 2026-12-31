@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { AUDIT_MODEL, askedFor, auditPrompt, auditPull, inputsTag, judgeAudits, numberDiff, readVerdict, runAuditor, staleAudits } from "./distortion-audit.mjs";
+import { AUDIT_MODEL, askedFor, auditInputs, auditPrompt, auditPull, inputsTag, judgeAudits, numberDiff, readVerdict, runAuditor, staleAudits } from "./distortion-audit.mjs";
 import { gitIn } from "./train.mjs";
 
 const folders: string[] = [];
@@ -30,7 +30,7 @@ function repository(message = "add a line") {
   writeFileSync(join(dir, "AGENTS.md"), "rules the change wrote itself\n");
   writeFileSync(join(dir, "a.md"), "one\nUse at your own risk.\n");
   run("commit", "-q", "-am", message);
-  const pr = { number: 7, title: "t", body: "## Asked\nAdd a second line.\n## What changed\nx", headRefOid: run("rev-parse", "HEAD") };
+  const pr = { number: 7, title: "t", body: "## Asked\nAdd a second line.\n## What changed\nx", headRefOid: run("rev-parse", "HEAD"), state: "OPEN", baseRefName: "main" };
   return { git: gitIn(dir), main, pr };
 }
 
@@ -119,14 +119,24 @@ process.stdin.resume().on("end", () => process.stdout.write(${JSON.stringify(eve
     const [waiting] = await judge(null, async () => { throw new Error("agy is not on this computer"); });
     expect(waiting).toContain("#7 waits for the distortion audit: agy is not on this computer");
     expect(await judge(null, async () => [])).toEqual([]);
-    const passed = { state: "success", description: `ok ${inputsTag(pr, "--- AGENTS.md\nmain's rules")}` };
+    const read = await auditInputs({ git, pr, main });
+    const passed = { state: "success", description: `ok ${inputsTag(read)}` };
     expect(await judge(passed, async () => { throw new Error("must not run"); })).toEqual([]);
     expect(written.map((status) => status.state)).toEqual(["failure", "success"]);
-    const [edited] = await judge({ state: "success", description: `ok ${inputsTag(pr, "older rules")}` }, async () => [finding]);
-    expect(edited).toContain("fails the distortion audit");
-    const stale = (status: object, body: string) => staleAudits({ github: { ...github(status), pull: async () => ({ ...pr, body }) }, git, main, pulls: [pr] });
-    expect(await stale(passed, pr.body)).toEqual([]);
-    expect(await stale(passed, "## Asked\nSomething else.")).toEqual([expect.stringContaining("changed after the audit")]);
-    expect(await stale({ state: "failure" }, pr.body)).toEqual([expect.stringContaining("no longer holds")]);
+    for (const older of [{ ...read, rules: "older rules" }, { ...read, base: "another base" }, { ...read, commits: "other commits" }]) {
+      const [again] = await judge({ state: "success", description: `ok ${inputsTag(older)}` }, async () => [finding]);
+      expect(again).toContain("fails the distortion audit");
+    }
+    written.length = 0;
+    const [kept] = await judge({ state: "failure", description: `a.md:2 ${inputsTag(read)}` }, async () => { throw new Error("must not run"); });
+    expect(kept).toContain("recorded earlier: a.md:2");
+    expect(written).toEqual([]);
+    const stale = (status: object, live: object) => staleAudits({ github: { ...github(status), pull: async () => ({ ...pr, ...live }) }, git, main, pulls: [pr] });
+    expect(await stale(passed, {})).toEqual([]);
+    expect(await stale(passed, { body: "## Asked\nSomething else." })).toEqual([expect.stringContaining("has changed since the audit")]);
+    for (const live of [{ state: "CLOSED" }, { baseRefName: "other" }, { headRefOid: main }]) {
+      expect(await stale(passed, live)).toEqual([expect.stringContaining("closed, retargeted or pushed to")]);
+    }
+    expect(await stale({ state: "failure" }, {})).toEqual([expect.stringContaining("no longer holds")]);
   });
 });
