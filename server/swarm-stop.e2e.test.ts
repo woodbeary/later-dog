@@ -1,4 +1,4 @@
-import { writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { launchVerificationServer, runControlLaterDog } from "../scripts/control-laterdog.ts";
@@ -66,3 +66,186 @@ it("the person's Stop and a dog's stop_all end the swarm parts and tasks a chat 
     await session.close();
   }
 }, 300_000);
+
+
+it("a dog's selective stop leaves unnamed swarms and tasks running and rejects a bad scope", async () => {
+  const session = await launchVerificationServer({ ...process.env }, undefined, undefined, undefined, undefined, { scripted: true });
+  const cli = (...args: string[]) => runControlLaterDog(args, { env: { LATERDOG_URL: session.info.url } }) as Promise<any>;
+  const api = (path: string, init: { method?: string; body?: unknown } = {}) =>
+    request(path, init.method ? { method: init.method, headers: { "content-type": "application/json" }, ...(init.body ? { body: JSON.stringify(init.body) } : {}) } : {}, session.info.url) as Promise<any>;
+  try {
+    const dog = (await cli("new-bot", "--name", "Scope")).bot;
+    const planPath = join(session.info.dataDir, "room-plan.json");
+    await api("/api/swarm", { method: "PUT", body: { enabled: true, parallel: 4, perSwarm: 1 } });
+    writeFileSync(planPath, JSON.stringify({ [dog.id]: { reply: "Ready.", when: [
+      { includes: "SLOW-PART", delayMs: 600_000, reply: "Done." },
+      { includes: "START-SELECTIVE", steps: [
+        { tool: "start_swarm", arguments: { goal: "Check links", parts: parts("SLOW-PART LINKS").slice(0, 2), gather: "Report links." } },
+        { tool: "start_swarm", arguments: { goal: "Check images", parts: parts("SLOW-PART IMAGES").slice(0, 2), gather: "Report images." } },
+        { tool: "start_tasks", arguments: { tasks: [{ title: "Long draft", instruction: "SLOW-PART draft." }, { title: "Long report", instruction: "SLOW-PART report." }] } },
+      ], reply: "Started." },
+      { includes: "HOLD-NOW", reply: "Paused here." },
+      { includes: "NO-MATCH", steps: [{ tool: "stop_all", arguments: { only: ["Long"] } }], reply: "No match." },
+      { includes: "BAD-SCOPE", steps: [{ tool: "stop_all", arguments: { only: [] } }], reply: "Nothing stopped." },
+      { includes: "ONE-TASK", steps: [{ tool: "stop_all", arguments: { only: ["lOnG dRaFt"] } }], reply: "Draft stopped." },
+      { includes: "ONE-SWARM", steps: [{ tool: "stop_all", arguments: { only: ["CHECK LINKS"] } }], reply: "Links stopped." },
+    ] } }));
+    const lead = (await api(`/api/bots/${dog.id}/tasks`, { method: "POST", body: { title: "Selective stops" } })).bot.tasks.find((task: any) => task.title === "Selective stops").threadId;
+    const send = async (text: string) => {
+      await cli("send", "--bot", dog.id, "--task", lead, "--text", text);
+      expect((await cli("wait", "--bot", dog.id, "--task", lead, "--timeout", "60")).status).toBe("settled");
+    };
+    const busy = async () => (await api("/api/bots?messages=0")).bots.find((bot: any) => bot.id === dog.id).tasks.filter((task: any) => task.openedBy?.threadId === lead && task.busy).map((task: any) => task.title).sort();
+    const goals = async () => (await api("/api/swarm")).swarms.map((swarm: any) => swarm.goal).sort();
+    const answer = () => readJsonLines(`${planPath}.evidence.jsonl`).filter((turn: any) => turn.threadId === lead).flatMap((turn: any) => turn.evidence).filter((entry: any) => entry.step?.tool === "stop_all").at(-1) as any;
+    await send("START-SELECTIVE");
+    await expect.poll(async () => (await busy()).length, { timeout: 60_000, interval: 250 }).toBe(4);
+    const before = await busy();
+    await send("HOLD-NOW hold on, wait");
+    expect(await busy()).toEqual(before);
+    expect(await goals()).toEqual(["Check images", "Check links"]);
+    await send("NO-MATCH stop Long");
+    expect(await busy()).toEqual(before);
+    expect(answer().response.result.content[0].text).toContain("No work matched");
+    await send("BAD-SCOPE");
+    expect(await busy()).toEqual(before);
+    expect(answer().response.result.isError).toBe(true);
+    await send("ONE-TASK stop the draft");
+    await expect.poll(busy, { timeout: 30_000, interval: 250 }).toEqual(before.filter((title: string) => title !== "Long draft"));
+    expect(await goals()).toEqual(["Check images", "Check links"]);
+    const taskAnswer = answer().response.result.content[0].text;
+    expect(taskAnswer).toContain("1 task “Long draft”");
+    for (const name of ["Long report", "Check images", "Check links"]) expect(taskAnswer).toContain(name);
+    await send("ONE-SWARM stop the links swarm");
+    await expect.poll(goals, { timeout: 30_000, interval: 250 }).toEqual(["Check images"]);
+    await expect.poll(async () => (await busy()).length, { timeout: 30_000, interval: 250 }).toBe(2);
+    expect(await busy()).toContain("Long report");
+    const swarmAnswer = answer().response.result.content[0].text;
+    expect(swarmAnswer).toContain("the swarm for “Check links”");
+    expect(swarmAnswer).toContain("Check images");
+    expect(swarmAnswer).toContain("Long report");
+    expect((await api(`/api/bots/${dog.id}/interrupt`, { method: "POST", body: { threadId: lead } })).ok).toBe(true);
+    await expect.poll(busy, { timeout: 30_000, interval: 250 }).toEqual([]);
+    expect(await goals()).toEqual([]);
+  } finally {
+    await session.close();
+  }
+}, 300_000);
+
+
+async function reviewStop(test: (f: any) => Promise<void>) {
+  const session = await launchVerificationServer({ ...process.env }, undefined, undefined, undefined, undefined, { scripted: true });
+  const cli = (...args: string[]) => runControlLaterDog(args, { env: { LATERDOG_URL: session.info.url } }) as Promise<any>;
+  const api = (path: string, body?: unknown, method = "POST") => request(path, body === undefined ? {} : { method, body: JSON.stringify(body) }, session.info.url) as Promise<any>;
+  try {
+    const dog = (await cli("new-bot", "--name", "Scope")).bot;
+    const lead = dog.activeTaskId;
+    const planPath = join(session.info.dataDir, "room-plan.json");
+    const gateFile = join(session.info.dataDir, "finish-child");
+    const rules: any[] = [{ includes: "LONG-CHILD", gateFile, reply: "Finished." }];
+    const plan: Record<string, any> = { [dog.id]: { reply: "Ready.", when: rules } };
+    let serial = 0;
+    const send = async (steps: any[]) => {
+      const marker = `REQUEST-${++serial}`;
+      rules.push({ includes: marker, steps, reply: "Handled." });
+      writeFileSync(planPath, JSON.stringify(plan));
+      await cli("send", "--bot", dog.id, "--task", lead, "--text", marker);
+      expect((await cli("wait", "--bot", dog.id, "--task", lead, "--timeout", "60")).status).toBe("settled");
+    };
+    const readDog = async () => (await api("/api/bots?messages=0")).bots.find((bot: any) => bot.id === dog.id);
+    const children = async () => (await readDog()).tasks.filter((task: any) => task.openedBy?.threadId === lead);
+    const nodes = () => existsSync(join(session.info.dataDir, "room-handoffs.json")) ? JSON.parse(readFileSync(join(session.info.dataDir, "room-handoffs.json"), "utf8")) : [];
+    const answer = () => readJsonLines(`${planPath}.evidence.jsonl`).filter((turn: any) => turn.threadId === lead).flatMap((turn: any) => turn.evidence).filter((entry: any) => entry.step?.tool === "stop_all").at(-1).response.result.content[0].text as string;
+    await test({ session, cli, api, dog, lead, gateFile, rules, plan, send, readDog, children, nodes, answer });
+  } finally { await session.close(); }
+}
+
+it("stopping an ordinary task leaves a same-titled swarm part alive and correctly counted", () => reviewStop(async f => {
+  await f.api("/api/swarm", { enabled: true, parallel: 4, perSwarm: 1 }, "PUT");
+  await f.send([
+    { tool: "start_swarm", arguments: { goal: "Review pages", parts: [{ title: "Notes", instruction: "LONG-CHILD check notes." }, { title: "Links", instruction: "LONG-CHILD check links." }], gather: "Report pages." } },
+    { tool: "start_tasks", arguments: { tasks: [{ title: "Notes", instruction: "LONG-CHILD draft notes." }] } },
+  ]);
+  await expect.poll(async () => (await f.children()).filter((task: any) => task.busy).length, { timeout: 30_000 }).toBe(2);
+  const before = (await f.api("/api/swarm")).swarms[0];
+  expect(before.parts).toEqual({ running: 1, waiting: 1 });
+  await f.send([{ tool: "stop_all", arguments: { only: ["Notes"] } }]);
+  await expect.poll(async () => (await f.children()).filter((task: any) => task.busy).length, { timeout: 30_000 }).toBe(1);
+  const still = (await f.api("/api/swarm")).swarms[0];
+  expect(still.id).toBe(before.id);
+  expect(still.parts).toEqual({ running: 1, waiting: 1 });
+  expect(f.answer()).toContain("Stopped 1 task “Notes”");
+  expect(f.answer()).toContain("Review pages");
+  await f.send([{ tool: "stop_all", arguments: { only: [`swarm:${still.id}`] } }]);
+  expect((await f.api("/api/swarm")).swarms).toEqual([]);
+  await expect.poll(async () => (await f.children()).some((task: any) => task.busy), { timeout: 30_000 }).toBe(false);
+}), 180_000);
+
+it("an ambiguous task and dog name stops nothing and accepts each returned handle separately", () => reviewStop(async f => {
+  const worker = (await f.cli("new-bot", "--name", "Worker")).bot;
+  f.plan[worker.id] = { gateFile: f.gateFile, reply: "Checked." };
+  await f.send([
+    { tool: "start_tasks", arguments: { tasks: [{ title: "Worker", instruction: "LONG-CHILD work here." }] } },
+    { tool: "coordinate_bots", arguments: { bot_ids: [worker.id], message: "Check the draft.", reply: "none" } },
+  ]);
+  await expect.poll(async () => (await f.children()).some((task: any) => task.busy), { timeout: 30_000 }).toBe(true);
+  await expect.poll(() => f.nodes().some((node: any) => node.botId === worker.id && node.status === "running"), { timeout: 30_000 }).toBe(true);
+  const taskId = (await f.children()).find((task: any) => task.title === "Worker").threadId;
+  const nodeId = f.nodes().find((node: any) => node.botId === worker.id && node.status === "running").id;
+  await f.send([{ tool: "stop_all", arguments: { only: ["Worker"] } }]);
+  expect(f.answer()).toContain("Ambiguous");
+  expect(f.answer()).toContain(`task:${taskId}`);
+  expect(f.answer()).toContain(`dog:${nodeId}`);
+  expect((await f.children()).find((task: any) => task.threadId === taskId).busy).toBe(true);
+  expect(f.nodes().find((node: any) => node.id === nodeId).status).toBe("running");
+  await f.send([{ tool: "stop_all", arguments: { only: [`task:${taskId}`] } }]);
+  await expect.poll(async () => (await f.children()).find((task: any) => task.threadId === taskId).busy, { timeout: 30_000 }).toBe(false);
+  expect(f.nodes().find((node: any) => node.id === nodeId).status).toBe("running");
+  await f.send([{ tool: "stop_all", arguments: { only: [`dog:${nodeId}`] } }]);
+  await expect.poll(() => f.nodes().find((node: any) => node.id === nodeId).status, { timeout: 30_000 }).toBe("cancelled");
+  await expect.poll(async () => (await f.api("/api/bots?messages=0")).bots.find((bot: any) => bot.id === worker.id).busy, { timeout: 30_000 }).toBe(false);
+}), 180_000);
+
+it.each([true, false])("stops an idle task and its running delegation (selective: %s)", selective => reviewStop(async f => {
+  const worker = (await f.cli("new-bot", "--name", "Worker")).bot;
+  f.plan[worker.id] = { gateFile: f.gateFile, reply: "Checked." };
+  f.rules.unshift({ includes: "DELEGATE-CHILD", steps: [{ tool: "coordinate_bots", arguments: { bot_ids: [worker.id], message: "Check the outline." } }], reply: "Handed over." });
+  await f.send([{ tool: "start_tasks", arguments: { tasks: [{ title: "Outline", instruction: "DELEGATE-CHILD check it." }] } }]);
+  await expect.poll(async () => {
+    const task = (await f.children()).find((task: any) => task.title === "Outline");
+    return task && !task.busy && task.waitingForTeammates;
+  }, { timeout: 30_000 }).toBe(true);
+  const child = (await f.children()).find((task: any) => task.title === "Outline");
+  const parent = f.nodes().find((node: any) => node.botId === f.dog.id && node.threadId === child.threadId);
+  const work = f.nodes().find((node: any) => node.parentId === parent.id && node.botId === worker.id);
+  expect(work.status).toBe("running");
+  await f.send([{ tool: "stop_all", arguments: selective ? { only: ["Outline"] } : {} }]);
+  expect(f.answer()).toContain("1 task “Outline”");
+  expect(f.answer()).toContain("work you handed to Worker");
+  expect(f.answer()).not.toContain("No work matched");
+  await expect.poll(() => f.nodes().find((node: any) => node.id === work.id).status, { timeout: 30_000 }).toBe("cancelled");
+  await expect.poll(async () => (await f.api("/api/bots?messages=0")).bots.find((bot: any) => bot.id === worker.id).busy, { timeout: 30_000 }).toBe(false);
+  expect((await f.children()).find((task: any) => task.threadId === child.threadId).waitingForTeammates).toBe(false);
+}), 180_000);
+
+it.each([true, false])("stops a delegation after the person stopped its parent request (selective: %s)", selective => reviewStop(async f => {
+  const worker = (await f.cli("new-bot", "--name", "Worker")).bot;
+  f.plan[worker.id] = { gateFile: f.gateFile, reply: "Checked." };
+  f.rules.push({ includes: "ASK-WORKER-BEFORE-STOP", steps: [{ tool: "coordinate_bots", arguments: { bot_ids: [worker.id], message: "Check the outline." } }], reply: "Handed over." });
+  writeFileSync(join(f.session.info.dataDir, "room-plan.json"), JSON.stringify(f.plan));
+  await f.cli("send", "--bot", f.dog.id, "--task", f.lead, "--text", "ASK-WORKER-BEFORE-STOP");
+  await expect.poll(() => f.nodes().some((node: any) => node.botId === worker.id && node.status === "running"), { timeout: 30_000 }).toBe(true);
+  await expect.poll(async () => (await f.readDog()).tasks.find((task: any) => task.threadId === f.lead).waitingForTeammates, { timeout: 30_000 }).toBe(true);
+  const work = f.nodes().find((node: any) => node.botId === worker.id && node.status === "running");
+  expect(work.parentId).toBeDefined();
+  expect((await f.api(`/api/bots/${f.dog.id}/interrupt`, { threadId: f.lead })).ok).toBe(true);
+  await expect.poll(() => f.nodes().find((node: any) => node.id === work.parentId).status, { timeout: 30_000 }).toBe("cancelled");
+  expect(f.nodes().find((node: any) => node.id === work.id).status).toBe("running");
+  expect((await f.api("/api/bots?messages=0")).bots.find((bot: any) => bot.id === worker.id).busy).toBe(true);
+  await f.send([{ tool: "stop_all", arguments: selective ? { only: ["Worker"] } : {} }]);
+  expect(f.answer()).toContain("Stopped work you handed to Worker.");
+  expect(f.answer()).not.toContain("No work matched");
+  expect(f.answer()).not.toContain("Nothing you started");
+  await expect.poll(() => f.nodes().find((node: any) => node.id === work.id).status, { timeout: 30_000 }).toBe("cancelled");
+  await expect.poll(async () => (await f.api("/api/bots?messages=0")).bots.find((bot: any) => bot.id === worker.id).busy, { timeout: 30_000 }).toBe(false);
+}), 180_000);

@@ -218,8 +218,8 @@ export function installTaskReturns(deps: TaskReturnDeps) {
     save();
   };
 
-  const stopFrom = (botId: string, parentThreadId: string): number => {
-    const stopped = running().filter((record) => record.botId === botId && record.parentThreadId === parentThreadId);
+  const stopFrom = (botId: string, parentThreadId: string, only?: readonly string[]): number => {
+    const stopped = running().filter((record) => record.botId === botId && record.parentThreadId === parentThreadId && (only === undefined || only.includes(record.threadId)));
     for (const record of stopped) end(record, "dropped", { returnedAt: now() });
     return stopped.length;
   };
