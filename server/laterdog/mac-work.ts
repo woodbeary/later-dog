@@ -1,5 +1,4 @@
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
-import { baseName, shellSteps, unwrapped } from "./mac-portable.ts";
 
 export const MAC_WORK_KEEP = 2000;
 const DAY_MS = 24 * 60 * 60_000;
@@ -7,7 +6,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const BEFORE_THE_PROGRAM = new Set(["cd", "pushd", "export", "source", ".", "set"]);
 export const MAC_PROGRAMS: ReadonlySet<string> = new Set(`
   ansible awk bash blender brew bun bundle bunx cargo cat cmake codesign cp curl date deno df ditto docker du eas echo electron-builder
-  eslint expo fastlane ffmpeg ffprobe file find git gh go gradle grep head heavy.sh jest ls make mdfind mkdir mocha mv mvn node
+  eslint expo fastlane ffmpeg ffprobe file find git gh go gradle grep head jest ls make mdfind mkdir mocha mv mvn node
   notarytool npm npx open osascript otool pbcopy pbpaste pip pip3 playwright plutil pnpm pod ps pytest python python3 rg rm rsync
   ruby rustc say scp screencapture security sed sh simctl sips sleep sort ssh strings swift tail tar tsc uniq unzip uv vitest wc
   wget whisper xcodebuild xcrun yarn zip zsh defaults
@@ -37,11 +36,16 @@ export interface MacWorkDay extends MacWorkCounts {
 }
 
 export function macProgram(command: string): string {
-  for (const step of shellSteps(command).steps) {
-    const program = unwrapped(step.words).rest[0];
-    if (program === undefined) continue;
-    const name = baseName(program).toLowerCase() || program;
-    if (!BEFORE_THE_PROGRAM.has(name)) return listed(name);
+  const masked = command.replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/g, "_");
+  for (const step of masked.split(/&&|;|\n/)) {
+    if (step.trim().startsWith("#")) continue;
+    for (const word of step.trim().split(/\s+/)) {
+      if (!word || /^[A-Za-z_]\w*\+?=/.test(word) || word.startsWith("-") || /^\d+$/.test(word)) continue;
+      const name = word.split("/").at(-1)!.toLowerCase();
+      if (["nice", "nohup", "time", "env", "exec", "heavy.sh"].includes(name)) continue;
+      if (BEFORE_THE_PROGRAM.has(name)) break;
+      return listed(name);
+    }
   }
   return "other";
 }

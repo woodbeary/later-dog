@@ -41,8 +41,8 @@ const HEAVY = [
   /(?:^|[;&|(]\s*)["']?(?:[^\s"';&|]*\/)?(?:blender|ffmpeg)["']?(?=\s|$)/im,
 ];
 
-export function macCommandKind(command: string): MacCommandKind {
-  if (runsElsewhere(command)) return "portable";
+export function macCommandKind(command: string, cwd = ""): MacCommandKind {
+  if (runsElsewhere(command, cwd)) return "portable";
   return HEAVY.some((pattern) => pattern.test(command)) ? "heavy" : "light";
 }
 
@@ -338,7 +338,7 @@ export function createMacQueue(options: MacQueueOptions = {}) {
       let heavyKey: string | null = null;
       let ran: Omit<MacWorkEntry, "at"> | null = null;
       if (operation.action === "run_command" && operation.command) {
-        const kind = macCommandKind(operation.command);
+        const kind = macCommandKind(operation.command, operation.cwd);
         const written = operation.shown?.command ?? operation.command;
         const program = macProgram(written);
         const on = operation.computer_id ? { computer: operation.computer_id } : {};

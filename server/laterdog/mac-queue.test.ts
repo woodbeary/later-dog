@@ -18,22 +18,25 @@ function gate() {
 describe("which Mac commands need the Mac", () => {
   it("sends builds, tests and checks elsewhere and keeps macOS work on the Mac", () => {
     expect(macCommandKind("cd ~/code/dog && pnpm test server/foo.test.ts")).toBe("portable");
-    expect(macCommandKind("~/laterdog-wt/heavy.sh pnpm -C /tmp/x verify")).toBe("portable");
-    expect(macCommandKind("nice -n 15 npx vitest run")).toBe("portable");
+    expect(macCommandKind("~/laterdog-wt/heavy.sh pnpm -C /tmp/x verify")).not.toBe("portable");
+    expect(macCommandKind("nice -n 15 npx vitest run")).not.toBe("portable");
     expect(macCommandKind("pnpm --filter server typecheck")).toBe("portable");
     expect(macCommandKind("cd phone && npx eas update --branch main")).toBe("heavy");
     expect(macCommandKind("xcodebuild -scheme App test")).toBe("heavy");
     expect(macCommandKind("pnpm dist:mac")).toBe("heavy");
     expect(macCommandKind("git status && git log -1")).toBe("light");
     expect(macCommandKind("echo 'make sure it works'")).toBe("light");
-    expect(macCommandKind("cd repo && make")).toBe("portable");
+    expect(macCommandKind("cd repo && make")).not.toBe("portable");
     expect(macCommandKind("/Applications/Xcode.app/Contents/Developer/usr/bin/xcodebuild build")).toBe("heavy");
   });
 
   it("sends away only work it can positively name as movable", () => {
     for (const command of [
+      "pnpm install --frozen-lockfile && pnpm build", "python3 -m pytest -q", "pnpm exec vitest run tests",
+      "cargo test --workspace", "go test ./...", "blender -b shot.blend -a",
+    ]) expect(macCommandKind(command), command).toBe("portable");
+    for (const command of [
       "pnpm install --frozen-lockfile && pnpm build 2>&1 | tail -20",
-      "python3 -m pytest -q",
       "source ~/.nvm/nvm.sh && nvm use && npm ci",
       "CI=1 cargo test",
       "git status && pnpm run test:unit -- --reporter=dot",
@@ -41,8 +44,6 @@ describe("which Mac commands need the Mac", () => {
       "echo starting && pnpm test",
       "echo starting > /dev/null && echo oops >&2 && pnpm test < input.txt > out.log 2>&1",
       "blender -b shot.blend -P render_frames.py",
-    ]) expect(macCommandKind(command), command).toBe("portable");
-    for (const command of [
       'git commit -m "fix vitest flake"',
       'grep -r "pnpm test" ~/code',
       "cat jest.config.js",
@@ -93,8 +94,28 @@ describe("which Mac commands need the Mac", () => {
     ]) expect(macCommandKind(command), command).not.toBe("portable");
   });
 
+  it("never redirects a command that depends on its working folder", async () => {
+    expect(macCommandKind("pnpm test", "/Users/member/Library/project")).not.toBe("portable");
+    const queue = createMacQueue({ log: quiet });
+    const sent: SharedComputerOperation[] = [];
+    const operation = op({ command: "pnpm test", cwd: "/Users/member/Library/project" });
+    const result = await queue.run({ chat: "a", dog: "Desk" }, operation, async received => { sent.push(received); return report({ output: "tested" }); });
+    expect(read(result)).toEqual({ output: "tested" });
+    expect(sent).toEqual([operation]);
+  });
+
+  it.each([
+    "AWS_PROFILE=sample pnpm test", "KUBECONFIG=sample pnpm test", "DATABASE_URL=sample pnpm test", "STRIPE_SK=sample pnpm test",
+    "docker build --output=type=registry .", "npm run build -- --deploy", "pnpm build -p always",
+    "git show HEAD:file > file && pnpm test", "pnpm test | tee -a ~/.zshrc", "npm install --location=global",
+    "ffmpeg -i in.mov -c:a aac_at out.mp4", "pnpm test test_keychain.test.ts",
+  ])("keeps the strict Mac-only case here: %s", command => {
+    expect(macCommandKind(command)).not.toBe("portable");
+  });
+
   it("counts renders as long work by the program run, not by a mention", () => {
-    expect(macCommandKind('cd ~/film && "/Applications/Blender.app/Contents/MacOS/Blender" -b shot.blend -a')).toBe("portable");
+    expect(macCommandKind("cd ~/film && /Applications/Blender.app/Contents/MacOS/Blender -b shot.blend -a")).toBe("portable");
+    expect(macCommandKind('cd ~/film && "/Applications/Blender.app/Contents/MacOS/Blender" -b shot.blend -a')).not.toBe("portable");
     expect(macCommandKind("ffmpeg -i in.mov out.mp4")).toBe("portable");
     expect(macCommandKind("ls ~/blender && cat ffmpeg.log")).toBe("light");
   });

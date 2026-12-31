@@ -66,6 +66,13 @@ describe("the record of work on the Mac", () => {
     expect(macProgram("$(cat file) && echo hi")).toBe("other");
   });
 
+  it("skips command wrappers without storing their names or quoted content", () => {
+    expect(macProgram("env AWS_PROFILE=sample nice -n 10 nohup time exec ./heavy.sh pnpm test")).toBe("pnpm");
+    expect(macProgram("./heavy.sh")).toBe("other");
+    expect(MAC_PROGRAMS.has("heavy.sh")).toBe(false);
+    expect(macProgram("cd ~/repo && # wait\n CWD=sample /usr/bin/PYTHON3 -m pytest")).toBe("python3");
+  });
+
   it("sums the last day by dog and survives a restart", () => {
     let clock = 100 * 24 * 60 * 60_000;
     const path = file();
