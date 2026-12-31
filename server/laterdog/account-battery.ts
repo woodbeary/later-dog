@@ -1242,9 +1242,9 @@ export class AccountBattery {
     const find = (instanceId: string) => accounts.find((account) => account.instanceId === instanceId);
     const name = (instanceId: string) => find(instanceId)?.displayName || instanceId;
     const away = this.state.away[threadId];
-    const told = this.state.toldSignedOut.includes(selection.instanceId);
-    if (told && find(selection.instanceId)?.signedIn !== false) {
-      this.state.toldSignedOut = this.state.toldSignedOut.filter((id) => id !== selection.instanceId);
+    const stillOut = this.state.toldSignedOut.filter((id) => find(id)?.signedIn === false);
+    if (stillOut.length !== this.state.toldSignedOut.length) {
+      this.state.toldSignedOut = stillOut;
       this.save();
     }
     this.place(threadId, ranOn === selection.instanceId ? ranOn : undefined, selection.instanceId);

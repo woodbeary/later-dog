@@ -1219,6 +1219,8 @@ describe("the message field's one AI menu", () => {
     expect(opened.html).not.toContain("data-model-routed");
     const rows = accountMenu(opened)!.props.rows;
     expect(rows.map((row) => [row.instance.instanceId, row.selected])).toEqual([["claude-work", true]]);
+    accountMenu(opened)!.props.onPick(rows[0]!.instance);
+    expect(fixture.dispatch).not.toHaveBeenCalled();
   });
 
   it("lets the menu reorder accounts once the server keeps an order", () => {

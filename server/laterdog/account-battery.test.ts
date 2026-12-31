@@ -931,7 +931,7 @@ describe("AccountBattery", () => {
     const signedOut = [account("claude", { signedIn: false }), account("claude-b")];
     expect(instance.arrive("thread-1", SELECTION, "claude-b", signedOut)).toBe("Running on claude-b — claude isn't signed in.");
     expect(instance.arrive("thread-2", SELECTION, "claude-b", signedOut)).toBeUndefined();
-    expect(instance.arrive("thread-3", SELECTION, "claude", ACCOUNTS)).toBeUndefined();
+    instance.arrive("thread-3", { ...SELECTION, instanceId: "claude-c" }, "claude-c", ACCOUNTS);
     expect(instance.arrive("thread-4", SELECTION, "claude-b", signedOut)).toBe("Running on claude-b — claude isn't signed in.");
   });
 

@@ -108,7 +108,7 @@ describe("trace scrubbing leaves ordinary lines alone", () => {
   const ordinary = [
     '{"type":"system","subtype":"init","apiKeySource":"none","model":"claude-opus-5-5","session_id":"5f2d8c0e-1111-4222-8333-444455556666"}',
     '{"type":"assistant","message":{"content":[{"type":"text","text":"I ran the tests: 214 passed, 0 failed, then pushed commit 3f2a9c1d8b7e6a5f4c3b2a1908f7e6d5c4b3a291."}]}}',
-    "commit 3f2a9c1d8b7e6a5f4c3b2a1908f7e6d5c4b3a291\nAuthor: Jacob <jacob@example.com>\nDate:   Wed Oct 14 2026",
+    "commit 3f2a9c1d8b7e6a5f4c3b2a1908f7e6d5c4b3a291\nAuthor: Sam <sam@example.com>\nDate:   Wed Oct 14 2026",
     '{"headSha":"3f2a9c1d8b7e6a5f4c3b2a1908f7e6d5c4b3a291","baseSha":"a1b2c3d4e5f60718293a4b5c6d7e8f9012345678","author":"woodbeary"}',
     "Press the keyboard shortcut or the key sequence in the keyframes list; the task-based-implementation-of-things-for-the-whole-repo is done",
     "monkey patching works; keyword=value pairs are fine; authors=3 reviewers=2",
