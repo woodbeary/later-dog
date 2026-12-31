@@ -1743,3 +1743,86 @@ describe("helpers a restart stopped while a teammate's request was being served"
     }
   }));
 });
+
+describe("sentDirect keeps direct handoffs stoppable after the person stops the sender", () => {
+  const chief = { botId: "chief", threadId: "chief-chat" };
+  const other = { botId: "other", threadId: "other-chat" };
+  const scout = { botId: "scout", threadId: "scout-chat" };
+  const patch = { botId: "patch", threadId: "patch-chat" };
+  const builder = { botId: "builder", threadId: "builder-chat" };
+
+  it("keeps a running reply:none handoff in sentDirect when the person cancels its parent, while sentStillOpen clears", () => fixture(async (engine, hooks) => {
+    hooks.run = () => new Promise<HandoffRunResult>(() => {});
+    const fyi = engine.enqueue(chief, "turn", undefined, scout, "fyi", "Ship it", false, false, "", undefined, undefined, undefined, undefined, false, "none").node;
+    engine.tick(); await flush();
+    expect(fyi.status).toBe("running");
+    expect(engine.nodes.get("turn")?.status).toBe("source");
+
+    const left = engine.stopAwaitingDirect(chief.threadId, "person");
+    expect(left.map(node => node.id)).toEqual([fyi.id]);
+    expect(engine.nodes.get("turn")?.status).toBe("cancelled");
+    expect(fyi.status).toBe("running");
+    expect(fyi.letGo).toBeUndefined();
+    expect(engine.sentStillOpen(chief.threadId)).toEqual([]);
+    expect(engine.outstandingDirect(chief.threadId)).toEqual([]);
+    expect(engine.sentDirect(chief.threadId).map(node => node.id)).toEqual([fyi.id]);
+
+    engine.cancelTree(fyi, "Chief stopped this before it finished.", "cancelled", "interrupted");
+    expect(fyi.status).toBe("cancelled");
+    expect(engine.sentDirect(chief.threadId)).toEqual([]);
+  }));
+
+  it("keeps letGo reply:none handoffs stoppable in sentDirect after a completed parent is stopped, while sentStillOpen stays empty", () => fixture(async (engine, hooks) => {
+    hooks.busy = node => node.botId === "patch";
+    hooks.run = () => new Promise<HandoffRunResult>(() => {});
+    const running = engine.enqueue(chief, "turn", undefined, scout, "ship", "Ship it", false, false, "", undefined, undefined, undefined, undefined, false, "none").node;
+    const queued = engine.enqueue(chief, "turn", undefined, patch, "tag", "Tag it", false, false, "", undefined, undefined, undefined, undefined, false, "none").node;
+    engine.sourceSettled("turn", true);
+    engine.tick(); await flush();
+    expect(engine.nodes.get("turn")?.status).toBe("completed");
+    expect([running.status, queued.status]).toEqual(["running", "queued"]);
+
+    const left = engine.stopAwaitingDirect(chief.threadId, "person");
+    expect(left.map(node => node.id)).toEqual([running.id, queued.id]);
+    expect([running.letGo, queued.letGo]).toEqual([true, true]);
+    expect(engine.sentStillOpen(chief.threadId)).toEqual([]);
+    expect(engine.stopAwaitingDirect(chief.threadId, "person")).toEqual([]);
+    expect(engine.sentDirect(chief.threadId).map(node => node.id)).toEqual([running.id, queued.id]);
+
+    engine.cancelTree(running, "Chief stopped this before it finished.", "cancelled", "interrupted");
+    expect(engine.sentDirect(chief.threadId).map(node => node.id)).toEqual([queued.id]);
+    engine.cancelTree(queued, "Chief stopped this before it finished.", "cancelled", "interrupted");
+    expect(engine.sentDirect(chief.threadId)).toEqual([]);
+  }));
+
+  it("excludes terminal children, group handoffs, and handoffs from other threads", () => fixture(async (engine, hooks) => {
+    let finishScout!: Finish;
+    let failPatch!: Finish;
+    hooks.run = (node) => {
+      if (node.botId === "scout") return new Promise<HandoffRunResult>(resolve => { finishScout = resolve; });
+      if (node.botId === "patch") return new Promise<HandoffRunResult>(resolve => { failPatch = resolve; });
+      return new Promise<HandoffRunResult>(() => {});
+    };
+    const done = engine.enqueue(chief, "t1", undefined, scout, "done", "Done", false, false, "", undefined, undefined, undefined, undefined, false, "none").node;
+    const failed = engine.enqueue(chief, "t1", undefined, patch, "fail", "Fail", false, false, "", undefined, undefined, undefined, undefined, false, "none").node;
+    const live = engine.enqueue(chief, "t1", undefined, builder, "live", "Live").node;
+    const foreign = engine.enqueue(other, "t2", undefined, { botId: "helper", threadId: "helper-chat" }, "other", "Other", false, false, "", undefined, undefined, undefined, undefined, false, "none").node;
+    const group = engine.enqueue({ groupId: "room-1", threadId: chief.threadId, botId: chief.botId }, "t3", undefined, addr("room-2"), "room", "Room").node;
+    engine.sourceSettled("t1", true);
+    engine.sourceSettled("t2", true);
+    engine.sourceSettled("t3", true);
+    engine.tick(); await flush();
+    finishScout({ ok: true, text: "Finished." });
+    failPatch({ ok: false, text: "Broken." });
+    await flush();
+    engine.tick(); await flush();
+    expect([done.status, failed.status, live.status, foreign.status, group.status]).toEqual(["completed", "failed", "running", "running", "running"]);
+    expect(engine.sentDirect(chief.threadId).map(node => node.id)).toEqual([live.id]);
+
+    engine.stopAwaitingDirect(chief.threadId, "person");
+    expect(engine.nodes.get("t1")?.status).toBe("cancelled");
+    expect(engine.sentStillOpen(chief.threadId)).toEqual([]);
+    expect(engine.outstandingDirect(chief.threadId).map(node => node.id)).toEqual([live.id]);
+    expect(engine.sentDirect(chief.threadId).map(node => node.id)).toEqual([live.id]);
+  }));
+});
