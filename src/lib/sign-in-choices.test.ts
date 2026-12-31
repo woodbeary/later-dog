@@ -33,6 +33,18 @@ describe("the person's account and save decision", () => {
     expect(saveAtFirst(card({ account: "page@example.test" }))).toBe(false);
   });
 
+  it("keeps an email-only step followed by email+password starting ticked as on main", () => {
+    const fields = [{ id: "email", label: "Email", type: "email" as const }, ...card().fields];
+    expect(saveAtFirst(card({ fields, tried: { username: "entered@example.test", usernameFromPerson: true } }))).toBe(true);
+    expect(saveAtFirst(card({ fields, tried: { username: "entered@example.test", usernameFromPerson: true, rejected: true } }))).toBe(false);
+  });
+
+  it("does not start ticked for a hint-only account when a saved login with no username is rejected", () => {
+    expect(saveAtFirst(card({ account: "hint@example.test", tried: { login: "saved-login", rejected: true } }))).toBe(false);
+    expect(saveAtFirst(card({ account: "hint@example.test", tried: { login: "saved-login", username: "other@example.test", usernameFromPerson: true, rejected: true } }))).toBe(false);
+    expect(saveAtFirst(card({ account: "KIT@example.test", tried: { login: "saved-login", username: "kit@example.test", usernameFromPerson: true, rejected: true } }))).toBe(true);
+  });
+
   it.each([{}, { login: "saved-login" }, { rejected: true as const }])("keeps an explicit untick ahead of account/login/retry defaults: %s", (tried) => {
     expect(saveAtFirst(card({ account: "account@example.test", tried: { ...tried, save: false } }))).toBe(false);
   });

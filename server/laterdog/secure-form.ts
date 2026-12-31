@@ -142,7 +142,8 @@ export function parseSecureFormInput(raw: Record<string, unknown>): SecureFormIn
     if (field.optional === true && type !== "text" && type !== "email") return { error: "Only text and email fields can be optional." };
     fields.push({ id, label, type, ...(autocomplete ? { autocomplete } : {}), ...(field.optional === true ? { optional: true } : {}) });
   }
-  const account = fields.some((field) => field.type === "password") && !fields.some((field) => field.type === "email" || field.type === "text") ? clean(raw.account, 254) : "";
+  const plan = vaultFieldPlan(fields);
+  const account = plan?.password && !plan.username ? clean(raw.account, 254) : "";
   if (account && !fullAccount(account)) return { error: "Use the full email or username, not a masked account. Omit account to reuse what the person entered, or ask for the username and password together." };
   return { title, host, fields, ...(account ? { account } : {}) };
 }
@@ -551,7 +552,7 @@ export class SecureForms {
     };
   }
 
-  submit(botId: string, threadId: string, messageId: string, raw: unknown, options: { save?: boolean } = {}): SecureFormSubmit {
+  submit(botId: string, threadId: string, messageId: string, raw: unknown, options: { save?: boolean; saveChoice?: boolean } = {}): SecureFormSubmit {
     const card = this.openCard(botId, threadId, messageId);
     if ("error" in card) return card;
     const values = parseSecureValues(card.fields, raw);
@@ -560,9 +561,11 @@ export class SecureForms {
       const saved = options.save ? this.saveDetails(card, values) : undefined;
       return { ok: true, card: this.send(botId, threadId, messageId, card, values), ...(saved === undefined ? {} : { saved }) };
     }
-    const saveChoice = savesAsLogin(card.fields, card.account) ? options.save === true : undefined;
-    const save = saveChoice ? this.loginToSave(card, values) : null;
-    return { ok: true, card: this.send(botId, threadId, messageId, card, values, undefined, save, saveChoice), ...(options.save && !save ? { saved: false } : {}) };
+    const canSave = savesAsLogin(card.fields, card.account);
+    const saveChoice = canSave && typeof options.saveChoice === "boolean" ? options.saveChoice : undefined;
+    const wantsSave = saveChoice !== undefined ? saveChoice : options.save === true;
+    const save = wantsSave ? this.loginToSave(card, values) : null;
+    return { ok: true, card: this.send(botId, threadId, messageId, card, values, undefined, save, saveChoice), ...(wantsSave && !save ? { saved: false } : {}) };
   }
 
   useSaved(botId: string, threadId: string, messageId: string, choice: { login: string; always?: boolean }): SecureFormSubmit {
@@ -621,7 +624,16 @@ export class SecureForms {
     const key = formKey(threadId, messageId);
     this.drop(key);
     this.forgetAttempt(key);
-    const next: SecureFormCardData = { title: card.title, host: card.host, ...(card.account ? { account: card.account } : {}), fields: card.fields.map(bareField), status };
+    const saveChoice = card.saveChoice ?? (card.tried?.save === false ? false : undefined);
+    const next: SecureFormCardData = {
+      title: card.title,
+      host: card.host,
+      ...(card.account ? { account: card.account } : {}),
+      fields: card.fields.map(bareField),
+      status,
+      ...(saveChoice !== undefined ? { saveChoice } : {}),
+      ...(card.tried ? { tried: card.tried } : {}),
+    };
     this.host.patch(threadId, messageId, next);
     return next;
   }
@@ -640,8 +652,8 @@ export class SecureForms {
     const kept = card.tried?.usernameFromPerson ? card.tried.username : undefined;
     const username = saved?.username ?? typed ?? kept ?? (plan?.password ? card.account : undefined);
     const usernameFromPerson = Boolean(fullAccount(username) && (saved || typed || kept || (save && saveChoice === true)));
-    const chosen = saveChoice ?? card.tried?.save;
-    const choice = chosen === true && !usernameFromPerson ? false : chosen;
+    const explicit = saveChoice ?? card.saveChoice ?? (card.tried?.save === false ? false : undefined);
+    const choice = explicit === true && !usernameFromPerson ? undefined : explicit;
     this.remember({ botId, threadId, messageId, site: vaultSite(card.host), ...(username ? { username } : {}), ...(usernameFromPerson ? { usernameFromPerson: true } : {}), ...(saved ? { login: saved.login } : {}), ...(choice !== undefined ? { saveChoice: choice } : {}), ...(save ? { save } : {}) });
     const next = this.sending(card.account && username ? { ...card, account: username } : card, saved, values, Boolean(save), choice);
     this.host.patch(threadId, messageId, next);
@@ -747,15 +759,23 @@ export class SecureForms {
     this.drop(key);
     const username = attempt?.username ?? card.saved?.username ?? card.account;
     const login = attempt?.login ?? card.saved?.login;
+    const saveChoice = attempt?.saveChoice ?? card.saveChoice;
+    const triedSave = saveChoice !== undefined
+      ? saveChoice
+      : card.tried?.save !== undefined
+        ? card.tried.save
+        : attempt?.save || card.vault === "pending"
+          ? true
+          : undefined;
     const tried: SecureFormTry = {
       ...(username ? { username } : {}),
       ...(attempt?.usernameFromPerson || card.tried?.usernameFromPerson ? { usernameFromPerson: true } : {}),
       ...(login ? { login } : {}),
-      ...(attempt?.saveChoice !== undefined ? { save: attempt.saveChoice } : card.saveChoice !== undefined ? { save: card.saveChoice } : card.tried?.save !== undefined ? { save: card.tried.save } : attempt?.save || card.vault === "pending" ? { save: true } : {}),
+      ...(triedSave !== undefined ? { save: triedSave } : {}),
       rejected: true,
       ...(said ? { said } : {}),
     };
-    const next: SecureFormCardData = { title: card.title, host: card.host, ...(card.account ? { account: card.account } : {}), fields: card.fields.map(bareField), status: "open", ...(card.until !== undefined ? { until: card.until } : {}), ...(card.saveChoice !== undefined ? { saveChoice: card.saveChoice } : {}), tried };
+    const next: SecureFormCardData = { title: card.title, host: card.host, ...(card.account ? { account: card.account } : {}), fields: card.fields.map(bareField), status: "open", ...(card.until !== undefined ? { until: card.until } : {}), ...(saveChoice !== undefined ? { saveChoice } : {}), tried };
     this.host.patch(threadId, formId, next);
     this.host.alert?.(botId, threadId, next);
     return {
@@ -807,7 +827,9 @@ export class SecureForms {
     if (!owner) return { error: "This conversation is not available for a Secure Form." };
     const plan = vaultFieldPlan(input.fields);
     const tried = plan?.password ? this.carryOver(botId, threadId, vaultSite(input.host)) : undefined;
-    const account = !plan?.username && tried?.usernameFromPerson ? fullAccount(tried.username) ?? input.account : input.account;
+    const account = plan?.password && !plan.username
+      ? (tried?.usernameFromPerson ? fullAccount(tried.username) ?? fullAccount(input.account) : fullAccount(input.account)) ?? undefined
+      : undefined;
     for (const message of this.host.messages(threadId)) {
       const card = message.kind === "secret" ? message.secureForm : undefined;
       if (!card || !isOpenSecureForm(card.status) || (owner.group && message.from?.botId !== botId)) continue;
@@ -830,9 +852,10 @@ export class SecureForms {
       if (attempt.threadId !== threadId || attempt.botId !== botId || attempt.site !== site) continue;
       this.forgetAttempt(key);
       this.drop(key);
-      if (attempt.username || attempt.login || attempt.saveChoice !== undefined) {
+      const save = attempt.saveChoice !== undefined ? attempt.saveChoice : attempt.save ? true : tried?.save;
+      if (attempt.username || attempt.login || save !== undefined) {
         const person = attempt.usernameFromPerson || !tried?.usernameFromPerson ? attempt : tried;
-        tried = { ...(person.username ? { username: person.username } : {}), ...(person.usernameFromPerson ? { usernameFromPerson: true } : {}), ...(attempt.login ? { login: attempt.login } : {}), ...(attempt.saveChoice !== undefined ? { save: attempt.saveChoice } : tried?.save !== undefined ? { save: tried.save } : {}) };
+        tried = { ...(person?.username ? { username: person.username } : {}), ...(person?.usernameFromPerson ? { usernameFromPerson: true } : {}), ...(attempt.login ? { login: attempt.login } : {}), ...(save !== undefined ? { save } : {}) };
       }
       const card = this.find(attempt.botId, attempt.threadId, attempt.messageId);
       if (card?.vault === "pending") {

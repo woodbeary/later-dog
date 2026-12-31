@@ -65,6 +65,18 @@ describe("Secure Form submit route", () => {
     expect(calls).toEqual([["submit", "dog-1", "thread-1", "form-1", { email: "kit@example.com" }, { save: true }]]);
   });
 
+  it("forwards an explicit boolean saveChoice and ignores non-boolean values", async () => {
+    const { base, calls } = await serve(SENDING);
+    await submit(base, { threadId: "thread-1", values: { email: "kit@example.com" }, saveChoice: false });
+    await submit(base, { threadId: "thread-1", values: { email: "kit@example.com" }, save: true, saveChoice: true });
+    await submit(base, { threadId: "thread-1", values: { email: "kit@example.com" }, saveChoice: "false" });
+    expect(calls).toEqual([
+      ["submit", "dog-1", "thread-1", "form-1", { email: "kit@example.com" }, { save: false, saveChoice: false }],
+      ["submit", "dog-1", "thread-1", "form-1", { email: "kit@example.com" }, { save: true, saveChoice: true }],
+      ["submit", "dog-1", "thread-1", "form-1", { email: "kit@example.com" }, { save: false }],
+    ]);
+  });
+
   it("fills the form from a saved login when the body names one, and never reads values then", async () => {
     const { base, calls } = await serve(SENDING);
     const response = await submit(base, { threadId: "thread-1", login: "login-1", always: true, values: { email: "ignored" } });

@@ -40,10 +40,10 @@ it("leaves passwords and codes to Secure Forms when a screen handoff is needed",
 });
 
 
-it("keeps every device-code handoff rule in the shorter description", async () => {
+it("keeps the CLI examples in request_device_approval", async () => {
   const { availableTools } = await import("./agents-catalog.ts");
   const description = availableTools({} as never).find((tool) => tool.name === "request_device_approval")!.description;
-  for (const rule of ["For every CLI device-code sign-in", "start it in the background", "pid or check", "Never paste the link or code in chat", "card shows the code and closes on sign-in", "End your turn after calling", "wakes you then or when they ask for a new code", "expired code never wakes you", "never refresh it yourself"]) expect(description).toContain(rule);
+  for (const example of ["codex login --device-auth", "wrangler or cf login", "gh auth login", "tailscale up"]) expect(description).toContain(example);
 });
 
 describe("stopping only named work", () => {

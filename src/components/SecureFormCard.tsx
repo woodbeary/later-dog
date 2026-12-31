@@ -203,7 +203,8 @@ export function SecureFormDialog({
   const [shown, setShown] = useState<Record<string, boolean>>({});
   const [sending, setSending] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [save, setSave] = useState(() => saveAtFirst(card));
+  const [saveChoice, setSaveChoice] = useState<boolean | undefined>(undefined);
+  const save = saveChoice ?? saveAtFirst(card);
   const [chosen, setChosen] = useState<SignInPhase | null>(null);
   useModalDialog(dialogRef, onClose);
   const ready = secureFormReady(card.fields, values);
@@ -238,7 +239,11 @@ export function SecureFormDialog({
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (!ready || sending !== null) return;
-    await send({ values: Object.fromEntries(card.fields.map((field) => [field.id, values[field.id] ?? ""])), ...(savable && (!forDetails || save) ? { save } : {}) });
+    await send({
+      values: Object.fromEntries(card.fields.map((field) => [field.id, values[field.id] ?? ""])),
+      ...(savable && save ? { save: true } : {}),
+      ...(!forDetails && savable && saveChoice !== undefined ? { saveChoice } : {}),
+    });
   };
 
   const fillFromVault = (login: VaultLogin) => {
@@ -387,7 +392,7 @@ export function SecureFormDialog({
             </div>
             {savable && (
               <label className="mt-3.5 flex items-center gap-2 text-[12.5px] text-ink-secondary">
-                <input type="checkbox" checked={save} onChange={(event) => setSave(event.target.checked)} data-vault-save="" className="size-3.5 accent-[var(--color-accent)]" />
+                <input type="checkbox" checked={save} onChange={(event) => setSaveChoice(event.target.checked)} data-vault-save="" className="size-3.5 accent-[var(--color-accent)]" />
                 {saveLabel}
               </label>
             )}
