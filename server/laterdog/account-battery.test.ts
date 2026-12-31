@@ -944,7 +944,7 @@ describe("AccountBattery", () => {
   });
 
   it("does not take an effort change on a signed-out account as picking it again", () => {
-    const changed = { ...SELECTION, effort: "low" } as typeof SELECTION;
+    const changed = { instanceId: SELECTION.instanceId, model: SELECTION.model, effort: "low" as const };
     expect(adjustsSignedOut(SELECTION, changed, {}, false)).toBe(true);
     expect(adjustsSignedOut(SELECTION, changed, { accountByHand: true }, false)).toBe(false);
     expect(adjustsSignedOut(SELECTION, changed, {}, true)).toBe(false);
