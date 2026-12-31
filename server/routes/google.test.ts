@@ -57,7 +57,7 @@ function setup(opts: { owner?: boolean; client?: boolean; accounts?: GoogleAccou
   return { deps, call, cards, finished, secrets, accounts, calls };
 }
 
-const LOPEZ = { email: "owner@example.com", refreshToken: "rt", scope: GMAIL_READONLY_SCOPE, connectedAt: 1 };
+const OWNER = { email: "owner@example.com", refreshToken: "rt", scope: GMAIL_READONLY_SCOPE, connectedAt: 1 };
 
 describe("Google route", () => {
   it("connects through a card and Google's callback, saving the account, and refuses a replayed state", async () => {
@@ -95,7 +95,7 @@ describe("Google route", () => {
   });
 
   it("searches and reads Gmail for the connected account", async () => {
-    const h = setup({ accounts: [LOPEZ] });
+    const h = setup({ accounts: [OWNER] });
     const found = await h.call({ action: "search", query: "from:nextdoor.com" });
     expect(found).toMatchObject({ status: 200, out: { account: "owner@example.com", messages: [{ id: "msg001" }] } });
     const read = await h.call({ action: "read", id: "msg001" });
@@ -104,21 +104,21 @@ describe("Google route", () => {
   });
 
   it("saves an emailed code to the vault without returning it", async () => {
-    const h = setup({ accounts: [LOPEZ] });
-    const saved = await h.call({ action: "code", from: "nextdoor.com", name: "nextdoor/jacob-reply/CODE" });
+    const h = setup({ accounts: [OWNER] });
+    const saved = await h.call({ action: "code", from: "nextdoor.com", name: "nextdoor/reply/CODE" });
     expect(saved.status).toBe(200);
     expect(JSON.stringify(saved.out)).not.toContain("482913");
     expect(String(saved.out.text)).toContain("Your Nextdoor code is ••••••");
-    expect(h.secrets.get("nextdoor/jacob-reply/CODE")).toBe("482913");
+    expect(h.secrets.get("nextdoor/reply/CODE")).toBe("482913");
     const query = new URL(h.calls.find((c) => c.includes("/messages?"))!).searchParams.get("q");
     expect(query).toBe(`from:nextdoor.com after:${Math.floor((NOW - 15 * 60_000) / 1000)}`);
     expect((await h.call({ action: "code", from: "nextdoor.com", name: "bad name!" })).status).toBe(400);
   });
 
   it("picks the account by email when several are connected", () => {
-    const two = [LOPEZ, { ...LOPEZ, email: "jacob@example.com" }];
+    const two = [OWNER, { ...OWNER, email: "second@example.com" }];
     expect(pickAccount(two, undefined)).toMatch(/name one/);
-    expect(pickAccount(two, "JACOB@example.com")).toMatchObject({ email: "jacob@example.com" });
+    expect(pickAccount(two, "SECOND@example.com")).toMatchObject({ email: "second@example.com" });
     expect(pickAccount([], undefined)).toMatch(/connect_google/);
     expect(maskDigits("code 482913 and 12", 6)).toBe("code •••••• and 12");
   });

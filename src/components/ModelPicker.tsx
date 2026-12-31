@@ -808,8 +808,8 @@ export function ModelPicker({
   const shownModel = !selection.instanceId ? t("model.choose") : covering?.model ? modelLabel(inUse, covering.model) : ranModel ? modelLabel(active, ranModel) : modelLabel(active, selection.model);
   const summaryAccount = chosenGone ? inUse : active;
   const summary = active
-    ? `${summaryAccount?.displayName ?? active.displayName} · ${modelLabel(active, selection.model)}${
-        modelProvider(active, selection.model) ? ` · ${modelProvider(active, selection.model)}` : ""
+    ? `${summaryAccount?.displayName ?? active.displayName} · ${modelLabel(summaryAccount ?? active, chosenModel)}${
+        modelProvider(summaryAccount ?? active, chosenModel) ? ` · ${modelProvider(summaryAccount ?? active, chosenModel)}` : ""
       }${selectedVariantLabel ? ` · ${selectedVariantLabel}` : shownEffortName ? ` · ${shownEffortName} effort` : ""}`
     : shownModel;
   const chosenDepth = selectedVariantLabel ?? shownEffortName;
@@ -1010,7 +1010,7 @@ export function ModelPicker({
                   <ModelMenu
                     groups={modelGroups}
                     currentInstanceId={chosenId}
-                    currentModel={selection.model}
+                    currentModel={chosenModel}
                     onPick={(instance, model) => pick(instance, model)}
                   />
                 </section>

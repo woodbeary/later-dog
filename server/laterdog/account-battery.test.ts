@@ -7,7 +7,7 @@ import { removeTempDir } from "../testing/cleanup.ts";
 import {
   AccountBattery, AccountTroubles, DEFAULT_REST_MS, earlierTrouble, foldedTroubleTool, troubleKind, USAGE_REFRESH_WAIT_MS, batteryEnabled, creditsNotice, homeNotice, pastPlan, chosenModelOn, crossEngineNotice, engineName, selectionOnAccount, batterySequence, batteryOrder, checkBatteryConfig, effectiveOrder, limitRowToReplace, percentLeft, planResetAt, recharges, resetLabel, routeSelection, usedUpRest,
   routedNotice, switchNotice, withoutAccount,
-  type AccountBatteryConfig, type BatteryAccount, type Rest, passesOnAccount } from "./account-battery.ts";
+  type AccountBatteryConfig, type BatteryAccount, type Rest, passesOnAccount, adjustsSignedOut } from "./account-battery.ts";
 
 const NOW = Date.parse("2026-10-07T18:30:00Z");
 const HOUR = 3600_000;
@@ -941,6 +941,15 @@ describe("AccountBattery", () => {
     expect(passesOnAccount(account("claude-b", { eligible: false }), account("claude"), "claude")).toBe(false);
     expect(passesOnAccount(account("claude-b", { driverKind: "codex" }), account("claude"), "claude")).toBe(false);
     expect(passesOnAccount(account("claude"), account("claude"), "claude")).toBe(false);
+  });
+
+  it("does not take an effort change on a signed-out account as picking it again", () => {
+    const changed = { ...SELECTION, effort: "low" } as typeof SELECTION;
+    expect(adjustsSignedOut(SELECTION, changed, {}, false)).toBe(true);
+    expect(adjustsSignedOut(SELECTION, changed, { accountByHand: true }, false)).toBe(false);
+    expect(adjustsSignedOut(SELECTION, changed, {}, true)).toBe(false);
+    expect(adjustsSignedOut(SELECTION, changed, {}, undefined)).toBe(false);
+    expect(adjustsSignedOut(SELECTION, { ...SELECTION, instanceId: "claude-b" }, {}, false)).toBe(false);
   });
 
   it("forgets where a conversation runs when that account is removed, still owing the move back", () => {

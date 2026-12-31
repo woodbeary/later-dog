@@ -939,7 +939,7 @@ import { forgetAccountFolder } from "./laterdog/account-folder.ts";
 import { newChatGptAccount } from "./laterdog/chatgpt-accounts.ts";
 import { createGeminiKeyAccountSchema, newAntigravityAccount, newGeminiKeyAccount } from "./laterdog/google-accounts.ts";
 import {
-  AccountBattery, BATTERY_DRIVERS, SETUP_STOP, earlierTrouble, foldedTroubleTool, troubleKind, percentLeft, CONTINUE_AFTER_SWITCH, CONTINUE_AFTER_RESET, noteForResumedSession, carryOnNotice, checkBatteryConfig, crossEngineNotice, googleKeyUse, limitRowToReplace, planResetAt, recharges, passesOnAccount, selectionOnAccount, switchNotice, withoutAccount,
+  AccountBattery, BATTERY_DRIVERS, SETUP_STOP, earlierTrouble, foldedTroubleTool, troubleKind, percentLeft, CONTINUE_AFTER_SWITCH, CONTINUE_AFTER_RESET, noteForResumedSession, carryOnNotice, checkBatteryConfig, crossEngineNotice, googleKeyUse, limitRowToReplace, planResetAt, recharges, adjustsSignedOut, passesOnAccount, selectionOnAccount, switchNotice, withoutAccount,
   type BatteryAccount, type BatteryRerun, type BatteryTurn,
 } from "./laterdog/account-battery.ts";
 import { carriesOn, carryOnAfterReset, type CarryOnInput, type CarryOnRows } from "./laterdog/carry-on.ts";
@@ -8592,7 +8592,8 @@ function noteAccountPick(keys: string[], from: ModelSelection, sent: unknown, to
 }
 
 function followAccountPick(threadId: string, after: ModelSelection, person?: { from: ModelSelection; sent: unknown; dogId?: string }): void {
-  accountBattery.pin(threadId, after.instanceId);
+  const signedIn = batteryAccounts().find((account) => account.instanceId === after.instanceId)?.signedIn;
+  if (!person || !adjustsSignedOut(person.from, after, person.sent, signedIn)) accountBattery.pin(threadId, after.instanceId);
   if (person) noteAccountPick(person.dogId ? [threadId, person.dogId] : [threadId], person.from, person.sent, after);
 }
 

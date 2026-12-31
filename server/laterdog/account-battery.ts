@@ -587,6 +587,10 @@ export function passesOnAccount(account: BatteryAccount | undefined, own: Batter
   return Boolean(account?.eligible && account.signedIn !== false && own && own.driverKind === account.driverKind && account.instanceId !== current);
 }
 
+export function adjustsSignedOut(from: ModelSelection, to: ModelSelection, sent: unknown, signedIn: boolean | undefined): boolean {
+  return signedIn === false && from.instanceId === to.instanceId && (sent as { accountByHand?: unknown } | undefined)?.accountByHand !== true;
+}
+
 export function selectionOnAccount(
   selection: ModelSelection,
   account: BatteryAccount,
@@ -1004,7 +1008,14 @@ export class AccountBattery {
     return login;
   }
 
+  private forgetTold(instanceId: string): void {
+    if (!this.state.toldSignedOut.includes(instanceId)) return;
+    this.state.toldSignedOut = this.state.toldSignedOut.filter((id) => id !== instanceId);
+    this.save();
+  }
+
   forget(instanceId: string): void {
+    this.forgetTold(instanceId);
     const rests = Object.keys(this.state.resting).filter((key) => restOwner(key) === instanceId);
     let changed = rests.length > 0;
     for (const key of rests) delete this.state.resting[key];
@@ -1179,6 +1190,7 @@ export class AccountBattery {
   }
 
   signedInAgain(instanceId: string, via = "unknown"): boolean {
+    this.forgetTold(instanceId);
     if (this.state.resting[instanceId]?.kind !== SETUP_STOP) return false;
     delete this.state.resting[instanceId];
     this.save();
@@ -1242,7 +1254,10 @@ export class AccountBattery {
     const find = (instanceId: string) => accounts.find((account) => account.instanceId === instanceId);
     const name = (instanceId: string) => find(instanceId)?.displayName || instanceId;
     const away = this.state.away[threadId];
-    const stillOut = this.state.toldSignedOut.filter((id) => find(id)?.signedIn === false);
+    const stillOut = this.state.toldSignedOut.filter((id) => {
+      const account = find(id);
+      return account !== undefined && account.signedIn !== true;
+    });
     if (stillOut.length !== this.state.toldSignedOut.length) {
       this.state.toldSignedOut = stillOut;
       this.save();
