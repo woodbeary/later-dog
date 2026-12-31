@@ -77,7 +77,7 @@ describe("the gate's verdict as a status on the commit", () => {
 
   it("reads a pull request as the train needs it", async () => {
     const { fetcher } = standIn();
-    expect(await gitHub({ token: "t", repository: "woodbeary/later-dog", fetcher }).pull(7)).toEqual({ number: 7, title: "t", state: "MERGED", baseRefName: "main", headRefName: "claude/x", headRefOid: head, isCrossRepository: false });
+    expect(await gitHub({ token: "t", repository: "woodbeary/later-dog", fetcher }).pull(7)).toEqual({ number: 7, title: "t", state: "MERGED", baseRefName: "main", headRefName: "claude/x", headRefOid: head, isCrossRepository: false, body: "" });
   });
 
   it("finds the credential in the environment first, then gh, and the repository in the clone url", () => {
