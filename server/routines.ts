@@ -28,6 +28,7 @@ import { readOwnedJson } from "./laterdog/owned-file.ts";
 import { ROUTINE_CHECK_NOT_HERE, ROUTINE_CHECK_STAYS, checkOutputBlock, cleanRoutineCheck, loadRoutineCheck, type RoutineCheck, type RoutineCheckResult } from "./laterdog/routine-check.ts";
 import type { DamagedData } from "../shared/damaged-data.ts";
 import { CUT_ROUTINE_ENDINGS, WAITING_ON_DOG, cutRunEnding } from "./laterdog/cut-routine.ts";
+import { isTurnAdmissionBlocked } from "./turn-dispatch-guard.ts";
 
 export {
   RoutineScheduleError,
@@ -1365,6 +1366,7 @@ export class RoutineManager {
           continue;
         }
         const threadId = resuming && run.threadId ? run.threadId : conversation;
+        const queuedThreadId = run.threadId;
         if (triggerSource === "schedule") scheduledStarts += 1;
         const checked = this.checkNews.get(run.id);
         if (run.check && checked === undefined && !resuming && this.startCheck(run, run.check.command, threadId)) continue;
@@ -1405,7 +1407,8 @@ export class RoutineManager {
             );
           }
         } catch (error) {
-          this.failStartedRun(run.id, error instanceof Error ? error.message : String(error));
+          if (isTurnAdmissionBlocked(error)) this.deferStartedRun(run.id, queuedThreadId, startedAt);
+          else this.failStartedRun(run.id, error instanceof Error ? error.message : String(error));
         }
       }
     } finally {
@@ -1515,6 +1518,17 @@ export class RoutineManager {
     if (!run) return;
     this.failRun(run, message);
     queueMicrotask(() => void this.tick());
+  }
+
+  private deferStartedRun(runId: string, threadId: string | undefined, at: number) {
+    const run = this.runs.find((r) => r.id === runId && r.status === "running");
+    if (!run) return;
+    run.status = "queued";
+    run.threadId = threadId;
+    run.startedAt = undefined;
+    run.deferredAt ??= at;
+    this.save();
+    this.emitRun(run);
   }
 
   private failStartedRun(runId: string, message: string) {
