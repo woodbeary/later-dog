@@ -1,5 +1,5 @@
 import { execFile, spawn } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -106,6 +106,8 @@ export function readVerdict(output) {
   });
   const model = events.find((event) => event.event === "init")?.init?.model;
   if (model !== AUDIT_MODEL) throw new Error(`agy ran ${model ?? "no model"}, not ${AUDIT_MODEL}`);
+  const used = events.find((event) => event.step_update?.step_type === "tool")?.step_update.tool_name;
+  if (used) throw new Error(`agy used a tool (${used}) while reading the change, so its verdict is not taken`);
   const result = events.findLast((event) => event.event === "result")?.result;
   if (result?.status !== "SUCCESS") throw new Error(`agy gave no verdict${result?.error ? `: ${result.error}` : ""}`);
   if (result.denied_actions?.length) throw new Error("agy tried to use a tool while reading the change, so its verdict is not taken");
@@ -130,12 +132,15 @@ export function runAuditor(prompt, { binary = process.env[AUDIT_BINARY_ENV] || "
     child.stderr.setEncoding("utf8").on("data", (chunk) => { err = (err + chunk).slice(-600); });
     child.stdin.on("error", () => {});
     child.once("error", (error) => reject(new Error(error.code === "ENOENT" ? `agy is not on this computer; install it and sign in, or set ${AUDIT_BINARY_ENV}` : `agy did not start: ${error.message}`)));
-    child.once("close", (code) => {
+    child.once("close", (code, signal) => {
+      const said = err.trim().split("\n").at(-1);
+      const ended = code === 0 ? "" : ` (agy ${signal ? `was stopped by ${signal}` : `exited ${code}`}${said ? `: ${said}` : ""})`;
       try {
-        resolve(readVerdict(out));
+        const findings = readVerdict(out);
+        if (ended) throw new Error("agy did not finish cleanly, so its verdict is not taken");
+        resolve(findings);
       } catch (error) {
-        const said = err.trim().split("\n").at(-1);
-        reject(new Error(`${error.message}${code ? ` (agy exited ${code}${said ? `: ${said}` : ""})` : ""}`));
+        reject(new Error(`${error.message}${ended}`));
       }
     });
     child.stdin.end(`${JSON.stringify({ event: "user", message: { role: "user", content: prompt } })}\n`);
@@ -159,11 +164,14 @@ export async function auditPull({ git, pr, main, run = runAuditor }) {
 
 export const showFinding = ({ file, line, quote, category, why }) => `${file}${line ? `:${line}` : ""} ${JSON.stringify(quote)} (${category}: ${why})`;
 
+export const inputsTag = ({ title, body }) => `[description ${createHash("sha256").update(`${title}\n${body}`).digest("hex").slice(0, 12)}]`;
+
 export async function auditNow({ github, git, main, pr, log, run }) {
   const findings = await auditPull({ git, pr, main, run });
-  const description = findings.length ? `${AUDIT_MODEL}: ${findings.length} unasked, first at ${findings[0].file}:${findings[0].line}` : `${AUDIT_MODEL}: nothing unasked`;
+  const tag = inputsTag(pr);
+  const said = findings.length ? `${AUDIT_MODEL}: ${findings.length} unasked, first at ${findings[0].file}:${findings[0].line}` : `${AUDIT_MODEL}: nothing unasked`;
   try {
-    await github.writeStatus(pr.headRefOid, { state: findings.length ? "failure" : "success", context: AUDIT_CONTEXT, description: description.slice(0, 140) });
+    await github.writeStatus(pr.headRefOid, { state: findings.length ? "failure" : "success", context: AUDIT_CONTEXT, description: `${said.slice(0, 139 - tag.length)} ${tag}` });
   } catch (error) {
     log(`${AUDIT_CONTEXT} status not written on ${pr.headRefOid.slice(0, 12)}: ${error.message}`);
   }
@@ -173,7 +181,8 @@ export async function auditNow({ github, git, main, pr, log, run }) {
 export async function judgeAudits({ github, git, main, pulls, log, run }) {
   const why = [];
   for (const pr of pulls) {
-    if (!judgeStatus(await github.auditStatus(pr.headRefOid), pr.headRefOid, AUDIT_CONTEXT)) continue;
+    const status = await github.auditStatus(pr.headRefOid);
+    if (!judgeStatus(status, pr.headRefOid, AUDIT_CONTEXT) && status.description?.endsWith(inputsTag(pr))) continue;
     log(`#${pr.number}: ${AUDIT_MODEL} is auditing for unasked changes`);
     try {
       const findings = await auditNow({ github, git, main, pr, log, run });

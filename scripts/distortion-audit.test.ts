@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { AUDIT_MODEL, askedFor, auditPrompt, auditPull, judgeAudits, numberDiff, readVerdict, runAuditor } from "./distortion-audit.mjs";
+import { AUDIT_MODEL, askedFor, auditPrompt, auditPull, inputsTag, judgeAudits, numberDiff, readVerdict, runAuditor } from "./distortion-audit.mjs";
 import { gitIn } from "./train.mjs";
 
 const folders: string[] = [];
@@ -76,6 +76,8 @@ describe("the distortion audit", () => {
     expect(() => readVerdict(events({ denied_actions: [{ action: "command" }] }))).toThrow("tool");
     expect(() => readVerdict(events({ structured_output: undefined }))).toThrow("asked form");
     expect(() => readVerdict("")).toThrow("no model");
+    const searched = JSON.stringify({ event: "step_update", step_update: { step_type: "tool", tool_name: "search_web", state: "DONE" } });
+    expect(() => readVerdict(`${events()}\n${searched}`)).toThrow("used a tool (search_web)");
   });
 
   it.skipIf(process.platform === "win32")("runs agy locked down, without the caller's keys, and says when it is missing", async () => {
@@ -97,6 +99,10 @@ process.stdin.on("data", (chunk) => { input += chunk; }).on("end", () => {
     expect(call.env).not.toContain("GH_TOKEN");
     expect(call.env).not.toContain("SOME_API_KEY");
     expect(JSON.parse(call.input).message.content).toBe("read this");
+    writeFileSync(binary, `#!/usr/bin/env node
+process.stdin.resume().on("end", () => process.stdout.write(${JSON.stringify(events())}, () => process.exit(3)));
+`);
+    await expect(runAuditor("x", { binary, env: { PATH: process.env.PATH } })).rejects.toThrow("did not finish cleanly");
     await expect(runAuditor("x", { binary: join(dir, "absent") })).rejects.toThrow("agy is not on this computer");
     expect(existsSync(join(dir, "absent"))).toBe(false);
   });
@@ -111,7 +117,9 @@ process.stdin.on("data", (chunk) => { input += chunk; }).on("end", () => {
     const [waiting] = await judge(null, async () => { throw new Error("agy is not on this computer"); });
     expect(waiting).toContain("#7 waits for the distortion audit: agy is not on this computer");
     expect(await judge(null, async () => [])).toEqual([]);
-    expect(await judge({ state: "success" }, async () => { throw new Error("must not run"); })).toEqual([]);
+    expect(await judge({ state: "success", description: `ok ${inputsTag(pr)}` }, async () => { throw new Error("must not run"); })).toEqual([]);
     expect(written.map((status) => status.state)).toEqual(["failure", "success"]);
+    const [edited] = await judge({ state: "success", description: `ok ${inputsTag({ ...pr, body: "## Asked\nSomething else." })}` }, async () => [finding]);
+    expect(edited).toContain("fails the distortion audit");
   });
 });
