@@ -493,15 +493,21 @@ describe("an identical command after a lost answer", () => {
   const held = { content: [{ type: "text", text: UNANSWERED_MAC_COMMAND_TEXT }], isError: true };
   const done = { content: [{ type: "text", text: JSON.stringify({ command_id: "c1", running: false, exitCode: 0, output: "" }) }] };
   let folder: string;
+  const journals: ReturnType<typeof openUnansweredCommands>[] = [];
   beforeAll(() => { folder = mkdtempSync(join(tmpdir(), "laterdog-mac-unanswered-")); });
-  afterAll(() => rmSync(folder, { recursive: true, force: true }));
+  afterAll(async () => {
+    await Promise.all(journals.map((journal) => journal.settled()));
+    rmSync(folder, { recursive: true, force: true });
+  });
 
   const lent = () => {
     const broker = new SharedComputers(() => true);
     const mac = registration({ terminal: true });
     const connect = (grant: typeof mac = mac) => broker.register(grant, alice, secret, undefined, true);
     connect();
-    const commands = openUnansweredCommands(join(folder, `${randomUUID()}.json`)).for("dog");
+    const journal = openUnansweredCommands(join(folder, `${randomUUID()}.json`));
+    journals.push(journal);
+    const commands = journal.for("dog");
     const turn = { active: true, wanted: true };
     const run = (operation: SharedComputerOperation = command) =>
       onceOnMac(commands, mac.id, operation, () => turn.wanted, (handOver) => handOver(() => broker.request(operation, alice.person, () => turn.active)));
