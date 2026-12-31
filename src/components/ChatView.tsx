@@ -796,7 +796,7 @@ const MessagesList = memo(function MessagesList({
         const newDay = !prev || localDay(prev.at) !== localDay(first.at);
         if (item.kind === "quiet") {
           return (
-            <div key={item.id} className="contents" data-mid={item.id}>
+            <div key={item.id} className="contents" data-mid={item.id} data-members={item.messages.map((message) => message.id).join(" ")}>
               {newDay && <DaySeparator at={first.at} today={today} />}
               {unreadDivider(item.messages)}
               <QuietRunLine count={item.members.length} open={runs.isOpen(item.messages)} onToggle={() => runs.toggle(item.messages)} />
