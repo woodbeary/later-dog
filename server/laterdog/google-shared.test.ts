@@ -14,7 +14,7 @@ const SHARED_SECRET = "accounts-worker-only-shared-secret";
 const OWN = { clientId: "999-own.apps.googleusercontent.com", clientSecret: "own-client-secret-fixture" };
 const HOME_TOKEN = "home-google-route-token-fixture";
 const GOOGLE_URL = "http://google.internal";
-const EMAIL = "lopez731@gmail.com";
+const EMAIL = "owner@example.com";
 const TODAYS_ANSWER = `${GOOGLE_NEEDS_CLIENT} Redirect address: https://${MACHINE}-home.later.dog/google-oauth/callback`;
 const b64 = (text: string) => Buffer.from(text, "utf8").toString("base64url");
 

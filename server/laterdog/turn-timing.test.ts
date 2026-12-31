@@ -73,9 +73,9 @@ describe("reply timing", () => {
     clock.at = 9_000;
     timing.shown("t1");
     timing.event(event({ type: "thread.token-usage.updated", input: 50_000, output: 80, cachedInput: 47_000, cachedWrite: 1_200, contextTokens: 26_000 }));
-    timing.event(event({ type: "turn.completed", ok: true, providerInstanceId: "claude-adam" }));
+    timing.event(event({ type: "turn.completed", ok: true, providerInstanceId: "claude-abel" }));
     expect(notes).toEqual([["timing.reply", { threadId: "t1", botId: "heloc", fields: {
-      engine: "claudeAgent", model: "claude-opus-5", effort: "medium", warm: false, account: "claude-adam",
+      engine: "claudeAgent", model: "claude-opus-5", effort: "medium", warm: false, account: "claude-abel",
       tools: 1, toolsBeforeText: 0, holdsBeforeText: 0, holdWhy: null, restart: null,
       started: 0.2, promptSent: 0.4, engineReady: 2.1, modelAnswered: 3, firstThinking: 3, firstWords: 5.2, firstShown: 6, done: 9, ok: true,
       promptTokens: 24_600, inputTokens: 50_000, cacheRead: 47_000, cacheWrite: 1_200,

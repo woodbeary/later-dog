@@ -23,8 +23,8 @@ const claude = (instanceId: string, extra: Partial<BatteryAccount> = {}): Batter
   instanceId, driverKind: "claudeAgent", displayName: instanceId, enabled: true, eligible: true, signedIn: true,
   models: [FABLE, OPUS], defaultModel: FABLE, ...extra,
 });
-const ACCOUNTS = [claude("daniel"), claude("anthony")];
-const CONFIG: AccountBatteryConfig = { enabled: true, auto: true, order: { claudeAgent: ["daniel", "anthony"] } };
+const ACCOUNTS = [claude("daniel"), claude("avery")];
+const CONFIG: AccountBatteryConfig = { enabled: true, auto: true, order: { claudeAgent: ["daniel", "avery"] } };
 
 const window = (usedPercent: number, resetsAt: string) => ({ available: true, usedPercent, remainingPercent: 100 - usedPercent, resetsAt });
 const fableWeek = (usedPercent: number, resetsAt = WEEK_RESET) => ({ name: "Fable", windows: [{ label: "Weekly", usedPercent, remainingPercent: 100 - usedPercent, resetsAt }] });
@@ -51,10 +51,10 @@ beforeEach(() => clearPlanUsageCache());
 
 describe("one model's own limit", () => {
   it("stops only that model on the account, so other models and other dogs keep using it", () => {
-    const { battery } = home({ daniel: reading("daniel", 0, 69), anthony: reading("anthony", 10, 40) });
+    const { battery } = home({ daniel: reading("daniel", 0, 69), avery: reading("avery", 10, 40) });
     battery.markExhausted("daniel", { resetsAt: MONDAY_NINE, kind: "seven_day_overage_included" }, FABLE);
     expect(battery.route(on("daniel", OPUS), ACCOUNTS, "opus-dog")).toEqual(on("daniel", OPUS));
-    expect(battery.route(on("daniel", FABLE), ACCOUNTS, "fable-dog")).toEqual(on("anthony", FABLE));
+    expect(battery.route(on("daniel", FABLE), ACCOUNTS, "fable-dog")).toEqual(on("avery", FABLE));
     expect(battery.status(ACCOUNTS).resting).toEqual({});
     expect(battery.restingUntil("daniel", ACCOUNTS, OPUS)).toBeUndefined();
     expect(battery.restingUntil("daniel", ACCOUNTS, `${FABLE}[1m]`)).toBe(MONDAY_NINE);
@@ -62,18 +62,18 @@ describe("one model's own limit", () => {
   });
 
   it("tells the apps which model waits in modelResting, apart from the whole-account rests in resting", () => {
-    const { battery } = home({ daniel: reading("daniel", 0, 69), anthony: reading("anthony", 10, 100) });
+    const { battery } = home({ daniel: reading("daniel", 0, 69), avery: reading("avery", 10, 100) });
     battery.markExhausted("daniel", { resetsAt: MONDAY_NINE, kind: "seven_day_overage_included" }, FABLE);
     const status = battery.status(ACCOUNTS);
-    expect(status.resting).toEqual({ anthony: expect.objectContaining({ until: WEEK_RESET, kind: "weekly" }) });
+    expect(status.resting).toEqual({ avery: expect.objectContaining({ until: WEEK_RESET, kind: "weekly" }) });
     expect(status.modelResting).toEqual({ daniel: [{ model: "Fable", label: "Fable weekly limit", until: MONDAY_NINE, since: at(0), kind: "seven_day_overage_included" }] });
-    expect(JSON.parse(JSON.stringify(home({ daniel: reading("daniel", 0, 69), anthony: reading("anthony", 10, 40) }).battery.status(ACCOUNTS))).modelResting).toEqual({});
+    expect(JSON.parse(JSON.stringify(home({ daniel: reading("daniel", 0, 69), avery: reading("avery", 10, 40) }).battery.status(ACCOUNTS))).modelResting).toEqual({});
   });
 
   it("names a model that needs usage credits as that model's own limit, so other models keep the account", () => {
-    const { battery } = home({ daniel: reading("daniel", 0, 69), anthony: reading("anthony", 10, 40) });
+    const { battery } = home({ daniel: reading("daniel", 0, 69), avery: reading("avery", 10, 40) });
     battery.markExhausted("daniel", { resetsAt: MONDAY_NINE, kind: "model_credits" }, OPUS);
-    expect(battery.route(on("daniel", OPUS), ACCOUNTS, "opus-dog").instanceId).toBe("anthony");
+    expect(battery.route(on("daniel", OPUS), ACCOUNTS, "opus-dog").instanceId).toBe("avery");
     expect(battery.route(on("daniel", FABLE), ACCOUNTS, "fable-dog").instanceId).toBe("daniel");
     expect(battery.status(ACCOUNTS).modelResting.daniel).toEqual([{ model: "Opus", label: "Opus limit", until: MONDAY_NINE, since: at(0), kind: "model_credits" }]);
   });
@@ -81,8 +81,8 @@ describe("one model's own limit", () => {
   it("names the model that ran when the engine reports the shared per-model allowance", () => {
     const { battery } = home({});
     expect(battery.markExhausted("daniel", { resetsAt: MONDAY_NINE, kind: "seven_day_overage_included" }, OPUS).model).toBe("Opus");
-    expect(battery.markExhausted("anthony", { kind: "fable" }, OPUS).model).toBe("Fable");
-    expect(battery.markExhausted("anthony", { resetsAt: at(HOUR), kind: "session" }, FABLE).model).toBeUndefined();
+    expect(battery.markExhausted("avery", { kind: "fable" }, OPUS).model).toBe("Fable");
+    expect(battery.markExhausted("avery", { resetsAt: at(HOUR), kind: "session" }, FABLE).model).toBeUndefined();
   });
 
   it("keeps both when two models on one account each hit their own limit, and only a turn on that model ends its rest", () => {
@@ -118,8 +118,8 @@ describe("one model's own limit", () => {
       ],
     });
     expect(parsed.models).toEqual([fableWeek(100)]);
-    const { battery } = home({ daniel: reading("daniel", 0, 69, { models: parsed.models }), anthony: reading("anthony", 10, 40) });
-    expect(battery.route(on("daniel", FABLE), ACCOUNTS, "fable-dog").instanceId).toBe("anthony");
+    const { battery } = home({ daniel: reading("daniel", 0, 69, { models: parsed.models }), avery: reading("avery", 10, 40) });
+    expect(battery.route(on("daniel", FABLE), ACCOUNTS, "fable-dog").instanceId).toBe("avery");
     expect(battery.route(on("daniel", OPUS), ACCOUNTS, "opus-dog").instanceId).toBe("daniel");
     expect(battery.status(ACCOUNTS).resting).toEqual({});
     expect(battery.limitsOf(claude("daniel"), ACCOUNTS)).toEqual([{ until: WEEK_RESET, kind: "weekly", model: "Fable", since: at(0) }]);
@@ -129,36 +129,36 @@ describe("one model's own limit", () => {
     const file = join(scratch(), "account-battery.json");
     writeFileSync(file, JSON.stringify({ version: 1, resting: {
       daniel: { until: MONDAY_NINE, kind: "seven_day_overage_included", since: at(0) },
-      anthony: { until: at(3 * HOUR), kind: "opus", since: at(0) },
+      avery: { until: at(3 * HOUR), kind: "opus", since: at(0) },
     } }));
     const { battery } = home({}, { file });
     expect(battery.status(ACCOUNTS).resting).toEqual({});
     expect(battery.restOf(claude("daniel"), ACCOUNTS, OPUS)).toBeUndefined();
     expect(battery.restOf(claude("daniel"), ACCOUNTS, FABLE)).toMatchObject({ until: MONDAY_NINE, model: "Fable" });
-    expect(battery.restOf(claude("anthony"), ACCOUNTS, OPUS)).toMatchObject({ until: at(3 * HOUR), model: "Opus" });
+    expect(battery.restOf(claude("avery"), ACCOUNTS, OPUS)).toMatchObject({ until: at(3 * HOUR), model: "Opus" });
   });
 
   it("says the model in the switch notice", () => {
     const rest: Rest = { until: MONDAY_NINE, kind: "seven_day_overage_included", model: "Fable", since: at(0) };
-    expect(switchNotice({ to: "anthony", from: "daniel", rest, now: NOW, timeZone: "America/Los_Angeles" }))
-      .toBe("Switched to anthony — daniel hit its Fable limit, resets Nov 16 at 9:00 AM.");
+    expect(switchNotice({ to: "avery", from: "daniel", rest, now: NOW, timeZone: "America/Los_Angeles" }))
+      .toBe("Switched to avery — daniel hit its Fable limit, resets Nov 16 at 9:00 AM.");
   });
 });
 
 describe("a rest never outlives the limit it is based on", () => {
   it("ends when a fresh reading shows room in the model's own window, and holds while the reading still agrees", () => {
-    const { battery, readings, advance } = home({ daniel: reading("daniel", 0, 69, { models: [fableWeek(100)] }), anthony: reading("anthony", 10, 40) });
+    const { battery, readings, advance } = home({ daniel: reading("daniel", 0, 69, { models: [fableWeek(100)] }), avery: reading("avery", 10, 40) });
     battery.markExhausted("daniel", { resetsAt: MONDAY_NINE, kind: "fable" }, FABLE);
     advance(MINUTE);
     readings.daniel = reading("daniel", 0, 70, { models: [fableWeek(100)] });
-    expect(battery.route(on("daniel", FABLE), ACCOUNTS, "fable-dog").instanceId).toBe("anthony");
+    expect(battery.route(on("daniel", FABLE), ACCOUNTS, "fable-dog").instanceId).toBe("avery");
     readings.daniel = reading("daniel", 0, 70, { models: [fableWeek(12, "2026-11-23T16:59:30.000Z")] });
     expect(battery.route(on("daniel", FABLE), ACCOUNTS, "fable-dog").instanceId).toBe("daniel");
     expect(battery.limitsOf(claude("daniel"), ACCOUNTS)).toEqual([]);
   });
 
   it.each([["a usage", "usage"], ["an unnamed", undefined]])("keeps %s limit with a reset the engine reported until that reset, however often a changed reading shows room", (_label, kind) => {
-    const { battery, readings, advance } = home({ daniel: reading("daniel", 10, 60), anthony: reading("anthony", 10, 40) });
+    const { battery, readings, advance } = home({ daniel: reading("daniel", 10, 60), avery: reading("avery", 10, 40) });
     const quota = kind ? { resetsAt: MONDAY_NINE, kind } : { resetsAt: MONDAY_NINE };
     battery.markExhausted("daniel", quota, OPUS);
     let sentBack = 0;
@@ -175,9 +175,9 @@ describe("a rest never outlives the limit it is based on", () => {
   });
 
   it("ends a limit later.dog had to estimate once a fresh reading shows room", () => {
-    const { battery, readings, advance } = home({ daniel: reading("daniel", 10, 60), anthony: reading("anthony", 10, 40) });
+    const { battery, readings, advance } = home({ daniel: reading("daniel", 10, 60), avery: reading("avery", 10, 40) });
     battery.markExhausted("daniel", {}, OPUS);
-    expect(battery.route(on("daniel", OPUS), ACCOUNTS, "dog").instanceId).toBe("anthony");
+    expect(battery.route(on("daniel", OPUS), ACCOUNTS, "dog").instanceId).toBe("avery");
     advance(MINUTE);
     readings.daniel = reading("daniel", 11, 60);
     expect(battery.route(on("daniel", OPUS), ACCOUNTS, "dog").instanceId).toBe("daniel");
@@ -185,7 +185,7 @@ describe("a rest never outlives the limit it is based on", () => {
 
   it("ends no later than the reset the reading gives for that window, and ignores a reading of a window that ended before the limit", () => {
     const earlier = "2026-11-15T17:00:00.000Z";
-    const { battery, readings, advance } = home({ daniel: reading("daniel", 0, 100, { weekly: window(100, earlier) }), anthony: reading("anthony", 10, 40) }, { readAt: () => NOW - MINUTE });
+    const { battery, readings, advance } = home({ daniel: reading("daniel", 0, 100, { weekly: window(100, earlier) }), avery: reading("avery", 10, 40) }, { readAt: () => NOW - MINUTE });
     battery.markExhausted("daniel", { resetsAt: MONDAY_NINE, kind: "weekly" });
     expect(battery.restOf(claude("daniel"), ACCOUNTS)?.until).toBe(earlier);
     advance(Date.parse(earlier) - NOW + MINUTE);
@@ -195,8 +195,8 @@ describe("a rest never outlives the limit it is based on", () => {
   });
 
   it("still rests the whole account for a real 5-hour or weekly limit until it resets", () => {
-    const { battery, advance } = home({ daniel: reading("daniel", 100, 40), anthony: reading("anthony", 10, 100) });
-    expect(battery.status(ACCOUNTS).resting).toMatchObject({ daniel: { until: SESSION_RESET, kind: "session" }, anthony: { until: WEEK_RESET, kind: "weekly" } });
+    const { battery, advance } = home({ daniel: reading("daniel", 100, 40), avery: reading("avery", 10, 100) });
+    expect(battery.status(ACCOUNTS).resting).toMatchObject({ daniel: { until: SESSION_RESET, kind: "session" }, avery: { until: WEEK_RESET, kind: "weekly" } });
     battery.markExhausted("daniel", { resetsAt: SESSION_RESET, kind: "session" }, OPUS);
     expect(battery.route(on("daniel", OPUS), ACCOUNTS, "dog")).toEqual(on("daniel", OPUS));
     expect(battery.decide(on("daniel", FABLE), ACCOUNTS, "dog")).toMatchObject({ kind: "waiting", until: SESSION_RESET });
@@ -207,7 +207,7 @@ describe("a rest never outlives the limit it is based on", () => {
 
 describe("the plan usage report", () => {
   const CODEX: BatteryAccount = { instanceId: "chatgpt", driverKind: "codex", displayName: "ChatGPT plan", enabled: true, eligible: true, signedIn: true, models: ["gpt-6.1-sol"] };
-  const everyone = [claude("jacob"), claude("adam"), claude("daniel"), claude("beth"), claude("cara"), claude("anthony"), CODEX];
+  const everyone = [claude("jacob"), claude("abel"), claude("daniel"), claude("beth"), claude("cara"), claude("avery"), CODEX];
   const codexRow = (credits?: PlanProviderRow["credits"]): PlanProviderRow => ({
     id: "chatgpt", name: "ChatGPT plan", driver: "codex", plan: "plus", ok: true, error: null,
     fiveHour: window(0, SESSION_RESET), weekly: window(100, "2026-11-18T03:00:00.000Z"), extra: [], models: [], ...(credits ? { credits } : {}),
@@ -216,11 +216,11 @@ describe("the plan usage report", () => {
   function report(chatgpt: PlanProviderRow) {
     const rows: Record<string, PlanProviderRow> = {
       jacob: reading("jacob", 0, 100, { weekly: window(100, "2026-11-14T22:00:00.000Z") }),
-      adam: reading("adam", 100, 41),
+      abel: reading("abel", 100, 41),
       daniel: reading("daniel", 0, 69, { models: [fableWeek(100)] }),
       beth: reading("beth", 40, 40),
       cara: { ...reading("cara", 0, 0), ok: false, error: "Sign in again in Claude" },
-      anthony: reading("anthony", 12, 40),
+      avery: reading("avery", 12, 40),
       chatgpt,
     };
     const battery = new AccountBattery({ config: () => ({ enabled: true, order: {} }), now: () => NOW, usage: (id) => rows[id], usageAt: () => NOW - MINUTE });
@@ -237,11 +237,11 @@ describe("the plan usage report", () => {
   it("says which limit is hit and until when, for each case", () => {
     expect(report(codexRow())).toEqual({
       jacob: { restingUntil: "2026-11-14T22:00:00.000Z", limitsHit: [{ limit: "week", label: "Weekly limit", until: "2026-11-14T22:00:00.000Z" }] },
-      adam: { restingUntil: SESSION_RESET, limitsHit: [{ limit: "session", label: "5-hour limit", until: SESSION_RESET }] },
+      abel: { restingUntil: SESSION_RESET, limitsHit: [{ limit: "session", label: "5-hour limit", until: SESSION_RESET }] },
       daniel: { restingUntil: undefined, limitsHit: [{ limit: "model", model: "Fable", label: "Fable weekly limit", until: WEEK_RESET }] },
       beth: { restingUntil: at(5 * HOUR), limitsHit: [{ limit: "other", label: "Usage limit", until: at(5 * HOUR), estimated: true }] },
       cara: { restingUntil: at(30 * MINUTE), limitsHit: [{ limit: "signIn", label: "Sign-in needed", until: at(30 * MINUTE) }] },
-      anthony: { restingUntil: undefined, limitsHit: [] },
+      avery: { restingUntil: undefined, limitsHit: [] },
       chatgpt: { restingUntil: "2026-11-18T03:00:00.000Z", limitsHit: [{ limit: "week", label: "Weekly limit", until: "2026-11-18T03:00:00.000Z" }] },
     });
   });

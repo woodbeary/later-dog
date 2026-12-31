@@ -42,7 +42,7 @@ export function carryOnAfterReset(input: CarryOnInput & {
   if (!kept || battery.restOf(kept.to, accounts, selectionOnAccount(selection, kept.to, accounts, battery.preferredFor(input.threadId)).model)) return "skipped";
   if (input.full) return "full";
   const turn = battery.takeTurn(input.threadId, input.generation)!;
-  battery.arrive(input.threadId, selection, kept.to.instanceId, accounts);
+  battery.arrive(input.threadId, selection, kept.to.instanceId, accounts, false);
   const name = kept.to.displayName || kept.to.instanceId;
   input.write({ name: `recovery: ${carryOnNotice(name)}`, ok: true, carry: { from: turn.instanceId, to: kept.to.instanceId } }, (limitRowToReplace(path, turn.requestMessageId) ?? path.findLast((message) => message.tool?.quota))?.id);
   const toolRan = path.slice(kept.at + 1).some((message) => message.kind === "activity" && Boolean(message.tool?.itemId));

@@ -35,7 +35,7 @@ describe("a chat whose chosen account needs the person", () => {
     expect(line(waiting("limit"))).toBeUndefined();
     expect(line(waiting("signedOut"), false)).toBeUndefined();
     expect(line({ kind: "chosen", run })).toBeUndefined();
-    expect(line({ kind: "covering", run: { ...run, instanceId: "adam" }, chosen: "daniel", blocked: "signedOut" })).toBeUndefined();
+    expect(line({ kind: "covering", run: { ...run, instanceId: "abel" }, chosen: "daniel", blocked: "signedOut" })).toBeUndefined();
   });
 
   it("waits on the person only for a waiting decision that is not a limit", () => {
@@ -47,6 +47,6 @@ describe("a chat whose chosen account needs the person", () => {
 describe("a new message to a switched-off account", () => {
   it("waits only when the chosen account is off and nothing covers", () => {
     expect(["limit", "signIn", "signedOut", "off"].map((blocked) => switchedOff(waiting(blocked as "limit")))).toEqual([false, false, false, true]);
-    expect(switchedOff({ kind: "covering", run: { ...run, instanceId: "adam" }, chosen: "daniel", blocked: "off" })).toBe(false);
+    expect(switchedOff({ kind: "covering", run: { ...run, instanceId: "abel" }, chosen: "daniel", blocked: "off" })).toBe(false);
   });
 });

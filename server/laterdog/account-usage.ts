@@ -157,7 +157,8 @@ export function dogAccountsText(dogs: readonly DogAccountInput[], report: Accoun
   const rows = dogs.map((dog) => {
     const runs = dog.runsOn && dog.runsOn !== dog.account ? `, running on ${label(dog.runsOn)} for now` : "";
     const marks = [dog.main ? "main dog" : "", dog.pinned ? "pinned" : "", dog.busy ? "working" : ""].filter(Boolean).join(", ");
-    return `- ${dog.name} [id: ${dog.id}${marks ? `, ${marks}` : ""}]: ${label(dog.account)}${runs}`;
+    const gone = runs && byId.get(dog.account)?.status === "signed out";
+    return `- ${dog.name} [id: ${dog.id}${marks ? `, ${marks}` : ""}]: ${gone ? label(dog.runsOn!) : `${label(dog.account)}${runs}`}`;
   });
   return `Accounts:\n${accounts.join("\n")}\n\nDogs:\n${rows.join("\n")}\n\nTo put dogs on an account, call dog_accounts with dogs and account. Assigned dogs are pinned: they and the helpers they start stay on that account and move only when it runs out.`;
 }

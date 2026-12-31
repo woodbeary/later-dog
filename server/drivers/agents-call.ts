@@ -532,7 +532,7 @@ export async function callTool(name: string, args: Json, context: ToolCallContex
     return { text: r.text };
   }
   if (name === "switch_account") {
-    if (typeof args.account !== "string" || !args.account.trim()) return { text: "switch_account needs account: the account's name, e.g. daniel.", isError: true };
+    if (typeof args.account !== "string" || !args.account.trim()) return { text: "switch_account needs account: the account's name, e.g. Work.", isError: true };
     const r = await api("/api/internal/switch-account", { method: "POST", body: JSON.stringify({ account: args.account }) });
     return typeof r.text === "string" ? { text: r.text } : { text: String(r.error ?? JSON.stringify(r)), isError: true };
   }

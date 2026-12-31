@@ -902,7 +902,7 @@ import { botNames, dogActivityWords, teammateDoneLabel, teammateResultLabel } fr
 import { dropContinuation } from "./laterdog/dropped-continuation.ts";
 import { ENDED_REQUEST, endedRequestIds } from "./laterdog/request-fences.ts";
 import { sinceLastAsk, stoppedNotice } from "./laterdog/stopped-notice.ts";
-import { createdDogModel } from "./laterdog/created-dog-model.ts";
+import { createdDogModel, makerSelection } from "./laterdog/created-dog-model.ts";
 import { INCLUDED_AI_INSTANCE, INCLUDED_AI_INSTANCES } from "./laterdog/included-ai.ts";
 import { MERGED_FREE_INSTANCES, freeAccountConfigPatch, onFreeAccount } from "./laterdog/free-account.ts";
 import { createPhonePush } from "./laterdog/phone-push.ts";
@@ -939,7 +939,7 @@ import { forgetAccountFolder } from "./laterdog/account-folder.ts";
 import { newChatGptAccount } from "./laterdog/chatgpt-accounts.ts";
 import { createGeminiKeyAccountSchema, newAntigravityAccount, newGeminiKeyAccount } from "./laterdog/google-accounts.ts";
 import {
-  AccountBattery, BATTERY_DRIVERS, SETUP_STOP, earlierTrouble, foldedTroubleTool, troubleKind, percentLeft, CONTINUE_AFTER_SWITCH, CONTINUE_AFTER_RESET, noteForResumedSession, carryOnNotice, checkBatteryConfig, crossEngineNotice, googleKeyUse, limitRowToReplace, planResetAt, recharges, selectionOnAccount, switchNotice, withoutAccount,
+  AccountBattery, BATTERY_DRIVERS, SETUP_STOP, earlierTrouble, foldedTroubleTool, troubleKind, percentLeft, CONTINUE_AFTER_SWITCH, CONTINUE_AFTER_RESET, noteForResumedSession, carryOnNotice, checkBatteryConfig, crossEngineNotice, googleKeyUse, limitRowToReplace, planResetAt, recharges, adjustsSignedOut, passesOnAccount, selectionOnAccount, switchNotice, withoutAccount,
   type BatteryAccount, type BatteryRerun, type BatteryTurn,
 } from "./laterdog/account-battery.ts";
 import { carriesOn, carryOnAfterReset, type CarryOnInput, type CarryOnRows } from "./laterdog/carry-on.ts";
@@ -5999,9 +5999,12 @@ function morningFacts(): MorningFacts {
     const last = runs.filter((run) => run.routineId === routine.id).sort((a, b) => (b.finishedAt ?? b.createdAt) - (a.finishedAt ?? a.createdAt))[0];
     return last ? [{ routineId: routine.id, name: routine.name, status: last.status }] : [];
   });
-  const used = new Set(dogs.map((bot) => bot.modelSelection.instanceId));
+  const chats = dogs.map((bot) => store.projectBotForTask(bot.id, bot.threadId) ?? bot);
+  const used = new Set(chats.map((chat) => chat.modelSelection.instanceId));
+  const accounts = batteryAccounts();
+  const covered = (instanceId: string) => chats.every((chat) => chat.modelSelection.instanceId !== instanceId || accountBattery.decide(chat.modelSelection, accounts, chat.threadId).kind === "covering");
   const signedOut = registry.instances().filter((instance) => {
-    if (!instance.enabled || !used.has(instance.instanceId)) return false;
+    if (!instance.enabled || !used.has(instance.instanceId) || covered(instance.instanceId)) return false;
     const snapshot = registry.lastSnapshot(instance.instanceId);
     return accountKeeper.signedOut(instance.instanceId) || claudeSignInRefresh.signedOut(instance.instanceId) ||
       (snapshot?.state === "available" && snapshot.authenticated === false && !snapshot.checkFailed);
@@ -8589,7 +8592,8 @@ function noteAccountPick(keys: string[], from: ModelSelection, sent: unknown, to
 }
 
 function followAccountPick(threadId: string, after: ModelSelection, person?: { from: ModelSelection; sent: unknown; dogId?: string }): void {
-  accountBattery.pin(threadId, after.instanceId);
+  const signedIn = batteryAccounts().find((account) => account.instanceId === after.instanceId)?.signedIn;
+  if (!person || !adjustsSignedOut(person.from, after, person.sent, signedIn)) accountBattery.pin(threadId, after.instanceId);
   if (person) noteAccountPick(person.dogId ? [threadId, person.dogId] : [threadId], person.from, person.sent, after);
 }
 
@@ -15660,7 +15664,7 @@ function onCreatorsAccount(selection: ModelSelection, creator: BotRecord, thread
   const on = parent.modelSelection.instanceId;
   const account = accounts.find((candidate) => candidate.instanceId === on);
   const own = accounts.find((candidate) => candidate.instanceId === selection.instanceId);
-  if (!account?.eligible || !own || own.driverKind !== account.driverKind || on === selection.instanceId) return selection;
+  if (!account || !passesOnAccount(account, own, selection.instanceId)) return selection;
   return selectionOnAccount(selection, account, accounts, undefined);
 }
 
@@ -17718,9 +17722,12 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise
         let selection: ModelSelection;
         if (body.modelSelection === undefined) {
           const chat = store.projectBotForTask(creator.id, fromThreadId) ?? creator;
-          const engine = registry.get(chat.modelSelection.instanceId);
-          const helperTier = createdDogModel({ selection: chat.modelSelection, driverKind: engine?.driverKind, helperModel: chat.helperModel ?? creator.helperModel,
-            offered: engine?.models.options ?? [] });
+          const accounts = batteryAccounts();
+          const maker = makerSelection(chat.modelSelection, (id) => accounts.find((account) => account.instanceId === id)?.signedIn === false,
+            () => accountBattery.decide(chat.modelSelection, accounts, fromThreadId).run);
+          const engine = maker ? registry.get(maker.instanceId) : undefined;
+          const helperTier = maker ? createdDogModel({ selection: maker, driverKind: engine?.driverKind, helperModel: chat.helperModel ?? creator.helperModel,
+            offered: engine?.models.options ?? [] }) : null;
           selection = helperTier && (!hostedModels || hostedModels.allows(helperTier)) ? helperTier : onCreatorsAccount(await defaultSelection(), creator, fromThreadId);
         } else {
           const checked = checkedModelSelection(body.modelSelection, undefined, true);

@@ -31,11 +31,11 @@ const everything = { since: 0, limit: 100 };
 describe("the diagnostics journal", () => {
   it("keeps entries as one JSON line each in a file for their month and reads them back newest first", async () => {
     const dir = dataDir();
-    await recordDiagnostic(dir, { at: "2026-12-07T10:00:00.000Z", source: "home", kind: "account.benched", botId: "heloc", fields: { account: "adam", cause: "token-revoked" } });
+    await recordDiagnostic(dir, { at: "2026-12-07T10:00:00.000Z", source: "home", kind: "account.benched", botId: "heloc", fields: { account: "abel", cause: "token-revoked" } });
     await recordDiagnostic(dir, { at: "2026-12-07T10:05:00.000Z", source: "phone", kind: "chat.send-drift", threadId: "t1", events: [{ t: 0, e: "send" }, { t: 16, e: "glide", f: { room: 485 } }] });
     expect(readdirSync(join(dir, DIAGNOSTICS_DIR))).toEqual(["2026-12.ndjson"]);
     const lines = readFileSync(join(dir, DIAGNOSTICS_DIR, "2026-12.ndjson"), "utf8").trim().split("\n");
-    expect(JSON.parse(lines[0]!)).toEqual({ at: "2026-12-07T10:00:00.000Z", source: "home", kind: "account.benched", botId: "heloc", fields: { account: "adam", cause: "token-revoked" } });
+    expect(JSON.parse(lines[0]!)).toEqual({ at: "2026-12-07T10:00:00.000Z", source: "home", kind: "account.benched", botId: "heloc", fields: { account: "abel", cause: "token-revoked" } });
     const read = await readDiagnostics(dir, everything);
     expect(read.map((entry) => entry.kind)).toEqual(["chat.send-drift", "account.benched"]);
     expect(read[0]!.events).toHaveLength(2);
@@ -70,10 +70,10 @@ describe("the diagnostics journal", () => {
 
   it("masks secrets before anything is written", async () => {
     const dir = dataDir();
-    await recordDiagnostic(dir, { at: "2026-12-07T10:00:00.000Z", source: "home", kind: "account.check", fields: { authorization: "Bearer abc123def456", account: "adam" } });
+    await recordDiagnostic(dir, { at: "2026-12-07T10:00:00.000Z", source: "home", kind: "account.check", fields: { authorization: "Bearer abc123def456", account: "abel" } });
     const text = readFileSync(join(dir, DIAGNOSTICS_DIR, "2026-12.ndjson"), "utf8");
     expect(text).not.toContain("abc123def456");
-    expect(text).toContain("adam");
+    expect(text).toContain("abel");
   });
 
   it("stops writing a month that reached its size and counts what it dropped", async () => {
@@ -103,9 +103,9 @@ describe("the diagnostics journal", () => {
 
   it("writes the home's own notes only once it knows its data folder", async () => {
     const dir = dataDir();
-    noteDiagnostic("account.benched", { fields: { account: "adam" } });
+    noteDiagnostic("account.benched", { fields: { account: "abel" } });
     bindDiagnostics(dir);
-    noteDiagnostic("account.switched", { botId: "heloc", fields: { from: "adam", to: "daniel" } });
+    noteDiagnostic("account.switched", { botId: "heloc", fields: { from: "abel", to: "daniel" } });
     await flushDiagnostics(dir);
     const read = await readDiagnostics(dir, everything);
     expect(read.map(({ source, kind, botId }) => ({ source, kind, botId }))).toEqual([{ source: "home", kind: "account.switched", botId: "heloc" }]);

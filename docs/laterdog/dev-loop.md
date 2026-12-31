@@ -55,7 +55,7 @@ from any network. Open `exps://dev-metro.later.dog` in Expo Go.
 Both hostnames sit behind the Access app "later.dog dev loop (phone)", whose only policy is a non-identity rule on the
 Gateway posture check "later.dog dev: through this Zero Trust team": a request passes only from a device enrolled in the
 `lucky-math-521d` Zero Trust team with the Cloudflare One client on, and anything else gets 403. Enrollment ("Warp
-Login App") allows lopez731@gmail.com and jacob@lopez.com.ai, by one-time PIN or Cloudflare login. The home session proxy
+Login App") allows the owner's two sign-in addresses, by one-time PIN or Cloudflare login. The home session proxy
 is not on the tunnel.
 
 ## Home and Worker logs

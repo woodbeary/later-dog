@@ -42,7 +42,7 @@ describe("recognising Claude Code's refresh-lock failure", () => {
   });
 
   it("names the account in one plain line", () => {
-    expect(claudeSignInAgainMessage("Anthony")).toBe("Anthony needs signing in again.");
+    expect(claudeSignInAgainMessage("Avery")).toBe("Avery needs signing in again.");
     expect(claudeSignInAgainMessage("  ")).toBe("This Claude account needs signing in again.");
   });
 });

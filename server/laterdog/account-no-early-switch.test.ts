@@ -10,14 +10,14 @@ const claude = (instanceId: string): BatteryAccount => ({
   instanceId, driverKind: "claudeAgent", displayName: instanceId, enabled: true, eligible: true, signedIn: true,
   models: ["claude-opus-5-5"], defaultModel: "claude-opus-5-5",
 });
-const ACCOUNTS = [claude("jacob"), claude("daniel"), claude("anthony")];
-const CONFIG: AccountBatteryConfig = { enabled: true, auto: true, order: { claudeAgent: ["jacob", "daniel", "anthony"] } };
+const ACCOUNTS = [claude("jacob"), claude("daniel"), claude("avery")];
+const CONFIG: AccountBatteryConfig = { enabled: true, auto: true, order: { claudeAgent: ["jacob", "daniel", "avery"] } };
 const ON_JACOB = { instanceId: "jacob", model: "claude-opus-5-5" };
 const window = (usedPercent: number) => ({ available: true, usedPercent, remainingPercent: 100 - usedPercent, resetsAt: at(48 * HOUR) });
 const reading = (id: string, weekly: number): PlanProviderRow => ({
   id, name: id, driver: "claude", plan: "Max", ok: true, error: null, fiveHour: window(10), weekly: window(weekly), extra: [], models: [],
 });
-const READINGS: Record<string, PlanProviderRow> = { jacob: reading("jacob", 97), daniel: reading("daniel", 18), anthony: reading("anthony", 20) };
+const READINGS: Record<string, PlanProviderRow> = { jacob: reading("jacob", 97), daniel: reading("daniel", 18), avery: reading("avery", 20) };
 
 function battery(readings = READINGS) {
   return new AccountBattery({

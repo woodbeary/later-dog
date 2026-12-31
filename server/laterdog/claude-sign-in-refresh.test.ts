@@ -24,9 +24,9 @@ it("lends a sign-in that is not near expiry without running the CLI", async () =
   const a = account(Date.now() + 3 * HOUR);
   let runs = 0;
   const refresh = createClaudeSignInRefresh({ run: async () => { runs += 1; } });
-  expect(await refresh.ensure("adam", a.renewal)).toBe("fresh");
+  expect(await refresh.ensure("abel", a.renewal)).toBe("fresh");
   expect(runs).toBe(0);
-  expect(refresh.signedOut("adam")).toBe(false);
+  expect(refresh.signedOut("abel")).toBe(false);
 });
 
 it("renews an expired sign-in once for two turns that start together, and both lend the renewed one", async () => {
@@ -62,8 +62,8 @@ it("keeps an account signed in when a renewal fails for a passing reason, so the
   const a = account(Date.now() - 60_000);
   let runs = 0;
   const refresh = createClaudeSignInRefresh({ run: async () => { runs += 1; } });
-  expect(await refresh.ensure("adam", a.renewal)).toBe("unrenewed");
-  expect(refresh.signedOut("adam")).toBe(false);
+  expect(await refresh.ensure("abel", a.renewal)).toBe("unrenewed");
+  expect(refresh.signedOut("abel")).toBe(false);
   expect(runs).toBe(1);
 });
 

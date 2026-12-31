@@ -389,8 +389,8 @@ describe("one model's limit on an account that still has room", () => {
   const show = async (modelResting: Battery["modelResting"]) => {
     publish({
       bots: [{ ...dog, modelSelection: { instanceId: "daniel", model: FABLE } } as Bot],
-      instances: [claude("daniel", "daniel", {}, [FABLE]), claude("anthony", "anthony", {}, [FABLE])],
-      config: { accountBattery: { enabled: true, order: { claudeAgent: ["daniel", "anthony"] }, resting: {}, modelResting } },
+      instances: [claude("daniel", "daniel", {}, [FABLE]), claude("avery", "avery", {}, [FABLE])],
+      config: { accountBattery: { enabled: true, order: { claudeAgent: ["daniel", "avery"] }, resting: {}, modelResting } },
     });
     await render(fableLimit);
   };
@@ -402,13 +402,13 @@ describe("one model's limit on an account that still has room", () => {
     expect(words()).toContain("Recharging");
     expect(words()).not.toContain("It should be ready again now.");
     expect(buttons()).not.toContain("Retry");
-    expect(button("Continue on anthony")).toBeTruthy();
+    expect(button("Continue on avery")).toBeTruthy();
   });
 
   it("offers no account whose own limit for that model is hit too", async () => {
-    await show({ daniel: [fableRest()], anthony: [fableRest()] });
+    await show({ daniel: [fableRest()], avery: [fableRest()] });
     expect(buttons()).not.toContain("Retry");
-    expect(button("Continue on anthony")).toBeUndefined();
+    expect(button("Continue on avery")).toBeUndefined();
     expect(words()).toContain("Your other accounts can't take over right now.");
   });
 

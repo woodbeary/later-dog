@@ -20,7 +20,7 @@ function setup(opts: { owner?: boolean; client?: boolean; accounts?: GoogleAccou
         ? reply({ access_token: "at", refresh_token: "rt-new", scope: `openid email ${GMAIL_READONLY_SCOPE}` })
         : reply({ access_token: "at", expires_in: 3600 });
     }
-    if (url.startsWith("https://openidconnect.googleapis.com")) return reply({ email: "lopez731@gmail.com" });
+    if (url.startsWith("https://openidconnect.googleapis.com")) return reply({ email: "owner@example.com" });
     if (url.includes("/messages?")) return reply({ messages: [{ id: "msg001" }] });
     if (url.includes("/messages/msg001")) {
       return reply({ id: "msg001", internalDate: String(NOW - 60_000), payload: {
@@ -57,24 +57,24 @@ function setup(opts: { owner?: boolean; client?: boolean; accounts?: GoogleAccou
   return { deps, call, cards, finished, secrets, accounts, calls };
 }
 
-const LOPEZ = { email: "lopez731@gmail.com", refreshToken: "rt", scope: GMAIL_READONLY_SCOPE, connectedAt: 1 };
+const OWNER = { email: "owner@example.com", refreshToken: "rt", scope: GMAIL_READONLY_SCOPE, connectedAt: 1 };
 
 describe("Google route", () => {
   it("connects through a card and Google's callback, saving the account, and refuses a replayed state", async () => {
     const h = setup();
-    const made = await h.call({ action: "connect", account: "lopez731@gmail.com" });
+    const made = await h.call({ action: "connect", account: "owner@example.com" });
     expect(made.status).toBe(201);
     expect(String(made.out.text)).toContain("Never open the consent page in your own browser");
     const url = new URL(h.cards[0]!.url);
     expect(url.hostname).toBe("accounts.google.com");
-    expect(h.cards[0]!.service).toBe("Google (lopez731@gmail.com)");
+    expect(h.cards[0]!.service).toBe("Google (owner@example.com)");
     const state = url.searchParams.get("state")!;
     const page = await answerGoogleCallback(h.deps, new URLSearchParams({ state, code: "auth-code" }));
     expect(page.status).toBe(200);
-    expect(page.html).toContain("Connected lopez731@gmail.com");
+    expect(page.html).toContain("Connected owner@example.com");
     expect(page.html).not.toContain("rt-new");
-    expect(h.accounts.map((a) => [a.email, a.refreshToken])).toEqual([["lopez731@gmail.com", "rt-new"]]);
-    expect(h.finished).toEqual([["card1:connected", "Connected lopez731@gmail.com with read-only Gmail."]]);
+    expect(h.accounts.map((a) => [a.email, a.refreshToken])).toEqual([["owner@example.com", "rt-new"]]);
+    expect(h.finished).toEqual([["card1:connected", "Connected owner@example.com with read-only Gmail."]]);
     expect((await answerGoogleCallback(h.deps, new URLSearchParams({ state, code: "again" }))).status).toBe(400);
   });
 
@@ -95,30 +95,30 @@ describe("Google route", () => {
   });
 
   it("searches and reads Gmail for the connected account", async () => {
-    const h = setup({ accounts: [LOPEZ] });
+    const h = setup({ accounts: [OWNER] });
     const found = await h.call({ action: "search", query: "from:nextdoor.com" });
-    expect(found).toMatchObject({ status: 200, out: { account: "lopez731@gmail.com", messages: [{ id: "msg001" }] } });
+    expect(found).toMatchObject({ status: 200, out: { account: "owner@example.com", messages: [{ id: "msg001" }] } });
     const read = await h.call({ action: "read", id: "msg001" });
     expect((read.out.message as { text: string }).text).toBe("Use 482913 to sign in.");
     expect((await h.call({ action: "read", id: "bad id" })).status).toBe(400);
   });
 
   it("saves an emailed code to the vault without returning it", async () => {
-    const h = setup({ accounts: [LOPEZ] });
-    const saved = await h.call({ action: "code", from: "nextdoor.com", name: "nextdoor/jacob-reply/CODE" });
+    const h = setup({ accounts: [OWNER] });
+    const saved = await h.call({ action: "code", from: "nextdoor.com", name: "nextdoor/reply/CODE" });
     expect(saved.status).toBe(200);
     expect(JSON.stringify(saved.out)).not.toContain("482913");
     expect(String(saved.out.text)).toContain("Your Nextdoor code is ••••••");
-    expect(h.secrets.get("nextdoor/jacob-reply/CODE")).toBe("482913");
+    expect(h.secrets.get("nextdoor/reply/CODE")).toBe("482913");
     const query = new URL(h.calls.find((c) => c.includes("/messages?"))!).searchParams.get("q");
     expect(query).toBe(`from:nextdoor.com after:${Math.floor((NOW - 15 * 60_000) / 1000)}`);
     expect((await h.call({ action: "code", from: "nextdoor.com", name: "bad name!" })).status).toBe(400);
   });
 
   it("picks the account by email when several are connected", () => {
-    const two = [LOPEZ, { ...LOPEZ, email: "jacob@txtclaw.com" }];
+    const two = [OWNER, { ...OWNER, email: "second@example.com" }];
     expect(pickAccount(two, undefined)).toMatch(/name one/);
-    expect(pickAccount(two, "JACOB@txtclaw.com")).toMatchObject({ email: "jacob@txtclaw.com" });
+    expect(pickAccount(two, "SECOND@example.com")).toMatchObject({ email: "second@example.com" });
     expect(pickAccount([], undefined)).toMatch(/connect_google/);
     expect(maskDigits("code 482913 and 12", 6)).toBe("code •••••• and 12");
   });

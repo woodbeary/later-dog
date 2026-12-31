@@ -32,12 +32,12 @@ function fakeGoogle(routes: Record<string, (init?: RequestInit) => unknown>, cal
 
 describe("Google OAuth", () => {
   it("asks Google's own consent page for read-only Gmail, offline, with PKCE and the account hint", () => {
-    const url = new URL(googleAuthUrl({ client: CLIENT, redirectUri: "https://home.example/google-oauth/callback", state: "s1", challenge: "c1", loginHint: "lopez731@gmail.com" }));
+    const url = new URL(googleAuthUrl({ client: CLIENT, redirectUri: "https://home.example/google-oauth/callback", state: "s1", challenge: "c1", loginHint: "owner@example.com" }));
     expect(url.origin + url.pathname).toBe("https://accounts.google.com/o/oauth2/v2/auth");
     expect(url.searchParams.get("scope")).toBe(`openid email ${GMAIL_READONLY_SCOPE}`);
     expect(url.searchParams.get("access_type")).toBe("offline");
     expect(url.searchParams.get("code_challenge_method")).toBe("S256");
-    expect(url.searchParams.get("login_hint")).toBe("lopez731@gmail.com");
+    expect(url.searchParams.get("login_hint")).toBe("owner@example.com");
     expect(url.searchParams.get("redirect_uri")).toBe("https://home.example/google-oauth/callback");
   });
 
@@ -56,10 +56,10 @@ describe("Google OAuth", () => {
     const bodies: string[] = [];
     const fetcher = fakeGoogle({
       "https://oauth2.googleapis.com/token": (init) => { bodies.push(String(init?.body)); return { access_token: "at", refresh_token: "rt", scope: `openid ${GMAIL_READONLY_SCOPE}` }; },
-      "https://openidconnect.googleapis.com/v1/userinfo": () => ({ email: "Lopez731@gmail.com" }),
+      "https://openidconnect.googleapis.com/v1/userinfo": () => ({ email: "Owner@example.com" }),
     });
     const account = await exchangeGoogleCode(fetcher, { client: CLIENT, code: "c", verifier: "v", redirectUri: "https://h/cb" }, 5);
-    expect(account).toEqual({ email: "lopez731@gmail.com", refreshToken: "rt", scope: `openid ${GMAIL_READONLY_SCOPE}`, connectedAt: 5, clientId: CLIENT.clientId });
+    expect(account).toEqual({ email: "owner@example.com", refreshToken: "rt", scope: `openid ${GMAIL_READONLY_SCOPE}`, connectedAt: 5, clientId: CLIENT.clientId });
     expect(new URLSearchParams(bodies[0]).get("code_verifier")).toBe("v");
     const narrow = fakeGoogle({ "https://oauth2.googleapis.com/token": () => ({ access_token: "at", refresh_token: "rt", scope: "openid email" }) });
     await expect(exchangeGoogleCode(narrow, { client: CLIENT, code: "c", verifier: "v", redirectUri: "x" }, 0)).rejects.toThrow(/read access to Gmail/);
@@ -77,7 +77,7 @@ describe("Google OAuth", () => {
   });
 
   it("stores each account under its own vault item and reads it back", () => {
-    expect(googleAccountItem("Lopez731@gmail.com")).toBe(googleAccountItem("lopez731@gmail.com"));
+    expect(googleAccountItem("Owner@example.com")).toBe(googleAccountItem("owner@example.com"));
     expect(googleAccountItem("a+b@gmail.com")).not.toBe(googleAccountItem("a_b@gmail.com"));
     expect(isGoogleAccountItem("google/x_at_y.com/REFRESH_TOKEN")).toBe(true);
     expect(isGoogleAccountItem("google/codes/latest")).toBe(false);

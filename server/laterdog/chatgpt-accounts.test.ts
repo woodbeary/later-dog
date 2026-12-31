@@ -54,10 +54,10 @@ describe("adding a ChatGPT account", () => {
   });
 
   it("on a Cloud home makes a Codex account with its own private folder under the data folder, signed in with a device code", async () => {
-    const { instanceId, instances } = newChatGptAccount(existing(), "Anthony's ChatGPT", { cloudHome: true, dataDir, newId: () => UUID });
+    const { instanceId, instances } = newChatGptAccount(existing(), "Avery's ChatGPT", { cloudHome: true, dataDir, newId: () => UUID });
     const folder = join(dataDir, "providers", `codex-${UUID}`);
     expect(instanceId).toBe(`codex-${UUID}`);
-    expect(instances[instanceId]).toEqual({ driver: "codex", displayName: "Anthony's ChatGPT", environment: { CODEX_HOME: folder }, config: { cli: "/opt/codex" } });
+    expect(instances[instanceId]).toEqual({ driver: "codex", displayName: "Avery's ChatGPT", environment: { CODEX_HOME: folder }, config: { cli: "/opt/codex" } });
     expect(instances.codex).toEqual(existing().codex);
     expect(statSync(folder).mode & 0o777).toBe(0o700);
     expect(readFileSync(join(folder, "config.toml"), "utf8")).toBe(CODEX_FILE_STORE);
