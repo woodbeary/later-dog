@@ -20,5 +20,7 @@ describe("a send while the saved account is signed out", () => {
     expect(anotherAccountCovers(out, "t", battery({ enabled: false }), [out, account("other")])).toBe(false);
     expect(anotherAccountCovers(out, "t", battery({ order: { claudeAgent: ["out"] } }), [out, account("other")])).toBe(false);
     expect(anotherAccountCovers(out, "t", undefined, [out, account("other")])).toBe(false);
+    expect(anotherAccountCovers(out, "t", battery({ order: { claudeAgent: ["other"] } }), [out, account("other")])).toBe(false);
+    expect(anotherAccountCovers(out, "t", battery({ resting: { other: { until: "2999-01-01T00:00:00Z" } } }), [out, account("other")])).toBe(false);
   });
 });

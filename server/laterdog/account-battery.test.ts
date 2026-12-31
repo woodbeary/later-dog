@@ -943,6 +943,14 @@ describe("AccountBattery", () => {
     expect(passesOnAccount(account("claude"), account("claude"), "claude")).toBe(false);
   });
 
+  it("keeps the one signed-out notice for a turn that shows it", () => {
+    const instance = new AccountBattery({ config: () => ON, now: () => NOW });
+    const accounts = [account("claude", { signedIn: false }), account("claude-b")];
+    instance.arrive("thread-1", SELECTION, "claude-b", accounts, false);
+    expect(instance.arrive("thread-2", SELECTION, "claude-b", accounts)).toMatch(/signed in/);
+    expect(instance.arrive("thread-3", SELECTION, "claude-b", accounts)).toBeUndefined();
+  });
+
   it("does not take an effort change on a signed-out account as picking it again", () => {
     const changed = { instanceId: SELECTION.instanceId, model: SELECTION.model, effort: "low" as const };
     expect(adjustsSignedOut(SELECTION, changed, {}, false)).toBe(true);

@@ -1250,7 +1250,7 @@ export class AccountBattery {
     this.save();
   }
 
-  arrive(threadId: string, selection: ModelSelection, ranOn: string, accounts: readonly BatteryAccount[]): string | undefined {
+  arrive(threadId: string, selection: ModelSelection, ranOn: string, accounts: readonly BatteryAccount[], heard = true): string | undefined {
     const find = (instanceId: string) => accounts.find((account) => account.instanceId === instanceId);
     const name = (instanceId: string) => find(instanceId)?.displayName || instanceId;
     const away = this.state.away[threadId];
@@ -1289,7 +1289,7 @@ export class AccountBattery {
         this.save();
         return paying;
       }
-      this.state.toldSignedOut.push(selection.instanceId);
+      if (heard) this.state.toldSignedOut.push(selection.instanceId);
     }
     this.save();
     const engines = rest && Date.parse(rest.until) > this.now() && recharges(from, rest) ? crossEngineNotice(from, find(ranOn), "Running") : undefined;
