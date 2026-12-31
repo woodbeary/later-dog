@@ -436,7 +436,7 @@ export class SwarmBook {
     const now = this.now();
     const stopped: StoppedSwarm[] = [];
     for (const record of this.open()) {
-      if (record.botId !== botId || record.parentThreadId !== parentThreadId || (only && !only.some((goal) => goal.toLowerCase() === record.goal.toLowerCase()))) continue;
+      if (record.botId !== botId || record.parentThreadId !== parentThreadId || (only && !only.includes(record.id))) continue;
       const entry: StoppedSwarm = { id: record.id, goal: record.goal, total: record.parts.length, done: 0, stopped: 0, unstarted: 0, threads: [] };
       for (const part of record.parts) {
         if (part.state === "waiting" || part.state === "unstarted") {

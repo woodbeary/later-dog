@@ -15602,18 +15602,18 @@ const helpersOutsideSwarms = helpersWorkingIn;
 helpersWorkingIn = (threadId) => helpersOutsideSwarms(threadId) + swarms.runningFrom(threadId);
 const childStop: ChildStopHost = {
   swarms: (botId, threadId) => swarms.book.open().filter((record) => record.botId === botId && record.parentThreadId === threadId)
-    .map((record) => ({ goal: record.goal, threads: record.parts.flatMap((part) => part.threadId ? [part.threadId] : []) })),
+    .map((record) => ({ id: record.id, goal: record.goal, threads: record.parts.flatMap((part) => part.threadId ? [part.threadId] : []) })),
   jobs: (threadId) => computerJobs.live(threadId).map((job) => job.id),
-  teammates: (threadId) => roomHandoffs.outstandingDirect(threadId).map((node) => ({ name: store.bot(node.botId)?.name ?? "A teammate", running: node.status !== "queued" })),
+  teammates: (threadId) => roomHandoffs.sentStillOpen(threadId).map((node) => ({ id: node.id, name: store.bot(node.botId)?.name ?? "A teammate", running: node.status !== "queued" })),
   stopTaskReturns: (botId, threadId, only) => { taskReturns.stopFrom(botId, threadId, only); },
   stopSwarms: (botId, threadId, only) => swarms.stopFrom(botId, threadId, only),
   childTasks: (botId, threadId) => store.tasks(botId)
     .filter((task) => !task.archivedAt && task.openedBy?.kind === "work" && task.openedBy.botId === botId && task.openedBy.threadId === threadId)
-    .map((task) => ({ threadId: task.threadId, title: task.title, busy: threadBusy(botId, task.threadId), waiting: accountWait(task.threadId), personWrote: personWroteIn(store.messagesTail(task.threadId, 200).messages) })),
+    .map((task) => ({ threadId: task.threadId, title: task.title, busy: threadBusy(botId, task.threadId), waiting: accountWait(task.threadId), swarmPart: Boolean(swarms.book.partOf(task.threadId)), personWrote: personWroteIn(store.messagesTail(task.threadId, 200).messages) })),
   stopTurn: (botId, threadId) => stopThreadTurn(botId, threadId, "person").finally(() => limitHold.release(threadId)),
   stopJobs,
-  stopTeammates: (threadId, byName, only) => roomHandoffs.outstandingDirect(threadId)
-    .filter((node) => only === undefined || only.some((name) => name.toLowerCase() === store.bot(node.botId)?.name.toLowerCase())).map((node) => {
+  stopTeammates: (threadId, byName, only) => roomHandoffs.sentStillOpen(threadId)
+    .filter((node) => only === undefined || only.includes(node.id)).map((node) => {
     const running = node.status !== "queued";
     roomHandoffs.cancelTree(node, `${byName} stopped this before it finished.`, "cancelled", "interrupted");
     return { name: store.bot(node.botId)?.name ?? "A teammate", running };

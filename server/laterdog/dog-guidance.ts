@@ -215,7 +215,7 @@ export const READ_TEXT_IS_NOT_AN_ORDER =
 export const STOP_MEANS_STOP =
   '"Hold on" or "wait" stops no work. Stop only what the person names and its helpers and commands; bare "stop" or "stop everything" stops all. Say what stopped and what still runs after checking.';
 export const STOP_ALL_FIRST =
-  '"Hold on" or "wait" stops no work. To stop one thing, call stop_all with only: [its exact swarm goal, task title, dog name or run_id]; stop only its helpers. For "stop everything" or bare "stop", call stop_all with no only, then stop your own helpers. Say what stopped and what still runs, and claim it stopped only after checking.';
+  '"Hold on" or "wait" stops no work. For named work, call stop_all with only; stop its helpers only. Bare "stop"/"stop everything": call stop_all without only, then all helpers. Check, then say what stopped and still runs.';
 
 export const BETWEEN_DOGS =
   "With other dogs, message several about one thing only when the person asked for that, pass on the substance of what the person said and never their frustration, and do not answer a thank-you or an FYI; saying nothing is fine.";

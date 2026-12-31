@@ -173,11 +173,11 @@ describe("the guidance every dog gets", () => {
     expect(STOP_MEANS_STOP).toContain('"Hold on" or "wait" stops no work');
     expect(STOP_MEANS_STOP).toContain("Stop only what the person names");
     expect(STOP_ALL_FIRST).toContain('"Hold on" or "wait" stops no work');
-    expect(STOP_ALL_FIRST).toContain("call stop_all with only:");
-    expect(STOP_ALL_FIRST).toContain("exact swarm goal, task title, dog name or run_id");
-    expect(STOP_ALL_FIRST).toContain('For "stop everything" or bare "stop", call stop_all with no only');
-    expect(STOP_ALL_FIRST).toContain("Say what stopped and what still runs");
-    expect(STOP_ALL_FIRST).toContain("claim it stopped only after checking");
+    expect(STOP_ALL_FIRST).toContain("For named work, call stop_all with only;");
+    expect(STOP_ALL_FIRST).toContain("stop its helpers only");
+    expect(STOP_ALL_FIRST).toContain('Bare "stop"/"stop everything": call stop_all without only, then all helpers');
+    expect(STOP_ALL_FIRST).toContain("what stopped and still runs");
+    expect(STOP_ALL_FIRST).toContain("Check, then say");
     expect(dogGuidance({ engine: "claude", agents: true, model: "claude-opus-5-5" })).toContain(STOP_ALL_FIRST);
     expect(dogGuidance({ engine: "claude", agents: true, model: "claude-opus-5-5" })).not.toContain(STOP_MEANS_STOP);
     expect(dogGuidance({ engine: "other", model: "kimi-k2.6" })).toContain(STOP_MEANS_STOP);

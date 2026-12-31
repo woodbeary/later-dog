@@ -1,4 +1,4 @@
-import { writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { launchVerificationServer, runControlLaterDog } from "../scripts/control-laterdog.ts";
@@ -131,3 +131,99 @@ it("a dog's selective stop leaves unnamed swarms and tasks running and rejects a
     await session.close();
   }
 }, 300_000);
+
+
+async function reviewStop(test: (f: any) => Promise<void>) {
+  const session = await launchVerificationServer({ ...process.env }, undefined, undefined, undefined, undefined, { scripted: true });
+  const cli = (...args: string[]) => runControlLaterDog(args, { env: { LATERDOG_URL: session.info.url } }) as Promise<any>;
+  const api = (path: string, body?: unknown, method = "POST") => request(path, body === undefined ? {} : { method, body: JSON.stringify(body) }, session.info.url) as Promise<any>;
+  try {
+    const dog = (await cli("new-bot", "--name", "Scope")).bot;
+    const lead = dog.activeTaskId;
+    const planPath = join(session.info.dataDir, "room-plan.json");
+    const gateFile = join(session.info.dataDir, "finish-child");
+    const rules: any[] = [{ includes: "LONG-CHILD", gateFile, reply: "Finished." }];
+    const plan: Record<string, any> = { [dog.id]: { reply: "Ready.", when: rules } };
+    let serial = 0;
+    const send = async (steps: any[]) => {
+      const marker = `REQUEST-${++serial}`;
+      rules.push({ includes: marker, steps, reply: "Handled." });
+      writeFileSync(planPath, JSON.stringify(plan));
+      await cli("send", "--bot", dog.id, "--task", lead, "--text", marker);
+      expect((await cli("wait", "--bot", dog.id, "--task", lead, "--timeout", "60")).status).toBe("settled");
+    };
+    const readDog = async () => (await api("/api/bots?messages=0")).bots.find((bot: any) => bot.id === dog.id);
+    const children = async () => (await readDog()).tasks.filter((task: any) => task.openedBy?.threadId === lead);
+    const nodes = () => existsSync(join(session.info.dataDir, "room-handoffs.json")) ? JSON.parse(readFileSync(join(session.info.dataDir, "room-handoffs.json"), "utf8")) : [];
+    const answer = () => readJsonLines(`${planPath}.evidence.jsonl`).filter((turn: any) => turn.threadId === lead).flatMap((turn: any) => turn.evidence).filter((entry: any) => entry.step?.tool === "stop_all").at(-1).response.result.content[0].text as string;
+    await test({ session, cli, api, dog, lead, gateFile, rules, plan, send, readDog, children, nodes, answer });
+  } finally { await session.close(); }
+}
+
+it("stopping an ordinary task leaves a same-titled swarm part alive and correctly counted", () => reviewStop(async f => {
+  await f.api("/api/swarm", { enabled: true, parallel: 4, perSwarm: 1 }, "PUT");
+  await f.send([
+    { tool: "start_swarm", arguments: { goal: "Review pages", parts: [{ title: "Notes", instruction: "LONG-CHILD check notes." }, { title: "Links", instruction: "LONG-CHILD check links." }], gather: "Report pages." } },
+    { tool: "start_tasks", arguments: { tasks: [{ title: "Notes", instruction: "LONG-CHILD draft notes." }] } },
+  ]);
+  await expect.poll(async () => (await f.children()).filter((task: any) => task.busy).length, { timeout: 30_000 }).toBe(2);
+  const before = (await f.api("/api/swarm")).swarms[0];
+  expect(before.parts).toEqual({ running: 1, waiting: 1 });
+  await f.send([{ tool: "stop_all", arguments: { only: ["Notes"] } }]);
+  await expect.poll(async () => (await f.children()).filter((task: any) => task.busy).length, { timeout: 30_000 }).toBe(1);
+  const still = (await f.api("/api/swarm")).swarms[0];
+  expect(still.id).toBe(before.id);
+  expect(still.parts).toEqual({ running: 1, waiting: 1 });
+  expect(f.answer()).toContain("Stopped 1 task “Notes”");
+  expect(f.answer()).toContain("Review pages");
+  await f.send([{ tool: "stop_all", arguments: { only: [`swarm:${still.id}`] } }]);
+  expect((await f.api("/api/swarm")).swarms).toEqual([]);
+  await expect.poll(async () => (await f.children()).some((task: any) => task.busy), { timeout: 30_000 }).toBe(false);
+}), 180_000);
+
+it("an ambiguous task and dog name stops nothing and accepts each returned handle separately", () => reviewStop(async f => {
+  const worker = (await f.cli("new-bot", "--name", "Worker")).bot;
+  f.plan[worker.id] = { gateFile: f.gateFile, reply: "Checked." };
+  await f.send([
+    { tool: "start_tasks", arguments: { tasks: [{ title: "Worker", instruction: "LONG-CHILD work here." }] } },
+    { tool: "coordinate_bots", arguments: { bot_ids: [worker.id], message: "Check the draft.", reply: "none" } },
+  ]);
+  await expect.poll(async () => (await f.children()).some((task: any) => task.busy), { timeout: 30_000 }).toBe(true);
+  await expect.poll(() => f.nodes().some((node: any) => node.botId === worker.id && node.status === "running"), { timeout: 30_000 }).toBe(true);
+  const taskId = (await f.children()).find((task: any) => task.title === "Worker").threadId;
+  const nodeId = f.nodes().find((node: any) => node.botId === worker.id && node.status === "running").id;
+  await f.send([{ tool: "stop_all", arguments: { only: ["Worker"] } }]);
+  expect(f.answer()).toContain("Ambiguous");
+  expect(f.answer()).toContain(`task:${taskId}`);
+  expect(f.answer()).toContain(`dog:${nodeId}`);
+  expect((await f.children()).find((task: any) => task.threadId === taskId).busy).toBe(true);
+  expect(f.nodes().find((node: any) => node.id === nodeId).status).toBe("running");
+  await f.send([{ tool: "stop_all", arguments: { only: [`task:${taskId}`] } }]);
+  await expect.poll(async () => (await f.children()).find((task: any) => task.threadId === taskId).busy, { timeout: 30_000 }).toBe(false);
+  expect(f.nodes().find((node: any) => node.id === nodeId).status).toBe("running");
+  await f.send([{ tool: "stop_all", arguments: { only: [`dog:${nodeId}`] } }]);
+  await expect.poll(() => f.nodes().find((node: any) => node.id === nodeId).status, { timeout: 30_000 }).toBe("cancelled");
+  await expect.poll(async () => (await f.api("/api/bots?messages=0")).bots.find((bot: any) => bot.id === worker.id).busy, { timeout: 30_000 }).toBe(false);
+}), 180_000);
+
+it.each([true, false])("stops an idle task and its running delegation (selective: %s)", selective => reviewStop(async f => {
+  const worker = (await f.cli("new-bot", "--name", "Worker")).bot;
+  f.plan[worker.id] = { gateFile: f.gateFile, reply: "Checked." };
+  f.rules.unshift({ includes: "DELEGATE-CHILD", steps: [{ tool: "coordinate_bots", arguments: { bot_ids: [worker.id], message: "Check the outline." } }], reply: "Handed over." });
+  await f.send([{ tool: "start_tasks", arguments: { tasks: [{ title: "Outline", instruction: "DELEGATE-CHILD check it." }] } }]);
+  await expect.poll(async () => {
+    const task = (await f.children()).find((task: any) => task.title === "Outline");
+    return task && !task.busy && task.waitingForTeammates;
+  }, { timeout: 30_000 }).toBe(true);
+  const child = (await f.children()).find((task: any) => task.title === "Outline");
+  const parent = f.nodes().find((node: any) => node.botId === f.dog.id && node.threadId === child.threadId);
+  const work = f.nodes().find((node: any) => node.parentId === parent.id && node.botId === worker.id);
+  expect(work.status).toBe("running");
+  await f.send([{ tool: "stop_all", arguments: selective ? { only: ["Outline"] } : {} }]);
+  expect(f.answer()).toContain("1 task “Outline”");
+  expect(f.answer()).toContain("work you handed to Worker");
+  expect(f.answer()).not.toContain("No work matched");
+  await expect.poll(() => f.nodes().find((node: any) => node.id === work.id).status, { timeout: 30_000 }).toBe("cancelled");
+  await expect.poll(async () => (await f.api("/api/bots?messages=0")).bots.find((bot: any) => bot.id === worker.id).busy, { timeout: 30_000 }).toBe(false);
+  expect((await f.children()).find((task: any) => task.threadId === child.threadId).waitingForTeammates).toBe(false);
+}), 180_000);
