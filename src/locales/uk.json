@@ -357,6 +357,7 @@
   "chat.run.steps": "{count} кроків · {tools}",
   "chat.run.showSteps": "Показати кожен крок",
   "chat.run.more": "+{count} ще",
+  "chat.quietRun": "Оновлень: {count}",
   "composer.command.learnDesc": "Скласти повторно використовуваний трюк з цієї розмови",
   "composer.busy.team": "Група",
   "composer.busy.aBot": "Собака",

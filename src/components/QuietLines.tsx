@@ -1,4 +1,4 @@
-import { createContext, memo, useContext, useEffect, useId, useMemo, useState, type ReactNode } from "react";
+import { createContext, memo, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { ChevronRight, Timer, TriangleAlert } from "lucide-react";
 import { formatTime, openNotificationTarget, type AppState, type Message } from "@/state/store";
 import { useDogsApartFromMessages, useRoomsApartFromMessages, useStoreDispatch } from "@/state/store-selectors";
@@ -120,6 +120,51 @@ function FoldedLine({ kind, dog, label, forceOpen = false, children }: { kind: s
       </QuietLine>
       {open && <div id={bodyId}>{children}</div>}
     </div>
+  );
+}
+
+export function useQuietRuns(focusedId: string | null) {
+  const opened = useRef(new Set<string>());
+  const used = useRef(new Set<string>());
+  const [, setToggles] = useState(0);
+  useEffect(() => {
+    if (focusedId) opened.current.add(focusedId);
+  }, [focusedId]);
+  const isOpen = (rows: readonly Message[]) => {
+    const open = rows.some((row) => row.id === focusedId || opened.current.has(row.id));
+    if (open) for (const row of rows) opened.current.add(row.id);
+    return open;
+  };
+  const toggle = (rows: readonly Message[]) => {
+    const open = isOpen(rows);
+    for (const row of rows) {
+      if (open) opened.current.delete(row.id);
+      else opened.current.add(row.id);
+    }
+    setToggles((count) => count + 1);
+  };
+  const watch = (id: string) => {
+    const mark = () => {
+      used.current.add(id);
+    };
+    return {
+      onMouseDownCapture: mark,
+      onMouseOverCapture: (event: { buttons: number }) => {
+        if (event.buttons) mark();
+      },
+      onFocusCapture: mark,
+      onClickCapture: mark,
+    };
+  };
+  return { used: used.current, isOpen, toggle, watch };
+}
+
+export function QuietRunLine({ count, open, onToggle }: { count: number; open: boolean; onToggle: () => void }) {
+  return (
+    <QuietLine kind="run" onClick={onToggle} expanded={open}>
+      <span>{t("chat.quietRun", { count })}</span>
+      <ChevronRight size={12} aria-hidden="true" className={cn("shrink-0 transition-transform motion-reduce:transition-none", open && "rotate-90")} />
+    </QuietLine>
   );
 }
 

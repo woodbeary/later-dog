@@ -48,12 +48,14 @@ import { failedTurnCause } from "@/lib/failed-turn";
 import { FailedTurnRow } from "./FailedTurnRow";
 import { isOpenTakeover } from "../../shared/takeover";
 import { BotAvatar } from "./Avatar";
-import { AnswerLine, ExchangeLine, ExchangeThreadContext, FyiLine, PlainNoteLine } from "./QuietLines";
+import { AnswerLine, ExchangeLine, ExchangeThreadContext, FyiLine, PlainNoteLine, QuietRunLine, useQuietRuns } from "./QuietLines";
 import { foldsAway } from "../../shared/folded-answer";
 import { FailedSendLine, TeamBlock } from "./TeamBlock";
 import { TalkLine } from "./TalkLine";
 import { foldTeams } from "@/lib/team-block";
 import { foldTalk } from "@/lib/talk-runs";
+import { foldQuiet, type ChatItem } from "@/lib/quiet-runs";
+import { optionsRowShape } from "@/lib/row-shape";
 import { ExchangeViewHost } from "./ExchangeViewHost";
 import { CHAT_COLUMN } from "@/lib/chat-column";
 import { foldExchanges, expandedExchange, quietTranscriptItemShown, shownToPerson } from "@/lib/quiet-lines";
@@ -762,13 +764,15 @@ const MessagesList = memo(function MessagesList({
   const arriving = useArrivals(`${botId}/${threadId}`, messages);
   const emerged = useRef(new Set<string>());
   if (emergingId) emerged.current.add(emergingId);
-  const items = useMemo(
-    () => foldTalk(foldTeams(foldExchanges(groupTranscript(messages, plan), {
+  const focusedId = focus && !focus.consumed ? focus.messageId : null;
+  const runs = useQuietRuns(focusedId);
+  const items = useMemo(() => {
+    const talk = foldTalk(foldTeams(foldExchanges(groupTranscript(messages, plan), {
       renders: (item) => quietTranscriptItemShown(item, false),
       hasGroup: (groupId) => groupIds.split("|").includes(groupId),
-    }), (item) => quietTranscriptItemShown(item, false)), (item) => quietTranscriptItemShown(item, false)),
-    [messages, plan, locale, groupIds],
-  );
+    }), (item) => quietTranscriptItemShown(item, false)), (item) => quietTranscriptItemShown(item, false));
+    return foldQuiet(talk, { unreadSince, used: runs.used });
+  }, [messages, plan, locale, groupIds, unreadSince, runs.used]);
   const owner = bots.find(bot => bot.id === botId);
   let unreadPlaced = false;
   const unreadDivider = (rows: readonly Message[]) => {
@@ -781,14 +785,24 @@ const MessagesList = memo(function MessagesList({
   while (newestUserAt >= 0 && messages[newestUserAt]!.role !== "user") newestUserAt -= 1;
   const newestUserMessageId = newestUserAt < 0 ? undefined : messages[newestUserAt]!.id;
   const receiptId = messages.slice(newestUserAt + 1).some(isDogReply) ? undefined : newestUserMessageId;
-  const focusedId = focus && !focus.consumed ? focus.messageId : null;
+  const inRun = new Set(items.flatMap((item) => (item.kind === "quiet" ? item.messages.map((message) => message.id) : [])));
+  const entries: ChatItem[] = items.flatMap((item) => (item.kind === "quiet" && runs.isOpen(item.messages) ? [item, ...item.members] : [item]));
   return (
     <>
-      {items.map((item, i) => {
-        const previous = items[i - 1];
+      {entries.map((item, i) => {
+        const previous = entries[i - 1];
         const prev = previous && (previous.kind === "message" ? previous.message : previous.messages.at(-1));
-        const first = item.kind === "message" ? item.message : item.messages[0];
+        const first = item.kind === "message" ? item.message : item.messages[0]!;
         const newDay = !prev || localDay(prev.at) !== localDay(first.at);
+        if (item.kind === "quiet") {
+          return (
+            <div key={item.id} className="contents" data-mid={item.id} data-members={item.messages.map((message) => message.id).join(" ")}>
+              {newDay && <DaySeparator at={first.at} today={today} />}
+              {unreadDivider(item.messages)}
+              <QuietRunLine count={item.members.length} open={runs.isOpen(item.messages)} onToggle={() => runs.toggle(item.messages)} />
+            </div>
+          );
+        }
         if (item.kind === "failed-send") {
           return (
             <div key={item.id} className="contents" data-arriving={arriving(item.message.id) ? "" : undefined}>
@@ -852,13 +866,14 @@ const MessagesList = memo(function MessagesList({
             case "connector":
               return m.connector ? <ConnectorCard botId={botId} threadId={threadId} message={m} /> : null;
             case "options": {
-              const card = m.card?.takeoverRequest ? (
+              const shape = optionsRowShape(m.card);
+              const card = shape === "takeover" ? (
                 <TakeoverCard botId={botId} botName={botName} threadId={threadId} message={m} />
-              ) : m.card?.deviceApproval ? (
+              ) : shape === "device" ? (
                 <DeviceApprovalCard botId={botId} threadId={threadId} message={m} />
-              ) : m.card?.requestId && m.card.questionRequest ? (
+              ) : shape === "question" ? (
                 openQuestion([m]) ? null : <QuestionCard threadId={threadId} message={m} />
-              ) : m.card?.requestId && m.card.tool ? (
+              ) : shape === "approval" ? (
                 <ApprovalCard bot={{ name: botName }} message={m} threadId={threadId} />
               ) : shouldHideOnboardingCard(m, transcript) ? null : (
                 <OptionCard botId={botId} threadId={threadId} message={m} />
@@ -911,8 +926,8 @@ const MessagesList = memo(function MessagesList({
                   onReply={onReply}
                   receipt={m.id === receiptId}
                   justSent={justSent && m.id === receiptId}
-                  joinAbove={bubbleSide(items[i - 1]) === bubbleSide(item)}
-                  joinBelow={bubbleSide(items[i + 1]) === bubbleSide(item)}
+                  joinAbove={bubbleSide(entries[i - 1]) === bubbleSide(item)}
+                  joinBelow={bubbleSide(entries[i + 1]) === bubbleSide(item)}
                 />
               );
               return foldsAway(m) ? <AnswerLine message={m} forceOpen={m.id === focusedId}>{bubble}</AnswerLine> : bubble;
@@ -923,7 +938,7 @@ const MessagesList = memo(function MessagesList({
         const fold = folds.get(m.id);
         return (
           <Fragment key={m.id}>
-            <div className="contents" data-mid={m.id} data-arriving={arrives ? "" : undefined}>
+            <div className="contents" data-mid={m.id} data-arriving={arrives ? "" : undefined} {...(inRun.has(m.id) ? undefined : runs.watch(m.id))}>
               {newDay && <DaySeparator at={m.at} today={today} />}
               {unreadDivider([m])}
               {fold && <FoldLine threadId={threadId} runId={fold.runId} sentence={fold.sentence} />}
@@ -937,7 +952,7 @@ const MessagesList = memo(function MessagesList({
   );
 });
 
-function bubbleSide(item: ReturnType<typeof foldTalk>[number] | undefined): string | undefined {
+function bubbleSide(item: ChatItem | undefined): string | undefined {
   if (item?.kind !== "message") return undefined;
   const message = item.message;
   if (message.kind !== "text" || cloudWakeupOf(message) || foldsAway(message)) return undefined;

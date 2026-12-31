@@ -406,6 +406,7 @@
   "chat.run.steps": "{count} 個步驟 · {tools}",
   "chat.run.showSteps": "顯示每個步驟",
   "chat.run.more": "+{count} 個",
+  "chat.quietRun": "{count} 則動態",
   "composer.command.learnDesc": "從這段對話草擬一個可重複使用的把戲",
   "composer.busy.team": "群組",
   "composer.busy.aBot": "某隻狗狗",

@@ -335,6 +335,7 @@
   "chat.run.steps": "{count} ステップ · {tools}",
   "chat.run.showSteps": "すべてのステップを表示",
   "chat.run.more": "ほか {count} 件",
+  "chat.quietRun": "更新 {count} 件",
   "composer.busy.team": "グループ",
   "composer.busy.aBot": "犬",
   "composer.busy.theBot": "犬",

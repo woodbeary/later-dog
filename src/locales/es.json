@@ -333,6 +333,7 @@
   "chat.run.steps": "{count} pasos · {tools}",
   "chat.run.showSteps": "Ver todos los pasos",
   "chat.run.more": "+{count} más",
+  "chat.quietRun": "{count} novedades",
   "composer.busy.team": "El grupo",
   "composer.busy.aBot": "Un perro",
   "composer.busy.theBot": "El perro",

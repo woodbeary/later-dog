@@ -333,6 +333,7 @@
   "chat.run.steps": "{count} चरण · {tools}",
   "chat.run.showSteps": "हर चरण दिखाएँ",
   "chat.run.more": "+{count} और",
+  "chat.quietRun": "{count} अपडेट",
   "composer.busy.team": "समूह",
   "composer.busy.aBot": "एक कुत्ता",
   "composer.busy.theBot": "कुत्ता",

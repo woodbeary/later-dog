@@ -1,5 +1,5 @@
 import { Activity, ArrowRight, Info, RefreshCw } from "lucide-react";
-import { statusActivity } from "@/lib/activity-runs";
+import { statusRow } from "@/lib/row-shape";
 import { useEffect, useState } from "react";
 import { api, type Message } from "@/state/store";
 import { useStoreSelector } from "@/state/store-selectors";
@@ -9,7 +9,6 @@ import { restingFor } from "@/lib/account-rests";
 import { RechargeLine, SignInMark, SleepingDog, rechargeProgress, restNeedsSignIn } from "./AccountCharge";
 import { InstanceProviderMark } from "./ProviderIcons";
 import { plainClientError } from "@/lib/plain-client-error";
-import { wentAheadView } from "../../shared/went-ahead";
 import { WentAheadLine } from "./WentAheadLine";
 
 function CarriedAccount({ from, to, text, model }: { from: string; to: string; text: string; model?: string }) {
@@ -53,17 +52,25 @@ function ContinueWork({ handoffId, text }: { handoffId: string; text: string }) 
 }
 
 export function StatusActivityRow({ message, model }: { message: Message; model?: string }) {
-  const status = statusActivity(message);
-  if (!status) return null;
-  const wentAhead = wentAheadView(message.tool, message.at);
-  if (wentAhead) return <WentAheadLine view={wentAhead} />;
-  if (message.tool?.carry) return <CarriedAccount {...message.tool.carry} text={status.text} model={model} />;
-  if (message.tool?.resume) return <ContinueWork handoffId={message.tool.resume.handoffId} text={status.text} />;
-  const Icon = status.kind === "recovery" ? RefreshCw : status.kind === "progress" ? Activity : Info;
-  return (
-    <div role="status" data-status-line={status.kind === "progress" ? "" : undefined} className="flex w-fit max-w-full items-start gap-2 rounded-xl border border-hairline/40 bg-panel px-3 py-2 text-[13px] text-ink-secondary">
-      <Icon size={13} aria-hidden="true" className="mt-0.5 shrink-0" />
-      <span className="min-w-0 break-words">{status.text}</span>
-    </div>
-  );
+  const row = statusRow(message);
+  if (!row) return null;
+  switch (row.shape) {
+    case "went-ahead":
+      return <WentAheadLine view={row.view} />;
+    case "carried":
+      return <CarriedAccount {...row.carry} text={row.text} model={model} />;
+    case "continue":
+      return <ContinueWork handoffId={row.handoffId} text={row.text} />;
+    case "line": {
+      const Icon = row.kind === "recovery" ? RefreshCw : row.kind === "progress" ? Activity : Info;
+      return (
+        <div role="status" data-status-line={row.kind === "progress" ? "" : undefined} className="flex w-fit max-w-full items-start gap-2 rounded-xl border border-hairline/40 bg-panel px-3 py-2 text-[13px] text-ink-secondary">
+          <Icon size={13} aria-hidden="true" className="mt-0.5 shrink-0" />
+          <span className="min-w-0 break-words">{row.text}</span>
+        </div>
+      );
+    }
+    default:
+      return row satisfies never;
+  }
 }
