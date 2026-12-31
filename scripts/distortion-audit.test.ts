@@ -93,7 +93,9 @@ describe("the distortion audit", () => {
     expect(() => readVerdict(`${events()}\n${nameless}`)).toThrow("used a tool (tool)");
     const step = (step_type: string) => `${events()}\n${JSON.stringify({ event: "step_update", step_update: { step_type } })}`;
     expect(() => readVerdict(step("subagent"))).toThrow("used a tool (subagent)");
-    for (const talk of ["user_input", "agent_response", "checkpoint", "system_message"]) expect(readVerdict(step(talk))).toEqual([finding]);
+    for (const talk of ["user_input", "agent_response", "checkpoint", "system_message", "finish"]) expect(readVerdict(step(talk))).toEqual([finding]);
+    const ending = JSON.stringify({ event: "step_update", step_update: { step_type: "finish", tool_name: "run_command" } });
+    expect(() => readVerdict(`${events()}\n${ending}`)).toThrow("used a tool (run_command)");
   });
 
   it.skipIf(process.platform === "win32")("runs agy locked down, without the caller's keys, and says when it is missing", async () => {

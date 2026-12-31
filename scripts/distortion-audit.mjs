@@ -47,7 +47,7 @@ const VERDICT_SCHEMA = {
   required: ["findings"],
 };
 
-const TALK_STEPS = ["user_input", "agent_response", "checkpoint", "system_message"];
+const TALK_STEPS = ["user_input", "agent_response", "checkpoint", "system_message", "finish"];
 
 export function askedFor(body = "") {
   let fenced = false;
@@ -122,7 +122,7 @@ export function readVerdict(output) {
   const models = events.filter((event) => event.event === "init").map((event) => event.init?.model);
   const other = models.findIndex((model) => model !== AUDIT_MODEL);
   if (!models.length || other >= 0) throw new Error(`agy ran ${models[Math.max(other, 0)] ?? "no model"}, not ${AUDIT_MODEL}`);
-  const used = events.find((event) => event.step_update && !TALK_STEPS.includes(event.step_update.step_type));
+  const used = events.find((event) => event.step_update && (event.step_update.tool_name || !TALK_STEPS.includes(event.step_update.step_type)));
   if (used) throw new Error(`agy used a tool (${used.step_update.tool_name ?? used.step_update.step_type ?? "unnamed"}) while reading the change, so its verdict is not taken`);
   const result = events.findLast((event) => event.event === "result")?.result;
   if (result?.status !== "SUCCESS") throw new Error(`agy gave no verdict${result?.error ? `: ${result.error}` : ""}`);
