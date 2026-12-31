@@ -29,13 +29,12 @@ const realRm = (await vi.importActual<typeof import("node:fs/promises")>("node:f
 
 const runtime: AntigravityRuntime = {
   executablePath: "/fixture/antigravity",
-  harnessPath: "/fixture/harness",
   source: "managed",
-  version: "1.1.1",
+  version: "1.6.2",
 };
 const initialized = {
   protocolVersion: 1,
-  agentInfo: { name: "antigravity-acp", version: "1.1.1" },
+  agentInfo: { name: "Antigravity ACP Server", version: "1.6.2" },
   agentCapabilities: { loadSession: true, sessionCapabilities: { resume: {} }, auth: { logout: {} } },
   authMethods: [{ id: "oauth-personal" }],
 };
@@ -62,7 +61,7 @@ async function afterExitGrace(child: ReturnType<typeof fakeChild>) {
 }
 
 function client() {
-  return new AntigravityAcpClient(runtime, { directory: "/fixture", tokenPath: "/fixture/token", environment: {} }, "/fixture");
+  return new AntigravityAcpClient(runtime, { directory: "/fixture", environment: {} }, "/fixture");
 }
 
 beforeEach(() => {
@@ -144,7 +143,7 @@ describe("Antigravity validation shutdown", () => {
   it("does not release a verification profile when root close leaves an uncertain tree", async () => {
     const child = fakeChild();
     vi.mocked(killCliTree).mockImplementation(async () => { child.emit("close", 0); return false; });
-    await expect(validateAntigravityRuntime(runtime, "1.1.1")).rejects.toThrow("did not shut down");
+    await expect(validateAntigravityRuntime(runtime, "1.6.2")).rejects.toThrow("did not shut down");
     expect(rm).not.toHaveBeenCalled();
     expect(existsSync(scratch[0])).toBe(true);
   });
@@ -158,7 +157,7 @@ describe("Antigravity validation shutdown", () => {
     const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
     Object.defineProperty(process, "platform", { ...platform, value: "win32" });
     try {
-      await validateAntigravityRuntime(runtime, "1.1.1");
+      await validateAntigravityRuntime(runtime, "1.6.2");
     } finally {
       Object.defineProperty(process, "platform", platform);
     }
@@ -229,7 +228,7 @@ describe("Antigravity validation shutdown", () => {
     let killed!: () => void;
     const stopping = new Promise<void>((resolve) => { killed = resolve; });
     vi.mocked(killCliTree).mockImplementation(async () => { killed(); return false; });
-    const validation = validateAntigravityRuntime(runtime, "1.1.1");
+    const validation = validateAntigravityRuntime(runtime, "1.6.2");
     const rejected = expect(validation).rejects.toThrow("did not shut down");
     await afterExitGrace(child);
     await stopping;
@@ -247,7 +246,7 @@ describe("Antigravity validation shutdown", () => {
     let killed!: () => void;
     const stopping = new Promise<void>((resolve) => { killed = resolve; });
     vi.mocked(killCliTree).mockImplementation(async () => { killed(); return false; });
-    const rejected = expect(validateAntigravityRuntime(runtime, "1.1.1")).rejects.toThrow(error);
+    const rejected = expect(validateAntigravityRuntime(runtime, "1.6.2")).rejects.toThrow(error);
     await afterExitGrace(child);
     await stopping;
     await vi.advanceTimersByTimeAsync(5_000);
@@ -263,7 +262,7 @@ describe("Antigravity validation shutdown", () => {
     const child = fakeChild(reply);
     vi.mocked(killCliTree).mockImplementation(async () => { child.emit("close", 0); return true; });
     vi.mocked(rm).mockRejectedValueOnce(Object.assign(new Error("cleanup EPERM"), { code: "EPERM" }));
-    await expect(validateAntigravityRuntime(runtime, "1.1.1")).rejects.toThrow(error);
+    await expect(validateAntigravityRuntime(runtime, "1.6.2")).rejects.toThrow(error);
     expect(rm).toHaveBeenCalledWith(scratch[0], { recursive: true, force: true, maxRetries: 4, retryDelay: 250 });
     expect(console.warn).toHaveBeenCalledWith(expect.stringContaining("cleanup EPERM"));
   });
@@ -272,7 +271,7 @@ describe("Antigravity validation shutdown", () => {
     const child = fakeChild();
     vi.mocked(killCliTree).mockImplementation(async () => { child.emit("close", 0); return true; });
     vi.mocked(rm).mockRejectedValueOnce(Object.assign(new Error("cleanup EPERM"), { code: "EPERM" }));
-    await expect(validateAntigravityRuntime(runtime, "1.1.1")).resolves.toBeUndefined();
+    await expect(validateAntigravityRuntime(runtime, "1.6.2")).resolves.toBeUndefined();
     expect(rm).toHaveBeenCalledWith(scratch[0], { recursive: true, force: true, maxRetries: 4, retryDelay: 250 });
     expect(console.warn).toHaveBeenCalledWith(expect.stringContaining(`verification files ${scratch[0]}: cleanup EPERM`));
   });

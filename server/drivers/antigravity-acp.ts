@@ -1,8 +1,9 @@
 import { createHash, randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
-import { delimiter, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 
 import { DATA_DIR, stripWorkspaceCredentialEnv } from "../config.ts";
 import { writeFileAtomic } from "../atomic.ts";
@@ -18,15 +19,22 @@ import {
 } from "./antigravity-temp.ts";
 
 export const ANTIGRAVITY_AUTH_PREFIX = "Open the following link to authenticate the ACP server: ";
+export const ANTIGRAVITY_APP_DATA_DIR = "antigravity-cli";
+export const ANTIGRAVITY_TOKEN_FILE = "antigravity-oauth-token";
+const LEGACY_ACP_DIR = "antigravity-acp";
+const LEGACY_TOKEN_FILE = "acp_token.json";
+const OOB_REDIRECT_URI = "https://antigravity.google/oauth-callback";
 const AUTH_TIMEOUT_MS = 5 * 60_000;
 const STARTUP_TIMEOUT_MS = 90_000;
 const MAX_PROTOCOL_LINE_BYTES = 16 * 1024 * 1024;
 const MAX_DIAGNOSTIC_LINE_CHARS = 64 * 1024;
 const GRACEFUL_EXIT_MS = 5_000;
+const ACCEPTED_AGENT_NAMES = new Set(["Antigravity ACP Server", "antigravity-acp", "Google Antigravity"]);
 
 export interface AntigravityProfile {
   directory: string;
   tokenPath: string;
+  legacyTokenPath: string;
   environment: NodeJS.ProcessEnv;
   tempDirectory?: string;
 }
@@ -53,14 +61,6 @@ const REMOVED_ENVIRONMENT_KEYS = new Set([
 ]);
 
 const BROWSER_MARKER = "__LATERDOG_ANTIGRAVITY_AUTH_URL__";
-const browserHelperSource =
-  `process.stderr.on("error",()=>process.exit(0)).write(` +
-  `"${BROWSER_MARKER}"+JSON.stringify(process.argv[1])+"\\n",` +
-  `()=>process.exit(0))`;
-
-function quoteBrowserArgument(value: string): string {
-  return `'${value.replaceAll("'", `'"'"'`)}'`;
-}
 
 function takeLines(buffer: string): { lines: string[]; rest: string } {
   const parts = buffer.split("\n");
@@ -86,17 +86,70 @@ function startupHint(line: string): string | undefined {
 
 export function authorizationUrlFromLine(line: string): string | null {
   if (line.startsWith(ANTIGRAVITY_AUTH_PREFIX)) return line.slice(ANTIGRAVITY_AUTH_PREFIX.length).trim();
-  if (!line.startsWith(BROWSER_MARKER)) return null;
-  try {
-    const url = JSON.parse(line.slice(BROWSER_MARKER.length));
-    return typeof url === "string" ? url : null;
-  } catch {
-    return null;
+  if (line.startsWith(BROWSER_MARKER)) {
+    try {
+      const url = JSON.parse(line.slice(BROWSER_MARKER.length));
+      return typeof url === "string" ? url : null;
+    } catch {
+      return null;
+    }
   }
+  const trimmed = line.trim();
+  if (/^https:\/\/accounts\.google\.com\/o\/oauth2\/(?:v2\/)?auth\?\S+$/u.test(trimmed)) return trimmed;
+  return null;
 }
 
 export function antigravityProfileDirectory(instanceId: string, baseDir = DATA_DIR): string {
   return join(baseDir, "providers", "antigravity", createHash("sha256").update(instanceId).digest("hex"));
+}
+
+export function antigravityTokenPath(profileDirectory: string): string {
+  return join(profileDirectory, ANTIGRAVITY_APP_DATA_DIR, ANTIGRAVITY_TOKEN_FILE);
+}
+
+export function legacyAntigravityTokenPath(profileDirectory: string): string {
+  return join(profileDirectory, LEGACY_ACP_DIR, LEGACY_TOKEN_FILE);
+}
+
+export function antigravityAcpArgs(profile: Pick<AntigravityProfile, "directory">): string[] {
+  return ["acp", "--process-per-session", "--gemini-dir", profile.directory, "--app-data-dir", ANTIGRAVITY_APP_DATA_DIR];
+}
+
+export function antigravityLoginArgs(profile: Pick<AntigravityProfile, "directory">): string[] {
+  return ["acp", "--login", "--gemini-dir", profile.directory, "--app-data-dir", ANTIGRAVITY_APP_DATA_DIR];
+}
+
+function hasFreshNestedAccessToken(token: Record<string, unknown>, now = Date.now()): boolean {
+  if (typeof token.access_token !== "string" || !token.access_token.trim()) return false;
+  if (token.expiry === undefined || token.expiry === null) return true;
+  const expiry = typeof token.expiry === "number"
+    ? (token.expiry < 1e12 ? token.expiry * 1000 : token.expiry)
+    : typeof token.expiry === "string"
+      ? Date.parse(token.expiry)
+      : 0;
+  return Number.isFinite(expiry) && expiry > now;
+}
+
+export function isValidAntigravityTokenPayload(saved: unknown, now = Date.now()): boolean {
+  if (!saved || typeof saved !== "object" || Array.isArray(saved)) return false;
+  const record = saved as Record<string, unknown>;
+  const nested = record.token;
+  if (!nested || typeof nested !== "object" || Array.isArray(nested)) return false;
+  const token = nested as Record<string, unknown>;
+  if (typeof token.refresh_token === "string" && token.refresh_token.trim().length > 0) return true;
+  return hasFreshNestedAccessToken(token, now);
+}
+
+async function readValidTokenFile(filePath: string): Promise<string | null> {
+  try {
+    const info = await stat(filePath);
+    if (!info.isFile() || info.size <= 0 || info.size > 1024 * 1024) return null;
+    const raw = await readFile(filePath, { encoding: "utf8" });
+    const parsed = JSON.parse(raw) as unknown;
+    return isValidAntigravityTokenPayload(parsed) ? raw : null;
+  } catch {
+    return null;
+  }
 }
 
 export async function prepareAntigravityProfile(input: {
@@ -109,37 +162,31 @@ export async function prepareAntigravityProfile(input: {
   platform?: NodeJS.Platform;
 }): Promise<AntigravityProfile> {
   const directory = resolve(input.profileDirectory ?? antigravityProfileDirectory(input.instanceId, input.baseDir));
-  const acpDirectory = join(directory, "antigravity-acp");
-  await mkdir(acpDirectory, { recursive: true, mode: 0o700 });
+  const cliDirectory = join(directory, ANTIGRAVITY_APP_DATA_DIR);
+  await mkdir(cliDirectory, { recursive: true, mode: 0o700 });
   if (process.platform !== "win32") {
     const { chmod } = await import("node:fs/promises");
     await chmod(directory, 0o700);
-    await chmod(acpDirectory, 0o700);
+    await chmod(cliDirectory, 0o700);
   }
-  writeFileAtomic(
-    join(acpDirectory, "settings.json"),
-    `${JSON.stringify({ auth: { type: "oauth-personal" } })}\n`,
-    { mode: 0o600 },
-  );
+  const tokenPath = antigravityTokenPath(directory);
+  const legacyTokenPath = legacyAntigravityTokenPath(directory);
+  if (!existsSync(tokenPath) && existsSync(legacyTokenPath)) {
+    const migrated = await readValidTokenFile(legacyTokenPath);
+    if (migrated !== null) {
+      writeFileAtomic(tokenPath, migrated, { mode: 0o600 });
+    }
+  }
 
-  const executable = process.platform === "win32" ? process.execPath.replaceAll("\\", "/") : process.execPath;
-  if (/\r|\n|\0|%s/u.test(executable) || executable.includes(delimiter)) {
-    throw new Error("The later.dog runtime path cannot safely suppress Antigravity browser launches.");
-  }
-  const browserCommand = [executable, "-e", browserHelperSource, "--", "%s"]
-    .map(quoteBrowserArgument)
-    .join(" ");
   const environment: NodeJS.ProcessEnv = {};
   for (const [key, value] of Object.entries(input.baseEnv ?? process.env)) {
     if (!REMOVED_ENVIRONMENT_KEYS.has(key.toUpperCase())) environment[key] = value;
   }
   stripWorkspaceCredentialEnv(environment);
   Object.assign(environment, {
+    HOME: directory,
+    USERPROFILE: directory,
     GEMINI_HOME: directory,
-    AGY_ACP_FORCE_FILE_STORAGE: "1",
-    ANTIGRAVITY_HARNESS_PATH: input.runtime.harnessPath,
-    BROWSER: browserCommand,
-    PYTHONUNBUFFERED: "1",
     ELECTRON_RUN_AS_NODE: "1",
   });
   let tempDirectory: string | undefined;
@@ -150,21 +197,17 @@ export async function prepareAntigravityProfile(input: {
   }
   return {
     directory,
-    tokenPath: join(acpDirectory, "acp_token.json"),
+    tokenPath,
+    legacyTokenPath,
     environment,
     ...(tempDirectory ? { tempDirectory } : {}),
   };
 }
 
-export async function antigravityProfileAuthenticated(profile: AntigravityProfile): Promise<boolean> {
-  try {
-    const info = await stat(profile.tokenPath);
-    if (!info.isFile() || info.size <= 0 || info.size > 1024 * 1024) return false;
-    const saved = JSON.parse(await readFile(profile.tokenPath, { encoding: "utf8" })) as Record<string, unknown> | null;
-    return typeof saved?.refresh_token === "string" && saved.refresh_token.length > 0 && typeof saved.client_id === "string" && saved.client_id.length > 0;
-  } catch {
-    return false;
-  }
+export async function antigravityProfileAuthenticated(profile: Pick<AntigravityProfile, "tokenPath"> & { legacyTokenPath?: string }): Promise<boolean> {
+  if ((await readValidTokenFile(profile.tokenPath)) !== null) return true;
+  if (profile.legacyTokenPath && (await readValidTokenFile(profile.legacyTokenPath)) !== null) return true;
+  return false;
 }
 
 interface PendingRpc {
@@ -190,14 +233,14 @@ export class AntigravityAcpClient {
 
   constructor(
     runtime: AntigravityRuntime,
-    profile: AntigravityProfile,
+    profile: Pick<AntigravityProfile, "directory" | "environment">,
     cwd: string,
     onAuthorizationUrl?: (url: string) => void,
   ) {
     this.onAuthorizationUrl = onAuthorizationUrl;
     this.child = spawnCli(
       runtime.executablePath,
-      process.platform === "linux" ? ["--uid="] : [],
+      antigravityAcpArgs(profile),
       { cwd, env: profile.environment, stdio: ["pipe", "pipe", "pipe"] },
     );
     this.child.stdout!.setEncoding("utf8");
@@ -205,14 +248,14 @@ export class AntigravityAcpClient {
     this.child.stderr!.setEncoding("utf8");
     this.child.stderr!.on("data", (chunk: string) => this.consumeDiagnostics(chunk));
     this.child.once("error", (error) => this.failAll(error));
-    this.exited = new Promise((resolve) => {
+    this.exited = new Promise((resolveExit) => {
       this.child.once("close", (code, signal) => {
         this.noteStartupDiagnostic(this.diagnosticBuffer);
         this.diagnosticBuffer = "";
         if (!this.closed) this.failAll(new Error(
           `Antigravity ACP exited ${code ?? signal ?? "unexpectedly"}.${this.nativeStartupHint ? ` ${this.nativeStartupHint}` : ""}`,
         ));
-        resolve();
+        resolveExit();
       });
     });
   }
@@ -329,8 +372,8 @@ export class AntigravityAcpClient {
     let timer: NodeJS.Timeout | undefined;
     await Promise.race([
       this.exited,
-      new Promise<void>((resolve) => {
-        timer = setTimeout(resolve, GRACEFUL_EXIT_MS);
+      new Promise<void>((resolveWait) => {
+        timer = setTimeout(resolveWait, GRACEFUL_EXIT_MS);
         timer.unref?.();
       }),
     ]);
@@ -341,8 +384,8 @@ export class AntigravityAcpClient {
   async closeAndWait(timeoutMs = 12_000): Promise<boolean> {
     this.close();
     let timer: NodeJS.Timeout | undefined;
-    const timedOut = new Promise<boolean>((resolve) => {
-      timer = setTimeout(() => resolve(false), timeoutMs);
+    const timedOut = new Promise<boolean>((resolveWait) => {
+      timer = setTimeout(() => resolveWait(false), timeoutMs);
       timer.unref?.();
     });
     try {
@@ -357,6 +400,7 @@ export function parseAntigravityAuthorizationUrl(authorizationUrl: string): {
   authorizationUrl: string;
   redirectUri: string;
   state: string;
+  mode: "oob" | "loopback";
 } {
   if (authorizationUrl.length > 16_384 || /\s/u.test(authorizationUrl)) {
     throw new Error("Antigravity returned an invalid Google sign-in URL.");
@@ -366,20 +410,26 @@ export function parseAntigravityAuthorizationUrl(authorizationUrl: string): {
   const redirectUri = url.searchParams.get("redirect_uri");
   if (
     url.origin !== "https://accounts.google.com" ||
-    url.pathname !== "/o/oauth2/v2/auth" ||
+    (url.pathname !== "/o/oauth2/auth" && url.pathname !== "/o/oauth2/v2/auth") ||
     url.username || url.password || url.hash ||
     url.searchParams.getAll("state").length !== 1 ||
     url.searchParams.getAll("redirect_uri").length !== 1 ||
     url.searchParams.getAll("response_type").length !== 1 ||
     url.searchParams.get("response_type") !== "code" ||
     !state || state.length > 512 || /\s/u.test(state) ||
-    !redirectUri || !/^http:\/\/127\.0\.0\.1:[1-9][0-9]{0,4}\/$/u.test(redirectUri)
+    !redirectUri
   ) throw new Error("Antigravity returned an invalid Google sign-in URL.");
+  if (redirectUri === OOB_REDIRECT_URI) {
+    return { authorizationUrl, redirectUri, state, mode: "oob" };
+  }
+  if (!/^http:\/\/127\.0\.0\.1:[1-9][0-9]{0,4}\/$/u.test(redirectUri)) {
+    throw new Error("Antigravity returned an invalid Google sign-in URL.");
+  }
   const redirect = new URL(redirectUri);
   if (Number(redirect.port) < 1024 || Number(redirect.port) > 65535) {
     throw new Error("Antigravity returned an invalid Google sign-in URL.");
   }
-  return { authorizationUrl, redirectUri, state };
+  return { authorizationUrl, redirectUri, state, mode: "loopback" };
 }
 
 export function validateAntigravityCallbackUrl(
@@ -395,9 +445,12 @@ export function validateAntigravityCallbackUrl(
   const codes = callback.searchParams.getAll("code");
   const errors = callback.searchParams.getAll("error");
   const issuers = callback.searchParams.getAll("iss");
+  const isOob = pending.redirectUri === OOB_REDIRECT_URI;
+  const validHost = isOob
+    ? callback.protocol === "https:" && callback.origin === expected.origin && callback.pathname === expected.pathname
+    : callback.protocol === "http:" && callback.hostname === "127.0.0.1" && callback.origin === expected.origin && callback.pathname === expected.pathname;
   if (
-    callback.protocol !== "http:" || callback.hostname !== "127.0.0.1" ||
-    callback.origin !== expected.origin || callback.pathname !== expected.pathname ||
+    !validHost ||
     callback.username || callback.password || callback.hash ||
     states.length !== 1 || states[0] !== pending.state ||
     !((codes.length === 1 && codes[0] && errors.length === 0) ||
@@ -405,6 +458,31 @@ export function validateAntigravityCallbackUrl(
     issuers.length > 1 || (issuers.length === 1 && issuers[0] !== "https://accounts.google.com")
   ) throw new Error("This redirect URL does not belong to the current sign-in.");
   return callback;
+}
+
+export function validateAntigravityCallbackInput(
+  pending: { redirectUri: string; state: string; mode?: "oob" | "loopback" },
+  rawInput: string,
+): string {
+  const trimmed = rawInput.trim();
+  if (!trimmed || trimmed.length > 16_384 || /[\r\n\0]/u.test(trimmed)) {
+    throw new Error("Paste the authorization code or redirect URL from Google.");
+  }
+  const mode = pending.mode ?? (pending.redirectUri === OOB_REDIRECT_URI ? "oob" : "loopback");
+  if (mode === "loopback") {
+    return validateAntigravityCallbackUrl(pending, trimmed).toString();
+  }
+  if (/^https?:\/\//iu.test(trimmed)) {
+    const callback = validateAntigravityCallbackUrl(pending, trimmed);
+    if (callback.searchParams.get("error")) {
+      throw new Error("Google sign-in was cancelled or denied.");
+    }
+    return callback.toString();
+  }
+  if (/\s/u.test(trimmed) || trimmed.length < 8 || trimmed.length > 4_096 || !/^[\x21-\x7e]+$/u.test(trimmed)) {
+    throw new Error("Paste the authorization code or complete redirect URL from Google.");
+  }
+  return trimmed;
 }
 
 export function forwardAntigravityCallback(callback: URL): Promise<void> {
@@ -476,7 +554,6 @@ export async function probeAntigravityModels(input: {
   const client = new AntigravityAcpClient(input.runtime, input.profile, input.cwd ?? input.profile.directory);
   try {
     await client.initialize(remaining());
-    await client.request("authenticate", { methodId: "oauth-personal" }, remaining());
     const session = await client.request(
       "session/new",
       { cwd: input.cwd ?? input.profile.directory, mcpServers: [] },
@@ -496,12 +573,14 @@ export function isValidAntigravityInitializeResult(
 ): boolean {
   if (!initialized || initialized.protocolVersion !== 1) return false;
   const name = initialized.agentInfo?.name;
-  if (name !== "antigravity-acp" && name !== "Google Antigravity") return false;
+  if (typeof name !== "string" || !ACCEPTED_AGENT_NAMES.has(name)) return false;
   const actualVersion = initialized.agentInfo?.version;
   if (typeof actualVersion !== "string") return false;
   const normalizedActual = actualVersion.replace(/^agy_acp_server_/u, "").trim();
   const normalizedExpected = expectedVersion.replace(/^agy_acp_server_/u, "").trim();
-  if (actualVersion !== expectedVersion && normalizedActual !== normalizedExpected) return false;
+  if (actualVersion !== expectedVersion && normalizedActual !== normalizedExpected && !normalizedActual.startsWith(`${normalizedExpected}-`)) {
+    return false;
+  }
   const advertised = (value: unknown) => value === true
     || (typeof value === "object" && value !== null && !Array.isArray(value));
   if (
@@ -575,10 +654,12 @@ export interface AntigravityAuthStart {
 
 interface AuthFlow {
   id: string;
-  client: AntigravityAcpClient;
+  child: ChildProcess;
+  profile: AntigravityProfile;
   completed: Promise<void>;
-  pending: { redirectUri: string; state: string };
+  pending: { redirectUri: string; state: string; mode: "oob" | "loopback" };
   expiresAt: number;
+  close: () => void;
 }
 
 export class AntigravityAuthController {
@@ -588,17 +669,85 @@ export class AntigravityAuthController {
     this.cancel();
     let foundUrl!: (value: ReturnType<typeof parseAntigravityAuthorizationUrl>) => void;
     let failUrl!: (error: Error) => void;
+    let urlSettled = false;
     const urlPromise = new Promise<ReturnType<typeof parseAntigravityAuthorizationUrl>>((resolveUrl, reject) => {
-      foundUrl = resolveUrl;
-      failUrl = reject;
+      foundUrl = (value) => {
+        if (urlSettled) return;
+        urlSettled = true;
+        resolveUrl(value);
+      };
+      failUrl = (error) => {
+        if (urlSettled) return;
+        urlSettled = true;
+        reject(error);
+      };
     });
-    const client = new AntigravityAcpClient(runtime, profile, profile.directory, (url) => {
-      try { foundUrl(parseAntigravityAuthorizationUrl(url)); }
-      catch (error) { failUrl(error instanceof Error ? error : new Error(String(error))); }
+
+    const child = spawnCli(
+      runtime.executablePath,
+      antigravityLoginArgs(profile),
+      { cwd: profile.directory, env: profile.environment, stdio: ["pipe", "pipe", "pipe"] },
+    );
+    let closed = false;
+    const close = () => {
+      if (closed) return;
+      closed = true;
+      try { child.stdin?.end(); } catch {}
+      void killCliTree(child);
+    };
+
+    let stdoutBuffer = "";
+    let stderrBuffer = "";
+    let diagnosticHint: string | undefined;
+    const consumeLines = (chunk: string, kind: "stdout" | "stderr") => {
+      const next = takeLines((kind === "stdout" ? stdoutBuffer : stderrBuffer) + chunk);
+      const rest = next.rest.length > MAX_DIAGNOSTIC_LINE_CHARS ? "" : next.rest;
+      if (kind === "stdout") stdoutBuffer = rest;
+      else stderrBuffer = rest;
+      for (const line of next.lines) {
+        const raw = authorizationUrlFromLine(line);
+        if (raw !== null) {
+          try { foundUrl(parseAntigravityAuthorizationUrl(raw)); }
+          catch (error) { failUrl(error instanceof Error ? error : new Error(String(error))); }
+          continue;
+        }
+        diagnosticHint ??= startupHint(line);
+      }
+    };
+
+    child.stdout!.setEncoding("utf8");
+    child.stdout!.on("data", (chunk: string) => consumeLines(chunk, "stdout"));
+    child.stderr!.setEncoding("utf8");
+    child.stderr!.on("data", (chunk: string) => consumeLines(chunk, "stderr"));
+
+    const completed = new Promise<void>((resolveDone, rejectDone) => {
+      const authTimer = setTimeout(() => {
+        close();
+        rejectDone(new Error("Google sign-in timed out. Start again."));
+      }, AUTH_TIMEOUT_MS);
+      authTimer.unref?.();
+      child.once("error", (error) => {
+        clearTimeout(authTimer);
+        failUrl(error);
+        rejectDone(error);
+      });
+      child.once("close", (code, signal) => {
+        clearTimeout(authTimer);
+        consumeLines("\n", "stdout");
+        consumeLines("\n", "stderr");
+        if (code === 0) {
+          resolveDone();
+          return;
+        }
+        const error = new Error(
+          `Antigravity sign-in exited ${code ?? signal ?? "unexpectedly"}.${diagnosticHint ? ` ${diagnosticHint}` : ""}`,
+        );
+        failUrl(error);
+        rejectDone(error);
+      });
     });
+
     try {
-      await client.initialize();
-      const authenticated = client.request("authenticate", { methodId: "oauth-personal" }, AUTH_TIMEOUT_MS);
       let startupTimer: ReturnType<typeof setTimeout> | undefined;
       const startupTimeout = new Promise<never>((_resolve, reject) => {
         startupTimer = setTimeout(() => reject(new Error("Google sign-in did not start in time.")), STARTUP_TIMEOUT_MS);
@@ -606,26 +755,31 @@ export class AntigravityAuthController {
       });
       const outcome = await Promise.race([
         urlPromise.then((request) => ({ kind: "url" as const, request })),
-        authenticated.then(() => ({ kind: "done" as const })),
+        completed.then(() => ({ kind: "done" as const })),
         startupTimeout,
       ]).finally(() => {
         if (startupTimer) clearTimeout(startupTimer);
       });
       if (outcome.kind === "done") {
-        client.close();
+        close();
+        if (!(await antigravityProfileAuthenticated(profile))) {
+          throw new Error("Antigravity sign-in finished without saving a Google token.");
+        }
         return { phase: "succeeded", flowId: null, authorizationUrl: null, expiresAt: null };
       }
       const flow: AuthFlow = {
         id: randomUUID(),
-        client,
-        completed: authenticated,
-        pending: { redirectUri: outcome.request.redirectUri, state: outcome.request.state },
+        child,
+        profile,
+        completed,
+        pending: { redirectUri: outcome.request.redirectUri, state: outcome.request.state, mode: outcome.request.mode },
         expiresAt: Date.now() + AUTH_TIMEOUT_MS,
+        close,
       };
       this.flow = flow;
-      void authenticated.finally(() => {
+      void completed.finally(() => {
         if (this.flow === flow) this.flow = null;
-        client.close();
+        close();
       }).catch(() => {});
       return {
         phase: "waiting",
@@ -634,7 +788,8 @@ export class AntigravityAuthController {
         expiresAt: new Date(flow.expiresAt).toISOString(),
       };
     } catch (error) {
-      client.close();
+      close();
+      void completed.catch(() => {});
       throw error;
     }
   }
@@ -644,12 +799,21 @@ export class AntigravityAuthController {
     if (!flow || flow.id !== flowId || Date.now() >= flow.expiresAt) {
       throw new Error("This Google sign-in is no longer active. Start again.");
     }
-    await forwardAntigravityCallback(validateAntigravityCallbackUrl(flow.pending, callbackUrl));
+    const validated = validateAntigravityCallbackInput(flow.pending, callbackUrl);
+    if (flow.pending.mode === "loopback") {
+      await forwardAntigravityCallback(new URL(validated));
+    } else {
+      flow.child.stdin!.write(`${validated}\n`);
+      flow.child.stdin!.end();
+    }
     await flow.completed;
+    if (!(await antigravityProfileAuthenticated(flow.profile))) {
+      throw new Error("Google sign-in did not save a usable Antigravity token. Start again.");
+    }
   }
 
   cancel(): void {
-    this.flow?.client.close();
+    this.flow?.close();
     this.flow = null;
   }
 }

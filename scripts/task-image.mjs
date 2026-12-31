@@ -48,8 +48,10 @@ export function enginesFromImageConfig(config) {
 
 export function antigravityFromSource(text) {
   const version = /ANTIGRAVITY_RELEASE_VERSION = "([^"]+)"/.exec(text)?.[1];
+  const base = /RELEASE_BASE = "([^"]+)"/.exec(text)?.[1] ?? "";
   const block = /\[\s*"linux-x64",\s*\{([\s\S]*?)\}\s*,?\s*\]/.exec(text)?.[1] ?? "";
-  const url = /url: "([^"]+)"/.exec(block)?.[1];
+  const rawUrl = /url: (?:`([^`]+)`|"([^"]+)")/.exec(block);
+  const url = rawUrl?.[1] ? rawUrl[1].replace("${RELEASE_BASE}", base) : rawUrl?.[2];
   const sha256 = /sha256: "([0-9a-f]{64})"/.exec(block)?.[1];
   if (!version || !url || !sha256) throw new Error("the Antigravity linux-x64 release is not pinned");
   return { version, url, sha256 };
@@ -140,13 +142,12 @@ async function stageAntigravity(stage, release, scratch) {
   const imageDir = `/${CLI_BASE}/antigravity-${release.version}`;
   const dir = path.join(stage, CLI_BASE, `antigravity-${release.version}`);
   fs.mkdirSync(dir, { recursive: true });
-  const archive = path.join(scratch, "antigravity.zip");
+  const archive = path.join(scratch, "antigravity.tar.gz");
   run("curl", ["--fail", "--silent", "--show-error", "--location", "--proto", "=https", "--retry", "2", release.url, "-o", archive]);
   const digest = createHash("sha256").update(fs.readFileSync(archive)).digest("hex");
   if (digest !== release.sha256) throw new Error(`the Antigravity archive's digest ${digest} is not ${release.sha256}`);
-  run("unzip", ["-joq", archive, "*agy_acp_server.par", "*localharness_external", "-d", dir]);
-  fs.chmodSync(path.join(dir, "agy_acp_server.par"), 0o755);
-  fs.chmodSync(path.join(dir, "localharness_external"), 0o755);
+  run("tar", ["--no-same-owner", "--no-same-permissions", "-xzf", archive, "-C", dir]);
+  fs.chmodSync(path.join(dir, "antigravity"), 0o755);
   fs.rmSync(archive);
   fs.writeFileSync(path.join(dir, ".ready"), "");
   return { name: "antigravity", version: release.version, dir: imageDir, bytes: bytesUnder(dir) };

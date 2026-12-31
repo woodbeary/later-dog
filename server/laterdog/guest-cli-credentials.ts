@@ -3,7 +3,11 @@ import { open } from "node:fs/promises";
 import { join } from "node:path";
 import { currentGrokLogin } from "./guest-grok-login.ts";
 import { userHome } from "../env-path.ts";
-import { antigravityProfileDirectory } from "../drivers/antigravity-acp.ts";
+import {
+  antigravityProfileDirectory,
+  antigravityTokenPath,
+  legacyAntigravityTokenPath,
+} from "../drivers/antigravity-acp.ts";
 
 export type GuestCliCredentials = { environment: Record<string, string>; files: Record<string, string> };
 
@@ -72,15 +76,27 @@ export async function guestCliCredentials(driver: string, instanceId: string, en
   } else if (driver === "droidAgent") {
     if (!scoped(["FACTORY_API_KEY"])) throw new Error("Droid needs the selected account's API key on its computer.");
   } else if (driver === "antigravityAgent") {
-    const login = await accountJson(join(antigravityProfileDirectory(instanceId), "antigravity-acp", "acp_token.json"));
+    const profileDir = antigravityProfileDirectory(instanceId);
+    const login = (await accountJson(antigravityTokenPath(profileDir)))
+      ?? (await accountJson(legacyAntigravityTokenPath(profileDir)));
     if (!login) throw new Error("Antigravity needs a sign-in for the selected account.");
     const nested = login.token && typeof login.token === "object" && !Array.isArray(login.token) ? login.token as Record<string, unknown> : null;
-    if (text(login.refresh_token) && text(login.client_id)) {
+    if (nested) {
+      if (text(nested.refresh_token)) {
+        out.files.antigravity = JSON.stringify({
+          ...selected(login, ["auth_method", "id_token_email"]),
+          token: selected(nested, ["access_token", "token_type", "refresh_token", "expiry", "expires_in"]),
+        });
+      } else {
+        if (!text(nested.access_token) || !fresh(nested.expiry, now)) throw new Error("Antigravity needs a current access token for the selected account.");
+        out.files.antigravity = JSON.stringify({
+          ...selected(login, ["auth_method", "id_token_email"]),
+          token: selected(nested, ["access_token", "token_type", "expiry", "expires_in"]),
+        });
+      }
+    } else if (text(login.refresh_token) && text(login.client_id)) {
       const scopes = Array.isArray(login.scopes) && login.scopes.every(text) ? { scopes: login.scopes } : {};
       out.files.antigravity = JSON.stringify({ ...selected(login, ["type", "client_id", "client_secret", "refresh_token", "token_uri", "project_id", "universe_domain", "account"]), ...scopes });
-    } else if (nested) {
-      if (!text(nested.access_token) || !fresh(nested.expiry, now)) throw new Error("Antigravity needs a current access token for the selected account.");
-      out.files.antigravity = JSON.stringify({ ...selected(login, ["auth_method", "id_token_email"]), token: selected(nested, ["access_token", "token_type", "expiry", "expires_in"]) });
     } else {
       const key = ["access_token", "accessToken", "token"].find(key => text(login[key]));
       if (!key || !fresh(login.expiry_date ?? login.expires_at ?? login.expiresAt, now)) throw new Error("Antigravity needs a current access token for the selected account.");

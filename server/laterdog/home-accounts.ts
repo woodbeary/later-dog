@@ -23,7 +23,12 @@ import {
   type Handoff,
 } from "./ai-account-login.ts";
 import { setHeldAccount } from "./held-accounts.ts";
-import { antigravityProfileDirectory } from "../drivers/antigravity-acp.ts";
+import {
+  ANTIGRAVITY_APP_DATA_DIR,
+  ANTIGRAVITY_TOKEN_FILE,
+  antigravityProfileDirectory,
+  legacyAntigravityTokenPath,
+} from "../drivers/antigravity-acp.ts";
 
 export interface HomeAccountDeps {
   cloudHome: boolean;
@@ -51,7 +56,7 @@ const markerSchema = z.object({
 });
 type Marker = z.infer<typeof markerSchema>;
 
-const ANTIGRAVITY_TOKEN = join("antigravity-acp", "acp_token.json");
+const ANTIGRAVITY_TOKEN = join(ANTIGRAVITY_APP_DATA_DIR, ANTIGRAVITY_TOKEN_FILE);
 const credentialFile = (kind: AiAccountKind) => (kind === "claude" ? ".credentials.json" : kind === "codex" ? "auth.json" : ANTIGRAVITY_TOKEN);
 
 const raw = (entry: InstanceConfig | undefined): Record<string, unknown> =>
@@ -145,6 +150,9 @@ export function createHomeAccountRoutes(deps: HomeAccountDeps): RouteHandler {
 
   function forgetFiles(instanceId: string, directory: string, kind: AiAccountKind) {
     rmSync(credentialPath(deps.dataDir, instanceId, directory, kind), { force: true });
+    if (kind === "antigravity") {
+      rmSync(legacyAntigravityTokenPath(antigravityProfileDirectory(instanceId, deps.dataDir)), { force: true });
+    }
     rmSync(join(directory, MARKER), { force: true });
   }
 

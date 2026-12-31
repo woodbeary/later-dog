@@ -241,8 +241,10 @@ export interface AcpSupport {
     config: AcpConfig;
     turn: SendTurnInput;
     sessionModels: Array<{ modelId?: string; name?: string }>;
+    sessionConfigOptions?: unknown[];
     currentModelId?: string;
   }): Promise<void>;
+  catalogFromSession?(configOptions: unknown): ModelCatalog | null;
 }
 
 const envOr = (key: string, fallback: number): number => Number(process.env[key] ?? fallback);
@@ -1300,6 +1302,11 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
         };
         const receiveModelVariants = (result: any) => {
           session.sessionConfigResult = result;
+          const liveCatalog = support.catalogFromSession?.(result?.configOptions);
+          if (liveCatalog?.options.length) {
+            models = liveCatalog;
+            accountModels = new Set(liveCatalog.options.map((option) => option.id));
+          }
           if (!support.modelVariants) return;
           const nativeModel = modelOf(result) ?? cliTurn.model;
           if (!nativeModel) return;
@@ -1559,6 +1566,9 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
                   turn: cliTurn,
                   sessionModels: Array.isArray(sessionResult?.models?.availableModels)
                     ? sessionResult.models.availableModels
+                    : [],
+                  sessionConfigOptions: Array.isArray(session.sessionConfigResult?.configOptions)
+                    ? session.sessionConfigResult.configOptions
                     : [],
                   currentModelId: session.sessionConfigResult?.models?.currentModelId,
                 });

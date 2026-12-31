@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { createReadStream, createWriteStream } from "node:fs";
+import { createReadStream } from "node:fs";
 import {
   access,
   chmod,
@@ -15,10 +15,8 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { constants } from "node:fs";
-import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
-import { Transform } from "node:stream";
-import { pipeline } from "node:stream/promises";
-import { createInflateRaw } from "node:zlib";
+import { delimiter, isAbsolute, join, resolve } from "node:path";
+import { createGunzip } from "node:zlib";
 
 import { DATA_DIR } from "../config.ts";
 import { augmentedPath } from "../env-path.ts";
@@ -34,6 +32,8 @@ import {
 const FREE_SPACE_MARGIN = 256 * 1024 * 1024;
 const DOWNLOAD_TIMEOUT_MS = 45 * 60_000;
 const STAGING_PREFIX = ".install-";
+const ALLOWED_DOWNLOAD_HOSTS = new Set(["storage.googleapis.com", "dl.google.com"]);
+const TAR_BLOCK_BYTES = 512;
 
 export function transientWindowsFileError(error: unknown): boolean {
   const code = typeof error === "object" && error !== null ? Reflect.get(error, "code") : undefined;
@@ -46,7 +46,7 @@ export interface RetryOptions {
   sleep?: (ms: number) => Promise<void>;
 }
 
-const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+const wait = (ms: number) => new Promise<void>((resolveWait) => setTimeout(resolveWait, ms));
 
 export async function retryOnWindowsFileLock<T>(step: () => Promise<T>, options: RetryOptions = {}): Promise<T> {
   const attempts = options.attempts ?? 8;
@@ -65,7 +65,6 @@ const INSTALL_RECORD = ".install-complete.json";
 
 export interface AntigravityRuntime {
   executablePath: string;
-  harnessPath: string;
   source: "managed" | "override" | "path";
   version: string | null;
 }
@@ -83,7 +82,6 @@ interface InstallRecord {
   sha256: string;
   version: string;
   executable: { name: string; bytes: number };
-  harness: { name: string; bytes: number };
 }
 
 export interface AntigravityInstallOptions {
@@ -126,8 +124,15 @@ async function removeOtherVersions(versions: string, keep: string, inUse: (path:
   return removed;
 }
 
-export function antigravityRoomRefusal(space: HomeSpace | null, asset: Pick<AntigravityReleaseAsset, "archiveBytes" | "executable" | "harness">): string | null {
-  const required = asset.archiveBytes + asset.executable.bytes + asset.harness.bytes;
+function requiredInstallBytes(asset: Pick<AntigravityReleaseAsset, "archiveBytes" | "executable"> & { format?: AntigravityReleaseAsset["format"] }): number {
+  return asset.format === "binary" ? asset.executable.bytes : asset.archiveBytes + asset.executable.bytes;
+}
+
+export function antigravityRoomRefusal(
+  space: HomeSpace | null,
+  asset: Pick<AntigravityReleaseAsset, "archiveBytes" | "executable"> & { format?: AntigravityReleaseAsset["format"] },
+): string | null {
+  const required = requiredInstallBytes(asset);
   if (!space) return null;
   if (space.level === "full") return "The home's disk is full, so Antigravity can't be installed now. Free space in Storage, or run Antigravity on a cloud computer.";
   if (required <= space.allowanceLeft) return null;
@@ -154,10 +159,10 @@ function runtimeRoot(baseDir = DATA_DIR): string {
   return join(baseDir, "tools", "antigravity-acp", `${process.platform}-${process.arch}`);
 }
 
-function executableNames(platform: NodeJS.Platform = process.platform) {
+function pathBinaryNames(platform: NodeJS.Platform = process.platform): string[] {
   return platform === "win32"
-    ? { executable: "agy_acp_server.exe", harness: "localharness_external.exe" }
-    : { executable: "agy_acp_server.par", harness: "localharness_external" };
+    ? ["antigravity.exe", "agy.exe", "cli_windows_x64.exe", "cli_windows_arm64.exe"]
+    : ["antigravity", "agy"];
 }
 
 async function executableFile(path: string, bytes?: number): Promise<boolean> {
@@ -178,15 +183,11 @@ async function completedRelease(directory: string, asset: AntigravityReleaseAsse
       record.sha256 !== asset.sha256 ||
       record.version !== asset.version ||
       record.executable.name !== asset.executable.name ||
-      record.executable.bytes !== asset.executable.bytes ||
-      record.harness.name !== asset.harness.name ||
-      record.harness.bytes !== asset.harness.bytes
+      record.executable.bytes !== asset.executable.bytes
     ) return null;
     const executablePath = join(directory, asset.executable.name);
-    const harnessPath = join(directory, asset.harness.name);
     if (!(await executableFile(executablePath, asset.executable.bytes))) return null;
-    if (!(await executableFile(harnessPath, asset.harness.bytes))) return null;
-    return { executablePath, harnessPath, source: "managed", version: asset.version };
+    return { executablePath, source: "managed", version: asset.version };
   } catch {
     return null;
   }
@@ -205,11 +206,9 @@ function pathCandidates(binary: string, env: NodeJS.ProcessEnv): string[] {
 }
 
 async function externalRuntime(candidate: string, source: "override" | "path"): Promise<AntigravityRuntime | null> {
-  const names = executableNames();
   const executablePath = resolve(candidate);
-  const harnessPath = join(dirname(executablePath), names.harness);
-  if (!(await executableFile(executablePath)) || !(await executableFile(harnessPath))) return null;
-  return { executablePath, harnessPath, source, version: null };
+  if (!(await executableFile(executablePath))) return null;
+  return { executablePath, source, version: null };
 }
 
 export async function resolveAntigravityRuntime(
@@ -218,15 +217,15 @@ export async function resolveAntigravityRuntime(
   baseDir = DATA_DIR,
 ): Promise<AntigravityRuntime> {
   const override = binaryPath?.trim();
-  const legacyCli = override !== undefined && /(?:^|[\\/])agy(?:\.(?:cmd|bat|exe|ps1))?$/iu.test(override);
+  const defaultOrLegacyAgy = override !== undefined && /(?:^|[\\/])agy(?:\.(?:cmd|bat|exe|ps1))?$/iu.test(override);
   if (override && override !== "agy") {
     for (const candidate of pathCandidates(override, env)) {
       const found = await externalRuntime(candidate, "override");
       if (found) return found;
     }
-    if (!legacyCli) {
+    if (!defaultOrLegacyAgy) {
       throw new AntigravitySetupError(
-        "The custom Antigravity ACP executable or its localharness_external sibling is missing.",
+        "The custom Antigravity executable is missing.",
       );
     }
   }
@@ -237,182 +236,183 @@ export async function resolveAntigravityRuntime(
     const managed = await completedRelease(join(runtimeRoot(baseDir), "versions", asset.sha256), asset);
     if (managed) return managed;
   }
-  const names = executableNames();
-  for (const candidate of pathCandidates(names.executable, env)) {
-    const found = await externalRuntime(candidate, "path");
-    if (found) return found;
+  for (const name of pathBinaryNames()) {
+    for (const candidate of pathCandidates(name, env)) {
+      const found = await externalRuntime(candidate, "path");
+      if (found) return found;
+    }
   }
   if (!asset) {
     throw new AntigravitySetupError(
       `Google does not publish an Antigravity runtime for ${process.platform}-${process.arch}. Set a custom executable path.`,
     );
   }
-  throw new AntigravitySetupError(legacyCli
-    ? "Antigravity now uses Google's official runtime. Choose Install official Antigravity, then Sign in with Google. Your previous agy login is not copied."
+  throw new AntigravitySetupError(defaultOrLegacyAgy && override !== "agy"
+    ? "Antigravity now uses Google's official runtime. Choose Install official Antigravity, then Sign in with Google."
     : "Antigravity is not installed. Install the official Google runtime to continue.");
 }
 
-interface PinnedZipEntry {
-  name: string;
-  compression: 0 | 8;
-  compressedBytes: number;
-  uncompressedBytes: number;
-  localHeaderOffset: number;
-  externalAttributes: number;
+function isZeroBlock(block: Buffer): boolean {
+  for (let index = 0; index < block.length; index += 1) {
+    if (block[index] !== 0) return false;
+  }
+  return true;
 }
 
-const EOCD_SIGNATURE = 0x06054b50;
-const CENTRAL_SIGNATURE = 0x02014b50;
-const LOCAL_SIGNATURE = 0x04034b50;
-const MAX_EOCD_BYTES = 22 + 0xffff;
+function tarString(block: Buffer, start: number, end: number): string {
+  const slice = block.subarray(start, end);
+  const zero = slice.indexOf(0);
+  return slice.subarray(0, zero < 0 ? slice.length : zero).toString("utf8");
+}
 
-async function pinnedZipEntries(path: string): Promise<PinnedZipEntry[]> {
-  const handle = await open(path, "r");
-  try {
-    const info = await handle.stat();
-    const tailBytes = Math.min(info.size, MAX_EOCD_BYTES);
-    const tail = Buffer.alloc(tailBytes);
-    const tailOffset = info.size - tailBytes;
-    if ((await handle.read(tail, 0, tailBytes, tailOffset)).bytesRead !== tailBytes) {
-      throw new Error("The verified archive was truncated.");
+function tarOctal(block: Buffer, start: number, end: number): number {
+  if ((block[start] & 0x80) !== 0) {
+    let value = 0n;
+    for (let index = start + 1; index < end; index += 1) {
+      value = (value << 8n) | BigInt(block[index]!);
     }
-    let eocd = -1;
-    for (let cursor = tail.length - 22; cursor >= 0; cursor -= 1) {
-      if (
-        tail.readUInt32LE(cursor) === EOCD_SIGNATURE
-        && cursor + 22 + tail.readUInt16LE(cursor + 20) === tail.length
-      ) {
-        eocd = cursor;
-        break;
-      }
-    }
-    if (eocd < 0) throw new Error("The verified archive has no valid ZIP directory.");
-    const disk = tail.readUInt16LE(eocd + 4);
-    const directoryDisk = tail.readUInt16LE(eocd + 6);
-    const diskEntries = tail.readUInt16LE(eocd + 8);
-    const entryCount = tail.readUInt16LE(eocd + 10);
-    const directoryBytes = tail.readUInt32LE(eocd + 12);
-    const directoryOffset = tail.readUInt32LE(eocd + 16);
-    const eocdOffset = tailOffset + eocd;
-    if (
-      disk !== 0 || directoryDisk !== 0 || diskEntries !== entryCount || entryCount !== 2
-      || directoryBytes === 0xffffffff || directoryOffset === 0xffffffff
-      || directoryOffset + directoryBytes > eocdOffset
-    ) throw new Error("The verified archive uses an unsupported ZIP layout.");
+    if (value > BigInt(Number.MAX_SAFE_INTEGER)) throw new Error("The verified archive contains an oversized tar field.");
+    return Number(value);
+  }
+  const text = tarString(block, start, end).trim();
+  if (!text) return 0;
+  if (!/^[0-7]+$/u.test(text)) throw new Error("The verified archive contains an invalid tar header.");
+  return Number.parseInt(text, 8);
+}
 
-    const directory = Buffer.alloc(directoryBytes);
-    if ((await handle.read(directory, 0, directoryBytes, directoryOffset)).bytesRead !== directoryBytes) {
-      throw new Error("The verified archive directory was truncated.");
-    }
-    const entries: PinnedZipEntry[] = [];
-    let cursor = 0;
-    while (cursor < directory.length) {
-      if (cursor + 46 > directory.length || directory.readUInt32LE(cursor) !== CENTRAL_SIGNATURE) {
-        throw new Error("The verified archive directory is invalid.");
-      }
-      const flags = directory.readUInt16LE(cursor + 8);
-      const compression = directory.readUInt16LE(cursor + 10);
-      const compressedBytes = directory.readUInt32LE(cursor + 20);
-      const uncompressedBytes = directory.readUInt32LE(cursor + 24);
-      const nameBytes = directory.readUInt16LE(cursor + 28);
-      const extraBytes = directory.readUInt16LE(cursor + 30);
-      const commentBytes = directory.readUInt16LE(cursor + 32);
-      const startDisk = directory.readUInt16LE(cursor + 34);
-      const externalAttributes = directory.readUInt32LE(cursor + 38);
-      const localHeaderOffset = directory.readUInt32LE(cursor + 42);
-      const next = cursor + 46 + nameBytes + extraBytes + commentBytes;
-      if (
-        next > directory.length || startDisk !== 0 || (flags & 1) !== 0
-        || (compression !== 0 && compression !== 8)
-        || compressedBytes === 0xffffffff || uncompressedBytes === 0xffffffff
-        || localHeaderOffset === 0xffffffff
-      ) throw new Error("The verified archive contains an unsupported ZIP member.");
-      entries.push({
-        name: directory.subarray(cursor + 46, cursor + 46 + nameBytes).toString("utf8"),
-        compression,
-        compressedBytes,
-        uncompressedBytes,
-        localHeaderOffset,
-        externalAttributes,
-      });
-      cursor = next;
-    }
-    if (entries.length !== entryCount) throw new Error("The verified archive member count is invalid.");
-    return entries;
-  } finally {
-    await handle.close();
+function verifyTarChecksum(block: Buffer): void {
+  const expected = tarOctal(block, 148, 156);
+  let actual = 0;
+  for (let index = 0; index < TAR_BLOCK_BYTES; index += 1) {
+    actual += index >= 148 && index < 156 ? 0x20 : block[index]!;
+  }
+  if (actual !== expected) throw new Error("The verified archive header checksum is invalid.");
+}
+
+function normalizeTarName(name: string): string {
+  return name.startsWith("./") ? name.slice(2) : name;
+}
+
+async function writeAll(handle: Awaited<ReturnType<typeof open>>, chunk: Buffer): Promise<void> {
+  let offset = 0;
+  while (offset < chunk.length) {
+    const { bytesWritten } = await handle.write(chunk, offset, chunk.length - offset, null);
+    if (bytesWritten <= 0) throw new Error("The Antigravity download could not be written completely.");
+    offset += bytesWritten;
   }
 }
 
-async function zipEntryDataOffset(path: string, entry: PinnedZipEntry): Promise<number> {
-  const handle = await open(path, "r");
-  try {
-    const header = Buffer.alloc(30);
-    if ((await handle.read(header, 0, header.length, entry.localHeaderOffset)).bytesRead !== header.length) {
-      throw new Error("A verified archive member header was truncated.");
-    }
-    const nameBytes = header.readUInt16LE(26);
-    const extraBytes = header.readUInt16LE(28);
-    if (
-      header.readUInt32LE(0) !== LOCAL_SIGNATURE
-      || header.readUInt16LE(8) !== entry.compression
-      || (header.readUInt16LE(6) & 1) !== 0
-    ) throw new Error("A verified archive member header is invalid.");
-    const name = Buffer.alloc(nameBytes);
-    if ((await handle.read(name, 0, nameBytes, entry.localHeaderOffset + 30)).bytesRead !== nameBytes) {
-      throw new Error("A verified archive member name was truncated.");
-    }
-    if (name.toString("utf8") !== entry.name) throw new Error("A verified archive member name did not match its directory.");
-    return entry.localHeaderOffset + 30 + nameBytes + extraBytes;
-  } finally {
-    await handle.close();
-  }
-}
-
-async function extractPinnedArchive(
+async function extractPinnedTarGz(
   archivePath: string,
   outputDirectory: string,
   asset: AntigravityReleaseAsset,
 ): Promise<void> {
-  const expected = new Map([
-    [asset.executable.name, asset.executable.bytes],
-    [asset.harness.name, asset.harness.bytes],
-  ]);
-  const seen = new Set<string>();
-  for (const entry of await pinnedZipEntries(archivePath)) {
-    const expectedBytes = expected.get(entry.name);
-    const unixType = (entry.externalAttributes >>> 16) & 0o170000;
-    if (
-      expectedBytes === undefined || seen.has(entry.name)
-      || entry.name.includes("/") || entry.name.includes("\\")
-      || (unixType !== 0 && unixType !== 0o100000)
-      || entry.uncompressedBytes !== expectedBytes || entry.compressedBytes <= 0
-    ) throw new Error("The archive contains an unexpected or unsafe file.");
-    seen.add(entry.name);
-    const dataOffset = await zipEntryDataOffset(archivePath, entry);
-    let bytes = 0;
-    const counter = new Transform({
-      transform(chunk, _encoding, callback) {
-        bytes += chunk.length;
-        callback(bytes <= expectedBytes ? null : new Error("An extracted file exceeded its pinned size."), chunk);
-      },
-    });
-    const source = createReadStream(archivePath, {
-      start: dataOffset,
-      end: dataOffset + entry.compressedBytes - 1,
-    });
-    const destination = createWriteStream(join(outputDirectory, entry.name), { flags: "wx", mode: 0o700 });
-    if (entry.compression === 8) await pipeline(source, createInflateRaw(), counter, destination);
-    else await pipeline(source, counter, destination);
-    if (bytes !== expectedBytes) throw new Error("An extracted file was truncated.");
+  const source = createReadStream(archivePath);
+  const gunzip = createGunzip();
+  source.pipe(gunzip);
+  let pending: Buffer = Buffer.alloc(0);
+  let state: "header" | "data" | "skip" | "done" = "header";
+  let remaining = 0;
+  let padding = 0;
+  let extracted = false;
+  let outHandle: Awaited<ReturnType<typeof open>> | null = null;
+  let written = 0;
+
+  try {
+    for await (const raw of gunzip) {
+      const chunk = Buffer.from(raw as Uint8Array);
+      pending = pending.length ? Buffer.concat([pending, chunk]) : chunk;
+      while (state !== "done") {
+        if (state === "header") {
+          if (pending.length < TAR_BLOCK_BYTES) break;
+          const header = pending.subarray(0, TAR_BLOCK_BYTES);
+          pending = pending.subarray(TAR_BLOCK_BYTES);
+          if (isZeroBlock(header)) {
+            state = "done";
+            break;
+          }
+          verifyTarChecksum(header);
+          const rawName = tarString(header, 0, 100);
+          const prefix = tarString(header, 345, 500);
+          const name = normalizeTarName(prefix ? `${prefix}/${rawName}` : rawName);
+          const size = tarOctal(header, 124, 136);
+          const typeFlag = header[156];
+          padding = (TAR_BLOCK_BYTES - (size % TAR_BLOCK_BYTES)) % TAR_BLOCK_BYTES;
+          if (typeFlag === 0x78 || typeFlag === 0x67) {
+            remaining = size + padding;
+            state = remaining > 0 ? "skip" : "header";
+            continue;
+          }
+          const regular = typeFlag === 0 || typeFlag === 0x30;
+          if (
+            !regular
+            || extracted
+            || name !== asset.executable.name
+            || name.includes("/")
+            || name.includes("\\")
+            || size !== asset.executable.bytes
+          ) {
+            throw new Error("The archive contains an unexpected or unsafe file.");
+          }
+          extracted = true;
+          outHandle = await open(join(outputDirectory, asset.executable.name), "wx", 0o700);
+          remaining = size;
+          written = 0;
+          state = remaining > 0 ? "data" : padding > 0 ? "skip" : "header";
+          if (state !== "data") {
+            await outHandle.close();
+            outHandle = null;
+          }
+          continue;
+        }
+        if (state === "data") {
+          if (!pending.length) break;
+          const take = Math.min(remaining, pending.length);
+          const slice = pending.subarray(0, take);
+          pending = pending.subarray(take);
+          written += take;
+          if (written > asset.executable.bytes) throw new Error("An extracted file exceeded its pinned size.");
+          await writeAll(outHandle!, slice);
+          remaining -= take;
+          if (remaining === 0) {
+            await outHandle!.close();
+            outHandle = null;
+            if (padding > 0) {
+              remaining = padding;
+              padding = 0;
+              state = "skip";
+            } else {
+              state = "header";
+            }
+          }
+          continue;
+        }
+        if (state === "skip") {
+          if (!pending.length) break;
+          const take = Math.min(remaining, pending.length);
+          pending = pending.subarray(take);
+          remaining -= take;
+          if (remaining === 0) state = "header";
+        }
+      }
+    }
+    if (state === "data" || (state === "skip" && remaining > 0)) {
+      throw new Error("An extracted file was truncated.");
+    }
+    if (!extracted || written !== asset.executable.bytes) {
+      throw new Error("The archive is missing an expected file.");
+    }
+  } finally {
+    source.destroy();
+    gunzip.destroy();
+    await outHandle?.close().catch(() => {});
   }
-  if (seen.size !== 2) throw new Error("The archive is missing an expected file.");
 }
 
 async function checkFreeSpace(versions: string, asset: AntigravityReleaseAsset): Promise<void> {
   try {
     const disk = await statfs(versions, { bigint: true });
-    const required = BigInt(asset.archiveBytes + asset.executable.bytes + asset.harness.bytes + FREE_SPACE_MARGIN);
+    const required = BigInt(requiredInstallBytes(asset) + FREE_SPACE_MARGIN);
     if (disk.bavail * disk.bsize < required) {
       throw new Error(`Antigravity needs at least ${Math.ceil(Number(required) / 1024 / 1024)} MiB of free space to install.`);
     }
@@ -448,7 +448,7 @@ async function installOnce(options: AntigravityInstallOptions): Promise<Antigrav
   const staging = await mkdtemp(join(versions, `${STAGING_PREFIX}${randomUUID()}-`));
   let failed = false;
   try {
-    const archivePath = join(staging, "download.zip");
+    const archivePath = join(staging, asset.format === "binary" ? "download.bin" : "download.tar.gz");
     const runtimeDirectory = join(staging, "runtime");
     await mkdir(runtimeDirectory, { mode: 0o700 });
     const controller = new AbortController();
@@ -458,8 +458,8 @@ async function installOnce(options: AntigravityInstallOptions): Promise<Antigrav
       const response = await (options.fetchImpl ?? fetch)(asset.url, { signal: controller.signal, redirect: "follow" });
       if (!response.ok || !response.body) throw new Error(`Google download failed (${response.status}).`);
       const finalUrl = new URL(response.url || asset.url);
-      if (finalUrl.protocol !== "https:" || finalUrl.hostname !== "dl.google.com") {
-        throw new Error("The Antigravity download redirected outside dl.google.com.");
+      if (finalUrl.protocol !== "https:" || !ALLOWED_DOWNLOAD_HOSTS.has(finalUrl.hostname)) {
+        throw new Error("The Antigravity download redirected outside Google's release hosts.");
       }
       const encoding = response.headers.get("content-encoding")?.trim().toLowerCase();
       const length = response.headers.get("content-length");
@@ -475,12 +475,7 @@ async function installOnce(options: AntigravityInstallOptions): Promise<Antigrav
           if (downloaded + chunk.length > asset.archiveBytes) {
             throw new Error("The Antigravity download exceeded its pinned size.");
           }
-          let offset = 0;
-          while (offset < chunk.length) {
-            const { bytesWritten } = await handle.write(chunk, offset, chunk.length - offset, null);
-            if (bytesWritten <= 0) throw new Error("The Antigravity download could not be written completely.");
-            offset += bytesWritten;
-          }
+          await writeAll(handle, chunk);
           hash.update(chunk);
           downloaded += chunk.length;
         }
@@ -493,14 +488,20 @@ async function installOnce(options: AntigravityInstallOptions): Promise<Antigrav
     } finally {
       clearTimeout(timeout);
     }
-    await extractPinnedArchive(archivePath, runtimeDirectory, asset);
+    const executableDestination = join(runtimeDirectory, asset.executable.name);
+    if (asset.format === "binary") {
+      if (asset.archiveBytes !== asset.executable.bytes) {
+        throw new Error("The Antigravity download size did not match the pinned executable.");
+      }
+      await retryOnWindowsFileLock(() => rename(archivePath, executableDestination));
+    } else {
+      await extractPinnedTarGz(archivePath, runtimeDirectory, asset);
+    }
     if (process.platform !== "win32") {
-      await chmod(join(runtimeDirectory, asset.executable.name), 0o755);
-      await chmod(join(runtimeDirectory, asset.harness.name), 0o755);
+      await chmod(executableDestination, 0o755);
     }
     const candidate: AntigravityRuntime = {
-      executablePath: join(runtimeDirectory, asset.executable.name),
-      harnessPath: join(runtimeDirectory, asset.harness.name),
+      executablePath: executableDestination,
       source: "managed",
       version: asset.version,
     };
@@ -509,7 +510,6 @@ async function installOnce(options: AntigravityInstallOptions): Promise<Antigrav
       sha256: asset.sha256,
       version: asset.version,
       executable: asset.executable,
-      harness: asset.harness,
     };
     await writeFile(join(runtimeDirectory, INSTALL_RECORD), `${JSON.stringify(record)}\n`, { flag: "wx", mode: 0o600 });
     try {

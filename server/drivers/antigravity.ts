@@ -10,7 +10,9 @@ import { createAcpDriver, type AcpConfig, type AcpSupport } from "./acp/core.ts"
 import { googleUsageLimit } from "./acp/google-limits.ts";
 import {
   AntigravityAuthController,
+  antigravityAcpArgs,
   antigravityProfileAuthenticated,
+  catalogFromAntigravityConfigOptions,
   prepareAntigravityProfile,
   probeAntigravityModels,
   validateAntigravityRuntime,
@@ -26,17 +28,47 @@ import { VERIFICATION_TEMP_KEY, scheduleAntigravityTempSweep } from "./antigravi
 import { augmentedPath } from "../env-path.ts";
 
 export const STATIC_ANTIGRAVITY_MODELS: ModelCatalog = {
-  default: "gemini-3.8-flash-high",
+  default: "gemini-4-neon",
   options: [
-    { id: "gemini-3.8-flash-high", label: "Gemini 3.8 Flash (High)" },
-    { id: "gemini-3.8-flash-medium", label: "Gemini 3.8 Flash (Medium)" },
-    { id: "gemini-3.8-flash-low", label: "Gemini 3.8 Flash (Low)" },
+    { id: "gemini-4-neon", label: "Gemini Neon" },
+    { id: "gemini-4-carbon", label: "Gemini Carbon" },
+    { id: "gemini-helium", label: "Gemini Helium" },
+    { id: "gemini-4-hydrogen", label: "Gemini Hydrogen" },
+    { id: "gemini-pro-orchestrator-neon", label: "Orchestrator (Neon)" },
+    { id: "gemini-pro-orchestrator", label: "Orchestrator (Carbon)" },
+    { id: "claude-opus-5-5", label: "Claude Opus 5.5" },
+    { id: "claude-sonnet-5-5", label: "Claude Sonnet 5.5" },
   ],
 };
 
-export function antigravityPermissionMode(fullAuto: boolean, approvalMode?: ApprovalMode): "yolo" | "auto_edit" | "default" {
-  if (fullAuto) return "yolo";
-  return approvalMode === "edits" ? "auto_edit" : "default";
+export type AntigravityPermissionMode = "auto" | "accept-edits" | "default";
+
+export function antigravityPermissionMode(fullAuto: boolean, approvalMode?: ApprovalMode): AntigravityPermissionMode {
+  if (fullAuto) return "auto";
+  return approvalMode === "edits" ? "accept-edits" : "default";
+}
+
+function advertisedModeValues(configOptions: unknown): string[] {
+  if (!Array.isArray(configOptions)) return [];
+  const modeOption = configOptions.find((option: any) => option?.id === "mode" && option?.type === "select");
+  if (!Array.isArray(modeOption?.options)) return [];
+  const values: string[] = [];
+  for (const entry of modeOption.options) {
+    if (typeof entry?.value === "string") values.push(entry.value);
+  }
+  return values;
+}
+
+export function resolveAntigravityModeValue(wanted: AntigravityPermissionMode, configOptions: unknown): string {
+  const advertised = advertisedModeValues(configOptions);
+  if (!advertised.length) return wanted;
+  if (advertised.includes(wanted)) return wanted;
+  if (wanted === "auto") {
+    if (advertised.includes("yolo")) return "yolo";
+    if (advertised.includes("accept-edits")) return "accept-edits";
+  }
+  if (wanted === "accept-edits" && advertised.includes("auto_edit")) return "auto_edit";
+  return wanted;
 }
 
 const managedAsset = resolveAntigravityReleaseAsset();
@@ -45,6 +77,7 @@ const support: AcpSupport = {
   driverKind: "antigravityAgent",
   displayName: "Antigravity",
   models: STATIC_ANTIGRAVITY_MODELS,
+  modelVariants: true,
   defaultCli: "agy",
   nativeSource: "antigravity.acp",
   loginNote: "Antigravity needs a Google account — choose Sign in with Google in engine setup",
@@ -57,7 +90,12 @@ const support: AcpSupport = {
   images: true,
   spawnArgs: () => [],
   selectModel: { configId: "model" },
-  sessionModelEnv: "AGY_ACP_DEFAULT_MODEL",
+  fallbackModel: (sessionConfig, catalogDefault) => {
+    const configOptions = (sessionConfig as { configOptions?: unknown } | null)?.configOptions;
+    const catalog = catalogFromAntigravityConfigOptions(configOptions, catalogDefault);
+    return catalog?.default ?? null;
+  },
+  catalogFromSession: (configOptions) => catalogFromAntigravityConfigOptions(configOptions, STATIC_ANTIGRAVITY_MODELS.default),
   sessionScopedApproval: true,
   resumeMethod: "resume",
   clientFileSystem: true,
@@ -72,7 +110,7 @@ const support: AcpSupport = {
     if (profile.tempDirectory) scheduleAntigravityTempSweep(instanceId);
     return {
       command: runtime.executablePath,
-      args: process.platform === "linux" ? ["--uid="] : [],
+      args: antigravityAcpArgs(profile),
       env: profile.environment,
     };
   },
@@ -81,17 +119,20 @@ const support: AcpSupport = {
     const runtime = await resolveAntigravityRuntime(config.cli, env);
     const profile = await prepareAntigravityProfile({ instanceId, runtime, baseEnv: env });
     if (!(await antigravityProfileAuthenticated(profile))) throw new Error(support.loginNote);
-    return probeAntigravityModels({
-      runtime,
-      profile,
-      fallbackDefault: STATIC_ANTIGRAVITY_MODELS.default,
-    });
+    try {
+      return await probeAntigravityModels({
+        runtime,
+        profile,
+        fallbackDefault: STATIC_ANTIGRAVITY_MODELS.default,
+      });
+    } catch (error) {
+      console.warn(`antigravity: model discovery failed for ${instanceId}: ${error instanceof Error ? error.message : String(error)}`);
+      throw error;
+    }
   },
 
-  pickAuthMethod: (methods) => methods.some((method) => method.id === "oauth-personal")
-    ? "oauth-personal"
-    : null,
-  authFailure: "fail",
+  pickAuthMethod: () => null,
+  authFailure: "continue",
   requireAuthenticationBeforeSpawn: true,
   isAuthenticated: async (env, config, instanceId) => {
     try {
@@ -117,17 +158,18 @@ const support: AcpSupport = {
     }
   },
 
-  configureSession: async ({ request, sessionId, config, turn }) => {
+  configureSession: async ({ request, sessionId, config, turn, sessionConfigOptions }) => {
     const wanted = antigravityPermissionMode(config.fullAuto, turn.approvalMode);
+    const nativeMode = resolveAntigravityModeValue(wanted, sessionConfigOptions);
     const result = await request("session/set_config_option", {
       sessionId,
       configId: "mode",
-      value: wanted,
+      value: nativeMode,
     });
     const mode = Array.isArray(result?.configOptions)
       ? result.configOptions.find((option: any) => option?.id === "mode")?.currentValue
       : undefined;
-    if (mode !== wanted) throw new Error(`Antigravity did not apply ${wanted} permission mode.`);
+    if (mode !== nativeMode) throw new Error(`Antigravity did not apply ${nativeMode} permission mode.`);
   },
 };
 
@@ -141,6 +183,7 @@ export const AntigravityDriver: ProviderDriver<AcpConfig> = {
     scheduleAntigravityTempSweep(VERIFICATION_TEMP_KEY);
     const auth = new AntigravityAuthController();
     let installFailure: string | undefined;
+    let initialRefreshDone = false;
     const runtimeAndProfile = async () => {
       const environment = { ...process.env, ...input.environment, PATH: augmentedPath() };
       const runtime = await resolveAntigravityRuntime(input.config.cli, environment);
@@ -151,6 +194,11 @@ export const AntigravityDriver: ProviderDriver<AcpConfig> = {
       });
       return { runtime, profile };
     };
+    const triggerRefresh = () => {
+      if (initialRefreshDone || !base.refreshModels) return;
+      initialRefreshDone = true;
+      void base.refreshModels().catch(() => {});
+    };
     return {
       ...base,
       get models() {
@@ -158,7 +206,10 @@ export const AntigravityDriver: ProviderDriver<AcpConfig> = {
       },
       snapshot: async () => {
         const snapshot = await base.snapshot();
-        if (snapshot.state === "available") installFailure = undefined;
+        if (snapshot.state === "available") {
+          installFailure = undefined;
+          if (snapshot.authenticated) triggerRefresh();
+        }
         return snapshot.state === "unavailable" && installFailure
           ? { ...snapshot, reason: installFailure }
           : snapshot;
@@ -178,9 +229,14 @@ export const AntigravityDriver: ProviderDriver<AcpConfig> = {
         : {}),
       startAuthentication: async () => {
         const { runtime, profile } = await runtimeAndProfile();
-        return auth.start(runtime, profile);
+        const started = await auth.start(runtime, profile);
+        if (started.phase === "succeeded") await base.refreshModels?.();
+        return started;
       },
-      completeAuthentication: async (flowId, callbackUrl) => auth.complete(flowId, callbackUrl),
+      completeAuthentication: async (flowId, callbackUrl) => {
+        await auth.complete(flowId, callbackUrl);
+        await base.refreshModels?.();
+      },
       cancelAuthentication: async () => auth.cancel(),
       dispose: async () => {
         auth.cancel();

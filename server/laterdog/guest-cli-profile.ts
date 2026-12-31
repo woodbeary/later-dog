@@ -8,7 +8,11 @@ import { CursorAgentDriver } from "../drivers/acp/cursor.ts";
 import { GrokAgentDriver } from "../drivers/acp/grok.ts";
 import { GeminiAgentDriver } from "../drivers/acp/gemini.ts";
 import { AntigravityDriver } from "../drivers/antigravity.ts";
-import { antigravityProfileDirectory } from "../drivers/antigravity-acp.ts";
+import {
+  ANTIGRAVITY_APP_DATA_DIR,
+  ANTIGRAVITY_TOKEN_FILE,
+  antigravityProfileDirectory,
+} from "../drivers/antigravity-acp.ts";
 import { engineCliPackage } from "./engine-placement.ts";
 import { guestCliBinary, type GuestDriverRuntime } from "./guest-cli-runtime.ts";
 import { guestCliCredentials, type GuestCliCredentials } from "./guest-cli-credentials.ts";
@@ -21,7 +25,7 @@ const descriptors = new Map<string, { driver: AnyProviderDriver; defaultCli: str
   ["grokAgent", { driver: GrokAgentDriver, defaultCli: "grok", profile: ".grok", sessions: "sessions" }],
   ["cursorAgent", { driver: CursorAgentDriver, defaultCli: "cursor-agent", profile: ".cursor", sessions: "chats" }],
   ["geminiAgent", { driver: GeminiAgentDriver, defaultCli: "gemini", profile: ".gemini", sessions: "tmp" }],
-  ["antigravityAgent", { driver: AntigravityDriver, defaultCli: "agy", profile: "antigravity-acp", sessions: "conversations" }],
+  ["antigravityAgent", { driver: AntigravityDriver, defaultCli: "agy", profile: ANTIGRAVITY_APP_DATA_DIR, sessions: "conversations" }],
 ]);
 
 type PrivateProfile = { sessionPath: string; file?: string; grokPolicy?: ReturnType<typeof guestGrokPolicy>["policy"] };
@@ -30,7 +34,7 @@ const allowedEnvironment: Record<string, string[]> = {
   cursorAgent: ["CURSOR_API_KEY", "CURSOR_AUTH_TOKEN"], geminiAgent: ["GEMINI_API_KEY", "GOOGLE_API_KEY"],
 };
 const accessFile: Record<string, { key: keyof GuestCliCredentials["files"]; name: string }> = {
-  grokAgent: { key: "grok", name: "auth.json" }, geminiAgent: { key: "gemini", name: "oauth_creds.json" }, antigravityAgent: { key: "antigravity", name: "acp_token.json" },
+  grokAgent: { key: "grok", name: "auth.json" }, geminiAgent: { key: "gemini", name: "oauth_creds.json" }, antigravityAgent: { key: "antigravity", name: ANTIGRAVITY_TOKEN_FILE },
 };
 
 function runtimeFor(kind: string, command: string, defaultCli: string, path?: string): GuestDriverRuntime {
@@ -41,7 +45,7 @@ function runtimeFor(kind: string, command: string, defaultCli: string, path?: st
     if (command === "gemini") return { kind: "installed", binary: command };
     throw new Error("The selected Gemini executable could not be matched to its installed package.");
   }
-  if (basename(command) !== defaultCli && !(kind === "antigravityAgent" && basename(command) === "agy_acp_server.par")) throw new Error("The selected custom engine executable needs its own computer installation.");
+  if (basename(command) !== defaultCli && !(kind === "antigravityAgent" && (basename(command) === "antigravity" || basename(command) === "agy_acp_server.par"))) throw new Error("The selected custom engine executable needs its own computer installation.");
   if (kind === "grokAgent") return { kind: "grok" };
   if (kind === "cursorAgent") return { kind: "cursor" };
   return { kind: "antigravity" };

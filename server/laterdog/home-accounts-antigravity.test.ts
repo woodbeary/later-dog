@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { InstanceConfigMap } from "../contracts.ts";
-import { antigravityProfileDirectory } from "../drivers/antigravity-acp.ts";
+import { antigravityProfileDirectory, antigravityTokenPath } from "../drivers/antigravity-acp.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import type { RouteContext } from "../routes/table.ts";
 import { removeTempDir } from "../testing/cleanup.ts";
@@ -47,7 +47,7 @@ function home(signedIn: (dataDir: string) => boolean) {
   return { dataDir, put, instances: () => instances };
 }
 
-const tokenPath = (dataDir: string) => join(antigravityProfileDirectory(ID, dataDir), "antigravity-acp", "acp_token.json");
+const tokenPath = (dataDir: string) => antigravityTokenPath(antigravityProfileDirectory(ID, dataDir));
 
 describe("handing an Antigravity sign-in to the home", () => {
   it("accepts Antigravity accounts by id", () => {
