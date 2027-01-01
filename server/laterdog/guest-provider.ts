@@ -34,18 +34,42 @@ export function placeProvider(instance: ProviderInstance, input: DriverCreateInp
     const opener = engineOpener();
     if (!opener) throw new Error("The engine cannot reach the dog's computer.");
     const prepared = await guestProviderPlan(dataDir, driver, profile, turn, opener);
-    const proc = spawnPlacedEngine(prepared.plan, (plan, signal) => opener.open(turn.botId!, plan, signal), undefined, undefined, undefined, {
-      openBudgetMs: opener.openBudgetMs,
-      onWaiting: wait => {
-        if (turn.threadId.startsWith("writing-")) return;
-        const event = { eventId: newEventId(), createdAt: new Date().toISOString(), provider: driver, providerInstanceId: instance.instanceId, threadId: turn.threadId, ...engineWaitEvent(wait) };
+    const proc = spawnPlacedEngine(
+      prepared.plan,
+      (plan, signal) => opener.open(turn.botId!, plan, signal),
+      undefined,
+      (where, why, steps) => {
+        if (why) log(turn, `${where}-diagnostic`, steps ? `${why} (${steps})` : why);
+      },
+      undefined,
+      {
+        openBudgetMs: opener.openBudgetMs,
+        onWaiting: wait => {
+          if (turn.threadId.startsWith("writing-")) return;
+          const event = { eventId: newEventId(), createdAt: new Date().toISOString(), provider: driver, providerInstanceId: instance.instanceId, threadId: turn.threadId, ...engineWaitEvent(wait) };
+          for (const listener of listeners) listener(event);
+        },
+        onNotice: message => {
+          if (turn.threadId.startsWith("writing-")) return;
+          const event = { eventId: newEventId(), createdAt: new Date().toISOString(), provider: driver, providerInstanceId: instance.instanceId, threadId: turn.threadId, type: "runtime.notice" as const, message };
+          for (const listener of listeners) listener(event);
+        },
+      },
+    );
+    const channel = new GuestProviderChannel(
+      proc,
+      driver,
+      instance.instanceId,
+      turn.threadId,
+      prepared.turn,
+      event => {
+        if (event.type === "turn.started" && event.turnId) recordEngineTurn(dataDir, driver, instance.instanceId, turn, event.turnId, "computer");
         for (const listener of listeners) listener(event);
       },
-    });
-    const channel = new GuestProviderChannel(proc, driver, instance.instanceId, turn.threadId, prepared.turn, event => {
-      if (event.type === "turn.started" && event.turnId) recordEngineTurn(dataDir, driver, instance.instanceId, turn, event.turnId, "computer");
-      for (const listener of listeners) listener(event);
-    });
+      diagnostic => {
+        log(turn, "computer-stderr", diagnostic);
+      },
+    );
     state.channel = channel;
     void channel.closed.then(() => { if (active.get(turn.threadId) === state) active.delete(turn.threadId); });
     try {

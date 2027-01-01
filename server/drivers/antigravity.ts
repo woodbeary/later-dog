@@ -71,6 +71,17 @@ export function resolveAntigravityModeValue(wanted: AntigravityPermissionMode, c
   return wanted;
 }
 
+export function resolveAntigravityLegacyModel(
+  wanted: string,
+  offered: readonly string[],
+): { model: string; variant: string } | null {
+  const match = /^(.+)-(low|medium|high|xhigh)$/iu.exec(wanted.trim());
+  if (!match) return null;
+  const base = match[1]!;
+  if (!offered.includes(base)) return null;
+  return { model: base, variant: match[2]!.toLowerCase() };
+}
+
 const managedAsset = resolveAntigravityReleaseAsset();
 
 const support: AcpSupport = {
@@ -90,6 +101,7 @@ const support: AcpSupport = {
   images: true,
   spawnArgs: () => [],
   selectModel: { configId: "model" },
+  resolveLegacyModel: (wanted, offered) => resolveAntigravityLegacyModel(wanted, offered),
   fallbackModel: (sessionConfig, catalogDefault) => {
     const configOptions = (sessionConfig as { configOptions?: unknown } | null)?.configOptions;
     const catalog = catalogFromAntigravityConfigOptions(configOptions, catalogDefault);

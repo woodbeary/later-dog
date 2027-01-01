@@ -1,10 +1,25 @@
 const ARGS_DIGEST_SEPARATOR = "\u0000";
 const REPEATED_CALL = /^Same call repeated \d+× — /;
 
+function shortenRepeatedArgs(args: string): string {
+  if (args.length <= 80) return args;
+  if (args.includes("/")) {
+    const slash = args.lastIndexOf("/");
+    const tail = args.slice(slash);
+    if (tail.length < 68) {
+      const keepTail = Math.max(tail.length, 36);
+      const tailPart = args.slice(-keepTail);
+      const headPart = args.slice(0, Math.max(1, 80 - tailPart.length - 1));
+      return `${headPart}…${tailPart}`;
+    }
+  }
+  return `${args.slice(0, 80)}…`;
+}
+
 export function repeatedCallLine(threshold: number, key: string): string {
   const [tool, ...rest] = key.split(":");
   const args = rest.join(":").split(ARGS_DIGEST_SEPARATOR)[0];
-  return `Same call repeated ${threshold}× — ${tool}: ${args.slice(0, 80)}${args.length > 80 ? "…" : ""} — it may be stuck`;
+  return `Same call repeated ${threshold}× — ${tool}: ${shortenRepeatedArgs(args)} — it may be stuck`;
 }
 
 export function isRepeatedCallLine(name: string | undefined): boolean {

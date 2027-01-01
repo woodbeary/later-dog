@@ -2,8 +2,24 @@ import { randomUUID } from "node:crypto";
 import { appendNative, type NativeEntry } from "../drivers/native.ts";
 import { createInterface } from "node:readline";
 import { newEventId, type RuntimeEvent, type RuntimeEventListener, type SendTurnInput } from "../contracts.ts";
+import { redactSecretsInText } from "../redact.ts";
 import type { GuestRequest } from "./guest-provider-types.ts";
 import type { EngineProcess } from "./engine-remote.ts";
+
+const STDERR_CAP_BYTES = 8_192;
+const DIAGNOSTIC_MAX_CHARS = 400;
+const GENERIC_STDERR_LINE = /^The connection to the cloud computer ended during this turn\./;
+
+export function extractGuestDiagnostic(stderr: string): string | null {
+  const lines = stderr
+    .split(/\r?\n/)
+    .map(line => line.replace(/^\[cloud computer\]\s*/i, "").trim())
+    .filter(Boolean);
+  if (!lines.length) return null;
+  const specific = [...lines].reverse().find(line => !GENERIC_STDERR_LINE.test(line));
+  const picked = specific ?? lines[lines.length - 1]!;
+  return redactSecretsInText(picked).slice(0, DIAGNOSTIC_MAX_CHARS);
+}
 
 export class GuestProviderChannel {
   private sequence = 0;
@@ -14,6 +30,7 @@ export class GuestProviderChannel {
   private completion?: Extract<RuntimeEvent, { type: "turn.completed" }>;
   private sending = false;
   private disposing?: Promise<void>;
+  private stderr = "";
   readonly closed: Promise<void>;
 
   private readonly engine: EngineProcess;
@@ -23,7 +40,15 @@ export class GuestProviderChannel {
   readonly turn: SendTurnInput;
   private readonly publish: RuntimeEventListener;
 
-  constructor(engine: EngineProcess, driver: string, instanceId: string, threadId: string, turn: SendTurnInput, publish: RuntimeEventListener) {
+  constructor(
+    engine: EngineProcess,
+    driver: string,
+    instanceId: string,
+    threadId: string,
+    turn: SendTurnInput,
+    publish: RuntimeEventListener,
+    onDiagnostic?: (diagnostic: string) => void,
+  ) {
     this.engine = engine;
     this.driver = driver;
     this.instanceId = instanceId;
@@ -32,18 +57,34 @@ export class GuestProviderChannel {
     this.publish = publish;
     const lines = createInterface({ input: engine.stdout });
     lines.on("line", line => this.receive(line));
-    engine.stderr.resume();
+    engine.stderr.on("data", (chunk: Buffer | string) => {
+      this.stderr += typeof chunk === "string" ? chunk : chunk.toString("utf8");
+      if (this.stderr.length > STDERR_CAP_BYTES) this.stderr = this.stderr.slice(-STDERR_CAP_BYTES);
+    });
     this.closed = new Promise(resolve => engine.once("close", () => {
       this.ended = true;
-      const reason = engine.notDispatched ? "The computer could not start the engine." : "The connection to the engine on this dog's computer ended.";
+      const diagnostic = extractGuestDiagnostic(this.stderr);
+      if (diagnostic) onDiagnostic?.(diagnostic);
+      const fallbackReason = engine.notDispatched
+        ? "The computer could not start the engine."
+        : "The connection to the engine on this dog's computer ended.";
+      const reason = diagnostic ?? fallbackReason;
       const error = new Error(reason);
       for (const call of this.pending.values()) call.fail(error);
       this.pending.clear();
-      if (this.completion && engine.exitCode === 0) publish(this.completion);
-      else if (this.turnId) {
+      if (this.completion) {
+        if (engine.exitCode !== 0 && this.turnId) {
+          const base = { threadId, turnId: this.turnId, provider: driver, providerInstanceId: instanceId, createdAt: new Date().toISOString() };
+          const notice = diagnostic
+            ? `The reply finished, but saving the computer's state afterward had a problem: ${diagnostic}`
+            : "The reply finished, but the computer connection closed before state finished saving.";
+          publish({ ...base, eventId: newEventId(), type: "runtime.notice", message: notice });
+        }
+        publish(this.completion);
+      } else if (this.turnId) {
         const base = { threadId, turnId: this.turnId, provider: driver, providerInstanceId: instanceId, createdAt: new Date().toISOString() };
         publish({ ...base, eventId: newEventId(), type: "runtime.error", message: reason, terminal: true });
-        publish({ ...base, eventId: newEventId(), type: "turn.completed", ok: false, stopReason: "disconnected" });
+        publish({ ...base, eventId: newEventId(), type: "turn.completed", ok: false, stopReason: engine.notDispatched ? "not_dispatched" : "disconnected" });
       }
       resolve();
     }));

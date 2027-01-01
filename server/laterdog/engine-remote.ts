@@ -49,6 +49,7 @@ export interface RemoteLaunch {
   pushes?: () => PushedFile[];
   pushEveryMs?: number;
   requireCompleteCheckpoint?: boolean;
+  bestEffortRoots?: readonly string[];
   acknowledgedInput?: boolean;
   ephemeralCodexHome?: string;
   mcp: Record<string, StdioSpec>;
@@ -74,7 +75,12 @@ export interface KeptSessionFetch {
 
 export class NotDispatched extends Error {
   readonly refused?: string;
-  constructor(message: string, refused?: string) { super(message); this.refused = refused; }
+  readonly noFallback: boolean;
+  constructor(message: string, refused?: string, noFallback = false) {
+    super(message);
+    this.refused = refused;
+    this.noFallback = noFallback;
+  }
 }
 
 const HANDSHAKE_MS = 30_000;
@@ -114,6 +120,7 @@ export class RemoteSession extends EventEmitter {
   #skipping = false;
   #fileError: string | null = null;
   #filePath = "";
+  #fileRoot = "";
   #pendingFileBytes = 0;
   #inventory: { resident: EngineFile[]; previous: EngineFile[] } | null = null;
   #proxies = new Map<string, ProxyHandle>();
@@ -125,6 +132,8 @@ export class RemoteSession extends EventEmitter {
   #carryTurn: Promise<unknown> = Promise.resolve();
   #queuedWrites = 0;
   conflicts: string[] = [];
+  #requiredConflicts: string[] = [];
+  #bestEffortConflicts: string[] = [];
 
   constructor(link: EngineLink, launch: RemoteLaunch) {
     super();
@@ -278,7 +287,7 @@ export class RemoteSession extends EventEmitter {
       configured = await this.#request({ type: "configure", nativeFolders: nativeFolderToolOn(), deflate: this.#deflate, stateFile: launch.stateFile, lockFile: launch.lockFile, workFolders: launch.workFolders, ephemeralCodexHome: launch.ephemeralCodexHome, roots: launch.roots.map((root) => ({ ...root, writable: true })), outputIds: launch.outputIds, names: Object.keys(launch.mcp) }, SYNC_REPLY_MS, true);
     } catch (error) { throw new NotDispatched((error as Error).message); }
     if (configured.refused && configured.refused !== "busy") { noteFolderBusy(configured.refused); noteFolderStuck(configured.refused); throw new NotDispatched(configured.refused); }
-    if (configured.refused === "busy") throw new Error("This chat's engine is still running on the cloud computer; it was not started a second time.");
+    if (configured.refused === "busy") throw new NotDispatched("This chat's engine is still running on the cloud computer; it was not started a second time.", "busy", true);
     mark = this.#step("configured", mark);
     const received = this.#inventory;
     this.#inventory = null;
@@ -294,11 +303,21 @@ export class RemoteSession extends EventEmitter {
     const outputRoots = launch.roots.filter(root => launch.outputIds.includes(root.id));
     this.#receiver = new EngineFileReceiver(outputRoots, home.filter(file => launch.outputIds.includes(file.root)));
     for (const tree of trees) {
-      const changes = workspaceRecovery(tree.id, home, configured.files, received.previous);
+      let changes: ReturnType<typeof workspaceRecovery>;
+      try {
+        changes = workspaceRecovery(tree.id, home, configured.files, received.previous);
+      } catch (error) {
+        throw new NotDispatched((error as Error).message, "recover_workspace", true);
+      }
       for (let i = 0; i < changes.length; i += 64) {
         const files = changes.slice(i, i + 64);
-        const result = await this.#request({ type: "recover_workspace", files }, SYNC_REPLY_MS, true);
-        if (!result?.recovered || files.some(file => !sameEngineFile(this.#receiver!.baseline.get(engineFileKey(file)), file))) throw new Error("The computer's newer working files could not be recovered.");
+        let result: any;
+        try {
+          result = await this.#request({ type: "recover_workspace", files }, SYNC_REPLY_MS, true);
+        } catch (error) {
+          throw new NotDispatched((error as Error).message, "recover_workspace", true);
+        }
+        if (!result?.recovered || files.some(file => !sameEngineFile(this.#receiver!.baseline.get(engineFileKey(file)), file))) throw new NotDispatched("The computer's newer working files could not be recovered.", "recover_workspace", true);
       }
       if (changes.length) home = [...home.filter(file => file.root !== tree.id), ...[...this.#receiver.baseline.values()].filter(file => file.root === tree.id)];
     }
@@ -463,20 +482,27 @@ export class RemoteSession extends EventEmitter {
       case "file_begin":
         this.#fileError = null;
         this.#filePath = String(frame.file?.path);
+        this.#fileRoot = String(frame.file?.root ?? "");
         try { await runFileWork(this.#receiver!.beginWork(frame.file, frame.prefix), this.#fileAbort.signal, this.#onFileProgress); this.#skipping = false; }
-        catch (error) { this.#skipping = true; this.#fileError = (error as Error).message; this.conflicts.push(`${this.#filePath}: ${this.#fileError}`); this.emit("conflict", this.#filePath, this.#fileError); }
+        catch (error) { this.#skipping = true; this.#fileError = (error as Error).message; this.#recordConflict(this.#fileRoot, this.#filePath, this.#fileError); this.emit("conflict", this.#filePath, this.#fileError); }
         return;
-      case "file_chunk": if (!this.#skipping) try { this.#receiver!.chunk(decodeEngineChunk(frame.data, frame.z)); this.#onFileProgress(); } catch (error) { this.#skipping = true; this.#receiver!.close(); this.#fileError = (error as Error).message; this.conflicts.push(`${this.#filePath}: ${this.#fileError}`); } return;
-      case "file_end": if (!this.#skipping) try { await runFileWork(this.#receiver!.endWork(), this.#fileAbort.signal, this.#onFileProgress); } catch (error) { this.#fileError = (error as Error).message; this.conflicts.push(`${this.#filePath}: ${this.#fileError}`); } this.#skipping = false; return;
+      case "file_chunk": if (!this.#skipping) try { this.#receiver!.chunk(decodeEngineChunk(frame.data, frame.z)); this.#onFileProgress(); } catch (error) { this.#skipping = true; this.#receiver!.close(); this.#fileError = (error as Error).message; this.#recordConflict(this.#fileRoot, this.#filePath, this.#fileError); } return;
+      case "file_end": if (!this.#skipping) try { await runFileWork(this.#receiver!.endWork(), this.#fileAbort.signal, this.#onFileProgress); } catch (error) { this.#fileError = (error as Error).message; this.#recordConflict(this.#fileRoot, this.#filePath, this.#fileError); } this.#skipping = false; return;
       case "file_abort": this.#receiver?.close(); this.#skipping = false; return;
       case "file_window": this.#send({ type: "ack", id: frame.id, ...(this.#fileError && frame.required ? { error: this.#fileError } : {}) }); return;
-      case "file_remove": this.#fileError = null; try { await runFileWork(this.#receiver!.removeWork(frame.file), this.#fileAbort.signal, this.#onFileProgress); } catch (error) { this.#fileError = (error as Error).message; this.conflicts.push(`${frame.file?.path}: ${(error as Error).message}`); } return;
+      case "file_remove": this.#fileError = null; try { await runFileWork(this.#receiver!.removeWork(frame.file), this.#fileAbort.signal, this.#onFileProgress); } catch (error) { this.#fileError = (error as Error).message; this.#recordConflict(String(frame.file?.root ?? ""), String(frame.file?.path), this.#fileError); } return;
       case "checkpoint":
-        if (this.#launch.requireCompleteCheckpoint && this.conflicts.length) {
-          this.emit("diagnostic", `The cloud computer's checkpoint could not be committed because files conflicted or failed to transfer: ${this.conflicts.slice(0, 3).map(conflict => conflict.slice(0, 240)).join("; ")}\n`);
+        if (this.#launch.requireCompleteCheckpoint && this.#requiredConflicts.length) {
+          this.emit("diagnostic", `The cloud computer's checkpoint could not be committed because files conflicted or failed to transfer: ${this.#requiredConflicts.slice(0, 3).map(conflict => conflict.slice(0, 240)).join("; ")}\n`);
           this.#lost("incomplete checkpoint");
           this.#link.close();
           return;
+        }
+        if (this.#bestEffortConflicts.length) {
+          const summary = this.#bestEffortConflicts.slice(0, 3).map(conflict => conflict.slice(0, 240)).join("; ");
+          this.#bestEffortConflicts = [];
+          this.emit("diagnostic", `Kept newer home working files during checkpoint: ${summary}\n`);
+          this.emit("notice", `kept newer working folder files on the home during checkpoint (${summary})`);
         }
         this.#receiver?.resetBudget();
         this.emit("checkpoint", frame.id);
@@ -489,6 +515,13 @@ export class RemoteSession extends EventEmitter {
       case "hook": void this.#runHook(String(frame.id), Number(frame.index) || 0, frame.payload); return;
       default: return;
     }
+  }
+
+  #recordConflict(root: string, path: string, message: string): void {
+    const entry = `${path}: ${message}`;
+    this.conflicts.push(entry);
+    if (this.#launch.bestEffortRoots?.includes(root)) this.#bestEffortConflicts.push(entry);
+    else this.#requiredConflicts.push(entry);
   }
 
   #openProxy(id: string, name: string): void {
@@ -597,7 +630,7 @@ export class EngineProcess extends EventEmitter {
     this.stdin.on("error", () => {});
     this.stdin.pause();
     this.#remote = remote;
-    remote.on("diagnostic", (text: string) => { if (!this.stderr.writableEnded) this.stderr.write(`[cloud computer] ${text}`); });
+    remote.on("diagnostic", (text: string) => { if (!this.stderr.writableEnded) this.stderr.write(`[cloud computer] ${text}${text.endsWith("\n") ? "" : "\n"}`); });
     remote.on("stdout", (bytes: Buffer) => { if (!this.stdout.writableEnded) this.stdout.write(bytes); });
     remote.on("stderr", (bytes: Buffer) => { if (!this.stderr.writableEnded) this.stderr.write(bytes); });
     let earlyExit: { code: number | null; signal: NodeJS.Signals | null } | null = null;
@@ -619,7 +652,13 @@ export class EngineProcess extends EventEmitter {
         remote.close();
         this.#remote = null;
         if (this.#stopRequested) { if (fallback) this.placement = "home"; this.#finish(null, "SIGTERM"); return; }
-        if (!fallback) { this.stderr.write(`${error.message}\n`); this.#finish(1, null); return; }
+        if (!fallback || error.noFallback) {
+          this.placement = "computer";
+          onPlaced?.("computer", error.message);
+          this.stderr.write(`${error.message}\n`);
+          this.#finish(1, null);
+          return;
+        }
         this.placement = "home";
         onPlaced?.("home", error.message);
         this.#startLocal(fallback);

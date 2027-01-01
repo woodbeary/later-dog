@@ -12,6 +12,12 @@ describe("repeatedCallLine", () => {
     expect(isRepeatedCallLine("error: the engine stopped")).toBe(false);
     expect(isRepeatedCallLine(undefined)).toBe(false);
   });
+  it("preserves the filename tail when shortening repeated long paths", () => {
+    const prefix = `/dev/shm/laterdog-acp-c1e509c7-d003-47df-b628-fdee3bc329b6/${"nested/".repeat(8)}`;
+    const line = repeatedCallLine(5, `Read:${prefix}publish_cloud_job.json`);
+    expect(line).toContain("publish_cloud_job.json");
+    expect(isRepeatedCallLine(line)).toBe(true);
+  });
 });
 
 describe("callKey", () => {
@@ -22,6 +28,16 @@ describe("callKey", () => {
     expect(callKey("Bash", "")).toBeNull();
     expect(callKey("Bash", "Bash")).toBeNull();
     expect(callKey("Read", "Read src/index.ts")).toBe("Read:Read src/index.ts");
+  });
+
+  it("keeps distinct long paths with a shared 80-char prefix separate", () => {
+    const prefix = "/dev/shm/laterdog-acp-c1e509c7-d003-47df-b628-fdee3bc329b6/providers/antigravity/mcp/laterdog";
+    const detector = new RepeatDetector({ thresholds: [5] });
+    for (const file of ["a.json", "b.json", "c.json", "d.json", "e.json"]) {
+      const key = callKey("Read", `${prefix}/${file}`);
+      expect(key).not.toBeNull();
+      expect(detector.record("t1", key!).threshold).toBeUndefined();
+    }
   });
 });
 
