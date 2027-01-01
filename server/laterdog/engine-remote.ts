@@ -303,11 +303,18 @@ export class RemoteSession extends EventEmitter {
     const outputRoots = launch.roots.filter(root => launch.outputIds.includes(root.id));
     this.#receiver = new EngineFileReceiver(outputRoots, home.filter(file => launch.outputIds.includes(file.root)));
     for (const tree of trees) {
+      const bestEffort = Boolean(launch.bestEffortRoots?.includes(tree.id));
+      const skipped: string[] = [];
       let changes: ReturnType<typeof workspaceRecovery>;
       try {
-        changes = workspaceRecovery(tree.id, home, configured.files, received.previous);
+        changes = workspaceRecovery(tree.id, home, configured.files, received.previous, bestEffort ? (path) => skipped.push(path) : undefined);
       } catch (error) {
         throw new NotDispatched((error as Error).message, "recover_workspace", true);
+      }
+      if (skipped.length) {
+        const summary = skipped.slice(0, 3).join(", ");
+        this.emit("diagnostic", `Kept newer home working files before launch: ${summary}\n`);
+        this.emit("notice", `kept newer working folder files on the home before launch (${summary})`);
       }
       for (let i = 0; i < changes.length; i += 64) {
         const files = changes.slice(i, i + 64);

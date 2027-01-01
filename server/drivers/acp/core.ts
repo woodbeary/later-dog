@@ -331,7 +331,9 @@ export function acpToolPresentation(update: {
     ? rawInput.command.trim()
     : typeof rawInput?.command_line === "string" && rawInput.command_line.trim()
       ? rawInput.command_line.trim()
-      : undefined;
+      : typeof rawInput?.CommandLine === "string" && rawInput.CommandLine.trim()
+        ? rawInput.CommandLine.trim()
+        : undefined;
   if (command) {
     return {
       title: compactAcpTitle(command, 80),

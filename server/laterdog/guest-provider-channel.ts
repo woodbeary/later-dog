@@ -8,17 +8,33 @@ import type { EngineProcess } from "./engine-remote.ts";
 
 const STDERR_CAP_BYTES = 8_192;
 const DIAGNOSTIC_MAX_CHARS = 400;
+const CLOUD_PREFIX = /^\[cloud computer\]\s*/i;
 const GENERIC_STDERR_LINE = /^The connection to the cloud computer ended during this turn\./;
+const NODE_WARNING_LINE = /^(?:\(node:\d+\)\s+(?:ExperimentalWarning|DeprecationWarning|Warning):|\(Use [`'"]node --trace-warnings\b)/i;
+
+function parsedStderrLines(stderr: string): Array<{ cloud: boolean; text: string }> {
+  const result: Array<{ cloud: boolean; text: string }> = [];
+  for (const raw of stderr.split(/\r?\n/)) {
+    const trimmed = raw.trim();
+    if (!trimmed || NODE_WARNING_LINE.test(trimmed)) continue;
+    const cloud = CLOUD_PREFIX.test(trimmed);
+    const text = cloud ? trimmed.replace(CLOUD_PREFIX, "").trim() : trimmed;
+    if (!text || NODE_WARNING_LINE.test(text)) continue;
+    result.push({ cloud, text });
+  }
+  return result;
+}
 
 export function extractGuestDiagnostic(stderr: string): string | null {
-  const lines = stderr
-    .split(/\r?\n/)
-    .map(line => line.replace(/^\[cloud computer\]\s*/i, "").trim())
-    .filter(Boolean);
+  const lines = parsedStderrLines(stderr);
   if (!lines.length) return null;
-  const specific = [...lines].reverse().find(line => !GENERIC_STDERR_LINE.test(line));
-  const picked = specific ?? lines[lines.length - 1]!;
-  return redactSecretsInText(picked).slice(0, DIAGNOSTIC_MAX_CHARS);
+  const reversed = [...lines].reverse();
+  const picked =
+    reversed.find(line => line.cloud && !GENERIC_STDERR_LINE.test(line.text)) ??
+    reversed.find(line => !line.cloud && !GENERIC_STDERR_LINE.test(line.text)) ??
+    reversed.find(line => line.cloud);
+  if (!picked) return null;
+  return redactSecretsInText(picked.text).slice(0, DIAGNOSTIC_MAX_CHARS);
 }
 
 export class GuestProviderChannel {
@@ -64,7 +80,8 @@ export class GuestProviderChannel {
     this.closed = new Promise(resolve => engine.once("close", () => {
       this.ended = true;
       const diagnostic = extractGuestDiagnostic(this.stderr);
-      if (diagnostic) onDiagnostic?.(diagnostic);
+      const hasCloudDiagnostic = parsedStderrLines(this.stderr).some(line => line.cloud);
+      if (diagnostic && (engine.exitCode !== 0 || hasCloudDiagnostic)) onDiagnostic?.(diagnostic);
       const fallbackReason = engine.notDispatched
         ? "The computer could not start the engine."
         : "The connection to the engine on this dog's computer ended.";
@@ -73,7 +90,7 @@ export class GuestProviderChannel {
       for (const call of this.pending.values()) call.fail(error);
       this.pending.clear();
       if (this.completion) {
-        if (engine.exitCode !== 0 && this.turnId) {
+        if (this.completion.ok && engine.exitCode !== 0 && this.turnId) {
           const base = { threadId, turnId: this.turnId, provider: driver, providerInstanceId: instanceId, createdAt: new Date().toISOString() };
           const notice = diagnostic
             ? `The reply finished, but saving the computer's state afterward had a problem: ${diagnostic}`

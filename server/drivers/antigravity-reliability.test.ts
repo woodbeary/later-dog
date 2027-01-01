@@ -236,6 +236,14 @@ describe("Antigravity ACP reliability", () => {
     expect(shellTool.title).toBe("echo ok");
     expect(toolIdentity(shellTool.title)).toBe("shell");
 
+    const pascalShell = acpToolPresentation({
+      title: "Run command",
+      rawInput: { CommandLine: "git status --short" },
+    });
+    expect(pascalShell.title).toBe("git status --short");
+    expect(pascalShell.summary).toBe("git status --short");
+    expect(toolIdentity(pascalShell.title)).toBe("shell");
+
     const unknownLongA = acpToolPresentation({ title: `Inspect /dev/shm/${"a".repeat(80)}/first.json` });
     const unknownLongB = acpToolPresentation({ title: `Inspect /dev/shm/${"a".repeat(80)}/second.json` });
     expect(unknownLongA.title).not.toBe(unknownLongB.title);

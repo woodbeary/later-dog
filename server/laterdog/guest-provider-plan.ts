@@ -1,4 +1,4 @@
-import { dogFiles, onMountedFolder } from "./dog-mounts.ts";
+import { dogFiles } from "./dog-mounts.ts";
 import { ownChatFolderStandIn } from "./chat-folder-on-computer.ts";
 import { withinOr } from "./kept-answers.ts";
 import { MOUNTED_FOLDER_ANSWER_MS } from "./mounted-folder-gate.ts";
@@ -65,8 +65,7 @@ export async function guestProviderPlan(dataDir: string, driver: string, profile
       return cwd === owned || cwd.startsWith(owned + sep);
     })) throw new Error("The selected folder is outside this dog's workspaces.");
     const roots = [...(profile.roots ?? [])];
-    const mountedWorkspace = Boolean(turn.cwd && onMountedFolder(cwd));
-    if (turn.cwd) roots.push({ id: "workspace", path: cwd, writable: true, ...(mountedWorkspace ? {} : { streamedTree: true }) });
+    if (turn.cwd) roots.push({ id: "workspace", path: cwd, writable: true, streamedTree: true });
     const images = turn.images?.map((image, i) => {
       const path = join(stagingDir, "attachment-" + i + "." + image.mime.split("/")[1]);
       copyFileSync(image.path, path);
