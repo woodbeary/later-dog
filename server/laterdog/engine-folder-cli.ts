@@ -4,17 +4,37 @@ import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync } from "nod
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ENGINE_FOLDER_STATE, FOLDER_GONE_EXIT, FolderGone, guestFolderDir, retireEmptyGuestFolder, syncFolder, type EngineWorkFolder } from "./engine-folder-sync.ts";
-import { busyMessage, CHECKOUT_LOCK, checkoutLockArgs, holderNow, LOCK_CONFLICT_EXIT, liveHolder, lockTrySeconds, removeHolder, writeHolder } from "./folder-lock-holder.ts";
+import {
+  busyMessage,
+  CHECKOUT_LOCK,
+  checkoutLockArgs,
+  FOLDER_TIMEOUT_PREFIX,
+  holderNow,
+  LOCK_CONFLICT_EXIT,
+  liveHolder,
+  lockTrySeconds,
+  reclaimStaleLock,
+  removeHolder,
+  staleHolderMs,
+  touchHolder,
+  writeHolder,
+  type LockHolder,
+} from "./folder-lock-holder.ts";
 
 const entry = fileURLToPath(import.meta.url);
 
 export const LOCK_WAIT_MS = 2 * 60_000;
+const HOLDER_TOUCH_INTERVAL_MS = 15_000;
 
 export class FolderBusy extends Error {}
 
 export async function runLocked(path: string, state: string, input: string, waitMs = LOCK_WAIT_MS, action: "locked" | "save-locked" = "locked"): Promise<void> {
   const dir = guestFolderDir(path, state);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const initialReclaim = await reclaimStaleLock(dir, path);
+  if (initialReclaim.status === "reclaimed") {
+    process.stderr.write(`reclaimed stale working folder checkout lock on ${path} (pid ${initialReclaim.holder.pid}, ${initialReclaim.holder.program})\n`);
+  }
   const giveUpAt = Date.now() + waitMs;
   for (;;) {
     const code = await new Promise<number | null>((ok, fail) => {
@@ -31,16 +51,29 @@ export async function runLocked(path: string, state: string, input: string, wait
     if (code === 0) return;
     if (code === FOLDER_GONE_EXIT) throw new FolderGone("The assigned working folder is deleted or was never published in durable storage: " + path);
     if (code !== LOCK_CONFLICT_EXIT) throw new Error("Working folder checkout did not complete");
+    const reclaimed = await reclaimStaleLock(dir, path);
+    if (reclaimed.status === "reclaimed") {
+      process.stderr.write(`reclaimed stale working folder checkout lock on ${path} (pid ${reclaimed.holder.pid}, ${reclaimed.holder.program})\n`);
+      continue;
+    }
     if (Date.now() >= giveUpAt) throw new FolderBusy(busyMessage(path, liveHolder(dir)));
   }
 }
 
 async function lockedWork(action: string, path: string, state: string, input: string, dataRoot: string): Promise<void> {
   const dir = guestFolderDir(path, state);
-  writeHolder(dir, holderNow(action));
+  const holder = holderNow(action);
+  writeHolder(dir, holder);
+  const holdLimitMs = staleHolderMs();
+  const abort = new AbortController();
+  const timer = setTimeout(() => {
+    abort.abort(new Error(`${FOLDER_TIMEOUT_PREFIX} after ${Math.max(1, Math.round(holdLimitMs / 1000))} s`));
+  }, holdLimitMs);
+  timer.unref();
   try {
-    await lockedSync(action, path, state, input, dataRoot);
+    await lockedSync(action, path, state, input, dataRoot, dir, holder, abort.signal);
   } finally {
+    clearTimeout(timer);
     removeHolder(dir, process.pid);
   }
 }
@@ -113,12 +146,21 @@ async function main() {
   else await runLocked(path, state, input);
 }
 
-async function lockedSync(action: string, path: string, state: string, input: string, dataRoot: string): Promise<void> {
-  const file = join(guestFolderDir(path, state), "grant.json");
+async function lockedSync(
+  action: string,
+  path: string,
+  state: string,
+  input: string,
+  dataRoot: string,
+  dir: string,
+  holder: LockHolder,
+  signal: AbortSignal,
+): Promise<void> {
+  const file = join(dir, "grant.json");
   if (!input && (!existsSync(file) || !lstatSync(path, { throwIfNoEntry: false }) && await retireEmptyGuestFolder(path, state, true))) return;
   const payload = input ? JSON.parse(input) : undefined;
   if (payload?.release) {
-    await releaseGuestProject(path,state,payload.release.uri,payload.release.guest,undefined,dataRoot);
+    await releaseGuestProject(path, state, payload.release.uri, payload.release.guest, undefined, dataRoot);
     process.stdout.write(JSON.stringify({released:true})+"\n");
     return;
   }
@@ -131,10 +173,19 @@ async function lockedSync(action: string, path: string, state: string, input: st
       }
     : JSON.parse(readFileSync(file, "utf8"));
   let last = 0;
-  const result = await syncFolder(binding, state, undefined, () => {
-    if (Date.now() - last > 1000) {
+  let lastTouch = Date.now();
+  const result = await syncFolder(binding, state, signal, () => {
+    if (signal.aborted) {
+      throw signal.reason instanceof Error ? signal.reason : new Error("Working folder synchronization was cancelled");
+    }
+    const now = Date.now();
+    if (now - last > 1000) {
       process.stderr.write("folder-progress\n");
-      last = Date.now();
+      last = now;
+    }
+    if (now - lastTouch >= HOLDER_TOUCH_INTERVAL_MS) {
+      touchHolder(dir, holder, now);
+      lastTouch = now;
     }
   }, dataRoot, action === "save-locked" ? "save" : "checkout");
   process.stdout.write(JSON.stringify(result) + "\n");

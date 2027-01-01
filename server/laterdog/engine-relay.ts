@@ -13,7 +13,7 @@ import type { Readable, Writable } from "node:stream";
 import { ATTACHMENT_ROOT } from "./engine-attachments.ts";
 import { ENGINE_FRAME_BYTES, ENGINE_WINDOW_BYTES, EngineFileMoved, EngineFileReceiver, sameEngineFile, streamedTree, decodeEngineChunk, encodeEngineChunk, wireBytes, engineFileChunks, engineFileKey, engineFilePath, engineInventory, fileHash, inventoryWork, runFileWork, transcriptPrefixHash, selectEngineTranscript, selectedTranscript, type ChangingFile, type EngineFile, type EngineFileRoot } from "./engine-files.ts";
 import { overlongLine } from "./engine-input.ts";
-import { folderStillChanging, REFRESH_LEFT, SAVE_LEFT } from "./folder-still-changing.ts";
+import { folderStillChanging, folderSyncTransient, MID_TURN_SAVE_LEFT, REFRESH_LEFT, SAVE_LEFT } from "./folder-still-changing.ts";
 import { RELAY_STOPPED } from "./engine-stop-words.ts";
 
 const TEST_ROOT = process.env.LATERDOG_ENGINE_TEST_ROOT ?? "";
@@ -26,6 +26,11 @@ let workFolders: EngineWorkFolder[] = [];
 const fileAbort = new AbortController();
 const folderState = TEST_ROOT ? join(TEST_ROOT, ".folder-state") : ENGINE_FOLDER_STATE;
 const CHECKED_OUT_FRESH_MS = 30_000;
+const requestedMidTurnMs = Number(process.env.LATERDOG_MID_TURN_CHECKPOINT_MS);
+const MID_TURN_CHECKPOINT_MS = Number.isFinite(requestedMidTurnMs) && requestedMidTurnMs > 0 ? requestedMidTurnMs : 45_000;
+const TRANSIENT_RETRY_DELAY_MS = 150;
+type CheckpointMode = "strict" | "after-reply" | "mid-turn";
+const firstErrorLine = (error: unknown) => (error instanceof Error ? error.message : String(error)).split("\n")[0] ?? "";
 let nativeFolders = false;
 function noteFolderTool(frame: { nativeFolders?: unknown }) {
   if (typeof frame.nativeFolders === "boolean") nativeFolders = frame.nativeFolders;
@@ -34,9 +39,40 @@ function folderTool(): string | undefined {
   if (!nativeFolders) return undefined;
   return TEST_ROOT ? process.env.LATERDOG_ENGINE_FOLDER_TEST_TOOL || undefined : GUEST_FOLDER_TOOL;
 }
-async function syncWorkFolders(action: "hydrate" | "checkpoint") {
+async function syncWorkFolders(
+  action: "hydrate" | "checkpoint",
+  options: { timeoutMs?: number; stallMs?: number; retryTransient?: boolean; tolerate?: (error: unknown) => boolean } = {},
+) {
   const receipts = [];
-  for (const target of workFolders) receipts.push(await runFolderCommand(action, target, {signal:fileAbort.signal, native:folderTool(), onProgress:()=>{void send({type:"file_progress"}).catch(fail);}, ...(TEST_ROOT ? {entry:process.env.LATERDOG_ENGINE_FOLDER_TEST_CLI,state:folderState} : {})}));
+  for (const target of workFolders) {
+    const runTarget = () =>
+      runFolderCommand(action, target, {
+        signal: fileAbort.signal,
+        native: folderTool(),
+        onProgress: () => { void send({ type: "file_progress" }).catch(fail); },
+        ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
+        ...(options.stallMs !== undefined ? { stallMs: options.stallMs } : {}),
+        ...(TEST_ROOT ? { entry: process.env.LATERDOG_ENGINE_FOLDER_TEST_CLI, state: folderState } : {}),
+      });
+    try {
+      receipts.push(await runTarget());
+    } catch (error) {
+      let failure: unknown = error;
+      if (options.retryTransient && !transportLost && !fileAbort.signal.aborted && folderStillChanging(failure)) {
+        await new Promise((resolve) => setTimeout(resolve, TRANSIENT_RETRY_DELAY_MS));
+        if (!transportLost && !fileAbort.signal.aborted) {
+          try {
+            receipts.push(await runTarget());
+            continue;
+          } catch (retryError) {
+            failure = retryError;
+          }
+        }
+      }
+      if (options.tolerate?.(failure)) continue;
+      throw failure;
+    }
+  }
   return addedPhases(receipts.map(receipt => folderPhases(receipt.phasesMs)));
 }
 function checkedOutJustNow(): boolean {
@@ -206,13 +242,23 @@ function afterCheckpoint(work: () => Promise<void>): Promise<void> {
   checkpointWork = run.catch(() => {});
   return run;
 }
-function checkpoint(afterReply = false): Promise<void> {
+function checkpoint(mode: CheckpointMode = "strict"): Promise<void> {
   const run = checkpointWork.then(async () => {
-    try { await syncWorkFolders("checkpoint"); }
-    catch (error) {
-      if (!afterReply || transportLost || !folderStillChanging(error)) throw error;
-      process.stderr.write(`${SAVE_LEFT}${(error as Error).message.split("\n")[0]}\n`);
-    }
+    await syncWorkFolders("checkpoint", {
+      ...(mode === "mid-turn" ? { timeoutMs: MID_TURN_CHECKPOINT_MS, retryTransient: true } : {}),
+      tolerate: (error) => {
+        if (transportLost) return false;
+        if (mode === "mid-turn") {
+          process.stderr.write(`${MID_TURN_SAVE_LEFT}${firstErrorLine(error)}\n`);
+          return true;
+        }
+        if (mode === "after-reply" && folderSyncTransient(error)) {
+          process.stderr.write(`${SAVE_LEFT}${firstErrorLine(error)}\n`);
+          return true;
+        }
+        return false;
+      },
+    });
     const changing = new Set<string>();
     const files = await inventory(outputs, file => changing.add(engineFileKey(file)));
     const current = new Map(files.map(file => [engineFileKey(file), file]));
@@ -371,7 +417,14 @@ async function launch(frame: any): Promise<void> {
           opened = true;
           await send({ type: "hook", id, index: Number.isSafeInteger(message.index) ? message.index : 0, payload: message.payload });
         } else if (message.type === "data" && opened) {
-          if (Buffer.from(String(message.data), "base64").includes("tools/call")) await checkpoint();
+          if (Buffer.from(String(message.data), "base64").includes("tools/call")) {
+            try {
+              await checkpoint("mid-turn");
+            } catch (error) {
+              if (transportLost) throw error;
+              process.stderr.write(`${MID_TURN_SAVE_LEFT}${firstErrorLine(error)}\n`);
+            }
+          }
           await send({ type: "proxy_stdin", id, data: message.data });
         } else if (message.type === "end" && opened) await send({ type: "proxy_end", id });
         else throw new Error("Invalid engine proxy frame");
@@ -416,9 +469,9 @@ async function launch(frame: any): Promise<void> {
       try { event = JSON.parse(line); } catch {}
       const turnEnded = event?.type === "result" || event?.method === "turn/completed" || (workFolders.length && event?.event?.type === "turn.completed");
       const savesAfterReply = workFolders.length > 0;
-      if (turnEnded && !savesAfterReply) await checkpoint();
+      if (turnEnded && !savesAfterReply) await checkpoint("strict");
       await send({ type: "stdout", data: Buffer.from(`${line}\n`).toString("base64") });
-      if (turnEnded && savesAfterReply) await checkpoint(true);
+      if (turnEnded && savesAfterReply) await checkpoint("after-reply");
     }).catch(fail);
   });
   child.stderr.on("data", bytes => { void send({ type: "stderr", data: Buffer.from(bytes).toString("base64") }).catch(fail); });
@@ -427,7 +480,7 @@ async function launch(frame: any): Promise<void> {
     void (async () => {
       if (transportLost) { kill("SIGKILL"); process.exit(1); }
       await stdoutWork;
-      await checkpoint();
+      await checkpoint(workFolders.length > 0 ? "after-reply" : "strict");
       removeEphemeralCodexHome(true);
       await send({ type: "native_exit", code, signal });
       receiver.close();
@@ -575,7 +628,7 @@ async function handle(frame: any): Promise<void> {
     case "ack": acknowledgements.get(frame.id)?.(frame.error); acknowledgements.delete(frame.id); return;
     case "working": return;
     case "checkpoint_request":
-      await checkpoint();
+      await checkpoint(workFolders.length > 0 ? "after-reply" : "strict");
       await reply(frame.id, { saved: true });
       return;
     case "proxy_stdout":
