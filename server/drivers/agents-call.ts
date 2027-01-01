@@ -562,10 +562,17 @@ export async function callTool(name: string, args: Json, context: ToolCallContex
   }
   if (name === "dog_accounts") {
     const assigning = args.dogs !== undefined || args.account !== undefined;
-    const r = assigning
-      ? await api("/api/internal/dog-accounts", { method: "POST", body: JSON.stringify({ dogs: args.dogs, account: args.account }) })
-      : await api("/api/internal/dog-accounts");
-    return typeof r.text === "string" ? { text: r.text } : { text: String(r.error ?? JSON.stringify(r)), isError: true };
+    const { ok, status, body } = assigning
+      ? await apiResponse("/api/internal/dog-accounts", { method: "POST", body: JSON.stringify({ dogs: args.dogs, account: args.account }) })
+      : await apiResponse("/api/internal/dog-accounts");
+    const detail = typeof body.text === "string" && body.text.trim()
+      ? body.text
+      : typeof body.error === "string" && body.error.trim()
+        ? body.error
+        : Array.isArray(body.problems) && body.problems.length
+          ? body.problems.map(String).join(" ")
+          : `HTTP ${status}`;
+    return ok ? { text: detail } : { text: detail, isError: true };
   }
   if (name === "select_computer") {
     if (args.surface !== undefined && (typeof args.surface !== "string" || !["auto", "cloud", "local", "mac"].includes(args.surface))) {

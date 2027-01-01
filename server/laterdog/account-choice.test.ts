@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { PlanProviderRow } from "../plan-usage.ts";
 import type { BatteryAccount, Rest } from "./account-battery.ts";
-import { choiceReadyAt, decideAccount, roomOf, shownRoute, type AccountChoiceInput } from "./account-choice.ts";
+import { choiceReadyAt, decideAccount, roomOf, shownRoute, waitingOnExhaustedAccount, type AccountChoiceInput } from "./account-choice.ts";
 
 const NOW = Date.parse("2026-11-12T12:00:00Z");
 const HOUR = 3600_000;
@@ -399,5 +399,19 @@ describe("the dated incidents", () => {
     const resting = Object.fromEntries(["jacob", "abel", "avery", "daniel"].map((id) => [id, hold(HOUR)]));
     expect(decide({ resting }).kind).toBe("waiting");
     expect(decide({ chosen: ON_CHATGPT, resting: { chatgpt: hold(HOUR) } }).kind).toBe("waiting");
+  });
+
+  it("identifies a waiting choice on an already-exhausted account so dispatch can hold or fail fast before booting", () => {
+    const resting = Object.fromEntries(["jacob", "abel", "avery", "daniel"].map((id) => [id, hold(2 * HOUR, { kind: "weekly" })]));
+    const waiting = decide({ resting });
+    expect(waitingOnExhaustedAccount(waiting, ACCOUNTS, resting, NOW)).toMatchObject({
+      account: { instanceId: "daniel" },
+      until: at(2 * HOUR),
+      rest: { kind: "weekly" },
+    });
+    const covered = decide({ resting: { daniel: hold(2 * HOUR, { kind: "weekly" }) } });
+    expect(waitingOnExhaustedAccount(covered, ACCOUNTS, { daniel: hold(2 * HOUR, { kind: "weekly" }) }, NOW)).toBeUndefined();
+    const setupHold = { daniel: hold(HOUR, { kind: "setup" }), abel: hold(HOUR), avery: hold(HOUR), jacob: hold(HOUR) };
+    expect(waitingOnExhaustedAccount(decide({ resting: setupHold }), ACCOUNTS, setupHold, NOW)).toBeUndefined();
   });
 });

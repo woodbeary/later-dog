@@ -111,6 +111,42 @@ describe("the main dog sees and assigns every dog's account", () => {
     expect((await call({ dogs: ["nextdoor"], account: "daniel" })).status).toBe(403);
     expect(assigned).toEqual([]);
   });
+
+  it("includes a structured error reason on 409 when no dog was moved", async () => {
+    const dogs = [dog("loopie", "Loopie", "claude")];
+    const route = createDogAccountsRoute({
+      active: () => true,
+      ownerActing: () => true,
+      mainBotId: () => "loopie",
+      dogs: () => dogs,
+      accounts: () => ACCOUNTS,
+      usage: () => USAGE,
+      refresh: async () => undefined,
+      runsOn: () => undefined,
+      busy: () => false,
+      assign: () => ({ ok: false, error: "the change is waiting for the owner's confirmation" }),
+      timeZone: () => "America/Los_Angeles",
+      now: () => NOW,
+    });
+    const server = createServer(async (req, res) => {
+      const url = new URL(req.url ?? "/", "http://localhost");
+      if (await dispatchInternalRoutes([route], { req, res, url, path: url.pathname, method: req.method ?? "GET", json, sender: dogs[0]!, threadId: "loopie-chat", capability: {}, readBody: () => readBody(req) })) return;
+      json(res, 404, {});
+    });
+    servers.push(server);
+    await new Promise<void>((ready) => server.listen(0, "127.0.0.1", ready));
+    const answer = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}${DOG_ACCOUNTS_PATH}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ dogs: ["Loopie"], account: "daniel" }),
+    });
+    const body = await answer.json() as { error?: string; problems?: string[]; text?: string; moved?: string[] };
+    expect(answer.status).toBe(409);
+    expect(body.moved).toEqual([]);
+    expect(body.error).toContain("Loopie stays where it is: the change is waiting for the owner's confirmation");
+    expect(body.problems).toEqual(["Loopie stays where it is: the change is waiting for the owner's confirmation"]);
+    expect(body.text).toContain("Loopie stays where it is: the change is waiting for the owner's confirmation");
+  });
 });
 
 describe("dogs know nothing about usage", () => {

@@ -919,7 +919,7 @@ import { createHomeUpdate } from "./laterdog/home-update.ts";
 import { createDeskPrompts, createDeskVerifier, deskDogs, deskReplyFrom } from "./laterdog/desk-brain.ts";
 import { createDeskBrainRoute, recordDeskExchange } from "./laterdog/desk-exchange.ts";
 import { replyTiming as turnTiming } from "./laterdog/turn-timing.ts";
-import { createTurnPhases, earlySnapshot, type EarlySnapshot } from "./laterdog/turn-head-start.ts";
+import { classifySetupCancellation, createTurnPhases, earlySnapshot, SNAPSHOT_WAIT_MS, waitForSnapshot, type EarlySnapshot } from "./laterdog/turn-head-start.ts";
 import { createToolFences, FILES_STILL_SAVING } from "./laterdog/tool-fence.ts";
 import { engineWaitEvent } from "./laterdog/engine-waiting.ts";
 import { watchEventLoop } from "./laterdog/loop-watch.ts";
@@ -4025,6 +4025,7 @@ function clearDirectTurnDispatch(threadId: string, claimId: string): void {
 }
 
 const compactionControllers = new Map<string, { generation: string; controller: AbortController }>();
+const setupAbortControllers = new Map<string, { generation: string; controller: AbortController }>();
 
 const stoppedDirectClaims = new Set<string>();
 function noteStoppedDirectClaim(claimId: string): void {
@@ -4039,6 +4040,8 @@ function cancelDirectTurnDispatch(botId: string, expectedThreadId?: string): Dir
   if (!claim || claim.botId !== botId) return null;
   const compacting = compactionControllers.get(threadId);
   if (compacting?.generation === claim.id) compacting.controller.abort(new DirectTurnSetupCancelled("context summarization stopped"));
+  const setup = setupAbortControllers.get(threadId);
+  if (setup?.generation === claim.id) setup.controller.abort(new DirectTurnSetupCancelled("turn stopped during setup"));
   directTurnDispatchClaims.delete(threadId);
   noteStoppedDirectClaim(claim.id);
   if (directTurnGenerationByThread.get(threadId) === claim.id) clearTurnDigestState(threadId);
@@ -4228,6 +4231,22 @@ async function defaultSelection(saved: ModelSelection | null = cfg.defaultModelS
   });
 }
 
+function isInstanceResting(instanceId: string, model?: string): boolean {
+  const accounts = batteryAccounts();
+  const account = accounts.find((candidate) => candidate.instanceId === instanceId);
+  return Boolean(account && accountBattery.restOf(account, accounts, model));
+}
+
+async function newBotDefaultSelection(saved: ModelSelection | null = cfg.defaultModelSelection ?? null) {
+  if (hostedModels) return hostedModels.select(saved ?? undefined);
+  const usable = saved && includedAiWithheld() && INCLUDED_AI_INSTANCES.includes(saved.instanceId) ? null : saved;
+  return selectDefaultModelSelection(await registry.describe(), usable ?? undefined, {
+    company: (instanceId) => managedDesktop.owns(instanceId),
+    refusal: (instance) => policyModelRefusal(instance),
+    resting: (instance, model) => isInstanceResting(instance.instanceId, model),
+  });
+}
+
 interface EngineRemoval {
   removed: ReadonlySet<string>;
   label: string;
@@ -4319,7 +4338,7 @@ function retryRemovedEngineMove(): Promise<void> {
 }
 const giveFirstEngine = firstEngine({
   bots: () => store.bots,
-  pick: () => hostedModels ? Promise.resolve({ instanceId: "", model: "" }) : defaultSelection(),
+  pick: () => hostedModels ? Promise.resolve({ instanceId: "", model: "" }) : newBotDefaultSelection(),
   assign: (botId, selection) => {
     store.patchBot(botId, { modelSelection: withNewBotEffort(selection, cfg.newBots?.effort, offeredEffortLevels(registry.get(selection.instanceId), selection.model)) });
   },
@@ -10616,8 +10635,14 @@ async function startTurn(
   if (providerInstancesChanging.has(instanceId)) {
     throw Object.assign(new Error("this provider account is being updated — try again shortly"), { status: 409 });
   }
+  const routineTurnRequested = Boolean(opts?.routineRunId || opts?.automationSource === "schedule" || opts?.automationSource === "manual" || opts?.automationSource === "webhook");
+  const restingLimitWait = !opts?.compactOnly && picked
+    ? accountBattery.waitingOnLimit(picked.modelSelection, batteryAccounts(), threadId, { id: picked.id, preferred: picked.fallback, pinned: picked.accountPinned === true }, process.env.TZ)
+    : undefined;
+  if (restingLimitWait && routineTurnRequested) {
+    throw Object.assign(new Error(restingLimitWait.notice), { status: 409, code: "account_resting" });
+  }
   turnTiming.asked(threadId, instance.driverKind, botId);
-  turnPhases.begin(threadId);
   const model = bot.modelSelection.model;
   const chosenEffort = bot.modelSelection.effort;
   const variant = bot.modelSelection.variant;
@@ -10707,7 +10732,7 @@ async function startTurn(
   directTurnBots.set(threadId, bot);
   turnReads.dispatched(threadId, dispatchClaimId, opts?.cardContinuation || opts?.compactOnly ? [] : [userMessage.id, ...(opts?.excludeMessageIds ?? [])]);
   limitHold.release(threadId);
-  const arrival = !opts?.compactOnly && picked ? accountBattery.arrive(threadId, picked.modelSelection, instanceId, batteryAccounts()) : undefined;
+  const arrival = !opts?.compactOnly && !restingLimitWait && picked ? accountBattery.arrive(threadId, picked.modelSelection, instanceId, batteryAccounts()) : undefined;
   if (arrival) store.appendMessage(threadId, { role: "bot", kind: "activity", tool: { name: `notice: ${arrival}`, ok: true,
     ...(picked!.modelSelection.instanceId !== instanceId ? { carry: { from: picked!.modelSelection.instanceId, to: instanceId } } : {}) } });
   const cause = opts?.cause ?? turnCause(text, opts);
@@ -10736,6 +10761,35 @@ async function startTurn(
       },
     }) });
   }
+  if (restingLimitWait) {
+    clearDirectTurnDispatch(threadId, dispatchClaimId);
+    directTurnBots.delete(threadId);
+    releaseTurnResources(resourceOwner);
+    store.appendMessage(threadId, {
+      role: "bot",
+      kind: "activity",
+      turnSucceeded: false,
+      tool: {
+        name: `error: ${restingLimitWait.notice}`,
+        ok: false,
+        quota: {
+          instanceId: restingLimitWait.account.instanceId,
+          resetsAt: restingLimitWait.until,
+          ...(restingLimitWait.rest.kind ? { kind: restingLimitWait.rest.kind } : {}),
+        },
+      },
+    });
+    if (accountBattery.enabled) {
+      accountBattery.pauseTurn(threadId, dispatchClaimId);
+      limitHold.hold(threadId);
+      if (!limitHold.holds(threadId)) queueMicrotask(() => pickUpAfterReset(threadId));
+    } else {
+      if (pendingSource) store.patchMessage(threadId, pendingSource, { requestPending: false });
+      settleDirectFollowup(dispatchClaimId, { ok: false, text: restingLimitWait.notice });
+      opts?.onDispatchError?.(restingLimitWait.notice);
+    }
+    return userMessage;
+  }
 
   beginInternalCapabilityGeneration(threadId, dispatchClaimId);
   if (!opts?.computerSelectionContinuation && !opts?.cardContinuation && !opts?.automationSource && !opts?.unattended &&
@@ -10751,6 +10805,9 @@ async function startTurn(
   if (commsDepth === 0) store.patchTask(bot.id, threadId, { unread: false });
   turnUsage.delete(threadId);
   turnContext.delete(threadId);
+  turnPhases.begin(threadId, dispatchClaimId);
+  const setupAbort = new AbortController();
+  setupAbortControllers.set(threadId, { generation: dispatchClaimId, controller: setupAbort });
 
   void (async () => {
     let snapshotHead: EarlySnapshot<string> | null = null;
@@ -10778,13 +10835,13 @@ async function startTurn(
         }
         if (!readiness.ready) throw new Error(readiness.reason ?? "The cloud computer is not ready");
       }
-      turnPhases.mark(threadId, "saved logs");
+      turnPhases.mark(threadId, "saved logs", dispatchClaimId);
       const lastRanOn = store.taskByThread(bot.id, threadId)?.lastInstanceId;
       await carrySessionAcross(bot.id, threadId, instance);
       await compactConversation({ bot, threadId, generation: dispatchClaimId, instance, model,
         excludedIds: new Set([userMessage.id, ...(opts?.excludeMessageIds ?? [])]), manual: opts?.compactOnly === true, idle: opts?.compactOnly === "idle" });
       if (!directTurnClaimIsCurrent(bot.id, dispatchClaimId, threadId)) throw new DirectTurnSetupCancelled("turn stopped during context setup");
-      turnPhases.mark(threadId, "context");
+      turnPhases.mark(threadId, "context", dispatchClaimId);
       if (opts?.compactOnly) {
         clearDirectTurnDispatch(threadId, dispatchClaimId);
         revokeInternalCapabilityGeneration(threadId, dispatchClaimId);
@@ -10928,7 +10985,7 @@ async function startTurn(
         const custom = await withMcpSignIn(engineMcpServers(bot, await repositoriesForTurn()), mcpOAuth);
         if (Object.keys(custom).length) integrations.custom = custom;
       }
-      turnPhases.mark(threadId, "connections");
+      turnPhases.mark(threadId, "connections", dispatchClaimId);
       const worksInWorkspace = supportsWorkspaceFiles(instance.driverKind);
       const poolTurn = instance.driverKind === "claudeAgent" && poolChosen(DATA_DIR, bot.id);
       if (poolTurn && !poolAvoided(bot.id, threadId)) earlyPool.start(bot.id, threadId);
@@ -10959,9 +11016,9 @@ async function startTurn(
           : null;
       const cwd = assignedCwd(mountedFolderLayout, DATA_DIR, bot.id, pinnedCwd);
       const checkpointCwd = !poolTurn && cwd && (mountedFolderLayout || cwd !== privateWorkspace) ? cwd : undefined;
-      turnPhases.mark(threadId, "folders");
+      turnPhases.mark(threadId, "folders", dispatchClaimId);
       if (checkpointCwd) snapshotHead = earlySnapshot(
-        () => checkpoints.snapshot(bot.id, checkpointCwd, `turn ${threadId.slice(0, 8)}`, undefined, { pin: dispatchClaimId }),
+        () => checkpoints.snapshot(bot.id, checkpointCwd, `turn ${threadId.slice(0, 8)}`, setupAbort.signal, { pin: dispatchClaimId }),
         () => void checkpoints.release(bot.id, checkpointCwd, dispatchClaimId));
       const cloudBackend = opts?.runOn === "cloud" || bot.cloudBackend !== "vps" ? "box" : "vps";
       const mountsComputerMcp = instance.adapter.capabilities.computerMcp === true;
@@ -11294,18 +11351,18 @@ async function startTurn(
       const crossRecallPrompt = integrations.agents && crossDogRecallAllowed(bot, threadId) ? CROSS_DOG_RECALL_PROMPT : "";
       const learnPrompt = skillAuthoring ? LEARN_PROMPT : "";
 
-      turnPhases.mark(threadId, "computer and prompt");
+      turnPhases.mark(threadId, "computer and prompt", dispatchClaimId);
       await taughtNotes.settled(bot.id, MOUNTED_FOLDER_ANSWER_MS);
       if (memoryHead) {
         const head = memoryHead;
         memoryDocs = promptMemory(head, lastKnownMemory(bot.id))
           ?? (promptFromIndex() && searchIndex ? await searchIndex.promptMemory(bot.id, head)
           : await Promise.race([head, new Promise<null>((resolve) => setTimeout(() => resolve(null), MOUNTED_FOLDER_ANSWER_MS).unref())]));
-        turnPhases.mark(threadId, "memory snapshot wait");
+        turnPhases.mark(threadId, "memory snapshot wait", dispatchClaimId);
       }
       const assignedSkills = skillsLibraryEnabled(cfg) ? (store.bot(bot.id)?.assignedSkills ?? bot.assignedSkills) : undefined;
       const skillsFromCache = privateWorkspace && promptFromIndex() && skillsPrompts ? (await skillsPrompts.get(bot.id, assignedSkills)).text : null;
-      turnPhases.mark(threadId, "skills prompt");
+      turnPhases.mark(threadId, "skills prompt", dispatchClaimId);
       if (checkpointCwd && snapshotHead && instance.adapter.capabilities.toolFence === true && integrations.hooks) {
         const snapshotStarted = Date.now();
         toolFence = snapshotHead.claim().then((before) => {
@@ -11317,10 +11374,10 @@ async function startTurn(
           console.log(`[files] ${threadId.slice(0, 8)} snapshot ${before ? kept ? "ready" : "ended with its turn" : "unavailable"} after ${((Date.now() - snapshotStarted) / 1000).toFixed(1)} s, tools held meanwhile`);
         });
         toolFences.raise(threadId, dispatchClaimId, toolFence);
-        turnPhases.mark(threadId, "file snapshot started");
+        turnPhases.mark(threadId, "file snapshot started", dispatchClaimId);
       } else if (checkpointCwd && snapshotHead) {
-        const before = await snapshotHead.claim();
-        turnPhases.mark(threadId, "file snapshot wait");
+        const before = await waitForSnapshot(snapshotHead, setupAbort.signal, SNAPSHOT_WAIT_MS);
+        turnPhases.mark(threadId, "file snapshot wait", dispatchClaimId);
         if (!directTurnClaimIsCurrent(bot.id, dispatchClaimId, threadId)) {
           if (before) void checkpoints.release(bot.id, checkpointCwd, dispatchClaimId);
           throw new DirectTurnSetupCancelled("turn stopped during checkpoint");
@@ -11363,7 +11420,7 @@ async function startTurn(
       const computerSelection = computerSelectionTurns.get(threadId);
       if (computerSelection) computerSelection.mounted = mountedComputer ?? (integrations.browser ? "browser" : undefined);
       await pendingCancelledProviderHandshakes.waitForClear(threadId);
-      turnPhases.mark(threadId, "browser and handshakes");
+      turnPhases.mark(threadId, "browser and handshakes", dispatchClaimId);
       if (memoryDocs) readMemoryFromSnapshot(bot.id, memoryDocs);
       if (!markDirectTurnDispatching(bot.id, dispatchClaimId, threadId)) {
         throw new DirectTurnSetupCancelled("turn stopped before dispatch");
@@ -11382,11 +11439,11 @@ async function startTurn(
       if (memoryDocs) readMemoryFromSnapshot(bot.id, memoryDocs);
       const memoryReads = folderReads && (Boolean(memoryDocs) || !mountedFoldersActive());
       const memoryText = !memoryReads ? "" : memorySystemPrompt(bot.id, { managedWrites: Boolean(integrations.agents), fileTools: worksInWorkspace, enabled: bot.memoryEnabled !== false, readOnly: foreignTurn });
-      turnPhases.mark(threadId, "memory prompt");
-      turnPhases.mark(threadId, "skills prompt");
+      turnPhases.mark(threadId, "memory prompt", dispatchClaimId);
+      turnPhases.mark(threadId, "skills prompt", dispatchClaimId);
       const recentText = recentWorkPrompt(recentWork(recentWorkSources(bot), bot, { userName: cfg.profile?.name?.trim() || "User", currentThreadId: threadId, ...recentWorkFilter() }));
       const conversation = conversationText(threadId, providerText);
-      turnPhases.mark(threadId, "recent work");
+      turnPhases.mark(threadId, "recent work", dispatchClaimId);
       const swarm = Boolean(integrations.agents) && swarmOn(DATA_DIR, store, bot.id, threadId);
       const swarmHeld = swarm ? swarmTurnHold(threadId) : undefined;
       const prompt = buildSystemPrompt(persona, liveBot?.soul ?? bot.soul ?? "", [
@@ -11423,7 +11480,7 @@ async function startTurn(
         { id: "swarm-held", label: "Swarm", text: swarmHeld ? `\n\n${swarmHeldText(swarmHeld)}` : "" },
         { id: "mentions", label: "Mentions", text: mentionPrompt(tagged) },
       ], cfg.profile?.name);
-      turnPhases.mark(threadId, "prompt");
+      turnPhases.mark(threadId, "prompt", dispatchClaimId);
       turnPromptBytes.set(threadId, { stable: Buffer.byteLength(prompt.stable), volatile: Buffer.byteLength(prompt.volatile) });
       contextBreakdowns.dispatched(threadId, { driverKind: instance.driverKind, instanceId, sections: prompt.sections, tools: homeToolSizes(integrations.agents?.env) });
       compactionCarry.remember(bot.id, threadId, prompt.volatileSections);
@@ -11456,7 +11513,7 @@ async function startTurn(
       handoffs.dispatching(threadId, dispatchClaimId, dispatchContext.handoff);
       if (dispatchContext.rebuilt) noteShortened("rebuild", { botId: bot.id, threadId },
         replayable.reduce((n, m) => n + m.text.length, 0), transcript.reduce((n, m) => n + m.text.length, 0));
-      turnPhases.mark(threadId, "recall");
+      turnPhases.mark(threadId, "recall", dispatchClaimId);
       const handoffWindow = instance.driverKind === "claudeAgent" && accountBattery.enabled ? handoffCompactions.window(threadId, {
         driverKind: instance.driverKind, instanceId,
         left: percentLeft(latestPlanRow(instanceId), Date.now()),
@@ -11506,7 +11563,7 @@ async function startTurn(
       }), () => !directTurnClaimExists(bot.id, dispatchClaimId, threadId), async () => {
         await instance.adapter.interruptTurn(threadId).catch(() => {});
       });
-      turnPhases.end(threadId, "engine start");
+      turnPhases.end(threadId, "engine start", dispatchClaimId);
       if (dispatch.cancelled) {
         retireProviderTurn(dispatch.value.turnId);
         throw new DirectTurnSetupCancelled("turn stopped during provider setup");
@@ -11560,7 +11617,9 @@ async function startTurn(
         retireProviderTurn(e.turnId);
         if (!mayRecover) e = new DirectTurnSetupCancelled("turn stopped during provider setup");
       }
-      if (stoppedDirectClaims.delete(dispatchClaimId) && !(e instanceof DirectTurnSetupCancelled) && !(e instanceof ComputerWaitParked)) {
+      const claimStopped = stoppedDirectClaims.delete(dispatchClaimId);
+      const explicitlyStopped = claimStopped || directRequestOwners.get(threadId)?.stopped === true;
+      if (claimStopped && !(e instanceof DirectTurnSetupCancelled) && !(e instanceof ComputerWaitParked)) {
         e = new DirectTurnSetupCancelled("turn stopped during setup");
       }
       handoffs.abandon(threadId, dispatchClaimId);
@@ -11581,13 +11640,35 @@ async function startTurn(
         turnContext.delete(threadId);
       }
       if (e instanceof DirectTurnSetupCancelled) {
+        const action = classifySetupCancellation({ ownsLatestGeneration, explicitlyStopped, reloading: providerFleetReloading });
+        if (action === "error") {
+          const message = `Turn did not start — ${e.message}`;
+          if (pendingSource) store.patchMessage(threadId, pendingSource, { requestPending: false });
+          settleDirectFollowup(dispatchClaimId, { ok: false, text: message });
+          store.appendMessage(threadId, { role: "bot", kind: "activity", turnSucceeded: false, tool: failedTurnTool(message) });
+          if ((opts?.carriesOnWork && !routineRunForTurn(threadId)) || (opts?.automationSource === undefined && !opts?.commsDepth && !opts?.cardContinuation)) {
+            notify(composeNotification("turn-failed", bot, threadId, redactSecretsInText(message), { avatarUrl: bot.avatarUrl }));
+          }
+          if (threadBusy(bot.id, threadId)) store.setTaskActivity(bot.id, threadId, "idle");
+          directTurnBots.delete(threadId);
+          opts?.onDispatchError?.(message);
+          stallWatch.nudge(bot.id, threadId);
+          drainQueuedSends();
+          drainConnectorResumes();
+          drainComputerResumes();
+          drainSecretResumes();
+          drainTakeoverResumes();
+          return;
+        }
         settleDirectFollowup(dispatchClaimId, { ok: false, text: e.message });
         opts?.onDispatchError?.(e.message);
-        if (ownsLatestGeneration && threadBusy(bot.id, threadId)) {
-          store.setTaskActivity(bot.id, threadId, "idle");
-          directTurnBots.delete(threadId);
+        if (action === "stopped") {
+          const stopped = stoppedNotice(workSignals.facts(threadId), sinceLastAsk(store.messagesFor(threadId)));
+          if (stopped) store.appendMessage(threadId, { role: "bot", kind: "activity", tool: stopped });
         }
         if (ownsLatestGeneration) {
+          if (threadBusy(bot.id, threadId)) store.setTaskActivity(bot.id, threadId, "idle");
+          directTurnBots.delete(threadId);
           drainQueuedSends();
           drainConnectorResumes();
           drainComputerResumes();
@@ -11732,6 +11813,9 @@ async function startTurn(
       drainComputerResumes();
       drainSecretResumes();
       drainTakeoverResumes();
+    } finally {
+      turnPhases.drop(threadId, dispatchClaimId);
+      if (setupAbortControllers.get(threadId)?.generation === dispatchClaimId) setupAbortControllers.delete(threadId);
     }
   })();
   return userMessage;
@@ -12367,8 +12451,9 @@ const validateModelProposal = (selection: ModelSelection, current?: BotRecord): 
   if (current?.approvalGrant) return "Wait for the approval-level confirmation before changing this bot's model";
   if (current) {
     const mode = approvalModeFor(current);
-    const driver = registry.cliTarget(selection.instanceId)?.driverKind;
-    if (!supportsApprovalMode(selection, mode) || ((mode === "full" || mode === "custom") && driver !== registry.cliTarget(current.modelSelection.instanceId)?.driverKind)) {
+    const fromDriver = registry.cliTarget(current.modelSelection.instanceId)?.driverKind;
+    const toDriver = registry.cliTarget(selection.instanceId)?.driverKind;
+    if (!supportsApprovalMode(selection, mode) || modelSwitchNeedsAsk(mode, fromDriver, toDriver)) {
       return `@${current.name}'s existing permissions are incompatible with that provider. Change its permissions in bot settings, then propose the model change again.`;
     }
   }
@@ -15675,7 +15760,7 @@ function onCreatorsAccount(selection: ModelSelection, creator: BotRecord, thread
   const on = parent.modelSelection.instanceId;
   const account = accounts.find((candidate) => candidate.instanceId === on);
   const own = accounts.find((candidate) => candidate.instanceId === selection.instanceId);
-  if (!account || !passesOnAccount(account, own, selection.instanceId)) return selection;
+  if (!account || !passesOnAccount(account, own, selection.instanceId) || accountBattery.restOf(account, accounts, selection.model)) return selection;
   return selectionOnAccount(selection, account, accounts, undefined);
 }
 
@@ -17734,12 +17819,18 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise
         if (body.modelSelection === undefined) {
           const chat = store.projectBotForTask(creator.id, fromThreadId) ?? creator;
           const accounts = batteryAccounts();
-          const maker = makerSelection(chat.modelSelection, (id) => accounts.find((account) => account.instanceId === id)?.signedIn === false,
-            () => accountBattery.decide(chat.modelSelection, accounts, fromThreadId).run);
+          const unavailableAccount = (id: string) => {
+            const account = accounts.find((candidate) => candidate.instanceId === id);
+            return Boolean(account && (account.signedIn === false || accountBattery.restOf(account, accounts, chat.modelSelection.model)));
+          };
+          const maker = makerSelection(chat.modelSelection, unavailableAccount, () => {
+            const choice = accountBattery.decide(chat.modelSelection, accounts, fromThreadId);
+            return choice.kind === "waiting" ? chat.modelSelection : choice.run;
+          });
           const engine = maker ? registry.get(maker.instanceId) : undefined;
           const helperTier = maker ? createdDogModel({ selection: maker, driverKind: engine?.driverKind, helperModel: chat.helperModel ?? creator.helperModel,
             offered: engine?.models.options ?? [] }) : null;
-          selection = helperTier && (!hostedModels || hostedModels.allows(helperTier)) ? helperTier : onCreatorsAccount(await defaultSelection(), creator, fromThreadId);
+          selection = helperTier && (!hostedModels || hostedModels.allows(helperTier)) ? helperTier : onCreatorsAccount(await newBotDefaultSelection(), creator, fromThreadId);
         } else {
           const checked = checkedModelSelection(body.modelSelection, undefined, true);
           if (!checked.ok) return json(res, checked.status, { error: checked.error });
@@ -19828,6 +19919,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise
       if (!body || typeof body !== "object" || Array.isArray(body)) {
         return json(res, 400, { error: "bot must be a JSON object" });
       }
+      const explicitModelSelection = body.modelSelection !== undefined;
       const createId = parseCreateId(body.createId);
       const hello = parseHello(body.hello);
       const madeBefore = createId ? dogMadeFor(createId) : null;
@@ -19887,11 +19979,13 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise
       }
       let selection: ModelSelection;
       if (body.modelSelection === undefined) {
-        selection = await defaultSelection();
+        selection = await newBotDefaultSelection();
       } else {
         const checked = checkedModelSelection(body.modelSelection, undefined, body.requireAvailableModel === true);
         if (!checked.ok) return json(res, checked.status, { error: checked.error });
-        selection = checked.selection;
+        selection = !explicitModelSelection && isInstanceResting(checked.selection.instanceId, checked.selection.model)
+          ? await newBotDefaultSelection(checked.selection)
+          : checked.selection;
       }
       if (hostedModels && !hostedModels.allows(selection)) return json(res, 400, { error: hostedModels.error() });
       const dogLimit = dogLimitRefusal({

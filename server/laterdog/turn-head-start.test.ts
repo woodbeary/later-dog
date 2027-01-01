@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { createTurnPhases, earlySnapshot, phaseField, phasesKind } from "./turn-head-start.ts";
+import { classifySetupCancellation, createTurnPhases, earlySnapshot, phaseField, phasesKind, waitForSnapshot } from "./turn-head-start.ts";
 
 it("starts the file snapshot at once, hands it to the turn, and releases it when the turn never claims it", async () => {
   const released: string[] = [];
@@ -15,6 +15,58 @@ it("starts the file snapshot at once, hands it to the turn, and releases it when
   expect(await failed.claim()).toBeNull();
   await new Promise((done) => setTimeout(done, 0));
   expect(released).toEqual(["cmp_a.hash2"]);
+});
+
+it("unblocks a snapshot wait immediately when aborted or timed out, and releases the late checkpoint", async () => {
+  const released: string[] = [];
+  let finishAborted!: (value: string) => void;
+  const abortedSnap = earlySnapshot(() => new Promise<string>((resolve) => { finishAborted = resolve; }), (value) => released.push(value));
+  const stop = new AbortController();
+  const abortedWait = waitForSnapshot(abortedSnap, stop.signal, 5_000);
+  stop.abort();
+  expect(await abortedWait).toBeNull();
+  finishAborted("cmp_a.late-abort");
+
+  let finishSlow!: (value: string) => void;
+  const slowSnap = earlySnapshot(() => new Promise<string>((resolve) => { finishSlow = resolve; }), (value) => released.push(value));
+  expect(await waitForSnapshot(slowSnap, undefined, 15)).toBeNull();
+  finishSlow("cmp_a.late-timeout");
+
+  const quick = earlySnapshot(async () => "cmp_a.quick", (value) => released.push(value));
+  expect(await waitForSnapshot(quick, new AbortController().signal, 5_000)).toBe("cmp_a.quick");
+
+  await new Promise((done) => setTimeout(done, 10));
+  expect(released).toEqual(["cmp_a.late-abort", "cmp_a.late-timeout"]);
+});
+
+it("drops turn phases on cancel or throw without disturbing a newer turn on the same thread", () => {
+  const lines: string[] = [];
+  let now = 0;
+  const phases = createTurnPhases({ log: (line) => lines.push(line), now: () => now });
+  phases.begin("599f4cb6-75c2", "gen-1");
+  now = 500;
+  phases.mark("599f4cb6-75c2", "file snapshot wait", "gen-1");
+  expect(phases.current()).toBe("599f4cb6 after file snapshot wait");
+  phases.drop("599f4cb6-75c2", "gen-1");
+  expect(phases.current()).toBe("no turn starting");
+
+  phases.begin("599f4cb6-75c2", "gen-2");
+  now = 1_000;
+  phases.mark("599f4cb6-75c2", "folders", "gen-2");
+  phases.mark("599f4cb6-75c2", "stale phase", "gen-1");
+  phases.drop("599f4cb6-75c2", "gen-1");
+  expect(phases.current()).toBe("599f4cb6 after folders");
+  now = 2_000;
+  phases.end("599f4cb6-75c2", "engine start", "gen-2");
+  expect(phases.current()).toBe("no turn starting");
+  expect(lines).toEqual(["turn phases 599f4cb6: folders 0.5 s, engine start 1.0 s"]);
+});
+
+it("classifies setup cancellations so unexpected drops surface an error while explicit stops stay clean", () => {
+  expect(classifySetupCancellation({ ownsLatestGeneration: true, explicitlyStopped: true, reloading: false })).toBe("stopped");
+  expect(classifySetupCancellation({ ownsLatestGeneration: true, explicitlyStopped: false, reloading: false })).toBe("error");
+  expect(classifySetupCancellation({ ownsLatestGeneration: false, explicitlyStopped: false, reloading: false })).toBe("ignore");
+  expect(classifySetupCancellation({ ownsLatestGeneration: true, explicitlyStopped: false, reloading: true })).toBe("ignore");
 });
 
 it("logs one line per turn with the time each phase took", () => {

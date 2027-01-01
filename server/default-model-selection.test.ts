@@ -3,7 +3,7 @@ import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
 import type { ModelCatalog, ModelSelection, ProviderSnapshot } from "./contracts.ts";
-import { selectDefaultModelSelection, withNewBotEffort } from "./default-model-selection.ts";
+import { selectDefaultModelSelection, withNewBotEffort, type SelectableInstance } from "./default-model-selection.ts";
 import { ManagedDesktopPolicy } from "./managed-policy.ts";
 
 const codex = {
@@ -239,5 +239,42 @@ describe("new bot effort default", () => {
     expect(withNewBotEffort(selection, undefined, ["high"])).toEqual(selection);
     expect(withNewBotEffort(selection, "max", ["low", "high"])).toEqual(selection);
     expect(withNewBotEffort(selection, "high", undefined)).toEqual(selection);
+  });
+});
+
+describe("skipping already-resting accounts for new bots", () => {
+  const claudeTwo: SelectableInstance = {
+    ...claude,
+    instanceId: "claude-two",
+    models: { default: "claude-default", options: [{ id: "claude-default", label: "Claude" }, { id: "claude-alt", label: "Alt" }] },
+  };
+
+  it("skips a resting first Claude account in favor of a ready same-driver account, then another ready engine", () => {
+    const restingOne = (instance: SelectableInstance) => instance.instanceId === "claude";
+    expect(selectDefaultModelSelection([claude, claudeTwo, codex], undefined, { resting: restingOne }))
+      .toEqual({ instanceId: "claude-two", model: "claude-default" });
+
+    const allClaudeResting = (instance: SelectableInstance) => instance.driverKind === "claudeAgent";
+    expect(selectDefaultModelSelection([claude, claudeTwo, codex], undefined, { resting: allClaudeResting }))
+      .toEqual({ instanceId: "codex", model: "codex-default" });
+
+    const allResting = () => true;
+    expect(selectDefaultModelSelection([claude, codex], undefined, { resting: allResting }))
+      .toEqual({ instanceId: "claude", model: "claude-default" });
+  });
+
+  it("skips a resting preferred default selection to a non-resting same-driver account or another ready engine", () => {
+    const preferred: ModelSelection = { instanceId: "claude", model: "claude-alt" };
+    const claudeWithAlt: SelectableInstance = { ...claude, models: claudeTwo.models };
+    expect(selectDefaultModelSelection([claudeWithAlt, claudeTwo, codex], preferred, {
+      resting: (instance) => instance.instanceId === "claude",
+    })).toEqual({ instanceId: "claude-two", model: "claude-alt" });
+
+    expect(selectDefaultModelSelection([claudeWithAlt, claudeTwo, codex], preferred, {
+      resting: (instance) => instance.driverKind === "claudeAgent",
+    })).toEqual({ instanceId: "codex", model: "codex-default" });
+
+    expect(selectDefaultModelSelection([claudeWithAlt, codex], preferred, { resting: () => true }))
+      .toEqual(preferred);
   });
 });

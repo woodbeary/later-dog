@@ -1268,4 +1268,28 @@ describe("why an account rests", () => {
     expect(resting).not.toHaveProperty("grok");
     expect(before.status([account("grok", { signedIn: false })]).resting.grok.why).toBe("signedOut");
   });
+
+  it("reports waitingOnLimit when every same-engine account is already resting or at 100% usage, and clears it once room returns", () => {
+    let now = NOW;
+    const rows: Record<string, PlanProviderRow> = {
+      claude: { ok: true, fiveHour: { available: true, usedPercent: 100, resetsAt: at(2 * HOUR) }, weekly: { available: true, usedPercent: 100, resetsAt: at(72 * HOUR) }, extra: [], models: [] } as unknown as PlanProviderRow,
+      "claude-b": { ok: true, fiveHour: { available: true, usedPercent: 100, resetsAt: at(2 * HOUR) }, weekly: { available: true, usedPercent: 100, resetsAt: at(72 * HOUR) }, extra: [], models: [] } as unknown as PlanProviderRow,
+      "claude-c": { ok: true, fiveHour: { available: true, usedPercent: 100, resetsAt: at(2 * HOUR) }, weekly: { available: true, usedPercent: 100, resetsAt: at(72 * HOUR) }, extra: [], models: [] } as unknown as PlanProviderRow,
+    };
+    let readAt = NOW;
+    const battery = new AccountBattery({ config: () => ON, now: () => now, usage: (id) => rows[id], usageAt: () => readAt });
+    const wait = battery.waitingOnLimit(SELECTION, ACCOUNTS, "routine-thread", undefined, "UTC");
+    expect(wait).toMatchObject({ account: { instanceId: "claude" }, until: at(72 * HOUR) });
+    expect(wait?.notice).toContain("claude hit its weekly limit");
+
+    rows["claude-b"] = { ok: true, fiveHour: { available: true, usedPercent: 20, resetsAt: at(2 * HOUR) }, weekly: { available: true, usedPercent: 10, resetsAt: at(72 * HOUR) }, extra: [], models: [] } as unknown as PlanProviderRow;
+    expect(battery.waitingOnLimit(SELECTION, ACCOUNTS, "routine-thread", undefined, "UTC")).toBeUndefined();
+
+    rows["claude-b"] = rows.claude!;
+    battery.markExhausted("claude", { resetsAt: at(72 * HOUR), kind: "weekly" });
+    now += 60_000;
+    readAt = now;
+    rows.claude = { ok: true, fiveHour: { available: true, usedPercent: 0, resetsAt: at(2 * HOUR) }, weekly: { available: true, usedPercent: 0, resetsAt: at(72 * HOUR) }, extra: [], models: [] } as unknown as PlanProviderRow;
+    expect(battery.waitingOnLimit(SELECTION, ACCOUNTS, "routine-thread", undefined, "UTC")).toBeUndefined();
+  });
 });
