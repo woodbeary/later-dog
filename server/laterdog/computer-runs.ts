@@ -378,7 +378,7 @@ export class ComputerRuns {
   }
 
   async #prepareRunFolder(box: RunBox, input: RunInput, key: string, id: string, subdir: string) {
-    const disk = await this.#makeRoom(box, input.managedFolder ? input.folder : `runs/${key}`);
+    let disk = await this.#makeRoom(box, input.managedFolder ? input.folder : `runs/${key}`);
     if (input.managedFolder) {
       if (!box.computerId || !this.#syncFolder) throw new Error("The assigned work folder computer is unavailable.");
       await this.#syncFolder(box, input.botId, input.managedFolder, "hydrate");
@@ -421,8 +421,11 @@ export class ComputerRuns {
     let reusedSetup = false;
     if (setup) {
       const inner = quote(`${subdir ? `${subdir}/` : ""}node_modules`);
-      const seed = `src=$(cat runs/.setup/${setup} 2>/dev/null); if printf %s "$src" | grep -Eqx '[0-9a-f]{16}' && [ "$src" != ${key} ] && [ -d "runs/$src"/${inner} ] && [ ! -e ${quote(`${workDir}/node_modules`)} ]; then touch -c "runs/$src"/${inner}; cp -a "runs/$src"/${inner} runs/.in/${id}.seed && mv runs/.in/${id}.seed ${quote(`${workDir}/node_modules`)} && echo reused || rm -rf runs/.in/${id}.seed; fi; true`;
-      reusedSetup = (await box.exec(seed, EXEC_MS)).stdout.trim() === "reused";
+      const full = this.#diskLimits?.tidyPercent ?? 101;
+      const seed = `src=$(cat runs/.setup/${setup} 2>/dev/null); if printf %s "$src" | grep -Eqx '[0-9a-f]{16}' && [ "$src" != ${key} ] && [ -d "runs/$src"/${inner} ] && [ ! -e ${quote(`${workDir}/node_modules`)} ]; then used=$(df -P runs | awk 'NR==2 { sub("%", "", $5); print $5 }'); if [ "\${used:-0}" -ge ${full} ]; then echo "full $used"; else touch -c "runs/$src"/${inner}; cp -a "runs/$src"/${inner} runs/.in/${id}.seed && mv runs/.in/${id}.seed ${quote(`${workDir}/node_modules`)} && echo reused || rm -rf runs/.in/${id}.seed; fi; fi; true`;
+      const said = (await box.exec(seed, EXEC_MS)).stdout.trim();
+      reusedSetup = said === "reused";
+      if (said.startsWith("full ")) disk = { removed: [], ...disk, percent: Number(said.slice(5)) || 0, unseeded: true };
     }
     const remember = setup
       ? `if [ $rc = 0 ] && [ -d "$HOME"/${quote(`${workDir}/node_modules`)} ]; then mkdir -p "$HOME/runs/.setup" && echo ${key} > "$HOME/runs/.setup/${setup}.${id}" && mv -f "$HOME/runs/.setup/${setup}.${id}" "$HOME/runs/.setup/${setup}"; fi; `

@@ -86,7 +86,7 @@ describe("a heavy command on the dog's own computer", () => {
     const dayAgo = new Date(Date.now() - 24 * 60 * 60_000);
     for (const path of ["package.json", "pnpm-lock.yaml", "node_modules/react/index.js", "node_modules/react", "node_modules", "."]) utimesSync(join(stale, path), dayAgo, dayAgo);
     const { box } = localBox(computer);
-    const runs = new ComputerRuns(state, { ...fast, diskLimits: { tidyPercent: 0, warnPercent: 101, idleMinutes: 60 } });
+    const runs = new ComputerRuns(state, { ...fast, diskLimits: { tidyPercent: 0, warnPercent: 101, idleMinutes: 60, urgentIdleMinutes: 5, fullPercent: 101 } });
 
     const result = await runs.run(box, { botId: "dog", folder, outputs: "remote", command: 'test -d "$HOME/old-copy/node_modules" && echo still-there || echo gone' });
 
@@ -374,6 +374,25 @@ describe("a heavy command on the dog's own computer", () => {
     const unmatched = await runs.run(box, { botId: "dog", folder: other, command: install });
     expect(unmatched.output).toContain("INSTALLED");
     expect(unmatched.note ?? "").not.toContain("Reused");
+  });
+
+  it("does not copy installed packages into a new folder while the disk is filling", async () => {
+    const { root, folder, computer, state } = project();
+    mkdirSync(computer);
+    writeFileSync(join(folder, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n");
+    const copy = join(root, "copy", "site");
+    mkdirSync(dirname(copy), { recursive: true });
+    spawnSync("cp", ["-R", folder, copy]);
+    const { box } = localBox(computer);
+    const runs = new ComputerRuns(state, { ...fast, diskLimits: { tidyPercent: 0, warnPercent: 101, idleMinutes: 60, urgentIdleMinutes: 5, fullPercent: 101 } });
+    const install = "test -d node_modules/left-pad || (mkdir -p node_modules/left-pad && echo installed > node_modules/left-pad/index.js && echo INSTALLED)";
+
+    await runs.run(box, { botId: "dog", folder, command: install });
+    const second = await runs.run(box, { botId: "dog", folder: copy, command: install });
+
+    expect(second.output).toContain("INSTALLED");
+    expect(second.note ?? "").not.toContain("Reused");
+    expect(outcomeText(second)).toContain("not copied");
   });
 
   it("keeps the home's copy of a file someone changed here while the command ran", async () => {
