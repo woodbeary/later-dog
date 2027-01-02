@@ -599,10 +599,12 @@ export function localModelEndpoint(baseUrl: string | undefined): boolean {
 }
 
 export function claudeUnansweredError(frame: { is_error?: unknown; errors?: unknown; result?: unknown }): string | null {
-  if (frame.is_error !== true || !Array.isArray(frame.errors)) return null;
-  if (typeof frame.result === "string" && frame.result.trim()) return null;
-  const errors = frame.errors.filter((error): error is string => typeof error === "string" && Boolean(error.trim())).map((error) => error.trim());
-  return errors.length ? errors.join("; ").slice(0, 2_000) : null;
+  if (frame.is_error !== true) return null;
+  const errors = Array.isArray(frame.errors)
+    ? frame.errors.filter((error): error is string => typeof error === "string" && Boolean(error.trim())).map((error) => error.trim())
+    : [];
+  const result = typeof frame.result === "string" ? frame.result.trim() : "";
+  return (errors.length ? errors.join("; ") : result || "turn failed").slice(0, 2_000);
 }
 
 export const CLAUDE_POST_COMPACT_HOOK: ClaudeCliVersion = [2, 1, 316];
@@ -2263,7 +2265,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
                   ? "update_required"
                   : session.turn?.usageLimited
                     ? "usage_limit"
-                    : o.stop_reason ?? o.terminal_reason ?? null,
+                    : o.stop_reason ?? o.terminal_reason ?? (o.is_error === true ? "error_result" : null),
               cost: o.total_cost_usd ?? null,
               ...(o.usage
                 ? {
