@@ -5,6 +5,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { isAbsolute, dirname, join, relative } from "node:path";
 import { stripVTControlCharacters } from "node:util";
+import { bothDiskReports, computerDiskScript, readDiskReport, type DiskLimits, type DiskReport } from "./computer-disk.ts";
 import type { HomeSpace } from "./disk-budget.ts";
 import { neverConnected, neverRan } from "./unanswered-commands.ts";
 import { BUILD_OUTPUT_DIRS, isGeneratedPath } from "./janitor.ts";
@@ -33,6 +34,7 @@ export const OUTPUT_TAIL_CHARS = 12_000;
 const EXEC_MS = 110_000;
 const POLL_EXEC_MS = 30_000;
 const LEAST_POLL_EXEC_MS = 5_000;
+const DISK_EXEC_MS = 60_000;
 const NEVER_SENT: ReadonlySet<string> = new Set([".pnpm-store", ".npm"]);
 const SKIPPED_NAMES: ReadonlySet<string> = new Set([...BUILD_OUTPUT_DIRS, ...NEVER_SENT, "dist", "build", "out", "coverage", "test-results", "playwright-report"]);
 
@@ -124,6 +126,7 @@ export interface RunOutcome {
   outputs?: "remote";
   note?: string;
   unconfirmed?: true;
+  disk?: DiskReport;
 }
 
 export type SyncRunFolder = (box: RunBox, botId: string, scope: FolderScope, action: "hydrate" | "checkpoint") => Promise<void>;
@@ -322,8 +325,10 @@ export class ComputerRuns {
 
   readonly #bringBackRoom: (record: RunRecord) => BringBackRoom;
   readonly #mask?: MaskRunOutput;
+  readonly #diskLimits?: DiskLimits;
 
-  constructor(stateDir: string, options: { now?: () => number; sleep?: (ms: number) => Promise<void>; pollMs?: number; windowLookMs?: number; syncFolder?: SyncRunFolder; bringBackRoom?: (record: RunRecord) => BringBackRoom; mask?: MaskRunOutput } = {}) {
+  constructor(stateDir: string, options: { now?: () => number; sleep?: (ms: number) => Promise<void>; pollMs?: number; windowLookMs?: number; syncFolder?: SyncRunFolder; bringBackRoom?: (record: RunRecord) => BringBackRoom; mask?: MaskRunOutput; diskLimits?: DiskLimits } = {}) {
+    this.#diskLimits = options.diskLimits;
     this.#syncFolder = options.syncFolder;
     this.#mask = options.mask;
     this.#bringBackRoom = options.bringBackRoom ?? (() => ROOM_FOR_EVERYTHING);
@@ -364,7 +369,16 @@ export class ComputerRuns {
     return receipt;
   }
 
+  async #makeRoom(box: RunBox, keep: string): Promise<DiskReport | undefined> {
+    const limits = this.#diskLimits;
+    if (!limits) return undefined;
+    const answer = await box.exec(computerDiskScript([keep], limits), DISK_EXEC_MS).catch(() => null);
+    const report = answer && readDiskReport(answer.stdout);
+    return report && (report.removed.length || report.percent >= limits.warnPercent) ? report : undefined;
+  }
+
   async #prepareRunFolder(box: RunBox, input: RunInput, key: string, id: string, subdir: string) {
+    const disk = await this.#makeRoom(box, input.managedFolder ? input.folder : `runs/${key}`);
     if (input.managedFolder) {
       if (!box.computerId || !this.#syncFolder) throw new Error("The assigned work folder computer is unavailable.");
       await this.#syncFolder(box, input.botId, input.managedFolder, "hydrate");
@@ -381,7 +395,7 @@ export class ComputerRuns {
       });
       const prepare = [`mkdir -p runs/.logs`, `scope=$(cd -P -- ${quote(scope)} && pwd -P)`, `cd -P -- ${quote(input.folder)}`, inside, ...descend];
       must(await box.exec(prepare.join(" && "), 30_000), "opening the command's assigned work folder");
-      return { workDir, remember: "", now: {} as FolderStamps, reusedSetup: false, sentFiles: 0, sentBytes: 0 };
+      return { workDir, remember: "", now: {} as FolderStamps, reusedSetup: false, sentFiles: 0, sentBytes: 0, disk };
     }
     const remote = `runs/${key}`;
     const now = stampFolder(input.folder);
@@ -391,7 +405,7 @@ export class ComputerRuns {
     const sentBytes = changed.reduce((sum, path) => sum + now[path].size, 0);
     if (sentBytes > MAX_SEND_BYTES) throw new Error(`that folder has ${Math.round(sentBytes / 1024 / 1024)} MB to send; the most is ${MAX_SEND_BYTES / 1024 / 1024} MB. Pick a smaller folder.`);
     const workDir = subdir ? `${remote}/${subdir}` : remote;
-    must(await box.exec(`mkdir -p ${quote(remote)} ${quote(workDir)} runs/.in runs/.logs && rm -f runs/.in/${id}.*`, 30_000), "preparing the folder");
+    must(await box.exec(`mkdir -p ${quote(remote)} ${quote(workDir)} runs/.in runs/.logs && touch ${quote(remote)} ${quote(workDir)} && rm -f runs/.in/${id}.*`, 30_000), "preparing the folder");
     if (changed.length) {
       const archive = await packFiles(input.folder, changed);
       const pieces = parts(archive);
@@ -407,20 +421,20 @@ export class ComputerRuns {
     let reusedSetup = false;
     if (setup) {
       const inner = quote(`${subdir ? `${subdir}/` : ""}node_modules`);
-      const seed = `src=$(cat runs/.setup/${setup} 2>/dev/null); if printf %s "$src" | grep -Eqx '[0-9a-f]{16}' && [ "$src" != ${key} ] && [ -d "runs/$src"/${inner} ] && [ ! -e ${quote(`${workDir}/node_modules`)} ]; then cp -a "runs/$src"/${inner} ${quote(`${workDir}/node_modules`)} && echo reused; fi; true`;
+      const seed = `src=$(cat runs/.setup/${setup} 2>/dev/null); if printf %s "$src" | grep -Eqx '[0-9a-f]{16}' && [ "$src" != ${key} ] && [ -d "runs/$src"/${inner} ] && [ ! -e ${quote(`${workDir}/node_modules`)} ]; then touch -c "runs/$src"/${inner}; cp -a "runs/$src"/${inner} runs/.in/${id}.seed && mv runs/.in/${id}.seed ${quote(`${workDir}/node_modules`)} && echo reused || rm -rf runs/.in/${id}.seed; fi; true`;
       reusedSetup = (await box.exec(seed, EXEC_MS)).stdout.trim() === "reused";
     }
     const remember = setup
       ? `if [ $rc = 0 ] && [ -d "$HOME"/${quote(`${workDir}/node_modules`)} ]; then mkdir -p "$HOME/runs/.setup" && echo ${key} > "$HOME/runs/.setup/${setup}.${id}" && mv -f "$HOME/runs/.setup/${setup}.${id}" "$HOME/runs/.setup/${setup}"; fi; `
       : "";
-    return { workDir, remember, now, reusedSetup, sentFiles: changed.length, sentBytes };
+    return { workDir, remember, now, reusedSetup, sentFiles: changed.length, sentBytes, disk };
   }
 
-  async start(box: RunBox, input: RunInput): Promise<RunRecord & { sentFiles: number; sentBytes: number; unsent?: true }> {
+  async start(box: RunBox, input: RunInput): Promise<RunRecord & { sentFiles: number; sentBytes: number; unsent?: true; disk?: DiskReport }> {
     const key = runKey(input.folder);
     const id = randomUUID().slice(0, 8);
     const subdir = (input.subdir ?? "").replace(/^\/+|\/+$/g, "");
-    const { workDir, remember, now, reusedSetup, sentFiles, sentBytes } = await withinRunWindow(this.#prepareRunFolder(box, input, key, id, subdir), input, this.#windowLookMs);
+    const { workDir, remember, now, reusedSetup, sentFiles, sentBytes, disk } = await withinRunWindow(this.#prepareRunFolder(box, input, key, id, subdir), input, this.#windowLookMs);
     const enter = input.managedFolder
       ? `scope=$(cd -P -- ${quote(input.managedFolder.path)} && pwd -P) && cd -P -- ${quote(workDir)} && case "$PWD/" in "$scope"/*) true;; *) false;; esac`
       : `cd ${quote(workDir)}`;
@@ -439,7 +453,7 @@ export class ComputerRuns {
     const { unconfirmed, unsent } = await this.#launch(box, record, launch);
     input.started?.(record);
     if (unconfirmed) throw Object.assign(new Error(`${unconfirmed}, so it may or may not be running (run_id ${id}). Call run_on_computer with that run_id to see before running it again.`), { code: START_UNCONFIRMED });
-    return { ...record, sentFiles, sentBytes, ...(unsent ? { unsent } : {}) };
+    return { ...record, sentFiles, sentBytes, ...(unsent ? { unsent } : {}), ...(disk ? { disk } : {}) };
   }
 
   async #launch(box: RunBox, record: RunRecord, launch: string): Promise<{ unconfirmed?: string; unsent?: true }> {
@@ -597,7 +611,9 @@ export class ComputerRuns {
   async run(box: RunBox, input: RunInput): Promise<RunOutcome> {
     const left = input.left ?? this.window();
     const started = await this.start(box, { ...input, left });
-    const outcome = await this.finish(box, started, { sentFiles: started.sentFiles, sentBytes: started.sentBytes }, left);
+    const finished = await this.finish(box, started, { sentFiles: started.sentFiles, sentBytes: started.sentBytes }, left);
+    const disk = bothDiskReports(started.disk, finished.disk);
+    const outcome = disk ? { ...finished, disk } : finished;
     return started.unsent ? { ...outcome, note: [UNSENT_NOTICE, outcome.note].filter(Boolean).join(" ") } : outcome;
   }
 
@@ -628,11 +644,13 @@ export class ComputerRuns {
     if (record.managedFolder || record.outputs === "remote") {
       if (state.exitCode === null || !Number.isInteger(state.exitCode)) throw new Error("The cloud computer returned an invalid exit code.");
       const receipt = await this.#saveOutput(box, record, state.exitCode, state.output);
-      return remoteRunOutcome(record, receipt, sent);
+      const disk = left() > DISK_EXEC_MS ? await this.#makeRoom(box, record.managedFolder ? record.folder : `runs/${record.key}`) : undefined;
+      return { ...remoteRunOutcome(record, receipt, sent), ...(disk ? { disk } : {}) };
     }
     if (left() <= 0) return { id: record.id, state: "running", exitCode: state.exitCode, output: state.output, broughtBack: [], skipped: [], ...sent,
       note: `It finished, but this call ran out of time before bringing its files back. Call run_on_computer again with run_id "${record.id}" to bring them back.` };
     const back = await this.bringBack(box, record);
+    const disk = left() > DISK_EXEC_MS ? await this.#makeRoom(box, record.managedFolder ? record.folder : `runs/${record.key}`) : undefined;
     const conflictNote = back.conflicts.length ? ` Kept your copy of ${back.conflicts.length} file(s) changed here while it ran: ${back.conflicts.slice(0, 10).join(", ")}.` : "";
     const reusedNote = record.reusedSetup ? " Reused the packages already installed for another copy of this project on your computer." : "";
     const skippedNote = !back.skipped.length ? ""
@@ -640,6 +658,6 @@ export class ComputerRuns {
         ? ` Left ${back.skipped.length} file(s) on the computer because ${back.room.why}: ${back.skipped.slice(0, 10).join(", ")}.`
         : ` Left ${back.skipped.length} large file(s) on the computer: ${back.skipped.slice(0, 10).join(", ")}.`;
     return { id: record.id, state: "finished", exitCode: state.exitCode, output: state.output, broughtBack: back.broughtBack, skipped: back.skipped, ...sent,
-      ...(reusedNote || conflictNote || skippedNote ? { note: (reusedNote + conflictNote + skippedNote).trim() } : {}) };
+      ...(reusedNote || conflictNote || skippedNote ? { note: (reusedNote + conflictNote + skippedNote).trim() } : {}), ...(disk ? { disk } : {}) };
   }
 }
