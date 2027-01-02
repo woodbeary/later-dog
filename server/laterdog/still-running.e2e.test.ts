@@ -13,10 +13,23 @@ import { readJsonLines } from "../testing/json-lines.ts";
 
 const ASKED = "things you started are still running";
 
+const CARDS = {
+  takeover: { tool: "request_takeover", args: { step: "Sign in to the shop", reason: "sign-in" }, close: null },
+  secret: { tool: "request_credential", args: { credential_id: "xaiApiKey" }, close: (bot: string, id: string) => `/api/bots/${bot}/secret-cards/${id}/dismiss` },
+  device: {
+    tool: "request_device_approval",
+    args: { service: "Example", url: "https://example.test/device", pid: process.pid },
+    close: (bot: string, id: string) => `/api/bots/${bot}/device-approvals/${id}/done`,
+  },
+};
+
 it.skipIf(process.platform === "win32").each([
-  { when: "as its turn ends", card: false },
-  { when: "not while a take-over card waits on the person", card: true },
-])("asks a dog once, $when, about a command it left running on a lent Mac", async ({ card }) => {
+  { when: "as its turn ends", kind: null },
+  { when: "not while a take-over card waits on the person", kind: "takeover" as const },
+  { when: "not while a key is asked for, even after the person writes", kind: "secret" as const },
+  { when: "not while a device sign-in is open, even after the person writes", kind: "device" as const },
+])("asks a dog once, $when, about a command it left running on a lent Mac", async ({ kind }) => {
+  const card = kind ? CARDS[kind] : null;
   const scratch = mkdtempSync(join(tmpdir(), "laterdog-still-running-"));
   const promptsPath = join(scratch, "prompts.jsonl");
   const gate = join(scratch, "finish");
@@ -64,7 +77,7 @@ it.skipIf(process.platform === "win32").each([
     const computerId = JSON.parse(readFileSync(grantFile, "utf8")).records[env.id].id;
 
     const { bot } = await api("POST", "/api/bots", { name: "Tidy" });
-    if (card) await api("PATCH", `/api/bots/${bot.id}`, { computer: "cloud" });
+    if (kind === "takeover") await api("PATCH", `/api/bots/${bot.id}`, { computer: "cloud" });
     const dump = join(dataDir, "fake-claude-dump.json");
     rmSync(dump, { force: true });
     await api("POST", `/api/bots/${bot.id}/messages`, { text: "Start the dev server on my Mac." }, auth);
@@ -80,19 +93,32 @@ it.skipIf(process.platform === "win32").each([
       proxy!.stdin!.write(`${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`);
     });
     await rpc("initialize", { protocolVersion: "2024-11-05" });
-    const ran = await rpc("tools/call", { name: "shared_computer", arguments: { computer_id: computerId, folder_id: folder.id, action: "run_command", command: "sleep 60", wait_seconds: 0 } });
+    const ran = await rpc("tools/call", { name: "shared_computer", arguments: { computer_id: computerId, folder_id: folder.id, action: "run_command", command: "sleep 90", wait_seconds: 0 } });
     const started = JSON.parse(ran.content[0].text);
     expect(started).toMatchObject({ running: true });
     expect(asks()).toEqual([]);
 
     const busy = async () => (await api("GET", "/api/bots?messages=0")).bots.find((entry: any) => entry.id === bot.id)?.busy === true;
-    if (card) expect((await rpc("tools/call", { name: "request_takeover", arguments: { step: "Sign in to the shop", reason: "sign-in" } })).isError).not.toBe(true);
+    if (card) expect((await rpc("tools/call", { name: card.tool, arguments: card.args })).isError).not.toBe(true);
     writeFileSync(gate, "");
-    if (card) {
+    const quiet = async () => {
+      await new Promise((resolve) => setTimeout(resolve, 1_000));
       await expect.poll(busy, { timeout: 20_000 }).toBe(false);
       await new Promise((resolve) => setTimeout(resolve, 5_000));
       expect(asks()).toEqual([]);
-      await api("POST", `/api/bots/${bot.id}/messages`, { text: "Never mind the sign-in." }, auth);
+    };
+    if (card) {
+      await quiet();
+      await api("POST", `/api/bots/${bot.id}/messages`, { text: "What is this for?" }, auth);
+      if (card.close) {
+        await quiet();
+        const { messages } = await api("GET", `/api/threads/${bot.threadId}/messages`);
+        const posted = messages.find((message: any) => message.secret || message.card?.deviceApproval);
+        await api("POST", card.close(bot.id, posted.id), { threadId: bot.threadId });
+        await new Promise((resolve) => setTimeout(resolve, 1_000));
+        await expect.poll(busy, { timeout: 20_000 }).toBe(false);
+        await api("POST", `/api/bots/${bot.id}/messages`, { text: "Carry on." }, auth);
+      }
     }
     await expect.poll(() => asks().length, { timeout: 30_000, interval: 250 }).toBe(1);
     expect(asks()[0]).toContain(started.command_id);

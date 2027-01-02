@@ -1,11 +1,19 @@
+import { isQuietCard } from "../../shared/quiet-card.ts";
 import { redactSecretsInText } from "../../shared/redact.ts";
+import type { WireMessage } from "../../shared/wire.ts";
+import { requestNeedsInput } from "../guarded-requests.ts";
 import type { SharedComputerOperation } from "../shared-computers.ts";
+import { cardNeed } from "./delegated-needs-you.ts";
 import { processLines, stillRunningScript, type LeftRunning } from "./left-running.ts";
 import { readMacReport } from "./mac-waits.ts";
 
 export const LONG_RUNNING_MS = 60 * 60_000;
 export const STILL_RUNNING_SWEEP_MS = 5 * 60_000;
 export const STILL_RUNNING_SHOWN = 12;
+export const CARD_HOLD_TAIL = 200;
+const unanswered = (card: WireMessage["card"]) => Boolean(card?.requestId && !card.answered && !card.dismissed && !card.expired && !isQuietCard(card));
+export const holdsOpenCard = (message: WireMessage): boolean =>
+  requestNeedsInput(message) || unanswered(message.card) || cardNeed(message)?.status === "waiting";
 const PROBE_WAIT_MS = 10_000;
 const KEPT = 500;
 const WORDS = 100;

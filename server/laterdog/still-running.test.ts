@@ -2,9 +2,10 @@ import { spawn, spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
+import type { WireMessage } from "../../shared/wire.ts";
 import { HelperBoard } from "./helper-board.ts";
 import { noteLeftRunning, onLeftRunning, processLines, stillRunningScript } from "./left-running.ts";
-import { createStillRunning, LONG_RUNNING_MS, type StillRunningHost } from "./still-running.ts";
+import { createStillRunning, holdsOpenCard, LONG_RUNNING_MS, type StillRunningHost } from "./still-running.ts";
 
 const MAC_ID = "11111111-1111-4111-8111-111111111111";
 const OTHER_ID = "22222222-2222-4222-8222-222222222222";
@@ -223,6 +224,35 @@ describe("asking a dog about what it left running", () => {
     const unrelated = new Error("offline");
     expect(tracker.macFull("dog", unrelated)).toBe(unrelated);
     expect(unrelated.message).toBe("offline");
+  });
+});
+
+describe("a card that still waits on the person", () => {
+  const holds = (message: Record<string, unknown>) => holdsOpenCard(message as unknown as WireMessage);
+  const approval = (over: Record<string, unknown> = {}) => ({ card: { requestId: "r", tool: "Bash", title: "Run it?", subtitle: "", options: [], ...over } });
+  const connector = (over: Record<string, unknown> = {}) => ({ connector: { status: "pending", ...over } });
+  const secret = (over: Record<string, unknown> = {}) => ({ secret: { label: "API key", ...over } });
+  const form = (status: string) => ({ secureForm: { title: "Sign in", status } });
+  const takeover = (status: string) => ({ card: { takeoverRequest: { step: "Sign in", status } } });
+  const device = (status: string) => ({ card: { deviceApproval: { service: "Example", status } } });
+
+  it.each([
+    ["an approval", approval()], ["a question the dog asked", approval({ tool: undefined, requestType: "question" })], ["a connector card", connector()], ["a secret request", secret()],
+    ["an open Secure Form", form("open")], ["a Secure Form being filled", form("sending")],
+    ["a take-over", takeover("waiting")], ["a take-over the person holds", takeover("in-control")], ["a device sign-in", device("waiting")],
+  ])("counts %s", (_name, message) => {
+    expect(holds(message)).toBe(true);
+  });
+
+  it.each([
+    ["an answered approval", approval({ answered: "allow" })], ["an expired approval", approval({ expired: true })],
+    ["a connected connector", connector({ status: "connected" })], ["a dismissed connector", connector({ dismissed: true })],
+    ["a provided secret", secret({ provided: true })], ["a replaced secret request", secret({ superseded: true })],
+    ["a filled Secure Form", form("filled")], ["a Secure Form answered in chat", form("replied")],
+    ["a finished take-over", takeover("done")], ["an approved device sign-in", device("approved")],
+    ["a plain message", { role: "bot", text: "done" }],
+  ])("does not count %s", (_name, message) => {
+    expect(holds(message)).toBe(false);
   });
 });
 

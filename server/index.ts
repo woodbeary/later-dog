@@ -137,7 +137,7 @@ import { createDiagnosticsRoutes } from "./routes/diagnostics.ts";
 import { createHealthReader, createHealthReaderKeyRoutes } from "./laterdog/health-reader.ts";
 import { bindDiagnostics, noteDiagnostic } from "./laterdog/diagnostics-journal.ts";
 import { noteLeftRunning, onLeftRunning } from "./laterdog/left-running.ts";
-import { createStillRunning, STILL_RUNNING_SWEEP_MS } from "./laterdog/still-running.ts";
+import { createStillRunning, holdsOpenCard, CARD_HOLD_TAIL, STILL_RUNNING_SWEEP_MS } from "./laterdog/still-running.ts";
 import { noticeRow } from "./laterdog/engine-left-running.ts";
 import { HELPER_LIMIT_BACKSTOP_MS, helperLimitMs } from "./laterdog/helper-limit.ts";
 import { noteNudge } from "./laterdog/nudge-diagnostics.ts";
@@ -7073,8 +7073,9 @@ const stillRunning = createStillRunning({
   request: carryOnHost.request,
   free: (botId, threadId) => carryOnHost.free(botId, threadId) && !store.hasPendingRequest(threadId),
   busy: (botId, threadId) => threadBusy(botId, threadId),
-  waitsOnPerson: (botId, threadId) => delegatedNeedsYou(threadId) || waitingOnPerson(threadId) || personRequests.get(threadId) !== undefined ||
-    signInAsks.get(threadId) !== undefined || store.taskByThread(botId, threadId)?.activity === "waiting-on-you",
+  waitsOnPerson: (botId, threadId) => delegatedNeedsYou(threadId) || waitingOnPerson(threadId) || signInAsks.get(threadId) !== undefined ||
+    store.taskByThread(botId, threadId)?.activity === "waiting-on-you" || deviceApprovals.waitingIn(threadId).length > 0 ||
+    store.messagesTail(threadId, CARD_HOLD_TAIL).messages.some(holdsOpenCard),
   steer: (botId, threadId, prompt) => steerNoteIntoTurn(botId, threadId, prompt, () => {}),
   start: startContinuation,
   runs: (threadId) => computerJobs.leftRunning(threadId),
