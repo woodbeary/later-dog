@@ -3243,6 +3243,7 @@
   "cloudTask.status.attention": "Needs you",
   "cloudTask.note.otherTask": "Another task goes first",
   "cloudTask.note.allBusy": "All cloud computers are busy",
+  "cloudTask.note.resumes": "Usage limit, starts again {time}",
   "cloudTask.note.starting": "Getting a computer ready",
   "cloudTask.note.collecting": "Gathering the changes",
   "cloudTask.note.publishing": "Putting the changes on GitHub",

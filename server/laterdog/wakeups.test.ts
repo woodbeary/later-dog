@@ -12,6 +12,7 @@ import { WAKEUP_BOTS_HEADER, createSupervisorServer, wakeupReport } from './http
 import { DOG_HEADER, dogToken } from './dog-access.ts';
 import { settlementFor, startWakeupPull, wakeupPullActive, type WakeupPull } from './wakeups.ts';
 import { WAKEUP_BOTS_HEADER as WORKER_HEADER, mayHaveWakeups } from '../../deploy/laterdog/cloudflare/src/wakeup-hint.ts';
+import { resumeDue } from '../../deploy/laterdog/cloudflare/src/resume-hint.ts';
 
 const TOKEN = 'fixture-admin-token-'.repeat(3);
 const resources: { server: Server; supervisor: Supervisor; store: WorkspaceStore; dir: string; pull?: WakeupPull }[] = [];
@@ -83,6 +84,13 @@ it('lets the hosted Worker answer a pull itself only when the supervisor reporte
   expect(mayHaveWakeups('*',pull(['a']))).toBe(true);
   expect(mayHaveWakeups(wakeupReport(['a']),'{')).toBe(true);
   expect(mayHaveWakeups('not json',pull(['a']))).toBe(true);
+});
+
+it('has the hosted Worker wake the supervisor once a waiting task is due to start again', () => {
+  const now = Date.parse('2027-01-02T22:00:00.000Z');
+  expect(resumeDue(undefined, now)).toBe(false);
+  expect(resumeDue('2027-01-02T22:00:01.000Z', now)).toBe(false);
+  expect(resumeDue('2027-01-02T22:00:00.000Z', now)).toBe(true);
 });
 
 it('settles a refused wake-up by what refused it', () => {

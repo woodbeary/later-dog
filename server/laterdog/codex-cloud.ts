@@ -22,6 +22,8 @@ export interface ExecutionAdapter {
   list(): Promise<unknown>;
   describeTask?(taskId: string): { taskUrl: string };
   failure?(taskId: string): string | undefined;
+  limit?(taskId: string): import("./usage-limit.ts").UsageLimit | undefined;
+  resume?(taskId: string, context: JobContext): Promise<boolean>;
   doctor?(): Promise<{ version: string; authenticated: boolean; cloudCommands: string }>;
   login?(): Promise<LoginStart>;
   progress?(taskId: string): { stage?: string; lastStep?: import("../../shared/cloud-task.ts").CloudTaskStep } | undefined;

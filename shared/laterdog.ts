@@ -102,6 +102,9 @@ export interface Job extends CreateJob {
   changes?: import("./cloud-task.ts").CloudTaskChanges;
   activityArtifact?: string;
   trace?: JobTrace;
+  askedProfileId?: string;
+  resumeAt?: string;
+  timeZone?: string;
 }
 export interface JobEvent { sequence: number; jobId: string; at: string; type: string; detail: string }
 export interface Profile {
@@ -138,6 +141,7 @@ export interface WorkspaceSnapshot {
   metrics: { prOpened: number; verified: number; merged: number; needsAttention: number; repairs: number };
   publishingHost: "local" | "remote";
   wakeupsConfigured: boolean;
+  resumeAt?: string;
   measurements?: { interventions: number; regressions: number; reportedTokens: number | null; reportedModelCostUsd: number | null; reportedComputeCostUsd: number | null; averageObservedCompletionMs: number | null; receipts: number; coverage: string };
 }
 

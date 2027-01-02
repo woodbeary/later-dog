@@ -51,6 +51,23 @@ the supervisor chose the profile. A request that named its `profileId` ran on ex
 The job record keeps all four, and the job card and panel show them: the model and effort beside the project, and the
 account, model, effort and computer size in the panel.
 
+## When the account runs out
+
+A job that stops on Claude's usage limit does not fail and does not ask for you. It goes back to queued, and:
+
+- if another later.dog Cloud profile with its own token is not at a limit, the job moves there and records
+  `account_moved`;
+- otherwise it waits for the reset and starts again by itself. The card says which limit ran out and when it starts again,
+  and the dog is told once (`limit_wait`).
+
+It carries on in the same computer, so the changes it already made are kept. The token's limit is remembered until the
+reset, so other queued jobs on it wait without booting a computer. If Claude did not say when the limit resets, the job
+tries again after an hour. The time is written in the zone of whoever delegated the job, and in UTC if none was sent.
+Stopping a waiting job deletes its computer.
+
+The hosted supervisor's Worker remembers the next reset and wakes the container for it, so both the supervisor image and
+the Worker have to be deployed.
+
 ## The trace
 
 Before a job's computer is deleted, the supervisor packs the computer's full event stream (`~/task/out.jsonl`, the

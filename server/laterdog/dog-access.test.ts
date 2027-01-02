@@ -46,7 +46,7 @@ const brief=()=>({requestKey:randomUUID(),repository:'fixture/repo',title:'Scope
 it('lets a dog delegate, inspect and publish its own job through the real MCP → HTTP → SQLite boundary, and offers it nothing else',async()=>{
   const f=await fixture(); const a=f.dog('dog-a');
   const request=brief(); const job=await callTool('delegate_cloud_job',request,f.origin,a.credential) as Job;
-  expect(f.store.job(job.id).botId).toBe('dog-a'); expect((await callTool('delegate_cloud_job',request,f.origin,a.credential) as Job).id).toBe(job.id); expect(f.store.jobs()).toHaveLength(1);
+  expect(f.store.job(job.id).botId).toBe('dog-a'); expect(f.store.job(job.id).timeZone).toBe(Intl.DateTimeFormat().resolvedOptions().timeZone); expect((await callTool('delegate_cloud_job',request,f.origin,a.credential) as Job).id).toBe(job.id); expect(f.store.jobs()).toHaveLength(1);
   expect(await callTool('inspect_cloud_job',{jobId:job.id},f.origin,a.credential)).toMatchObject({job:{id:job.id,botId:'dog-a'}});
   await expect(callTool('publish_cloud_job',{jobId:job.id},f.origin,a.credential)).rejects.toThrow(/remote supervisor/);
   for (const name of ['laterdog_workspace','collect_cloud_diff','correct_cloud_job','reconcile_cloud_task','record_job_observation','inspect_provider_access','list_provider_tasks','cancel_cloud_job','verify_cloud_job','review_cloud_job','merge_cloud_job','configure_verification_recipe','request_local_assistance','inspect_local_assistance']) {

@@ -5,7 +5,9 @@ import { activeJob, createJobSchema, repositorySchema, scopesOverlap, type Backe
 import { MAX_ACTIVITY_PAGE_BYTES, cloudTaskSummary, parseCloudTaskSteps, patchChanges, type CloudTaskActivityPage, type CloudTaskSummary } from "../../shared/cloud-task.ts";
 import { CodexCloudAdapter, SubmissionUnknown, type ExecutionAdapter, type JobContext } from "./codex-cloud.ts";
 import { ClaudeCloudAdapter, CLAUDE_CLOUD_CAPABILITIES } from "./claude-cloud.ts";
-import { LaterdogCloudAdapter, LATERDOG_CLOUD_CAPABILITIES } from "./laterdog-cloud.ts";
+import { DEFAULT_CLAUDE_TOKEN_ENV, LaterdogCloudAdapter, LATERDOG_CLOUD_CAPABILITIES } from "./laterdog-cloud.ts";
+import { ComputersApiError } from "./cloud-computers.ts";
+import type { UsageLimit } from "./usage-limit.ts";
 import { GitHubPublisher } from "./github.ts";
 import { GitHubDeviceLogin } from "./github-login.ts";
 import { WorkspaceStore } from "./store.ts";
@@ -42,6 +44,23 @@ export function correctionTitle(brief: string): string {
 
 const TRACE_BUDGET_MS = 30_000;
 const TRACE_STOP_CAP_MS = 5_000;
+const UNKNOWN_RESET_MS = 60 * 60_000;
+const MODEL_LIMITS = new Set(["opus", "sonnet", "haiku", "fable"]);
+
+function knownZone(zone: string | undefined): string | undefined {
+  if (!zone) return undefined;
+  try { return new Intl.DateTimeFormat("en-US", { timeZone: zone }).resolvedOptions().timeZone; } catch { return undefined; }
+}
+
+function limitName(kind: string): string {
+  if (kind === "session") return "5-hour";
+  return MODEL_LIMITS.has(kind) ? `${kind.charAt(0).toUpperCase()}${kind.slice(1)}` : kind;
+}
+
+function limitWords(hold: { until: string; kind: string }, timeZone = "UTC"): string {
+  const when = new Intl.DateTimeFormat("en-US", { timeZone, weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short" }).format(new Date(hold.until));
+  return `Claude's ${limitName(hold.kind)} limit is used up. This starts again by itself on ${when}.`;
+}
 
 function settleWithin<T>(work: Promise<T>, ms: number, what: string): Promise<T> {
   let timer: NodeJS.Timeout | undefined;
@@ -87,7 +106,7 @@ export class Supervisor {
     return { jobId: job.id, repository: job.repository, sourceRef: job.sourceRef, baseSha: job.baseSha, createdAt: job.createdAt,
       ...(job.model ? { model: job.model } : {}), ...(job.effort ? { effort: job.effort } : {}), ...(job.account ? { account: job.account } : {}), ...(job.computerSize ? { computerSize: job.computerSize } : {}) };
   }
-  create(input: unknown, how: { profileDefaulted?: boolean } = {}): Job {
+  create(input: unknown, how: { profileDefaulted?: boolean; timeZone?: string } = {}): Job {
     const parsed = createJobSchema.parse(input);
     const adapter = this.adapters.get(parsed.profileId); if (!adapter) throw new Error("Unknown account profile");
     const backend = adapter.capabilities.id as BackendId;
@@ -97,6 +116,8 @@ export class Supervisor {
     const sizing = cloud && computerSize ? clampComputerSize(computerSize, computerCeiling(profile)) : undefined;
     const request: CreateJob = cloud ? { ...rest, ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(sizing ? { computerSize: sizing.size } : {}) } : rest;
     const job = this.store.create(request, backend);
+    const timeZone = knownZone(how.timeZone);
+    if (timeZone && !job.timeZone) job.timeZone = this.store.touch(job.id, { timeZone }).timeZone;
     const recorded = (type: string) => this.store.events(job.id).some((event) => event.type === type);
     if (sizing?.clamped && !recorded("computer_size_clamped")) {
       this.store.update(job.id, {}, "computer_size_clamped", `Asked for a ${computerSize} computer; ran on ${sizing.size} (this profile allows up to ${sizing.size})`);
@@ -115,21 +136,22 @@ export class Supervisor {
     if (!parent.prUrl || !parent.headSha) throw new Error("Publish the result branch before requesting a correction");
     return this.create({ requestKey, repository: parent.repository, title: correctionTitle(brief), brief,
       standingInstructions: parent.standingInstructions, writeScopes: writeScopes ?? parent.writeScopes, dependencies: [id],
-      profileId: parent.profileId, kind: "repair", parentId: id, conversationId: parent.conversationId, botId: parent.botId, ...inherited(parent) });
+      profileId: parent.profileId, kind: "repair", parentId: id, conversationId: parent.conversationId, botId: parent.botId, ...inherited(parent) }, { timeZone: parent.timeZone });
   }
   review(id: string, requestKey: string, profileId?: string): Job {
     const parent = this.store.job(id);
     if (!parent.headSha || !parent.prUrl) throw new Error("Publish the result before requesting independent review");
     const brief = `Independently review PR ${parent.prUrl} at commit ${parent.headSha}. Read the change, requirements, tests and relevant surrounding code. Do not edit product code. Write one new root file .laterdog-review.json with JSON: {"headSha":"${parent.headSha}","verdict":"pass" or "changes_requested","summary":"concrete findings and what you actually checked"}. This file is collected as review evidence and is not published to the product branch.\n\nRequirements:\n${parent.brief}`;
     return this.create({ requestKey, repository: parent.repository, title: `Review: ${parent.title}`, brief, standingInstructions: parent.standingInstructions,
-      writeScopes: [".laterdog-review.json"], dependencies: [id], profileId: profileId ?? parent.profileId, kind: "review", parentId: id, conversationId: parent.conversationId, botId: parent.botId, ...(profileId ? {} : inherited(parent)) });
+      writeScopes: [".laterdog-review.json"], dependencies: [id], profileId: profileId ?? parent.profileId, kind: "review", parentId: id, conversationId: parent.conversationId, botId: parent.botId, ...(profileId ? {} : inherited(parent)) }, { timeZone: parent.timeZone });
   }
   snapshot(): WorkspaceSnapshot {
     const jobs = this.store.jobs(); const prs = new Map<string, Job[]>();
+    const resumeAt = jobs.flatMap((job) => job.state === "queued" && job.resumeAt ? [job.resumeAt] : []).sort()[0];
     for (const job of jobs) if (job.prUrl) prs.set(job.prUrl, [...(prs.get(job.prUrl) ?? []), job]);
     return { jobs, repositories: this.store.repositories(), profiles: this.options.profiles.map(({ id, label }) => ({ id, label })),
       backends: this.backends(), concurrency: this.options.concurrency,
-      active: jobs.filter(activeJob).length, publishingHost: this.options.publishingHost, wakeupsConfigured: Boolean(this.options.workspaceUrl),
+      active: jobs.filter(activeJob).length, publishingHost: this.options.publishingHost, wakeupsConfigured: Boolean(this.options.workspaceUrl), ...(resumeAt ? { resumeAt } : {}),
       measurements: measuredOutcomes(this.store),
       metrics: { prOpened: prs.size, verified: [...prs.values()].filter((group) => group.some((j) => j.verification?.verdict === "passed" && j.verification.headSha === group[0].headSha)).length,
         merged: new Set(jobs.filter((j) => j.state === "merged").map((j) => j.prUrl)).size,
@@ -184,6 +206,33 @@ export class Supervisor {
     }
     if (job.state === "merged" || job.state === "cancelled") return job;
     return this.store.update(id, { cancelRequested: true }, "cancel_requested", "Native cloud cancellation is unavailable; the provider task may still be running");
+  }
+  private tokenName(profileId: string): string {
+    return this.options.profiles.find((profile) => profile.id === profileId)?.claudeTokenEnv ?? DEFAULT_CLAUDE_TOKEN_ENV;
+  }
+  private held(profileId: string, model?: string) {
+    const token = this.tokenName(profileId);
+    return this.store.held(token) ?? (model ? this.store.held(`${token} ${model}`) : undefined);
+  }
+  private holdForLimit(job: Job, limit: UsageLimit): void {
+    const until = limit.resetsAt ?? new Date(Date.now() + UNKNOWN_RESET_MS).toISOString();
+    const kind = limit.kind ?? "usage";
+    const token = this.tokenName(job.profileId);
+    this.store.hold(MODEL_LIMITS.has(kind) && job.model ? `${token} ${job.model}` : token, until, kind);
+    this.store.update(job.id, { state: "queued", blocker: undefined, resumeAt: until, stage: undefined, lastStep: undefined }, "usage_limit", limitWords({ until, kind }, job.timeZone));
+  }
+  private soonestRoom(job: Job): string | undefined {
+    return this.options.profiles.filter((profile) => this.adapters.get(profile.id)?.capabilities.id === "laterdog-cloud")
+      .flatMap((profile) => this.held(profile.id, job.model)?.until ?? []).sort()[0];
+  }
+  private async profileWithRoom(job: Job): Promise<Profile | undefined> {
+    for (const profile of this.options.profiles) {
+      const adapter = this.adapters.get(profile.id);
+      if (adapter?.capabilities.id !== "laterdog-cloud" || this.tokenName(profile.id) === this.tokenName(job.profileId) || this.held(profile.id, job.model)) continue;
+      try { if ((await adapter.doctor?.())?.authenticated) return profile; }
+      catch { continue; }
+    }
+    return undefined;
   }
   private async keepActivity(job: Job): Promise<void> {
     const adapter = this.adapters.get(job.profileId);
@@ -411,7 +460,9 @@ export class Supervisor {
           this.lastPolled.delete(job.id);
           const current = this.store.job(job.id);
           if (current.state !== "running" || current.taskId !== job.taskId || current.attempt !== job.attempt || current.updatedAt !== job.updatedAt) continue;
+          const limit = adapter.limit?.(job.taskId!);
           if (current.cancelRequested) this.store.update(job.id, { state: "cancelled", finishedAt: new Date().toISOString() }, "cancelled", "Stopped; its computer was deleted");
+          else if (limit) this.holdForLimit(current, limit);
           else {
             const failed = this.store.update(job.id, { state: "needs_attention", finishedAt: new Date().toISOString(), blocker: adapter.failure?.(job.taskId!) ?? "Provider reports this task failed; an agent can investigate and choose a repair" }, "provider_failed", adapter.failure?.(job.taskId!) ?? "Provider reports this task failed; an agent can investigate and choose a repair");
             await this.keepActivity(failed);
@@ -432,22 +483,43 @@ export class Supervisor {
         else if (this.store.job(job.id).blocker !== blocker) this.store.update(job.id, { blocker }, "poll_failed", "Task identity retained; no duplicate submission");
       } finally { this.inFlight.delete(job.id); }
     }
-    for (const job of this.store.jobs().reverse().filter((j) => j.state === "queued" || j.state === "preparing")) {
+    for (let job of this.store.jobs().reverse().filter((j) => j.state === "queued" || j.state === "preparing")) {
       if (this.stopped || this.inFlight.has(job.id) || !this.store.lease(this.owner)) continue;
       const jobs = this.store.jobs(); const active = jobs.filter((j) => activeJob(j) && j.id !== job.id);
       const dependency = job.dependencies.map(id => this.store.job(id)).find(other => !["ready","merged"].includes(other.state));
       const conflict = active.find(other => other.repository === job.repository && (other.outputBranch === job.outputBranch || scopesOverlap(other.writeScopes,job.writeScopes)));
       const waiting = dependency ? `Waiting for dependency ${dependency.id} (${dependency.state}); inspect that job before proceeding` : active.length >= this.options.concurrency ? "All configured execution slots are occupied" : conflict ? `Waiting for conflicting writer ${conflict.id} to settle` : undefined;
-      if (waiting) { if (job.blocker !== waiting) this.store.update(job.id,{ blocker: waiting },"waiting",waiting); continue; }
+      if (waiting) { if (job.blocker !== waiting) this.store.update(job.id,{ blocker: waiting, resumeAt: undefined },"waiting",waiting); continue; }
+      const hold = job.backend === "laterdog-cloud" ? this.held(job.profileId, job.model) : undefined;
+      if (hold) {
+        const other = await this.profileWithRoom(job);
+        if (this.store.job(job.id).updatedAt !== job.updatedAt) continue;
+        if (!other) {
+          const until = this.soonestRoom(job) ?? hold.until;
+          const words = limitWords({ until, kind: hold.kind }, job.timeZone);
+          const told = this.store.events(job.id).some((event) => event.type === "limit_wait" && event.detail === words);
+          if (job.blocker !== words) this.store.update(job.id, { state: "queued", blocker: words, resumeAt: until }, told ? "waiting" : "limit_wait", words);
+          continue;
+        }
+        job = this.store.update(job.id, { profileId: other.id, askedProfileId: job.askedProfileId ?? job.profileId }, "account_moved", `Claude's ${limitName(hold.kind)} limit is used up on ${this.accountLabel(job)}, so this moved to ${other.label}`);
+      }
       this.inFlight.add(job.id);
       try {
-        this.store.update(job.id, { state: "preparing", blocker: undefined }, "preparing");
+        this.store.update(job.id, { state: "preparing", blocker: undefined, resumeAt: undefined }, "preparing");
         const access = await this.adapter(job).doctor?.();
         if (access && !access.authenticated) {
           if (job.backend === "laterdog-cloud") console.warn("[cloud tasks] later.dog Cloud needs CLAUDE_CODE_OAUTH_TOKEN and the computers service (COMPUTERS binding, or LATERDOG_COMPUTERS_URL with LATERDOG_COMPUTERS_KEY) on this supervisor");
           throw new Error(job.backend === "laterdog-cloud"
             ? "Cloud tasks aren't set up on this later.dog yet, so this one can't start. The dog can do it here in the chat instead."
             : "Cloud tasks here run on Codex Cloud, which needs your ChatGPT account. Sign in to ChatGPT in Settings, then try again.");
+        }
+        if (job.taskId) {
+          if (this.store.job(job.id).cancelRequested) {
+            await this.adapter(job).cancel?.(job.taskId);
+            this.store.update(job.id, { state: "cancelled" }, "cancelled", "Stopped; its computer was deleted"); continue;
+          }
+          if (!await this.adapter(job).resume?.(job.taskId, this.context(job))) throw new Error("This task was waiting out a usage limit and its cloud computer is gone, so it cannot carry on. Delegate it again.");
+          this.store.update(job.id, { state: "running" }, "resumed", "Carrying on in the same computer"); continue;
         }
         const repository = this.store.repository(job.repository);
         const environment = repository.environments[job.backend] ?? (job.backend === "codex-cloud" ? repository.environmentId : job.backend === "laterdog-cloud" ? "auto" : "");
@@ -466,6 +538,9 @@ export class Supervisor {
         const submitted = await this.adapter(job).submit(environment, prepared.sourceRef, prompt, this.context({ ...job, ...prepared }));
         this.store.update(job.id, { ...submitted, state: "running", startedAt: new Date().toISOString() }, "submitted", submitted.taskId);
       } catch (error) {
+        if (job.taskId && error instanceof ComputersApiError && (error.httpStatus === 0 || error.httpStatus >= 500)) {
+          this.store.update(job.id, { state: "queued", blocker: message(error), resumeAt: new Date().toISOString() }, "poll_failed", message(error)); continue;
+        }
         const uncertain = error instanceof SubmissionUnknown || this.store.job(job.id).state === "submitting";
         this.store.update(job.id, { state: uncertain ? "submission_unknown" : "needs_attention", blocker: message(error) }, uncertain ? "submission_unknown" : "preparation_blocked");
       } finally { this.inFlight.delete(job.id); }
@@ -519,6 +594,7 @@ export class Supervisor {
   async stopJob(id: string, acknowledgeUnknown = false): Promise<Job> {
     const job = this.store.job(id);
     const adapter = this.adapters.get(job.profileId);
+    if (job.state === "queued" && job.taskId) await adapter?.cancel?.(job.taskId);
     if (job.state !== "running" || !job.taskId || !adapter?.cancel) return this.cancel(id, acknowledgeUnknown);
     this.store.update(id, { cancelRequested: true }, "cancel_requested", "Deleting the task's computer");
     const cap = this.options.traceStopCapMs ?? TRACE_STOP_CAP_MS;

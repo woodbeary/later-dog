@@ -58,7 +58,7 @@ export async function callTool(name: string, args: unknown, origin = supervisorO
   const input = tool.schema.parse(contextual) as Record<string,unknown>; const { jobId: _id, ...body } = input;
   const action = "action" in tool ? tool.action : undefined;
   const payload = action ? { ...body, action } : input;
-  const headers = { ...credentialHeaders(typeof credential === "string" ? { token: credential } : credential), "content-type": "application/json" };
+  const headers = { ...credentialHeaders(typeof credential === "string" ? { token: credential } : credential), "content-type": "application/json", "x-laterdog-time-zone": Intl.DateTimeFormat().resolvedOptions().timeZone };
   const response = await fetch(`${origin}/v1${tool.path(input)}`, { method: tool.method, headers,
     ...(tool.method !== "GET" ? { body: JSON.stringify(payload) } : {}), redirect: "error", signal: AbortSignal.timeout(660_000) });
   const result = await response.json() as { error?: string };

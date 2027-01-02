@@ -262,6 +262,10 @@ function stageProgress(stage: string | undefined): number {
   return stage === "done" ? 0.85 : 0.55;
 }
 
+function resumeTime(at: string): string {
+  return new Date(at).toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" });
+}
+
 function waitingNote(blocker: string | undefined): string | undefined {
   if (!blocker) return undefined;
   if (blocker.startsWith("Waiting for dependency") || blocker.startsWith("Waiting for conflicting writer")) return t("cloudTask.note.otherTask");
@@ -305,7 +309,7 @@ export function cloudTaskStatus(entry: CloudTaskEntry | undefined): CloudTaskSta
   const endedAt = summary.stage ? stageProgress(summary.stage) : 0;
   switch (summary.state) {
     case "queued": {
-      const note = waitingNote(summary.blocker);
+      const note = summary.resumeAt ? t("cloudTask.note.resumes", { time: resumeTime(summary.resumeAt) }) : waitingNote(summary.blocker);
       return { phase: "waiting", label: t("cloudTask.status.waiting"), live: true, ...(note ? { note } : {}), progress: 0.04, ...detail };
     }
     case "preparing": case "submitting": return working(t("cloudTask.note.starting"), 0.1);

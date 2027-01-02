@@ -47,6 +47,7 @@ describe("cloud task status", () => {
 
   it("says why a task is waiting to start without the supervisor's wording", () => {
     expect(status({ state: "queued" })).toMatchObject({ phase: "waiting", label: "Waiting", live: true });
+    expect(status({ state: "queued", resumeAt: "2027-01-02T22:00:00.000Z" }).note).toMatch(/^Usage limit, starts again \w+.*\d:00/);
     expect(status({ state: "queued" }).note).toBeUndefined();
     expect(status({ state: "queued", blocker: "Waiting for dependency 1 (running); inspect that job before proceeding" }))
       .toMatchObject({ note: "Another task goes first", detail: "Waiting for dependency 1 (running); inspect that job before proceeding" });

@@ -29,6 +29,7 @@ export interface CloudTaskSummary {
   prUrl?: string;
   prNumber?: number;
   blocker?: string;
+  resumeAt?: string;
   changes?: CloudTaskChanges;
   stage?: string;
   lastStep?: CloudTaskStep;
@@ -177,6 +178,7 @@ export function cloudTaskSummary(job: Job, accountLabel?: string, now = Date.now
     ...(job.prUrl ? { prUrl: job.prUrl } : {}),
     ...(job.prNumber ? { prNumber: job.prNumber } : {}),
     ...(job.blocker ? { blocker: job.blocker } : {}),
+    ...(job.state === "queued" && job.resumeAt ? { resumeAt: job.resumeAt } : {}),
     ...(job.changes ? { changes: job.changes } : {}),
     ...(job.stage ? { stage: job.stage } : {}),
     ...(job.lastStep ? { lastStep: job.lastStep } : {}),
