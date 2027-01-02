@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { sha256Hex } from "../src/auth";
 import { MINUTE } from "../src/idle";
-import { OWNER_KEY, type World, apiRequest, body, siteverify, startTrial, trialKey, world } from "./fakes";
+import { ComputersApi } from "../src/index";
+import { ORIGIN, OWNER_KEY, type World, apiRequest, body, givePlan, siteverify, startTrial, trialKey, world } from "./fakes";
 
 vi.mock("cloudflare:workers", () => ({
   DurableObject: class {
@@ -191,6 +193,50 @@ describe("a start that ran out of time", () => {
     const next = await wakeAndWait(w, id, Infinity);
     expect(next.error).toBe("The desktop did not become ready within 5 minutes.");
     expect(next.lastStart.patient).toBeUndefined();
+  });
+
+  async function ranOutThenWaited(w: World, key: string) {
+    const id = await created(w, key);
+    await w.advance(MINUTE);
+    await sleep(w, id, key);
+    await wakeAndWait(w, id, 8, key);
+    return (await wakeAndWait(w, id, 8, key)).lastStart;
+  }
+
+  it("gives a paid plan computer thirty minutes too", async () => {
+    const w = await world();
+    siteverify();
+    const key = trialKey("p");
+    expect((await startTrial(w, key)).status).toBe(200);
+    await givePlan(w, key);
+    expect(await ranOutThenWaited(w, key)).toMatchObject({ patient: true, outcome: "ready" });
+  });
+
+  it("gives a later.dog Cloud home's computer thirty minutes too", async () => {
+    const w = await world({ TRIALS_ENABLED: "false" });
+    const key = trialKey("h");
+    const grant = new Request(`${ORIGIN}/v1/homes/grant`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ claim: await sha256Hex(key) }),
+    });
+    expect((await new ComputersApi({} as ExecutionContext, w.env as unknown as Env).fetch(grant)).status).toBe(201);
+    expect(await ranOutThenWaited(w, key)).toMatchObject({ patient: true, outcome: "ready" });
+  });
+
+  it("goes back to five minutes for a reset after the longer start failed", async () => {
+    const w = await world();
+    const id = await created(w);
+    await w.advance(MINUTE);
+    await sleep(w, id);
+    await wakeAndWait(w, id, Infinity);
+    expect((await wakeAndWait(w, id, Infinity)).error).toBe("The desktop did not become ready within 30 minutes.");
+    screenAfter(w, id, Infinity);
+    expect((await w.fetch(apiRequest("POST", `/v1/computers/${id}/reset`, OWNER_KEY))).status).toBe(200);
+    await w.advance(40 * MINUTE);
+    const reset = (await body(await w.fetch(apiRequest("GET", `/v1/computers/${id}`, OWNER_KEY)))).computer;
+    expect(reset.error).toBe("The desktop did not become ready within 5 minutes.");
+    expect(reset.lastStart.patient).toBeUndefined();
   });
 
   it("leaves a free trial computer at five minutes, which its minutes are counted against", async () => {

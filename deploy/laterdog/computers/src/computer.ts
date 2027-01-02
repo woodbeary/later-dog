@@ -523,12 +523,8 @@ export class DogComputer extends DurableObject<Env> {
       if ((record.state === "running" || record.state === "starting") && this.ctx.container?.running) {
         return ok(view(this.markActive()!));
       }
-      this.update((r) => {
-        if (input.patientBoot) r.bootWaitMs = PATIENT_BOOT_MS;
-        else delete r.bootWaitMs;
-      });
       await this.offerEnvironment(input.repository);
-      const booted = await this.boot();
+      const booted = await this.boot(input.patientBoot);
       return booted.ok ? ok(view(this.load()!)) : booted;
     });
   }
@@ -1458,7 +1454,7 @@ export class DogComputer extends DurableObject<Env> {
     });
   }
 
-  private async boot(): Promise<Result<void>> {
+  private async boot(patient = false): Promise<Result<void>> {
     const container = this.container();
     if (container.running) {
       await container.destroy().catch((error) => console.error(`laterdog computers: clearing the old container failed: ${describeError(error)}`));
@@ -1499,7 +1495,8 @@ export class DogComputer extends DurableObject<Env> {
       const from = resume ? "snapshot" : r.environment?.pending ? "environment" : "image";
       const last = r.lastStart;
       const slow = (last?.ms ?? 0) >= BOOT_TIMEOUT_MS && !(last?.patient && last.outcome === "failed");
-      if (slow && !r.trial) r.bootWaitMs = PATIENT_BOOT_MS;
+      if (patient || (slow && (!r.trial || r.fullAllowance))) r.bootWaitMs = PATIENT_BOOT_MS;
+      else delete r.bootWaitMs;
       r.lastStart = {
         at: now,
         generation: r.generation,
