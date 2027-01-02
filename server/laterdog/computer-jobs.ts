@@ -18,14 +18,16 @@ export type ComputerJob = z.infer<typeof jobSchema>;
 export type ComputerJobEnd = z.infer<typeof endSchema>;
 export type EndedComputerJob = ComputerJob & { end: ComputerJobEnd };
 export interface ComputerJobFacts { computerJobs?: number; computerSince?: number; computerBackground?: number }
-export interface ComputerCommand { id: string; words: string; startedAt: number }
+export interface ComputerCommand { id: string; words: string; startedAt: number; background?: true }
 
 export const COMMAND_WORDS_MAX = 60;
-const LEADING_SETUP = /^\s*(?:(?:cd\s+(?:"[^"]*"|'[^']*'|\S+)\s*&&|export\s+[^;&]+(?:;|&&))\s*)+/;
+const inBackground = (job: { startedAt: number }, now: number): boolean => now - job.startedAt > MAX_RUN_MS;
+const LEADING_SETUP = /^\s*(?:(?:cd\s+(?:"[^"]*"|'[^']*'|\S+)\s*&&|export\s+[^;&]+(?:;|&&)|[A-Za-z_]\w*\+?=(?:"(?:\\.|[^"\\])*"|'[^']*'|\$\([^)]*\)|`[^`]*`|\\.|[^\s"'`\\;&|()$]|\$(?!\())*(?:\s*(?:;|&&)|(?=\s)|$))\s*)+/;
 
 export function commandWords(command: string): string {
-  const first = command.split("\n").map((line) => line.trim()).find(Boolean) ?? "";
-  const words = redactSecretsInText(first.replace(LEADING_SETUP, "").trim() || first).replace(/\s+/g, " ");
+  const lines = command.split("\n").map((line) => line.trim()).filter(Boolean);
+  const program = lines.map((line) => line.replace(LEADING_SETUP, "").trim()).find(Boolean);
+  const words = redactSecretsInText(program ?? lines[0] ?? "").replace(/\s+/g, " ");
   return words.length > COMMAND_WORDS_MAX ? `${words.slice(0, COMMAND_WORDS_MAX - 1).trimEnd()}…` : words;
 }
 
@@ -191,15 +193,16 @@ export class ComputerJobs implements ComputerJobLedger {
     const live = this.live(threadId);
     if (!live.length) return {};
     const now = this.#now();
-    const background = live.filter((job) => now - job.startedAt > MAX_RUN_MS).length;
+    const background = live.filter((job) => inBackground(job, now)).length;
     return { computerJobs: live.length, computerSince: Math.min(...live.map((job) => job.startedAt)), ...(background ? { computerBackground: background } : {}) };
   }
 
   leftRunning(threadId: string): ComputerCommand[] {
+    const now = this.#now();
     return this.live(threadId)
       .filter((job) => !this.#held.has(job.id))
       .sort((a, b) => a.startedAt - b.startedAt)
-      .map((job) => ({ id: job.id, words: commandWords(job.command), startedAt: job.startedAt }));
+      .map((job) => ({ id: job.id, words: commandWords(job.command), startedAt: job.startedAt, ...(inBackground(job, now) ? { background: true as const } : {}) }));
   }
 
   unannounced(): EndedComputerJob[] {

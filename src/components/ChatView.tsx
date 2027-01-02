@@ -65,7 +65,7 @@ import { ChatWorkLine } from "./TurnPresence";
 import { FoldLine, SideJobsStillGoing } from "./FoldLine";
 import { useNativeRuns } from "@/lib/native-runs-state";
 import { turnFolds } from "@/lib/fold-line";
-import { sideJobCount } from "@/lib/work-line";
+import { sideJobsGoing } from "@/lib/work-line";
 import { WorkPanel } from "./WorkPanel";
 import { closeWorkPanel, useWorkPanel } from "@/lib/work-panel";
 import { transcriptRowShown } from "@/lib/room-activity";
@@ -758,7 +758,11 @@ const MessagesList = memo(function MessagesList({
   unreadSince: number | null;
   justSent?: boolean;
 }) {
-  const { botId, threadId, botName, bots, focus, locale } = useChatRows();
+  const { botId, threadId, botName, busy, bots, focus, locale } = useChatRows();
+  const commands = useStoreSelector((state) => {
+    const dog = dogIn(state, botId);
+    return dog && currentTaskBot(dog, threadId).computerCommands;
+  });
   const nativeRuns = useNativeRuns(threadId, filledWindow[0]?.at);
   const folds = useMemo(() => turnFolds(transcript, nativeRuns), [transcript, nativeRuns]);
   const arriving = useArrivals(`${botId}/${threadId}`, messages);
@@ -947,7 +951,7 @@ const MessagesList = memo(function MessagesList({
           </Fragment>
         );
       })}
-      {!owner?.busy && <SideJobsStillGoing threadId={threadId} count={sideJobCount(nativeRuns.findLast(run => run.botId === botId), undefined)} />}
+      {!busy && <SideJobsStillGoing threadId={threadId} count={sideJobsGoing(nativeRuns, botId, commands)} />}
     </>
   );
 });

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { NativeActivity, NativeActor, NativeRun } from "../../shared/native-runs";
 import type { CloudTaskSummary } from "../../shared/cloud-task";
 import { helperRows, panelTitle, sideJobCards, sideJobSteps, stepDetail, stepRows, todoRows } from "./work-panel-model";
+import { sideJobsGoing } from "./work-line";
 
 const at = (h: number, m: number) => new Date(2026, 10, 17, h, m).getTime();
 const NOW = at(9, 41);
@@ -259,5 +260,17 @@ describe("a step tried again", () => {
   it("still says Didn't work when nothing made up for it", () => {
     const { rows } = stepRows(run(), [ask("t1", 30, "failed")], NOW);
     expect(rows.filter(row => !row.live).map(row => row.failed)).toEqual([true]);
+  });
+});
+
+describe("a command still going on the dog's computer", () => {
+  it("is listed as a running side job, as many as the chat line counts", () => {
+    const commands = [{ id: "job-1", words: "pnpm build", startedAt: NOW - 5 * 60_000 }, { id: "job-2", words: "pnpm serve", startedAt: NOW - 1_000 }];
+    const { running, finished } = sideJobCards(undefined, [], NOW, commands);
+    expect(running.map((card) => [card.id, card.title, card.glyph, card.canStop])).toEqual([["command:job-1", "pnpm build", "play", false], ["command:job-2", "pnpm serve", "play", false]]);
+    expect(running[0]!.meta).toContain("5 min");
+    expect(running[0]!.lastActivityAt).toBeUndefined();
+    expect(finished).toEqual([]);
+    expect(sideJobsGoing([], "juniper", commands)).toBe(running.length);
   });
 });

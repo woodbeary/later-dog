@@ -36,8 +36,9 @@ import type { AgentPart, PartPair, RoomPart } from "./package-parts.ts";
 import type {
   BotActivity, GroupDefaultResponder, GroupTask as GroupTaskRecord, DogColor,
   ConnectorToolGrant, OptionCardData, TaskClosedBy, TaskOpenedBy, TaskUsage, WireBot, WireGroup,
-  WireMessage, WireTask, BotProject as BotProjectRecord,
+  WireMessage, WireSaid, WireTask, BotProject as BotProjectRecord,
 } from "../shared/wire.ts";
+import { saidOf } from "./laterdog/said.ts";
 import { CONNECTOR_SLUG_PATTERN, CONNECTOR_TOOL_NAME_PATTERN } from "../shared/wire.ts";
 import { sameModelSelection } from "../shared/thread-model.ts";
 import { exchangeName, formerNamesAfterRename } from "./laterdog/former-names.ts";
@@ -1573,8 +1574,19 @@ export class Store {
       this.evictThreads(t.messages.length > this.maxCachedMessages ? undefined : threadId);
     }
     this.emit({ type: "message", threadId, message: full });
+    const said = saidOf(full);
+    if (said) this.keepSaid(threadId, said);
     if (full.role === "user" && full.kind === "text") this.dismissOnboardingCard(threadId);
     return full;
+  }
+
+  private keepSaid(threadId: string, said: WireSaid | undefined): void {
+    const bot = this.botByThread(threadId);
+    const task = bot ? this.taskByThread(bot.id, threadId) : undefined;
+    if (!bot || !task || (!said && !task.said)) return;
+    if (said) task.said = said;
+    else delete task.said;
+    this.saveBotsSoon();
   }
 
   insertMessageAfter(threadId: string, anchorId: string | undefined, message: Omit<Message, "id" | "at">): Message {
@@ -1597,6 +1609,10 @@ export class Store {
     }
     this.emit({ type: "message", threadId, message: full });
     for (const child of children) this.patchMessage(threadId, child.id, { parentId: full.id });
+    const said = saidOf(full);
+    const path = said ? this.activePath(threadId) : [];
+    const place = path.findIndex((m) => m.id === full.id);
+    if (said && place >= 0 && !path.slice(place + 1).some(saidOf)) this.keepSaid(threadId, said);
     return full;
   }
 
@@ -1649,6 +1665,8 @@ export class Store {
     }
     this.emit({ type: "message", threadId, message: full });
     this.emit({ type: "thread", threadId, activeLeafId: full.id });
+    const said = saidOf(full);
+    if (said) this.keepSaid(threadId, said);
     return full;
   }
 
@@ -1658,6 +1676,7 @@ export class Store {
     t.activeLeafId = leafId;
     mdb.setActiveLeaf(threadId, leafId);
     this.emit({ type: "thread", threadId, activeLeafId: leafId });
+    this.keepSaid(threadId, undefined);
     return leafId;
   }
 
@@ -1673,6 +1692,7 @@ export class Store {
     t.activeLeafId = cur;
     mdb.setActiveLeaf(threadId, cur);
     this.emit({ type: "thread", threadId, activeLeafId: cur });
+    this.keepSaid(threadId, undefined);
     return cur;
   }
 
@@ -1687,7 +1707,21 @@ export class Store {
     if (!applied) return committed;
     t.messages[idx] = next;
     this.emit({ type: "message.patch", threadId, message: next });
+    const kept = this.taskForThread(threadId)?.said;
+    if (kept && kept.at === next.at && kept.role === next.role) {
+      const said = saidOf(next) ?? this.lastSaid(threadId);
+      if (said?.at !== kept.at || said.text !== kept.text) this.keepSaid(threadId, said);
+    }
     return next;
+  }
+
+  private lastSaid(threadId: string): WireSaid | undefined {
+    const path = this.activePath(threadId);
+    for (let index = path.length - 1; index >= 0; index -= 1) {
+      const said = saidOf(path[index]!);
+      if (said) return said;
+    }
+    return undefined;
   }
 
   bot(id: string) {
@@ -1782,6 +1816,7 @@ export class Store {
         kind: "text",
         text: opts.greeting?.(name) ?? `Hi, I'm ${name}. What would you like me to do?`,
       });
+      if (bot.tasks[0]!.unread) this.patchTask(bot.id, bot.threadId, { unread: false });
     }
     return bot;
   }

@@ -158,7 +158,7 @@ export function ChatWorkLine({ bot, working, sent = false, onOpenDog, fallback =
   const step = stepNow(run, homeStep);
   const turnStartedAt = bot.turnStartedAt ?? null;
   const now = useMinuteClock(working ? step?.startedAt ?? turnStartedAt : null);
-  const sideJobs = sideJobCount(run, bot.work);
+  const sideJobs = sideJobCount(run, bot.computerCommands);
   const raw = workLine({ working, sent, run, step: homeStep, work: bot.work, sideJobs, helperNote: helperNoteNow(ownRuns), turnStartedAt, now });
   const shown = useSteady(WORK_RULES, raw ? { line: raw, look: workLineFace(raw, bot.work, mood, step) } : null, { line: workingLine({ sideJobs, turnStartedAt, now }), look: { state: mood, doing: null } });
   if (!shown) return null;

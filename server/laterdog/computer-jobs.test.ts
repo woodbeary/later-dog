@@ -406,10 +406,30 @@ describe("jobs a dog left running on its computer", () => {
     expect(commandWords("export A=1 && export B=2 && ./start.sh")).toBe("./start.sh");
     expect(commandWords("\n\n  node server.js  \nmore")).toBe("node server.js");
     expect(commandWords("cd /work")).toBe("cd /work");
+    expect(commandWords("NODE_ENV=production PORT=3000 pnpm build")).toBe("pnpm build");
+    expect(commandWords(`GREETING="hello there" MODE='very quiet' ./start.sh`)).toBe("./start.sh");
+    expect(commandWords("cd /work && STAMP=$(date +%s) node run.js")).toBe("node run.js");
+    expect(commandWords("OUT=/tmp/a; LEVEL=2 && make all")).toBe("make all");
+    expect(commandWords("API_HOST=example.test\npnpm test")).toBe("pnpm test");
+    expect(commandWords("FLAGS=--quiet")).toBe("FLAGS=--quiet");
+    expect(commandWords("node check.js --mode=fast")).toBe("node check.js --mode=fast");
     expect(commandWords("curl -H 'Authorization: Bearer sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789' https://x.test")).not.toContain("abcdefghijklmnopqrstuvwxyz0123456789");
     const long = commandWords(`node ${"a".repeat(200)}`);
     expect(long.length).toBe(COMMAND_WORDS_MAX);
     expect(long.endsWith("…")).toBe(true);
+  });
+
+  it("marks a command as left in the background only once it is past the longest a run may take", () => {
+    let now = 1_000 + MAX_RUN_MS;
+    const jobs = new ComputerJobs(null, { now: () => now });
+    jobs.started(job({ id: "server01", command: "python3 -m http.server 8787", startedAt: 1_000 }));
+    jobs.started(job({ id: "build001", command: "pnpm build", startedAt: now }));
+    expect(jobs.leftRunning("t1")).toEqual([
+      { id: "server01", words: "python3 -m http.server 8787", startedAt: 1_000 },
+      { id: "build001", words: "pnpm build", startedAt: now },
+    ]);
+    now += 1;
+    expect(jobs.leftRunning("t1").map((command) => command.background)).toEqual([true, undefined]);
   });
 
   it("counts as work a restart cuts only a job that does not outlive the home's server", () => {

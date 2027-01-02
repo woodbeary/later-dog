@@ -101,9 +101,17 @@ export interface WireComputerCommand {
   id: string;
   words: string;
   startedAt: number;
+  background?: true;
+}
+
+export interface WireSaid {
+  at: number;
+  role: "bot" | "user";
+  text: string;
 }
 
 export interface WireTask {
+  said?: WireSaid;
   computerCommands?: WireComputerCommand[];
   waitingForTeammates?: boolean;
   waitingOn?: WireWaitingOn[];

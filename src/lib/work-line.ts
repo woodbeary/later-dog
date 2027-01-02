@@ -1,5 +1,6 @@
 import type { NativeRun } from "../../shared/native-runs";
 import type { WorkState } from "../../shared/work-state";
+import type { WireComputerCommand } from "../../shared/wire";
 import { ageWords, helpersLine, sideJobsWords, stepNow, type LiveStep } from "../../shared/step-words";
 import { BUSY_WORDS, LINE_WORDS, stepLinePhrase } from "./line-words";
 import { t } from "./i18n";
@@ -37,9 +38,13 @@ export function ofThisTurn(startedAt: number, turnStartedAt: number | null | und
   return turnStartedAt == null || startedAt >= turnStartedAt - TURN_SLACK_MS;
 }
 
-export function sideJobCount(run: NativeRun | undefined, work: WorkState | undefined): number {
+export function sideJobCount(run: NativeRun | undefined, commands: readonly WireComputerCommand[] | undefined): number {
   const actors = run?.actors.filter(actor => actor.kind !== "parent" && actor.background && actor.state === "running").length ?? 0;
-  return actors + (work?.kind === "running" ? work.computerBackground ?? 0 : 0);
+  return actors + (commands?.length ?? 0);
+}
+
+export function sideJobsGoing(runs: readonly NativeRun[], botId: string, commands: readonly WireComputerCommand[] | undefined): number {
+  return sideJobCount(runs.find(run => run.botId === botId), commands);
 }
 
 export function helperNoteNow(runs: readonly NativeRun[]): string | null {

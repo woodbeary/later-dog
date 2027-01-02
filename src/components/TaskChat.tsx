@@ -3,6 +3,7 @@ import { ArrowLeft, Loader2 } from "lucide-react";
 import { t } from "@/lib/i18n";
 import { useOpenExchange } from "@/lib/exchange-view";
 import { findTask } from "@/lib/tasks";
+import { personIsLooking } from "@/lib/viewing";
 import { api, type Bot } from "@/state/store";
 import { dogIn, useStoreDispatch, useStoreSelector } from "@/state/store-selectors";
 import type { TaskView } from "@/state/task-view";
@@ -16,7 +17,7 @@ export function TaskChat({ view }: { view: TaskView }) {
   const coveredByDogsChat = useOpenExchange() !== null;
   const unread = Boolean(found?.task.unread) && !view.loading;
   useEffect(() => {
-    if (unread) api(`/api/bots/${view.botId}/read`, { method: "POST", body: JSON.stringify({ threadId: view.threadId }) }).catch(() => {});
+    if (unread && personIsLooking()) api(`/api/bots/${view.botId}/read`, { method: "POST", body: JSON.stringify({ threadId: view.threadId }) }).catch(() => {});
   }, [unread, view.botId, view.threadId]);
   const taskBot: Bot | null = found ? { ...found.bot, threadId: view.threadId, messages: view.messages, hasMore: view.hasMore, activeLeafId: view.activeLeafId } : null;
   return (
