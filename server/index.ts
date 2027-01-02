@@ -167,7 +167,7 @@ import { makeSpace } from "./laterdog/space-maker.ts";
 import { liveStepsFrom } from "./laterdog/live-step.ts";
 import { ReplyTyping } from "./laterdog/reply-typing.ts";
 import { createDiskBreakdown } from "./laterdog/disk-breakdown.ts";
-import { DISK_LIMITS } from "./laterdog/computer-disk.ts";
+import { computerDiskScript, DISK_LIMITS } from "./laterdog/computer-disk.ts";
 import { bringBackRoom, ComputerRuns, ROOM_FOR_EVERYTHING } from "./laterdog/computer-runs.ts";
 import { openUnansweredCommands } from "./laterdog/unanswered-commands.ts";
 import { createScreenChecks } from "./laterdog/screen-checks.ts";
@@ -23997,7 +23997,7 @@ const cloudTabs = new TabKeeper({
     const onBox = boxDogScreens.onBox(botId);
     return { held: snapshot.held || helpOpen, helpOpen, using: onBox && boxDogScreens.using(botId), epoch: onBox ? boxDogScreens.presses(botId) : computerControlRevision.get(botId) ?? 0 };
   },
-  upkeep: (boxId) => (boat.servedByComputers(boxId) ? computerUpkeepScript() : null),
+  upkeep: (boxId) => (boat.servedByComputers(boxId) ? `${computerUpkeepScript()}\n${computerDiskScript([], DISK_LIMITS)}` : null),
   log: (line) => console.log(line),
 });
 

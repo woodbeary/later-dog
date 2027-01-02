@@ -405,7 +405,7 @@ export class ComputerRuns {
     const sentBytes = changed.reduce((sum, path) => sum + now[path].size, 0);
     if (sentBytes > MAX_SEND_BYTES) throw new Error(`that folder has ${Math.round(sentBytes / 1024 / 1024)} MB to send; the most is ${MAX_SEND_BYTES / 1024 / 1024} MB. Pick a smaller folder.`);
     const workDir = subdir ? `${remote}/${subdir}` : remote;
-    must(await box.exec(`mkdir -p ${quote(remote)} ${quote(workDir)} runs/.in runs/.logs && rm -f runs/.in/${id}.*`, 30_000), "preparing the folder");
+    must(await box.exec(`mkdir -p ${quote(remote)} ${quote(workDir)} runs/.in runs/.logs && touch ${quote(remote)} ${quote(workDir)} && rm -f runs/.in/${id}.*`, 30_000), "preparing the folder");
     if (changed.length) {
       const archive = await packFiles(input.folder, changed);
       const pieces = parts(archive);
@@ -644,13 +644,13 @@ export class ComputerRuns {
     if (record.managedFolder || record.outputs === "remote") {
       if (state.exitCode === null || !Number.isInteger(state.exitCode)) throw new Error("The cloud computer returned an invalid exit code.");
       const receipt = await this.#saveOutput(box, record, state.exitCode, state.output);
-      const disk = await this.#makeRoom(box, record.managedFolder ? record.folder : `runs/${record.key}`);
+      const disk = left() > DISK_EXEC_MS ? await this.#makeRoom(box, record.managedFolder ? record.folder : `runs/${record.key}`) : undefined;
       return { ...remoteRunOutcome(record, receipt, sent), ...(disk ? { disk } : {}) };
     }
     if (left() <= 0) return { id: record.id, state: "running", exitCode: state.exitCode, output: state.output, broughtBack: [], skipped: [], ...sent,
       note: `It finished, but this call ran out of time before bringing its files back. Call run_on_computer again with run_id "${record.id}" to bring them back.` };
     const back = await this.bringBack(box, record);
-    const disk = await this.#makeRoom(box, record.managedFolder ? record.folder : `runs/${record.key}`);
+    const disk = left() > DISK_EXEC_MS ? await this.#makeRoom(box, record.managedFolder ? record.folder : `runs/${record.key}`) : undefined;
     const conflictNote = back.conflicts.length ? ` Kept your copy of ${back.conflicts.length} file(s) changed here while it ran: ${back.conflicts.slice(0, 10).join(", ")}.` : "";
     const reusedNote = record.reusedSetup ? " Reused the packages already installed for another copy of this project on your computer." : "";
     const skippedNote = !back.skipped.length ? ""

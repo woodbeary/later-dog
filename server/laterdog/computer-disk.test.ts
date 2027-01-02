@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, lutimesSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, lutimesSync, mkdirSync, mkdtempSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
@@ -92,6 +92,15 @@ describe("making room on a filling cloud computer", () => {
     ageEverything(home);
     expect(run(home, [], 101).removed).toEqual([]);
     expect(existsSync(join(home, "copy/node_modules"))).toBe(true);
+  });
+
+  it("never deletes through a linked folder", () => {
+    const home = computer();
+    const elsewhere = computer();
+    file(elsewhere, "pip/blob");
+    symlinkSync(elsewhere, join(home, ".cache"));
+    expect(run(home).removed).toEqual([]);
+    expect(existsSync(join(elsewhere, "pip/blob"))).toBe(true);
   });
 
   it.runIf(process.platform === "linux")("leaves a project a process is working in", async () => {

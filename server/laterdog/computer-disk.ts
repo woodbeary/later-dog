@@ -107,7 +107,7 @@ if percent >= tidy:
     freed = 0
     for relative in downloads:
         path = os.path.join(home, relative)
-        if os.path.isdir(path) and not os.path.islink(path):
+        if os.path.isdir(path) and os.path.realpath(path) == path:
             freed += weigh(path)
             shutil.rmtree(path, ignore_errors=True)
             removed.append(relative)
@@ -124,20 +124,21 @@ if percent >= tidy:
                     found.append((touched(root, path), root, name, path))
             elif name.startswith(".") or os.path.islink(path):
                 folders.remove(name)
-    working = busy()
     now = time.time()
+    deadline = now + 30
     for used_at, project, name, path in sorted(found):
-        if freed >= excess:
+        if freed >= excess or time.time() >= deadline:
             break
         if now - used_at < idle:
-            continue
-        if any(within(folder, top(project)) for folder in working):
             continue
         if any(within(project, folder) or within(folder, project) for folder in keep):
             continue
         if os.path.exists(os.path.join(path, ".laterdog-keep")) or committed(project, name):
             continue
-        freed += weigh(path)
+        weight = weigh(path)
+        if any(within(folder, top(project)) for folder in busy()):
+            continue
+        freed += weight
         shutil.rmtree(path, ignore_errors=True)
         removed.append(os.path.relpath(path, home))
     percent, size = disk()
@@ -172,7 +173,7 @@ export function diskNote(report: DiskReport, limits: DiskLimits = DISK_LIMITS): 
   const named = report.removed.slice(0, 10).join(", ");
   const more = report.removed.length > 10 ? ` and ${report.removed.length - 10} more` : "";
   if (report.removed.length) {
-    notes.push(`Your cloud computer's disk was getting full, so folders that can be rebuilt were removed from idle projects: ${named}${more}. Reinstall or rebuild before using those projects.`);
+    notes.push(`Your cloud computer's disk was getting full, so folders that can be rebuilt were removed from idle projects: ${named}${more}. Reinstall or rebuild before using those projects. An empty ${DISK_KEEP_MARKER} file in a project keeps its folders.`);
   }
   if (report.percent >= limits.warnPercent) {
     notes.push(`Its disk is ${report.percent}% full, and a full disk refuses every command. Reuse one checkout per project instead of making copies, and delete build output you are done with.`);
