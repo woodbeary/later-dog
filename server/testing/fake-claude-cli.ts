@@ -566,8 +566,10 @@ const playTurn = async (prompt: JsonValue, late = false) => {
   }
 
   if (mode === "error-result") {
-    out({ type: "result", subtype: "error_during_execution", is_error: true, num_turns: 0, stop_reason: null, session_id: "fake-session",
-      total_cost_usd: 0, errors: [process.env.FAKE_CLAUDE_ERROR_TEXT ?? "Fixture engine error"] });
+    out(process.env.FAKE_CLAUDE_ERROR_FRAME ? JSON.parse(process.env.FAKE_CLAUDE_ERROR_FRAME) : {
+      type: "result", subtype: "error_during_execution", is_error: true, num_turns: 0, stop_reason: null, session_id: "fake-session",
+      total_cost_usd: 0, errors: [process.env.FAKE_CLAUDE_ERROR_TEXT ?? "Fixture engine error"],
+    });
     await new Promise((resolve) => process.stdout.write("", resolve));
     process.exit(1);
   }

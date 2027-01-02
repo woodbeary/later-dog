@@ -4598,6 +4598,7 @@ describe("ClaudeDriver resume recovery (fake CLI)", () => {
     delete process.env.FAKE_CLAUDE_RESUME_RESULT;
     delete process.env.FAKE_CLAUDE_VERSION;
     delete process.env.FAKE_CLAUDE_ERROR_TEXT;
+    delete process.env.FAKE_CLAUDE_ERROR_FRAME;
     recorder?.stop();
     await instance?.dispose();
     await removeTempDir(scratch);
@@ -4670,6 +4671,27 @@ describe("ClaudeDriver resume recovery (fake CLI)", () => {
     expect(recorder.events.filter((e) => e.type === "runtime.error").map((e: any) => e.message)).toEqual(["Fixture engine refused: model unavailable"]);
     expect(recorder.events.filter((e) => e.type === "turn.completed").at(-1)).toMatchObject({ ok: false });
     expect(recorder.events.find((e) => e.type === "turn.retrying")).toBeUndefined();
+  });
+
+  it.each([
+    { shape: "result text alone", frame: { result: "Fixture engine refused this turn" }, expected: "Fixture engine refused this turn" },
+    { shape: "errors with result text", frame: { result: "Fixture summary", errors: ["Fixture error detail"] }, expected: "Fixture error detail" },
+    { shape: "no error text", frame: {}, expected: "turn failed" },
+    { shape: "malformed error entries", frame: { errors: [null, 3, " "] }, expected: "turn failed" },
+  ])("shows a failure for an otherwise silent error result with $shape", async ({ frame, expected }) => {
+    process.env.FAKE_CLAUDE_MODE = "error-result";
+    process.env.FAKE_CLAUDE_ERROR_FRAME = JSON.stringify({
+      type: "result", subtype: "error_during_execution", is_error: true, stop_reason: null, total_cost_usd: 0, ...frame,
+    });
+    const dispatch = await instance.adapter.sendTurn({ threadId: "t-silent-error-result", text: "Please answer this question" });
+    await recorder.until((event) => event.type === "turn.completed");
+    expect(recorder.events.filter((event) => event.type === "runtime.error")).toEqual([
+      expect.objectContaining({ message: expected, turnId: dispatch.turnId }),
+    ]);
+    expect(recorder.events.filter((event) => event.type === "turn.completed")).toEqual([
+      expect.objectContaining({ ok: false, stopReason: "error_result", turnId: dispatch.turnId }),
+    ]);
+    expect(recorder.events.some((event) => event.type === "item.completed" && event.itemType === "assistant_text")).toBe(false);
   });
 
   it("does not announce a replacement as rebuilt when there was nothing to replay", async () => {
