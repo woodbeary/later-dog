@@ -34,9 +34,9 @@ describe("which Mac commands need the Mac", () => {
     for (const command of [
       "pnpm install --frozen-lockfile && pnpm build", "python3 -m pytest -q", "pnpm exec vitest run tests",
       "cargo test --workspace", "go test ./...", "blender -b shot.blend -a",
+      "pnpm install --frozen-lockfile && pnpm build 2>&1 | tail -20",
     ]) expect(macCommandKind(command), command).toBe("portable");
     for (const command of [
-      "pnpm install --frozen-lockfile && pnpm build 2>&1 | tail -20",
       "source ~/.nvm/nvm.sh && nvm use && npm ci",
       "CI=1 cargo test",
       "git status && pnpm run test:unit -- --reporter=dot",

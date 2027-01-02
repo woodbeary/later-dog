@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { sha256Hex } from "../src/auth";
 import { MINUTE } from "../src/idle";
-import { OWNER_KEY, type World, apiRequest, body, world } from "./fakes";
+import { ComputersApi } from "../src/index";
+import { ORIGIN, OWNER_KEY, type World, apiRequest, body, givePlan, siteverify, startTrial, trialKey, world } from "./fakes";
 
 vi.mock("cloudflare:workers", () => ({
   DurableObject: class {
@@ -22,8 +24,8 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-async function created(w: World): Promise<string> {
-  const response = await w.fetch(apiRequest("POST", "/v1/computers", OWNER_KEY, { body: {} }));
+async function created(w: World, key = OWNER_KEY): Promise<string> {
+  const response = await w.fetch(apiRequest("POST", "/v1/computers", key, { body: {} }));
   return (await body(response)).computer.id;
 }
 
@@ -128,5 +130,126 @@ describe("a start nothing is watching", () => {
     expect(computer).toMatchObject({ state: "error", error: "The computer did not finish starting." });
     expect(computer.lastStart).toMatchObject({ generation: 1, outcome: "failed", reason: "The computer did not finish starting." });
     expect(w.containers.get(id)!.running).toBe(false);
+  });
+});
+
+function screenAfter(w: World, id: string, minutes: number): void {
+  let waited = 0;
+  w.containers.get(id)!.rfbAnswers = () => {
+    w.clock.now += 3 * MINUTE;
+    waited += 3;
+    return waited >= minutes;
+  };
+}
+
+async function wakeAndWait(w: World, id: string, minutes: number, key = OWNER_KEY) {
+  screenAfter(w, id, minutes);
+  await w.fetch(apiRequest("POST", `/v1/computers/${id}/wake`, key));
+  await w.advance(40 * MINUTE);
+  return (await body(await w.fetch(apiRequest("GET", `/v1/computers/${id}`, key)))).computer;
+}
+
+async function sleep(w: World, id: string, key = OWNER_KEY): Promise<void> {
+  await w.fetch(apiRequest("POST", `/v1/computers/${id}/sleep`, key));
+}
+
+describe("a start that ran out of time", () => {
+  it("gets thirty minutes on the next start, from the same save, so a slow restore finishes", async () => {
+    const w = await world();
+    const id = await created(w);
+    await w.advance(MINUTE);
+    await sleep(w, id);
+    const first = await wakeAndWait(w, id, 8);
+    expect(first).toMatchObject({ state: "error", error: "The desktop did not become ready within 5 minutes." });
+    expect(first.lastStart.patient).toBeUndefined();
+    const second = await wakeAndWait(w, id, 8);
+    expect(second.lastStart).toMatchObject({ generation: 3, from: "snapshot", restoreBytes: 4096, patient: true, outcome: "ready" });
+  });
+
+  it("keeps thirty minutes for a computer that needed them, and goes back to five once a start is quick", async () => {
+    const w = await world();
+    const id = await created(w);
+    await w.advance(MINUTE);
+    await sleep(w, id);
+    await wakeAndWait(w, id, 8);
+    await wakeAndWait(w, id, 8);
+    await sleep(w, id);
+    expect((await wakeAndWait(w, id, 8)).lastStart).toMatchObject({ patient: true, outcome: "ready" });
+    await sleep(w, id);
+    expect((await wakeAndWait(w, id, 1)).lastStart).toMatchObject({ patient: true, outcome: "ready" });
+    await sleep(w, id);
+    expect((await wakeAndWait(w, id, 1)).lastStart.patient).toBeUndefined();
+  });
+
+  it("does not give thirty minutes twice in a row to a start that never answers", async () => {
+    const w = await world();
+    const id = await created(w);
+    await w.advance(MINUTE);
+    await sleep(w, id);
+    await wakeAndWait(w, id, Infinity);
+    const patient = await wakeAndWait(w, id, Infinity);
+    expect(patient).toMatchObject({ state: "error", error: "The desktop did not become ready within 30 minutes." });
+    expect(patient.lastStart).toMatchObject({ patient: true, outcome: "failed" });
+    const next = await wakeAndWait(w, id, Infinity);
+    expect(next.error).toBe("The desktop did not become ready within 5 minutes.");
+    expect(next.lastStart.patient).toBeUndefined();
+  });
+
+  async function ranOutThenWaited(w: World, key: string) {
+    const id = await created(w, key);
+    await w.advance(MINUTE);
+    await sleep(w, id, key);
+    await wakeAndWait(w, id, 8, key);
+    return (await wakeAndWait(w, id, 8, key)).lastStart;
+  }
+
+  it("gives a paid plan computer thirty minutes too", async () => {
+    const w = await world();
+    siteverify();
+    const key = trialKey("p");
+    expect((await startTrial(w, key)).status).toBe(200);
+    await givePlan(w, key);
+    expect(await ranOutThenWaited(w, key)).toMatchObject({ patient: true, outcome: "ready" });
+  });
+
+  it("gives a later.dog Cloud home's computer thirty minutes too", async () => {
+    const w = await world({ TRIALS_ENABLED: "false" });
+    const key = trialKey("h");
+    const grant = new Request(`${ORIGIN}/v1/homes/grant`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ claim: await sha256Hex(key) }),
+    });
+    expect((await new ComputersApi({} as ExecutionContext, w.env as unknown as Env).fetch(grant)).status).toBe(201);
+    expect(await ranOutThenWaited(w, key)).toMatchObject({ patient: true, outcome: "ready" });
+  });
+
+  it("goes back to five minutes for a reset after the longer start failed", async () => {
+    const w = await world();
+    const id = await created(w);
+    await w.advance(MINUTE);
+    await sleep(w, id);
+    await wakeAndWait(w, id, Infinity);
+    expect((await wakeAndWait(w, id, Infinity)).error).toBe("The desktop did not become ready within 30 minutes.");
+    screenAfter(w, id, Infinity);
+    expect((await w.fetch(apiRequest("POST", `/v1/computers/${id}/reset`, OWNER_KEY))).status).toBe(200);
+    await w.advance(40 * MINUTE);
+    const reset = (await body(await w.fetch(apiRequest("GET", `/v1/computers/${id}`, OWNER_KEY)))).computer;
+    expect(reset.error).toBe("The desktop did not become ready within 5 minutes.");
+    expect(reset.lastStart.patient).toBeUndefined();
+  });
+
+  it("leaves a free trial computer at five minutes, which its minutes are counted against", async () => {
+    const w = await world();
+    siteverify();
+    const key = trialKey("s");
+    expect((await startTrial(w, key)).status).toBe(200);
+    const id = await created(w, key);
+    await w.advance(MINUTE);
+    await sleep(w, id, key);
+    await wakeAndWait(w, id, Infinity, key);
+    const again = await wakeAndWait(w, id, Infinity, key);
+    expect(again.lastStart.patient).toBeUndefined();
+    expect(again.error).toBe("The desktop did not become ready within 5 minutes.");
   });
 });

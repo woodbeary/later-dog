@@ -8,6 +8,11 @@ const FOLDER_FLAGS = new Set(["-C", "--dir", "--prefix", "--filter"]);
 const INSTALL_FLAGS = new Set(["--frozen-lockfile", "--prefer-offline", "--no-audit", "--no-fund"]);
 const CODECS = new Set(["copy", "libx264", "libx265", "libvpx-vp9", "aac", "libopus", "libmp3lame"]);
 const BLENDER = "/Applications/Blender.app/Contents/MacOS/Blender";
+const SHELL_OPTIONS = /^ *set +(?:-e|-[eu]*o +pipefail) *(?:&&|;)/;
+const TO_LOG = /(?: +2>&1| +[12&]?>>? *(?:\/dev\/null|(?:\/tmp\/)?[\w-][\w.-]*\.(?:log|txt)))/.source;
+const FILTERED = /(?: *\|&? *(?:(?:head|tail)(?: +-(?:n *\+?)?\d+)?|grep(?: +-(?:[EFinvwco]+|[ABCm] *\d+))* +(?:"[^"$`\\]*"|'[^']*'|[\w.:=/][\w.:=/-]*)))/.source;
+const EXIT_STATUS = /(?: *; *echo +(?:"[\w :=-]*\$\?"|[\w:=-]*\$\?))/.source;
+const OUTPUT_TRIM = new RegExp(`${TO_LOG}*(?:${FILTERED}${TO_LOG}*)*${EXIT_STATUS}? *$`);
 
 const paths = (args: readonly string[]) => args.every(arg => RELATIVE.test(arg));
 const media = (arg: string) => RELATIVE.test(arg) && MEDIA.test(arg);
@@ -71,7 +76,8 @@ function work(name: string, args: readonly string[]): boolean {
 export function runsElsewhere(command: string, cwd = ""): boolean {
   if (MAC_ONLY.test(cwd)) return false;
   let working = false;
-  for (const step of command.split("&&")) {
+  for (const piece of command.replace(SHELL_OPTIONS, "").split("&&")) {
+    const step = piece.replace(OUTPUT_TRIM, "");
     if (step.match(PLAIN_STEP)?.[0] !== step) return false;
     const [name, ...args] = step.trim().split(/ +/);
     if (MAC_ONLY.test(name === BLENDER ? args.join(" ") : step)) return false;

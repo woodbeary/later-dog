@@ -20,6 +20,13 @@ it.each([
   "blender -b shot.blend -a", "blender --background shots/scene.blend -f 12",
   "/Applications/Blender.app/Contents/MacOS/Blender -b scene.blend -f 1",
   "cd ~/repo && pnpm install && pnpm test && pnpm build",
+  "pnpm test 2>&1", "pnpm test | tail -40", "cd app && pnpm test 2>&1 | tail -n 5", "pnpm typecheck | head -50",
+  "pnpm build 2>&1 | tail -20 && pnpm test 2>&1 | tail -n40", "pnpm lint | head", "ffmpeg -i in.mov out.mp4 2>&1 | tail -3",
+  "pnpm test 2>&1|tail -40", "pnpm test |& tail -20", "pnpm test 2>&1 | tail -n +5", "pnpm test; echo $?",
+  'pnpm test 2>&1 | tail -20; echo "exit=$?"', "pnpm test 2>&1 | grep FAIL", 'pnpm test | grep -E "FAIL|Tests" | tail -20',
+  "pnpm test > out.log", "pnpm test 2> err.log", "pnpm test > out.log 2>&1", "pnpm test 2>&1 > out.log",
+  "pnpm test | head -5 > out.log", "pnpm build > /tmp/build.log 2>&1; echo $?", "set -o pipefail && pnpm test 2>&1 | tail -40",
+  "set -euo pipefail; pnpm install && pnpm build > /dev/null",
 ])("allows exactly the known local work: %s", command => {
   expect(portable.runsElsewhere(command)).toBe(true);
 });
@@ -43,7 +50,12 @@ it.each([
   "ffmpeg -i in.mp4 -f flv out.mp4", "blender -b scene.blend", "blender -b /tmp/scene.blend -a",
   "blender -b scene.blend -P script.py", "blender -b scene.blend -f x", "blender -b scene.blend -a extra",
   "/other/Blender.app/Contents/MacOS/Blender -b scene.blend -a", '"/Applications/Blender.app/Contents/MacOS/Blender" -b scene.blend -a',
-  "/Applications/Blender.app/Contents/MacOS/Blender -b keychain.blend -a", "make", "node --test", "pnpm test > out.log",
+  "/Applications/Blender.app/Contents/MacOS/Blender -b keychain.blend -a", "make", "node --test", "pnpm test 2>&1 | tee out.log",
+  "pnpm test | tail -f app.log", "pnpm test | tail -40 ~/.zshrc",
+  "pnpm test | tail -40 | pbcopy", "pnpm test || tail -5", "git push 2>&1 | tail -5",
+  "pnpm test > ~/.zshrc", "pnpm test > ../notes.txt", "pnpm test > config.json", "pnpm test 2>&1 | grep FAIL ~/.zshrc",
+  "pnpm test | grep -f patterns.txt", 'pnpm test | grep "$HOME"', "pnpm test; echo $? > ~/.zshrc", "pnpm test; echo $(rm x)",
+  "set -o pipefail", "set -a && pnpm test", "echo $?",
 ])("keeps unknown or machine-specific work on the Mac: %s", command => {
   expect(portable.runsElsewhere(command)).toBe(false);
 });
