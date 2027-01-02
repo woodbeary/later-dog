@@ -186,6 +186,11 @@ export interface AcpSupport {
   spawnArgs(config: AcpConfig, turn: SendTurnInput): string[];
   credentialEnv?: readonly string[];
   selectModel?: { configId: string };
+  resolveLegacyModel?(
+    wanted: string,
+    offered: readonly string[],
+    sessionConfig: unknown,
+  ): { model: string; variant?: string } | null;
   fallbackModel?(sessionConfig: unknown, catalogDefault: string): string | null;
   sessionModelEnv?: string;
   spawnFingerprint?(env: Record<string, string | undefined>): string;
@@ -269,6 +274,114 @@ function trackRunningTool(current: AcpTurn, update: { toolCallId?: unknown; stat
   const status = update.status ?? defaultStatus;
   if (status === "completed" || status === "failed") current.runningTools.delete(update.toolCallId);
   else if (status === "pending" || status === "in_progress") current.runningTools.add(update.toolCallId);
+}
+
+function compactAcpTitle(raw: string, max = 80): string {
+  const flat = raw.replace(/\s+/g, " ").trim();
+  if (flat.length <= max) return flat;
+  if (flat.includes("/")) {
+    const slash = flat.lastIndexOf("/");
+    const tail = flat.slice(slash);
+    if (tail.length < max - 12) {
+      const keepTail = Math.max(tail.length, Math.min(36, Math.floor(max / 2)));
+      const tailPart = flat.slice(-keepTail);
+      const headPart = flat.slice(0, Math.max(1, max - tailPart.length - 1));
+      return `${headPart}…${tailPart}`;
+    }
+  }
+  return flat.slice(0, max);
+}
+
+function compactAcpPath(raw: string, max = 200): string {
+  const flat = raw.replace(/\s+/g, " ").trim();
+  if (flat.length <= max) return flat;
+  return `…${flat.slice(-(max - 1))}`;
+}
+
+function acpFilePath(rawInput: unknown): string | undefined {
+  if (!rawInput || typeof rawInput !== "object" || Array.isArray(rawInput)) return undefined;
+  const record = rawInput as Record<string, unknown>;
+  for (const key of ["Path", "absolute_path", "file_path", "path", "TargetFile", "target_file"]) {
+    const value = record[key];
+    if (typeof value === "string" && value.trim()) return value.trim();
+  }
+  return undefined;
+}
+
+function acpKindToolName(kind: unknown): string | undefined {
+  if (typeof kind !== "string") return undefined;
+  const normalized = kind.trim().toLowerCase();
+  if (normalized === "read") return "Read";
+  if (normalized === "edit" || normalized === "write") return "Edit";
+  if (normalized === "delete") return "Delete";
+  if (normalized === "search") return "Search";
+  if (normalized === "fetch") return "Fetch";
+  if (normalized === "think") return "Think";
+  return undefined;
+}
+
+export function acpToolPresentation(update: {
+  title?: unknown;
+  kind?: unknown;
+  rawInput?: any;
+}): { title: string; summary: string | undefined } {
+  const rawInput = update.rawInput;
+  const rawTitle = typeof update.title === "string" ? update.title.trim() : "";
+  const command = typeof rawInput?.command === "string" && rawInput.command.trim()
+    ? rawInput.command.trim()
+    : typeof rawInput?.command_line === "string" && rawInput.command_line.trim()
+      ? rawInput.command_line.trim()
+      : typeof rawInput?.CommandLine === "string" && rawInput.CommandLine.trim()
+        ? rawInput.CommandLine.trim()
+        : undefined;
+  if (command) {
+    return {
+      title: compactAcpTitle(command, 80),
+      summary: commandSummary(rawInput) ?? compactAcpPath(command, 200),
+    };
+  }
+
+  const mcpTool = typeof rawInput?.ToolName === "string" && rawInput.ToolName.trim()
+    ? rawInput.ToolName.trim()
+    : undefined;
+  if (mcpTool) {
+    const server = typeof rawInput?.ServerName === "string" ? rawInput.ServerName.trim() : "";
+    const normalizedServer = server.replace(/[^\w.-]+/g, "_");
+    const normalizedTool = mcpTool.replace(/[^\w.-]+/g, "_");
+    return {
+      title: normalizedServer ? `mcp__${normalizedServer}__${normalizedTool}` : normalizedTool,
+      summary: commandSummary(rawInput),
+    };
+  }
+
+  const mcpTitleMatch = /^MCP Tool\s+([\w.:-]+)$/u.exec(rawTitle);
+  if (mcpTitleMatch) {
+    return { title: mcpTitleMatch[1]!, summary: commandSummary(rawInput) };
+  }
+
+  const filePath = acpFilePath(rawInput);
+  const runningMatch = /^Running\s+([\w.:-]+)$/u.exec(rawTitle);
+  if (runningMatch) {
+    return {
+      title: runningMatch[1]!,
+      summary: filePath ? compactAcpPath(filePath, 200) : commandSummary(rawInput),
+    };
+  }
+
+  const kindTool = acpKindToolName(update.kind);
+  if (/^File\s+/u.test(rawTitle) || (filePath && kindTool)) {
+    const pathFromTitle = /^File\s+(.+)$/u.exec(rawTitle)?.[1]?.trim();
+    const shownPath = filePath ?? pathFromTitle;
+    return {
+      title: kindTool ?? "Read",
+      summary: shownPath ? compactAcpPath(shownPath, 200) : commandSummary(rawInput),
+    };
+  }
+
+  return {
+    title: compactAcpTitle(rawTitle || kindTool || "tool", 80),
+    summary: commandSummary(rawInput) ?? (filePath ? compactAcpPath(filePath, 200) : undefined),
+  };
 }
 
 let unkeyedToolSeq = 0;
@@ -470,6 +583,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
       const active = new Map<string, Turn>();
       const sessions = new Map<string, AcpSession>();
       const retiring = new Map<string, Set<ReturnType<typeof spawnCli>>>();
+      const closing = new Set<Promise<boolean>>();
       const retireChild = async (threadId: string, child: ReturnType<typeof spawnCli>): Promise<boolean> => {
         let children = retiring.get(threadId);
         if (!children) retiring.set(threadId, children = new Set());
@@ -483,9 +597,29 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
       };
       const SESSION_IDLE_MS = engineIdleLimit("ACP");
 
-      const closeSession = (threadId: string, why: string) => {
+      const waitChildClose = (child: ReturnType<typeof spawnCli>): Promise<boolean> => {
+        if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve(true);
+        return new Promise<boolean>((resolveClose) => {
+          let settled = false;
+          const finish = (value: boolean) => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(kill);
+            child.off("close", onClose);
+            resolveClose(value);
+          };
+          const onClose = () => finish(true);
+          child.once("close", onClose);
+          const kill = setTimeout(() => {
+            void killCliTree(child).then(finish, () => finish(false));
+          }, 5_000);
+          kill.unref?.();
+        });
+      };
+
+      const closeSession = (threadId: string, why: string): Promise<boolean> => {
         const session = sessions.get(threadId);
-        if (!session || session.closing) return;
+        if (!session || session.closing) return Promise.resolve(true);
         session.closing = true;
         warmEngines.forget(session);
         appendNative(threadId, { dir: "out", source: SOURCE, msg: { close: why } });
@@ -494,13 +628,12 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
         try {
           session.child.stdin.end();
         } catch {}
-        if (support.restartOnMcpChange) void retireChild(threadId, session.child);
-        else {
-          const kill = setTimeout(() => {
-            void killCliTree(session.child);
-          }, 5_000);
-          kill.unref?.();
-        }
+        const done = support.restartOnMcpChange
+          ? retireChild(threadId, session.child)
+          : waitChildClose(session.child);
+        closing.add(done);
+        void done.finally(() => closing.delete(done));
+        return done;
       };
       const armIdle = (threadId: string) => {
         const session = sessions.get(threadId);
@@ -1037,13 +1170,14 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
             case "tool_call": {
               current.flushAssistantText();
               trackRunningTool(current, u, "pending");
+              const presented = acpToolPresentation(u);
               emit({
                 ...base(threadId, current.turnId),
                 type: "item.started",
                 itemType: "tool",
                 itemId: (typeof u.toolCallId === "string" && u.toolCallId) ? u.toolCallId : nextUnkeyedToolId(current),
-                title: String(u.rawInput?.command ?? u.title ?? "tool").slice(0, 80),
-                summary: commandSummary(u.rawInput),
+                title: presented.title,
+                summary: presented.summary,
                 input: toolDetailPreview(u.rawInput),
                 inputDigest: toolInputDigest(u.rawInput, u.kind),
               });
@@ -1517,27 +1651,38 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
                 selectedModel = modelOf(session.sessionConfigResult);
                 const wanted = cliTurn.model;
                 const offered = offeredModels(session.sessionConfigResult, configId);
+                let legacyVariant: string | undefined;
                 if (support.sessionModelEnv && !session.launchModel && offered.length) accountModels = new Set(offered);
-                staleProcess = Boolean(support.fallbackModel && wanted && !launchedThisTurn && offered.length
-                  && !offered.includes(wanted) && models.options.some((option) => option.id === wanted));
-                if (support.fallbackModel && offered.length && !skipSubscriptionAuthForLocalInject(turn.model)
-                    && !staleProcess && (!wanted || !offered.includes(wanted))) {
-                  const fallback = support.fallbackModel(session.sessionConfigResult, models.default);
-                  if (fallback && fallback !== wanted && offered.includes(fallback)) {
-                    const notice = wanted ? `${wanted}\n${fallback}` : null;
-                    if (notice && session.fallbackNotice !== notice) {
-                      session.fallbackNotice = notice;
-                      emit({
-                        ...base(threadId, turnId),
-                        type: "runtime.notice",
-                        message: `${support.displayName} no longer offers ${wanted}, so this conversation uses ${fallback}. ` +
-                          "Choose another model for this dog to stop seeing this.",
-                      });
+                const legacy = wanted && offered.length && !offered.includes(wanted) && !skipSubscriptionAuthForLocalInject(turn.model)
+                  ? support.resolveLegacyModel?.(wanted, offered, session.sessionConfigResult) ?? null
+                  : null;
+                if (legacy && offered.includes(legacy.model)) {
+                  cliTurn = { ...cliTurn, model: legacy.model };
+                  current.turn = cliTurn;
+                  reportedModel = legacy.model;
+                  if (variant === undefined && legacy.variant !== undefined) legacyVariant = legacy.variant;
+                } else {
+                  staleProcess = Boolean(support.fallbackModel && wanted && !launchedThisTurn && offered.length
+                    && !offered.includes(wanted) && models.options.some((option) => option.id === wanted));
+                  if (support.fallbackModel && offered.length && !skipSubscriptionAuthForLocalInject(turn.model)
+                      && !staleProcess && (!wanted || !offered.includes(wanted))) {
+                    const fallback = support.fallbackModel(session.sessionConfigResult, models.default);
+                    if (fallback && fallback !== wanted && offered.includes(fallback)) {
+                      const notice = wanted ? `${wanted}\n${fallback}` : null;
+                      if (notice && session.fallbackNotice !== notice) {
+                        session.fallbackNotice = notice;
+                        emit({
+                          ...base(threadId, turnId),
+                          type: "runtime.notice",
+                          message: `${support.displayName} no longer offers ${wanted}, so this conversation uses ${fallback}. ` +
+                            "Choose another model for this dog to stop seeing this.",
+                        });
+                      }
+                      cliTurn = { ...cliTurn, model: fallback };
+                      current.turn = cliTurn;
+                      reportedModel = fallback;
+                      variant = undefined;
                     }
-                    cliTurn = { ...cliTurn, model: fallback };
-                    current.turn = cliTurn;
-                    reportedModel = fallback;
-                    variant = undefined;
                   }
                 }
                 if (cliTurn.model && cliTurn.model !== selectedModel) {
@@ -1552,6 +1697,12 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
                     throw new Error(
                       `${DRIVER_KIND} did not switch to ${cliTurn.model} (still ${selectedModel ?? "unknown"})`,
                     );
+                  }
+                }
+                if (variant === undefined && legacyVariant !== undefined) {
+                  const advertised = acpVariantOption(session.sessionConfigResult);
+                  if (advertised?.options.some((entry) => entry.id === legacyVariant)) {
+                    variant = legacyVariant;
                   }
                 }
               }
@@ -1811,11 +1962,14 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
           },
           hasSession: (threadId) => active.has(threadId),
           stopAll: async () => {
+            const exits: Array<Promise<unknown>> = [];
             for (const { stop } of active.values()) stop();
-            for (const threadId of Array.from(sessions.keys())) closeSession(threadId, "stopAll");
+            for (const threadId of Array.from(sessions.keys())) exits.push(closeSession(threadId, "stopAll"));
             for (const [threadId, children] of retiring) {
-              for (const child of children) void retireChild(threadId, child);
+              for (const child of children) exits.push(retireChild(threadId, child));
             }
+            exits.push(...closing);
+            await Promise.allSettled(exits);
           },
           onEvent: (listener) => {
             listeners.add(listener);
@@ -1824,11 +1978,14 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
         },
         dispose: async () => {
           await deviceSignIn?.dispose();
+          const exits: Array<Promise<unknown>> = [];
           for (const { stop } of active.values()) stop();
-          for (const threadId of Array.from(sessions.keys())) closeSession(threadId, "dispose");
+          for (const threadId of Array.from(sessions.keys())) exits.push(closeSession(threadId, "dispose"));
           for (const [threadId, children] of retiring) {
-            for (const child of children) void retireChild(threadId, child);
+            for (const child of children) exits.push(retireChild(threadId, child));
           }
+          exits.push(...closing);
+          await Promise.allSettled(exits);
           listeners.clear();
         },
       };

@@ -88,14 +88,17 @@ export function sameEngineFile(left?: EngineIdentity, right?: EngineIdentity): b
   return left?.hash === right?.hash && left?.mode === right?.mode && left?.link === right?.link && left?.directory === right?.directory;
 }
 
-export function workspaceRecovery(root: string, home: readonly EngineFile[], computer: readonly EngineFile[], previous: readonly EngineFile[]) {
+export function workspaceRecovery(root: string, home: readonly EngineFile[], computer: readonly EngineFile[], previous: readonly EngineFile[], onConflict?: (path: string) => void) {
   const byName = (files: readonly EngineFile[]) => new Map(files.filter(file => file.root === root).map(file => [file.path, file]));
   const local = byName(home), remote = byName(computer), baseline = byName(previous);
   const changes: (EngineIdentity & { root: string; path: string })[] = [];
   for (const path of new Set([...remote.keys(), ...baseline.keys()])) {
     const here = local.get(path), there = remote.get(path), before = baseline.get(path);
     if (sameEngineFile(here, there) || sameEngineFile(there, before)) continue;
-    if (!sameEngineFile(here, before)) throw new Error(`The working file ${path} changed on both computers. Both copies were preserved.`);
+    if (!sameEngineFile(here, before)) {
+      if (onConflict) { onConflict(path); continue; }
+      throw new Error(`The working file ${path} changed on both computers. Both copies were preserved.`);
+    }
     changes.push({ root, path, hash: there?.hash, mode: there?.mode, link: there?.link, directory: there?.directory });
   }
   return changes.sort((a, b) => a.hash && b.hash ? a.path.length - b.path.length : !a.hash && !b.hash ? b.path.length - a.path.length : a.hash ? -1 : 1);

@@ -82,6 +82,7 @@ export async function guestProviderPlan(dataDir: string, driver: string, profile
         mcp, hooks: [], hookEnv: {}, proxyEnv: { PATH: process.env.PATH ?? "", HOME: homedir() },
         socketPath, stateFile: join(base, "state", threadKey + ".json"), lockFile: join(base, "locks", threadKey + ".lock"),
         acknowledgedInput: true, requireCompleteCheckpoint: roots.some(root => root.writable),
+        ...(turn.cwd ? { bestEffortRoots: ["workspace"] } : {}),
       },
     };
     return { plan, turn: { ...turn, cwd, images, integrations, mcpFromUserConfig: false } };
