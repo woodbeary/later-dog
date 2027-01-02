@@ -9467,9 +9467,9 @@ bus.subscribe(guardTurnEnd((event: RuntimeEvent) => {
           if (event.ok && completedTurnId && !quiet && !routineRun && !carryingOn && !nextAccount && !safeMode.active) {
             promiseNudges.settled(event.threadId, completedTurnId);
             void stuckChecks.settled(event.threadId, completedTurnId);
-            void stillRunning.ended(event.threadId);
           }
           settleTrackedRequest(event.threadId);
+          if (event.ok && completedTurnId && !quiet && !routineRun && !carryingOn && !nextAccount && !safeMode.active) void stillRunning.ended(event.threadId);
         };
         const tokens = event.usage ?? lastReported;
         const contextModel = store.taskByThread(bot.id, event.threadId)?.modelSelection?.model ?? bot.modelSelection.model;
