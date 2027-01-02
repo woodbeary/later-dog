@@ -1,10 +1,10 @@
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, lutimesSync, mkdirSync, mkdtempSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lutimesSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { removeTempDir } from "../testing/cleanup.ts";
-import { computerDiskScript, DISK_LIMITS, diskNote, readDiskReport } from "./computer-disk.ts";
+import { computerDiskScript, DISK_LIMITS, type DiskLimits, diskNote, readDiskReport } from "./computer-disk.ts";
 
 const roots: string[] = [];
 
@@ -38,8 +38,8 @@ function git(cwd: string, ...args: string[]) {
   expect(done.status, done.stderr).toBe(0);
 }
 
-function run(home: string, keep: string[] = [], tidyPercent = 0) {
-  const done = spawnSync("bash", ["-c", computerDiskScript(keep, { ...DISK_LIMITS, tidyPercent })], { cwd: home, env: { ...process.env, HOME: home }, encoding: "utf8" });
+function run(home: string, keep: string[] = [], limits: Partial<DiskLimits> = {}) {
+  const done = spawnSync("bash", ["-c", computerDiskScript(keep, { ...DISK_LIMITS, tidyPercent: 0, ...limits })], { cwd: home, env: { ...process.env, HOME: home }, encoding: "utf8" });
   expect(done.status, done.stderr).toBe(0);
   return readDiskReport(done.stdout)!;
 }
@@ -94,8 +94,27 @@ describe("making room on a filling cloud computer", () => {
     project(home, "copy");
     file(home, ".npm/_cacache/blob");
     ageEverything(home);
-    expect(run(home, [], 101).removed).toEqual([]);
+    expect(run(home, [], { tidyPercent: 101 }).removed).toEqual([]);
     expect(existsSync(join(home, "copy/node_modules"))).toBe(true);
+  });
+
+  it("stops removing while earlier removals still wait on a sleep", () => {
+    const home = computer();
+    const savedBefore = Math.trunc(Date.now() / 1000) + 3600;
+    project(home, "first");
+    ageEverything(home);
+    expect(run(home, [], { savedBefore })).toMatchObject({ removed: ["first/node_modules"], later: true });
+    const [[boot, waiting]] = JSON.parse(readFileSync(join(home, ".laterdog-disk-held"), "utf8")) as number[][];
+    expect(boot).toBe(savedBefore);
+    expect(waiting).toBeGreaterThan(0);
+
+    writeFileSync(join(home, ".laterdog-disk-held"), JSON.stringify([[savedBefore, 2 ** 52]]));
+    project(home, "second");
+    ageEverything(home);
+    expect(run(home, [], { savedBefore }).removed).toEqual([]);
+    expect(run(home, [], { savedBefore: savedBefore + 1 }).removed).toEqual([]);
+    expect(run(home, [], { savedBefore: savedBefore + 2 }).removed).toEqual(["second/node_modules"]);
+    expect(diskNote({ percent: 60, removed: ["first/node_modules"], later: true })).toContain("slept twice");
   });
 
   it("never deletes through a linked folder", () => {
