@@ -206,7 +206,7 @@ it("blocks unauthenticated profiles before preparing or submitting any cloud tas
 });
 it("keeps deleting a stopped published task's computer when its PR is closed meanwhile",async () => {
   const f=fixture({remote:true});f.adapter.cancel=async()=>{throw new Error("computers service is down");};const job=f.create();
-  f.store.update(job.id,{state:"ready",taskId:"task_left",prNumber:1,headSha:SHA});
+  f.store.update(job.id,{state:"ready",taskId:"task_left",prNumber:1,headSha:SHA,patchArtifact:join(f.dir,"collected.patch")});
   let answer!:()=>void;
   vi.mocked(f.publisher.inspectPublished).mockImplementation(()=>new Promise(resolve=>{answer=()=>resolve({headSha:SHA,state:"CLOSED"});}));
   const ticking=f.supervisor.tick();await vi.waitFor(()=>expect(f.publisher.inspectPublished).toHaveBeenCalledTimes(1));

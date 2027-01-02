@@ -47,6 +47,7 @@ const TRACE_STOP_CAP_MS = 5_000;
 const UNKNOWN_RESET_MS = 60 * 60_000;
 const MODEL_LIMITS = new Set(["opus", "sonnet", "haiku", "fable"]);
 const MAX_BLIND_WAITS = 5;
+const DELETING = "Deleting the task's computer";
 const MAX_RESUME_TRIES = 8;
 const RESUME_RETRY_MS = 60_000;
 const RESUME_RETRY_CAP_MS = 30 * 60_000;
@@ -386,7 +387,7 @@ export class Supervisor {
     const changes = patchChanges(patch);
     const cancelled = this.store.job(job.id).cancelRequested;
     if (cancelled && this.adapter(job).cancel) {
-      this.store.update(job.id, { state: "queued", patchArtifact, changes }, "cancel_requested", "Deleting the task's computer");
+      this.store.update(job.id, { state: "queued", patchArtifact, changes }, "cancel_requested", DELETING);
       try { await this.adapter(job).cancel?.(job.taskId!); }
       catch (error) { this.retryResume(job, error); return; }
     }
@@ -420,6 +421,12 @@ export class Supervisor {
     const failure = this.store.db.prepare("SELECT detail FROM events WHERE job_id=? AND type='provider_failed' AND sequence<? ORDER BY sequence DESC LIMIT 1").get(job.id, checkpoint.sequence) as { detail: string } | undefined;
     return failure?.detail && failure.detail !== "needs_attention" ? failure.detail : job.blocker ?? "Provider failed before source checkpoint; verification required";
   }
+  private lastEvent(id: string, ...types: string[]): { type: string; detail: string } | undefined {
+    return this.store.db.prepare(`SELECT type,detail FROM events WHERE job_id=? AND type IN (${types.map(() => "?").join(",")}) ORDER BY sequence DESC LIMIT 1`).get(id, ...types) as { type: string; detail: string } | undefined;
+  }
+  private collected(job: Job): boolean {
+    return Boolean(job.patchArtifact) && !this.failedCheckpointCause(job) && this.lastEvent(job.id, "collected", "reconciled")?.type !== "reconciled";
+  }
   private hasCurrentVerification(job: Job, headSha = job.headSha): boolean {
     return Boolean(headSha && job.verification?.headSha === headSha && job.verification.verdict === "passed");
   }
@@ -450,7 +457,7 @@ export class Supervisor {
       const unverifiedCheckpoint = checkpointCause && verification.verdict !== "passed";
       return this.store.update(id, { state: unverifiedCheckpoint ? "needs_attention" : "ready", headSha: verification.headSha, verification, ...(changed ? { review: undefined } : {}),
         blocker: verification.verdict === "passed" ? undefined : checkpointCause ?? `Verification ${verification.verdict}; evidence retained` }, "verified", verification.verdict);
-    } catch (error) { this.store.update(id, { state: checkpointCause ? "needs_attention" : "ready", blocker: checkpointCause ?? message(error) }, "verification_blocked", checkpointCause ? "Failed checkpoint verification unavailable; original provider failure retained" : undefined); throw error; }
+    } catch (error) { this.store.update(id, { state: checkpointCause ? "needs_attention" : job.state, blocker: checkpointCause ?? (job.state === "needs_attention" ? job.blocker ?? message(error) : message(error)) }, "verification_blocked", checkpointCause ? "Failed checkpoint verification unavailable; original provider failure retained" : undefined); throw error; }
   }
   async merge(id: string): Promise<Job> { return this.operation(id,() => this.mergeResult(id)); }
   private async mergeResult(id: string): Promise<Job> {
@@ -468,6 +475,8 @@ export class Supervisor {
         if (job.state === "submitting" && !job.taskId) this.store.update(job.id, { state: "submission_unknown", blocker: "Supervisor restarted during submission; reconcile before retrying" }, "recovered");
         else if (job.state === "collecting") this.store.update(job.id, { state: "running" }, "recovered");
         else if (job.state === "publishing" || job.state === "verifying") this.store.update(job.id, { state: "needs_attention", blocker: "Supervisor restarted during a repository operation; retained checkout and evidence need reconciliation" }, "recovered");
+        else if (job.state === "running" && job.cancelRequested && job.taskId && this.adapters.get(job.profileId)?.cancel
+          && (this.lastEvent(job.id, "cancel_requested", "collecting", "reconciled")?.detail ?? DELETING) === DELETING) this.store.update(job.id, { state: "queued" }, "recovered");
       }
       this.recovered = true;
     }
@@ -657,11 +666,11 @@ export class Supervisor {
   async stopJob(id: string, acknowledgeUnknown = false): Promise<Job> {
     const job = this.store.job(id);
     const adapter = this.adapters.get(job.profileId);
-    const collected = Boolean(job.patchArtifact) && !this.failedCheckpointCause(job);
-    const left = job.state === "ready" || (job.state === "needs_attention" && (Boolean(job.resumeTries) || collected));
+    const collected = this.collected(job);
+    const left = (job.state === "needs_attention" && Boolean(job.resumeTries)) || (collected && (job.state === "ready" || job.state === "needs_attention"));
     if ((job.state !== "running" && job.state !== "queued" && !left) || !job.taskId || !adapter?.cancel) return this.cancel(id, acknowledgeUnknown);
     if (this.deleting.has(id) || (job.state === "running" && job.cancelRequested)) return job;
-    this.store.update(id, { state: "queued", cancelRequested: true, blocker: undefined, resumeAt: undefined, resumeTries: undefined, finishedAt: collected ? job.finishedAt : undefined }, "cancel_requested", "Deleting the task's computer");
+    this.store.update(id, { state: "queued", cancelRequested: true, blocker: undefined, resumeAt: undefined, resumeTries: undefined, finishedAt: collected ? job.finishedAt : undefined }, "cancel_requested", DELETING);
     this.deleting.add(id);
     try {
       await this.keepStopped(job);

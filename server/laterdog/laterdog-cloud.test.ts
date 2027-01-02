@@ -726,7 +726,7 @@ describe("later.dog Cloud at a usage limit", () => {
   }
   const unavailable = (status: number, code = "unavailable") => Promise.resolve(new Response(JSON.stringify({ error: { code, message: "The computer did not start" } }), { status }));
 
-  function rig(profiles: Profile[] = [profile], options: { claude?: string; concurrency?: number; bootTimeoutMs?: number; wakesItself?: boolean; traces?: SupervisorOptions["traces"] } = {}) {
+  function rig(profiles: Profile[] = [profile], options: { claude?: string; concurrency?: number; bootTimeoutMs?: number; wakesItself?: boolean; traces?: SupervisorOptions["traces"]; publishingHost?: "local" | "remote" } = {}) {
     const api = new FakeComputersApi(options.claude ?? LIMITED_CLAUDE);
     const env = { LATERDOG_COMPUTERS_URL: API, LATERDOG_COMPUTERS_KEY: COMPUTERS_KEY, CLAUDE_CODE_OAUTH_TOKEN: CLAUDE_TOKEN, CLAUDE_CODE_OAUTH_TOKEN_SPARE: SPARE_TOKEN };
     const dir = mkdtempSync(join(tmpdir(), "laterdog-limit-")); roots.push(dir);
@@ -735,7 +735,7 @@ describe("later.dog Cloud at a usage limit", () => {
     const publisher = new GitHubPublisher(join(dir, "checkouts"));
     vi.spyOn(publisher, "prepare").mockImplementation(async job => { api.inputBranch(job.id); return { baseSha: api.baseSha, sourceRef: `laterdog/input/${job.id}` }; });
     const start = () => {
-      const started = new Supervisor(store, { dataDir: dir, profiles, concurrency: options.concurrency ?? 1, publishingHost: "local", publisher, wakesItself: options.wakesItself, traces: options.traces,
+      const started = new Supervisor(store, { dataDir: dir, profiles, concurrency: options.concurrency ?? 1, publishingHost: options.publishingHost ?? "local", publisher, wakesItself: options.wakesItself, traces: options.traces,
         adapter: p => new LaterdogCloudAdapter(p, { fetch: api.fetch, env, pollMs: 0, bootTimeoutMs: options.bootTimeoutMs }) });
       cleanups.push(() => started.stop());
       return started;
@@ -1393,6 +1393,91 @@ describe("later.dog Cloud at a usage limit", () => {
       expect(r.store.job(id)).toMatchObject({ finishedAt, patchArtifact: expect.any(String) });
       expect(r.api.computers.size).toBe(0);
       await r.supervisor.drain();
+    }
+  });
+
+  it("does not treat a task as collected because verifying it failed", async () => {
+    for (const asleep of [false, true]) {
+      const r = rig([profile], { claude: WORKING_CLAUDE, publishingHost: "remote" });
+      const id = await r.running();
+      if (asleep) {
+        r.api.sleepState(r.store.job(id).taskId!, "sleeping");
+        await r.supervisor.tick();
+      } else {
+        await finishClaude(r, id);
+        const collection = gate();
+        let held = false;
+        r.api.hook = (_method, _path, next, body) => {
+          if (!body.includes("patch.diff")) return next();
+          if (held) return unavailable(503);
+          held = true;
+          return collection.hold(() => unavailable(503));
+        };
+        const ticking = r.supervisor.tick();
+        await collection.reached;
+        await r.supervisor.stopJob(id);
+        collection.open(); await ticking;
+      }
+      const asking = r.store.job(id);
+      expect(asking.state).toBe("needs_attention");
+      expect(asking.patchArtifact).toBeUndefined();
+      await expect(r.supervisor.verify(id)).rejects.toThrow("Publish a PR before verification");
+      expect(r.store.job(id)).toMatchObject({ state: "needs_attention", blocker: asking.blocker });
+      expect((await r.supervisor.stopJob(id)).state).toBe("cancelled");
+      expect(r.api.computers.size).toBe(1);
+      await r.supervisor.drain();
+    }
+  });
+
+  it("keeps the computer of a ready task that has no collected diff", async () => {
+    const r = rig([profile], { claude: WORKING_CLAUDE });
+    const id = await r.running();
+    r.store.update(id, { state: "ready" }, "verification_blocked");
+    expect((await r.supervisor.stopJob(id)).state).toBe("cancelled");
+    expect(r.api.computers.size).toBe(1);
+    await r.supervisor.drain();
+  });
+
+  it("does not count an earlier diff once the task is attached to another computer", async () => {
+    const r = rig([profile], { claude: WORKING_CLAUDE });
+    const id = await r.running();
+    await finishClaude(r, id);
+    await r.supervisor.tick();
+    expect(r.store.job(id)).toMatchObject({ state: "ready", patchArtifact: expect.any(String) });
+    const other = r.supervisor.create(r.request("docs")).id;
+    await r.until(other, () => r.store.job(other).state === "running");
+    const taskId = r.store.job(other).taskId!;
+    r.store.update(other, { state: "cancelled" });
+    r.store.update(id, { state: "needs_attention" });
+    await r.supervisor.reconcile(id, taskId);
+    await finishClaude(r, id);
+    r.api.hook = (_method, _path, next, body) => body.includes("patch.diff") ? unavailable(503) : next();
+    await r.supervisor.tick();
+    expect(r.store.job(id).state).toBe("needs_attention");
+    expect((await r.supervisor.stopJob(id)).state).toBe("cancelled");
+    expect(r.api.computers.size).toBe(1);
+    await r.supervisor.drain();
+  });
+
+  it("deletes the computer of a running task that an earlier version stopped without managing to delete it", async () => {
+    for (const attached of [false, true]) {
+      const r = rig([profile], { claude: UNENDING_CLAUDE });
+      const id = await r.running();
+      r.store.update(id, { cancelRequested: true }, "cancel_requested", "Deleting the task's computer");
+      if (attached) {
+        r.store.update(id, { state: "needs_attention" });
+        await r.supervisor.reconcile(id, r.store.job(id).taskId!);
+      }
+      let failing = true;
+      r.api.hook = (method, _path, next) => failing && method === "DELETE" ? unavailable(503) : next();
+      const upgraded = restart(r);
+      await upgraded.tick();
+      expect(r.store.job(id).state).toBe(attached ? "running" : "queued");
+      failing = false; r.retryNow(id);
+      await upgraded.tick();
+      expect(r.store.job(id).state).toBe(attached ? "running" : "cancelled");
+      expect(r.api.computers.size).toBe(attached ? 1 : 0);
+      await upgraded.drain();
     }
   });
 
