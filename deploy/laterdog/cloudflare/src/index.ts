@@ -2,7 +2,7 @@ import { Container, ContainerProxy } from "@cloudflare/containers";
 import { placedObject, reportPlacement } from "../../../../shared/placement";
 import { DOG_BOT_ID, DOG_HEADER, dogToken } from "./dog-token";
 import { WAKEUP_BOTS_HEADER, mayHaveWakeups } from "./wakeup-hint";
-import { resumeDue } from "./resume-hint";
+import { RESUME_WAKE_ENV, resumeDue } from "./resume-hint";
 import { TRACE_PREFIX, handleTrace, sweepIfDue } from "./traces";
 
 export { ContainerProxy };
@@ -36,6 +36,7 @@ export class SupervisorHost extends Container<Env> {
       LATERDOG_TOKEN: env.LATERDOG_TOKEN,
       LATERDOG_BACKUP_KEY: env.LATERDOG_BACKUP_KEY,
       LATERDOG_STATE_URL: `http://${STATE_HOST}`,
+      ...RESUME_WAKE_ENV,
     };
     if (env.GH_TOKEN) envVars.GH_TOKEN = env.GH_TOKEN;
     if (env.CLAUDE_CODE_OAUTH_TOKEN) envVars.CLAUDE_CODE_OAUTH_TOKEN = env.CLAUDE_CODE_OAUTH_TOKEN;

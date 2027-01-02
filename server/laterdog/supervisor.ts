@@ -6,7 +6,6 @@ import { MAX_ACTIVITY_PAGE_BYTES, cloudTaskSummary, parseCloudTaskSteps, patchCh
 import { CodexCloudAdapter, SubmissionUnknown, type ExecutionAdapter, type JobContext } from "./codex-cloud.ts";
 import { ClaudeCloudAdapter, CLAUDE_CLOUD_CAPABILITIES } from "./claude-cloud.ts";
 import { DEFAULT_CLAUDE_TOKEN_ENV, LaterdogCloudAdapter, LATERDOG_CLOUD_CAPABILITIES } from "./laterdog-cloud.ts";
-import { ComputersApiError } from "./cloud-computers.ts";
 import type { UsageLimit } from "./usage-limit.ts";
 import { GitHubPublisher } from "./github.ts";
 import { GitHubDeviceLogin } from "./github-login.ts";
@@ -34,6 +33,7 @@ export interface SupervisorOptions {
   traceBudgetMs?: number;
   traceStopCapMs?: number;
   traceSweepMs?: number;
+  wakesItself?: boolean;
 }
 
 export function correctionTitle(brief: string): string {
@@ -46,6 +46,15 @@ const TRACE_BUDGET_MS = 30_000;
 const TRACE_STOP_CAP_MS = 5_000;
 const UNKNOWN_RESET_MS = 60 * 60_000;
 const MODEL_LIMITS = new Set(["opus", "sonnet", "haiku", "fable"]);
+const MAX_BLIND_WAITS = 5;
+const MAX_RESUME_TRIES = 8;
+const RESUME_RETRY_MS = 60_000;
+const RESUME_RETRY_CAP_MS = 30 * 60_000;
+const UNTIMED_LIMIT = "Claude kept saying its usage limit is used up without saying when it resets, so this stopped trying. Its work is still on its computer. Delegate it again later.";
+
+export function wakesItself(env: NodeJS.ProcessEnv): boolean {
+  return env.LATERDOG_STATE_URL !== "http://state.r2" || env.LATERDOG_RESUME_WAKE === "1";
+}
 
 function knownZone(zone: string | undefined): string | undefined {
   if (!zone) return undefined;
@@ -57,9 +66,11 @@ function limitName(kind: string): string {
   return MODEL_LIMITS.has(kind) ? `${kind.charAt(0).toUpperCase()}${kind.slice(1)}` : kind;
 }
 
-function limitWords(hold: { until: string; kind: string }, timeZone = "UTC"): string {
+function limitWords(hold: { until: string; kind: string }, timeZone = "UTC", wakes: boolean): string {
   const when = new Intl.DateTimeFormat("en-US", { timeZone, weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short" }).format(new Date(hold.until));
-  return `Claude's ${limitName(hold.kind)} limit is used up. This starts again by itself on ${when}.`;
+  return wakes
+    ? `Claude's ${limitName(hold.kind)} limit is used up. This starts again by itself on ${when}.`
+    : `Claude's ${limitName(hold.kind)} limit is used up and resets on ${when}. This carries on the next time cloud tasks are used after that.`;
 }
 
 function settleWithin<T>(work: Promise<T>, ms: number, what: string): Promise<T> {
@@ -87,6 +98,7 @@ export class Supervisor {
   private readonly artifactDir: string;
   private readonly traces: { primary: JobTraceStore; local: LocalTraceStore };
   private lastTraceSweep = 0;
+  private readonly wakes: boolean;
   private readonly tracing = new Map<string, Promise<void>>();
   private readonly uploads = new Set<Promise<void>>();
   readonly store: WorkspaceStore;
@@ -98,13 +110,14 @@ export class Supervisor {
     this.traces = options.traces ?? jobTraceStoreFromEnv(process.env, options.dataDir);
     this.publisher = options.publisher ?? new GitHubPublisher(join(options.dataDir, "checkouts"));
     this.githubLogin = options.githubLogin ?? new GitHubDeviceLogin();
+    this.wakes = options.wakesItself ?? wakesItself(process.env);
     for (const profile of options.profiles) this.adapters.set(profile.id, options.adapter?.(profile) ?? (profile.backend === "claude-cloud"
       ? new ClaudeCloudAdapter(profile, { cwd: options.dataDir }) : profile.backend === "laterdog-cloud" ? new LaterdogCloudAdapter(profile)
         : new CodexCloudAdapter(profile, undefined, { cwd: options.dataDir })));
   }
   private context(job: Job): JobContext {
     return { jobId: job.id, repository: job.repository, sourceRef: job.sourceRef, baseSha: job.baseSha, createdAt: job.createdAt,
-      ...(job.model ? { model: job.model } : {}), ...(job.effort ? { effort: job.effort } : {}), ...(job.account ? { account: job.account } : {}), ...(job.computerSize ? { computerSize: job.computerSize } : {}) };
+      ...(job.model ? { model: job.model } : {}), ...(job.effort ? { effort: job.effort } : {}), ...(job.account ? { account: job.account } : {}), ...(job.computerSize ? { computerSize: job.computerSize } : {}), ...(job.parks ? { round: job.parks } : {}) };
   }
   create(input: unknown, how: { profileDefaulted?: boolean; timeZone?: string } = {}): Job {
     const parsed = createJobSchema.parse(input);
@@ -214,12 +227,37 @@ export class Supervisor {
     const token = this.tokenName(profileId);
     return this.store.held(token) ?? (model ? this.store.held(`${token} ${model}`) : undefined);
   }
-  private holdForLimit(job: Job, limit: UsageLimit): void {
-    const until = limit.resetsAt ?? new Date(Date.now() + UNKNOWN_RESET_MS).toISOString();
+  private holdForLimit(job: Job, limit: UsageLimit): boolean {
+    const known = limit.resetsAt && Date.parse(limit.resetsAt) > Date.now() ? limit.resetsAt : undefined;
+    const until = known ?? new Date(Date.now() + UNKNOWN_RESET_MS).toISOString();
     const kind = limit.kind ?? "usage";
     const token = this.tokenName(job.profileId);
     this.store.hold(MODEL_LIMITS.has(kind) && job.model ? `${token} ${job.model}` : token, until, kind);
-    this.store.update(job.id, { state: "queued", blocker: undefined, resumeAt: until, stage: undefined, lastStep: undefined }, "usage_limit", limitWords({ until, kind }, job.timeZone));
+    const blindWaits = known ? 0 : (job.blindWaits ?? 0) + 1;
+    if (blindWaits > MAX_BLIND_WAITS) return false;
+    this.store.update(job.id, { state: "queued", blocker: undefined, resumeAt: until, stage: undefined, lastStep: undefined, parks: (job.parks ?? 0) + 1, blindWaits }, "usage_limit", limitWords({ until, kind }, job.timeZone, this.wakes));
+    return true;
+  }
+  private async keepStopped(job: Job): Promise<void> {
+    const cap = this.options.traceStopCapMs ?? TRACE_STOP_CAP_MS;
+    await Promise.all([settleWithin(this.keepActivity(job), cap, "Keeping the progress log").catch(() => undefined), this.keepTrace(job, cap)]);
+  }
+  private async abandon(job: Job): Promise<void> {
+    await this.keepStopped(job);
+    await this.adapter(job).cancel?.(job.taskId!);
+    if (this.store.job(job.id).state !== "cancelled") this.store.update(job.id, { state: "cancelled", finishedAt: new Date().toISOString() }, "cancelled", "Stopped; its computer was deleted");
+  }
+  private retryResume(job: Job, error: unknown): void {
+    const current = this.store.job(job.id);
+    const tries = (current.resumeTries ?? 0) + 1;
+    const what = current.cancelRequested ? "delete its computer" : "start its computer again";
+    if (tries >= MAX_RESUME_TRIES) {
+      this.store.update(job.id, { state: "needs_attention", blocker: `later.dog tried ${tries} times to ${what} and stopped trying. ${message(error)}`, resumeAt: undefined, resumeTries: undefined }, "preparation_blocked");
+      return;
+    }
+    const words = `Could not ${what} yet (try ${tries} of ${MAX_RESUME_TRIES}). later.dog tries again ${this.wakes ? "by itself" : "the next time cloud tasks are used"}. ${message(error)}`;
+    const resumeAt = new Date(Date.now() + Math.min(RESUME_RETRY_MS * 2 ** (tries - 1), RESUME_RETRY_CAP_MS)).toISOString();
+    this.store.update(job.id, { state: "queued", blocker: words, resumeAt, resumeTries: tries }, "poll_failed", words);
   }
   private soonestRoom(job: Job): string | undefined {
     return this.options.profiles.filter((profile) => this.adapters.get(profile.id)?.capabilities.id === "laterdog-cloud")
@@ -266,13 +304,14 @@ export class Supervisor {
   private async storeTrace(jobId: string, captured: TraceCapture, remainingMs: number): Promise<void> {
     const upload = { retentionDays: this.options.traceRetentionDays ?? traceRetentionDays(process.env), truncated: captured.truncated };
     let localFailure: string | undefined;
-    try { this.store.touch(jobId, { trace: await this.traces.local.put(jobId, captured.gz, upload) }); }
+    let kept = "";
+    try { kept = this.store.touch(jobId, { trace: await this.traces.local.put(jobId, captured.gz, upload) }).trace!.storedAt; }
     catch (error) { localFailure = message(error); }
     if (this.traces.primary.where === "local") {
       if (localFailure) throw new Error(localFailure);
       return;
     }
-    if (localFailure === undefined) { this.promoteTrace(jobId, captured.gz, upload); return; }
+    if (localFailure === undefined) { this.promoteTrace(jobId, captured.gz, upload, kept); return; }
     try { this.store.touch(jobId, { trace: await settleWithin(this.uploadTrace(jobId, captured.gz, upload), remainingMs, "Uploading the trace") }); }
     catch (error) { throw new Error(`${message(error)}; and the supervisor's own disk refused it: ${localFailure}`); }
   }
@@ -287,9 +326,9 @@ export class Supervisor {
       }
     }
   }
-  private promoteTrace(jobId: string, gz: Buffer, upload: { retentionDays: number; truncated: boolean }): void {
+  private promoteTrace(jobId: string, gz: Buffer, upload: { retentionDays: number; truncated: boolean }, kept: string): void {
     const run: Promise<void> = this.uploadTrace(jobId, gz, upload)
-      .then((trace) => { this.store.touch(jobId, { trace }); this.traces.local.forget(jobId); })
+      .then((trace) => { if (this.store.job(jobId).trace?.storedAt !== kept) return; this.store.touch(jobId, { trace }); this.traces.local.forget(jobId); })
       .catch((error: unknown) => { this.store.update(jobId, {}, "trace_kept_locally", `The trace store refused it (${message(error)}); kept on this supervisor's disk instead`); })
       .finally(() => { this.uploads.delete(run); });
     this.uploads.add(run);
@@ -462,9 +501,12 @@ export class Supervisor {
           if (current.state !== "running" || current.taskId !== job.taskId || current.attempt !== job.attempt || current.updatedAt !== job.updatedAt) continue;
           const limit = adapter.limit?.(job.taskId!);
           if (current.cancelRequested) this.store.update(job.id, { state: "cancelled", finishedAt: new Date().toISOString() }, "cancelled", "Stopped; its computer was deleted");
-          else if (limit) this.holdForLimit(current, limit);
-          else {
-            const failed = this.store.update(job.id, { state: "needs_attention", finishedAt: new Date().toISOString(), blocker: adapter.failure?.(job.taskId!) ?? "Provider reports this task failed; an agent can investigate and choose a repair" }, "provider_failed", adapter.failure?.(job.taskId!) ?? "Provider reports this task failed; an agent can investigate and choose a repair");
+          else if (limit && this.holdForLimit(current, limit)) {
+            await this.keepActivity(current);
+            await this.keepTrace(current);
+          } else {
+            const reason = (limit ? UNTIMED_LIMIT : adapter.failure?.(job.taskId!)) ?? "Provider reports this task failed; an agent can investigate and choose a repair";
+            const failed = this.store.update(job.id, { state: "needs_attention", finishedAt: new Date().toISOString(), blocker: reason }, "provider_failed", reason);
             await this.keepActivity(failed);
             await this.keepTrace(failed);
             await this.collectFailedCheckpoint(failed, adapter);
@@ -485,20 +527,24 @@ export class Supervisor {
     }
     for (let job of this.store.jobs().reverse().filter((j) => j.state === "queued" || j.state === "preparing")) {
       if (this.stopped || this.inFlight.has(job.id) || !this.store.lease(this.owner)) continue;
+      job = this.store.job(job.id);
+      if (job.state !== "queued" && job.state !== "preparing") continue;
+      if (job.resumeTries && job.resumeAt && Date.parse(job.resumeAt) > Date.now()) continue;
+      const stopping = Boolean(job.cancelRequested && job.taskId);
       const jobs = this.store.jobs(); const active = jobs.filter((j) => activeJob(j) && j.id !== job.id);
       const dependency = job.dependencies.map(id => this.store.job(id)).find(other => !["ready","merged"].includes(other.state));
       const conflict = active.find(other => other.repository === job.repository && (other.outputBranch === job.outputBranch || scopesOverlap(other.writeScopes,job.writeScopes)));
-      const waiting = dependency ? `Waiting for dependency ${dependency.id} (${dependency.state}); inspect that job before proceeding` : active.length >= this.options.concurrency ? "All configured execution slots are occupied" : conflict ? `Waiting for conflicting writer ${conflict.id} to settle` : undefined;
+      const waiting = stopping ? undefined : dependency ? `Waiting for dependency ${dependency.id} (${dependency.state}); inspect that job before proceeding` : active.length >= this.options.concurrency ? "All configured execution slots are occupied" : conflict ? `Waiting for conflicting writer ${conflict.id} to settle` : undefined;
       if (waiting) { if (job.blocker !== waiting) this.store.update(job.id,{ blocker: waiting, resumeAt: undefined },"waiting",waiting); continue; }
-      const hold = job.backend === "laterdog-cloud" ? this.held(job.profileId, job.model) : undefined;
+      const hold = !stopping && job.backend === "laterdog-cloud" ? this.held(job.profileId, job.model) : undefined;
       if (hold) {
         const other = await this.profileWithRoom(job);
         if (this.store.job(job.id).updatedAt !== job.updatedAt) continue;
         if (!other) {
           const until = this.soonestRoom(job) ?? hold.until;
-          const words = limitWords({ until, kind: hold.kind }, job.timeZone);
-          const told = this.store.events(job.id).some((event) => event.type === "limit_wait" && event.detail === words);
-          if (job.blocker !== words) this.store.update(job.id, { state: "queued", blocker: words, resumeAt: until }, told ? "waiting" : "limit_wait", words);
+          const words = limitWords({ until, kind: hold.kind }, job.timeZone, this.wakes);
+          const told = this.store.events(job.id).some((event) => event.type === "limit_wait");
+          if (job.blocker !== words) this.store.update(job.id, { state: "queued", blocker: words, resumeAt: until, resumeTries: undefined }, told ? "waiting" : "limit_wait", words);
           continue;
         }
         job = this.store.update(job.id, { profileId: other.id, askedProfileId: job.askedProfileId ?? job.profileId }, "account_moved", `Claude's ${limitName(hold.kind)} limit is used up on ${this.accountLabel(job)}, so this moved to ${other.label}`);
@@ -514,12 +560,11 @@ export class Supervisor {
             : "Cloud tasks here run on Codex Cloud, which needs your ChatGPT account. Sign in to ChatGPT in Settings, then try again.");
         }
         if (job.taskId) {
-          if (this.store.job(job.id).cancelRequested) {
-            await this.adapter(job).cancel?.(job.taskId);
-            this.store.update(job.id, { state: "cancelled" }, "cancelled", "Stopped; its computer was deleted"); continue;
-          }
-          if (!await this.adapter(job).resume?.(job.taskId, this.context(job))) throw new Error("This task was waiting out a usage limit and its cloud computer is gone, so it cannot carry on. Delegate it again.");
-          this.store.update(job.id, { state: "running" }, "resumed", "Carrying on in the same computer"); continue;
+          if (this.store.job(job.id).cancelRequested) { await this.abandon(job); continue; }
+          const carried = await this.adapter(job).resume?.(job.taskId, this.context(job));
+          if (this.store.job(job.id).cancelRequested) { await this.abandon(job); continue; }
+          if (!carried) { this.store.update(job.id, { state: "needs_attention", blocker: "This task was waiting out a usage limit and its cloud computer is gone, so it cannot carry on. Delegate it again." }, "preparation_blocked"); continue; }
+          this.store.update(job.id, { state: "running", resumeTries: undefined, activityArtifact: undefined, trace: undefined }, "resumed", "Carrying on in the same computer"); continue;
         }
         const repository = this.store.repository(job.repository);
         const environment = repository.environments[job.backend] ?? (job.backend === "codex-cloud" ? repository.environmentId : job.backend === "laterdog-cloud" ? "auto" : "");
@@ -536,10 +581,13 @@ export class Supervisor {
             : "Do not push, merge, deploy, or access unrelated credentials. later.dog collects your diff.";
         const prompt = `[later.dog job ${job.id}]\n${job.brief}\n\nStanding instructions:\n${job.standingInstructions}\n\nWrite only these relative path prefixes: ${job.writeScopes.join(", ")}. Verify the real behavior. ${delivery} Report exact checks and limitations.`;
         const submitted = await this.adapter(job).submit(environment, prepared.sourceRef, prompt, this.context({ ...job, ...prepared }));
-        this.store.update(job.id, { ...submitted, state: "running", startedAt: new Date().toISOString() }, "submitted", submitted.taskId);
+        const started = this.store.update(job.id, { ...submitted, state: "running", startedAt: new Date().toISOString() }, "submitted", submitted.taskId);
+        if (started.cancelRequested && this.adapter(started).cancel) await this.abandon(started).catch((error: unknown) => this.retryResume(started, error));
       } catch (error) {
-        if (job.taskId && error instanceof ComputersApiError && (error.httpStatus === 0 || error.httpStatus >= 500)) {
-          this.store.update(job.id, { state: "queued", blocker: message(error), resumeAt: new Date().toISOString() }, "poll_failed", message(error)); continue;
+        if (job.taskId) {
+          const failure = this.store.job(job.id).cancelRequested ? await this.abandon(job).then(() => undefined, (cause: unknown) => cause) : error;
+          if (failure) this.retryResume(job, failure);
+          continue;
         }
         const uncertain = error instanceof SubmissionUnknown || this.store.job(job.id).state === "submitting";
         this.store.update(job.id, { state: uncertain ? "submission_unknown" : "needs_attention", blocker: message(error) }, uncertain ? "submission_unknown" : "preparation_blocked");
@@ -594,13 +642,12 @@ export class Supervisor {
   async stopJob(id: string, acknowledgeUnknown = false): Promise<Job> {
     const job = this.store.job(id);
     const adapter = this.adapters.get(job.profileId);
-    if (job.state === "queued" && job.taskId) await adapter?.cancel?.(job.taskId);
-    if (job.state !== "running" || !job.taskId || !adapter?.cancel) return this.cancel(id, acknowledgeUnknown);
-    this.store.update(id, { cancelRequested: true }, "cancel_requested", "Deleting the task's computer");
-    const cap = this.options.traceStopCapMs ?? TRACE_STOP_CAP_MS;
-    await Promise.all([settleWithin(this.keepActivity(job), cap, "Keeping the progress log").catch(() => undefined), this.keepTrace(job, cap)]);
+    if ((job.state !== "running" && job.state !== "queued") || !job.taskId || !adapter?.cancel) return this.cancel(id, acknowledgeUnknown);
+    this.store.update(id, { cancelRequested: true, resumeAt: undefined, resumeTries: undefined }, "cancel_requested", "Deleting the task's computer");
+    await this.keepStopped(job);
     await adapter.cancel(job.taskId);
-    if (this.inFlight.has(id)) return this.store.job(id);
+    const current = this.store.job(id);
+    if (this.inFlight.has(id) || current.state === "cancelled") return current;
     return this.store.update(id, { state: "cancelled", finishedAt: new Date().toISOString() }, "cancelled", "Stopped; its computer was deleted");
   }
   async ensureRepository(request: unknown): Promise<void> {

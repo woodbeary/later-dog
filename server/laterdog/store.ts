@@ -86,7 +86,7 @@ export class WorkspaceStore {
       const job = this.job(id);
       if (job.botId && job.conversationId) this.db.prepare("INSERT INTO outbox(id,job_id,document) VALUES(?,?,?)").run(Number(event.lastInsertRowid),id,
         JSON.stringify({ botId: job.botId, threadId: job.conversationId, sendId: `laterdog_${id.replaceAll("-","")}_${event.lastInsertRowid}`,
-          text: `later.dog job ${id}: ${type}. ${detail}\nState: ${job.state}. ${job.prUrl ?? job.taskUrl ?? ""}\n${type === "limit_wait" ? "Nothing to do: it continues by itself, so do not delegate it again." : `${job.blocker ?? ""}\nInspect this job through laterdog tools, then decide the next useful action under the standing repository authority. Cloud completion alone is not verification.`}` }));
+          text: `later.dog job ${id}: ${type}. ${detail}\nState: ${job.state}. ${job.prUrl ?? job.taskUrl ?? ""}\n${type === "limit_wait" ? "Nothing to do: later.dog keeps this job and its work, so do not delegate it again." : `${job.blocker ?? ""}\nInspect this job through laterdog tools, then decide the next useful action under the standing repository authority. Cloud completion alone is not verification.`}` }));
     }
   }
   events(id: string): JobEvent[] {

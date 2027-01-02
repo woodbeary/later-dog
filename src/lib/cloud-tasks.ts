@@ -270,6 +270,7 @@ function waitingNote(blocker: string | undefined): string | undefined {
   if (!blocker) return undefined;
   if (blocker.startsWith("Waiting for dependency") || blocker.startsWith("Waiting for conflicting writer")) return t("cloudTask.note.otherTask");
   if (blocker.startsWith("All configured execution slots")) return t("cloudTask.note.allBusy");
+  if (blocker.startsWith("Could not start its computer again")) return t("cloudTask.note.retrying");
   return undefined;
 }
 

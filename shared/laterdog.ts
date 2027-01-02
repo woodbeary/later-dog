@@ -105,6 +105,9 @@ export interface Job extends CreateJob {
   askedProfileId?: string;
   resumeAt?: string;
   timeZone?: string;
+  parks?: number;
+  blindWaits?: number;
+  resumeTries?: number;
 }
 export interface JobEvent { sequence: number; jobId: string; at: string; type: string; detail: string }
 export interface Profile {

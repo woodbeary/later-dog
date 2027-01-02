@@ -339,14 +339,15 @@ export class LaterdogCloudAdapter implements ExecutionAdapter {
     const script = taskScript({ repository: context.repository, sourceRef: context.sourceRef, baseSha: context.baseSha, maxRunMinutes: this.maxRunMinutes, model: context.model, effort: context.effort, resume: true });
     const { computers, settings } = this.client();
     const computer = await computers.get(id);
-    if (!computer || computer.state === "error") return false;
-    if (computer.state === "sleeping") await computers.wake(id);
+    if (!computer) return false;
+    if (computer.state === "error") await computers.wake(id);
     if (computer.state !== "running") await this.waitRunning(computers, id);
     const status = await computers.exec(id, STATUS_COMMAND, 30_000);
     if (status.exitCode !== 0) throw new Error(`Reading job status on computer ${id} exited ${status.exitCode ?? "without a code"}`);
     if (!status.stdout.trimStart().startsWith("running")) {
       await computers.put(id, "task/run.sh", script);
-      const launched = await computers.exec(id, `rm -rf "$HOME/task/exit" "$HOME/task/pid" "$HOME/task/launched"\n${launchCommand(true)}`, 60_000, { CLAUDE_CODE_OAUTH_TOKEN: settings.claudeToken });
+      const mark = `"$HOME/task/resumed-${context.round ?? 1}"`;
+      const launched = await computers.exec(id, `[ -d ${mark} ] && [ -f "$HOME/task/exit" ] && exit 0\nrm -rf "$HOME/task/exit" "$HOME/task/pid" "$HOME/task/launched"\nmkdir -p ${mark}\n${launchCommand(true)}`, 60_000, { CLAUDE_CODE_OAUTH_TOKEN: settings.claudeToken });
       if (launched.exitCode !== 0) throw new Error(`Starting the task again on computer ${id} exited ${launched.exitCode ?? "without a code"}`);
     }
     this.limits.delete(id);
@@ -361,6 +362,7 @@ export class LaterdogCloudAdapter implements ExecutionAdapter {
       if (!computer) throw new Error(`Computer ${id} disappeared while starting`);
       if (computer.state === "running") return;
       if (computer.state === "error") throw new Error(`Computer ${id} failed to start${computer.error ? `: ${computer.error.slice(0, 300)}` : ""}`);
+      if (computer.state === "sleeping") await computers.wake(id);
       if (Date.now() >= deadline) throw new Error(`Computer ${id} was not running after ${Math.round(this.bootTimeoutMs / 1000)} s (state ${computer.state})`);
       await this.sleep(this.pollMs);
     }

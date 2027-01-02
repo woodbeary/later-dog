@@ -12,7 +12,7 @@ export interface CodexCloudAdapterOptions {
   loginPromptMs?: number;
 }
 export interface LoginStart { started: boolean; instructions: string; startedAt: string }
-export interface JobContext { jobId: string; repository: string; sourceRef?: string; baseSha?: string; createdAt: string; model?: string; effort?: import("../../shared/laterdog.ts").JobEffort; account?: string; computerSize?: import("../../shared/laterdog.ts").JobComputerSize }
+export interface JobContext { jobId: string; repository: string; sourceRef?: string; baseSha?: string; createdAt: string; model?: string; effort?: import("../../shared/laterdog.ts").JobEffort; account?: string; computerSize?: import("../../shared/laterdog.ts").JobComputerSize; round?: number }
 export interface ExecutionAdapter {
   capabilities: BackendCapabilities;
   submit(environmentId: string, sourceRef: string, prompt: string, context?: JobContext): Promise<{ taskId: string; taskUrl: string }>;

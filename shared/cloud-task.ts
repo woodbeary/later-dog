@@ -178,7 +178,7 @@ export function cloudTaskSummary(job: Job, accountLabel?: string, now = Date.now
     ...(job.prUrl ? { prUrl: job.prUrl } : {}),
     ...(job.prNumber ? { prNumber: job.prNumber } : {}),
     ...(job.blocker ? { blocker: job.blocker } : {}),
-    ...(job.state === "queued" && job.resumeAt ? { resumeAt: job.resumeAt } : {}),
+    ...(job.state === "queued" && job.resumeAt && !job.resumeTries ? { resumeAt: job.resumeAt } : {}),
     ...(job.changes ? { changes: job.changes } : {}),
     ...(job.stage ? { stage: job.stage } : {}),
     ...(job.lastStep ? { lastStep: job.lastStep } : {}),
