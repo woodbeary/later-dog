@@ -8,7 +8,7 @@ const fields = (value: unknown): Fields => value && typeof value === "object" &&
 const text = (value: unknown): string | undefined => typeof value === "string" && value.trim() ? value.trim().slice(0, 500) : undefined;
 const count = (value: unknown): number | undefined => typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
 const state = (value: unknown): HelperState => { const native = claudeTaskState(value); return native === "waiting" || native === undefined ? "running" : native === "paused" ? "stopped" : native; };
-interface ClaudeHelper extends Helper { nativeId?: string; generation?: string; paused?: boolean; command?: boolean; }
+interface ClaudeHelper extends Helper { nativeId?: string; generation?: string; paused?: boolean; }
 const RECENT_ACTIVITY_LIMIT = 8;
 export const HELPER_STEP_LIMIT = 40;
 const STEP_FIELDS = ["description", "command", "file_path", "path", "pattern", "url", "query"] as const;

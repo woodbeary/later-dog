@@ -27,6 +27,11 @@ export class HelperBoard {
     for (const [id, entry] of this.threads) if (entry.settledAt !== undefined && this.now() - entry.settledAt >= 10_000) this.threads.delete(id);
     return { helpers: Object.fromEntries([...this.threads].filter(([id]) => visible(id)).map(([id, entry]) => [id, entry.helpers])) };
   }
+  commands(threadId: string): { id: string; label: string; startedAt: number }[] {
+    return (this.threads.get(threadId)?.helpers ?? [])
+      .filter(helper => helper.state === "running" && helper.command && helper.background && !helper.ambient)
+      .map(helper => ({ id: helper.id.split(":run:")[0]!, label: helper.label, startedAt: helper.startedAt }));
+  }
   running(threadId: string): boolean { return this.runningCount(threadId) > 0; }
   oldestRunningSince(threadId: string): number | undefined {
     const started = (this.threads.get(threadId)?.helpers ?? []).filter(helper => helper.state === "running" && !helper.ambient).map(helper => helper.startedAt);

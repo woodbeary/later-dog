@@ -26,6 +26,7 @@ export interface Helper {
   state: HelperState;
   background: boolean;
   ambient?: boolean;
+  command?: boolean;
   startedAt: number;
   endedAt?: number;
   activity?: string;

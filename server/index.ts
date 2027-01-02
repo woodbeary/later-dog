@@ -136,7 +136,8 @@ import { createPhoneCrashRoutes } from "./routes/phone-crashes.ts";
 import { createDiagnosticsRoutes } from "./routes/diagnostics.ts";
 import { createHealthReader, createHealthReaderKeyRoutes } from "./laterdog/health-reader.ts";
 import { bindDiagnostics, noteDiagnostic } from "./laterdog/diagnostics-journal.ts";
-import { noteLeftRunning } from "./laterdog/left-running.ts";
+import { noteLeftRunning, onLeftRunning } from "./laterdog/left-running.ts";
+import { createStillRunning, holdsOpenCard, CARD_HOLD_TAIL, STILL_RUNNING_SWEEP_MS } from "./laterdog/still-running.ts";
 import { noticeRow } from "./laterdog/engine-left-running.ts";
 import { HELPER_LIMIT_BACKSTOP_MS, helperLimitMs } from "./laterdog/helper-limit.ts";
 import { noteNudge } from "./laterdog/nudge-diagnostics.ts";
@@ -2086,7 +2087,8 @@ async function useMac(requested: SharedComputerOperation, capability: InternalCa
   const by = store.bot(capability.botId)?.name;
   const peek = (operation: SharedComputerOperation) => macWaits.peek(operation, (probe) => sharedComputers.request(probe, principal, lendingEnabled, by));
   const sendThrough = (handOver: MacHandOver) => (queued: SharedComputerOperation) => macQueue.run({ chat: capability.threadId, dog: by ?? "A dog" }, queued, async (operation) => {
-    const result = await handOver(() => sharedComputers.request(operation, principal, active, by));
+    const result = await handOver(() => sharedComputers.request(operation, principal, active, by)).catch((error: unknown) => { throw stillRunning.macFull(capability.botId, error); });
+    stillRunning.mac({ botId: capability.botId, threadId: capability.threadId }, operation, result, peek);
     if (operation.action === "computer_call") {
       try {
         const lent = sharedComputers.pick(principal, operation.computer_id);
@@ -7066,6 +7068,29 @@ const carryOnHost: PromiseNudgeHost = {
   start: startContinuation,
 };
 const promiseNudges = createPromiseNudges(carryOnHost);
+const stillRunning = createStillRunning({
+  dog: carryOnHost.ownerAutoDog,
+  request: carryOnHost.request,
+  free: (botId, threadId) => carryOnHost.free(botId, threadId) && !store.hasPendingRequest(threadId),
+  busy: (botId, threadId) => threadBusy(botId, threadId),
+  waitsOnPerson: (botId, threadId) => delegatedNeedsYou(threadId) || waitingOnPerson(threadId) || signInAsks.get(threadId) !== undefined ||
+    store.taskByThread(botId, threadId)?.activity === "waiting-on-you" || deviceApprovals.waitingIn(threadId).length > 0 ||
+    store.messagesTail(threadId, CARD_HOLD_TAIL).messages.some(holdsOpenCard),
+  steer: (botId, threadId, prompt) => steerNoteIntoTurn(botId, threadId, prompt, () => {}),
+  start: startContinuation,
+  runs: (threadId) => computerJobs.leftRunning(threadId),
+  commands: (threadId) => helperBoard.commands(threadId),
+  computer: async (botId, script) => {
+    const computer = await boat.jobComputer(botId);
+    if (computer.state !== "running") return computer.state === "unsure" ? null : "";
+    return (await computer.box.exec(script, 20_000)).stdout;
+  },
+});
+onLeftRunning((found, who) => stillRunning.computerLeft(found, who));
+bus.subscribe((event: RuntimeEvent) => {
+  if (event.type === "turn.started" && !shouldIgnoreProviderEvent(event)) stillRunning.watch(event.threadId);
+});
+setInterval(() => void stillRunning.sweep(), STILL_RUNNING_SWEEP_MS).unref();
 const stuckChecks = createStuckChecks({
   ...carryOnHost,
   enabled: () => stuckCheckEnabled(cfg),
@@ -9447,6 +9472,7 @@ bus.subscribe(guardTurnEnd((event: RuntimeEvent) => {
             void stuckChecks.settled(event.threadId, completedTurnId);
           }
           settleTrackedRequest(event.threadId);
+          if (event.ok && completedTurnId && !quiet && !routineRun && !carryingOn && !nextAccount && !safeMode.active) void stillRunning.ended(event.threadId);
         };
         const tokens = event.usage ?? lastReported;
         const contextModel = store.taskByThread(bot.id, event.threadId)?.modelSelection?.model ?? bot.modelSelection.model;
