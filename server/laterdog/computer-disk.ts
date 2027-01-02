@@ -175,6 +175,8 @@ if percent >= tidy:
         if os.path.exists(os.path.join(path, ".laterdog-keep")) or committed(project, name):
             continue
         total, held = weigh(path)
+        if held * 2 > total and freed + waiting >= excess:
+            continue
         if not os.path.isdir(path) or time.time() - os.path.getmtime(path) < idle or any(within(folder, top(project)) for folder in busy()):
             continue
         freed += total
