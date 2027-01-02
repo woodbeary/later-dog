@@ -7071,8 +7071,10 @@ const promiseNudges = createPromiseNudges(carryOnHost);
 const stillRunning = createStillRunning({
   dog: carryOnHost.ownerAutoDog,
   request: carryOnHost.request,
-  free: (botId, threadId) => carryOnHost.free(botId, threadId) && !store.hasPendingRequest(threadId) && !delegatedNeedsYou(threadId) && !waitingOnPerson(threadId),
+  free: (botId, threadId) => carryOnHost.free(botId, threadId) && !store.hasPendingRequest(threadId),
   busy: (botId, threadId) => threadBusy(botId, threadId),
+  waitsOnPerson: (botId, threadId) => delegatedNeedsYou(threadId) || waitingOnPerson(threadId) || personRequests.get(threadId) !== undefined ||
+    signInAsks.get(threadId) !== undefined || store.taskByThread(botId, threadId)?.activity === "waiting-on-you",
   steer: (botId, threadId, prompt) => steerNoteIntoTurn(botId, threadId, prompt, () => {}),
   start: startContinuation,
   runs: (threadId) => computerJobs.leftRunning(threadId),

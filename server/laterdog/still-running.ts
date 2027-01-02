@@ -33,6 +33,7 @@ export interface StillRunningHost {
   request(threadId: string): string | undefined;
   free(botId: string, threadId: string): boolean;
   busy(botId: string, threadId: string): boolean;
+  waitsOnPerson(botId: string, threadId: string): boolean;
   steer(botId: string, threadId: string, prompt: string): Promise<unknown> | null;
   start(botId: string, threadId: string, prompt: string, requestMessageId: string): Promise<unknown>;
   runs(threadId: string): readonly { id: string; words: string; startedAt: number }[];
@@ -116,7 +117,7 @@ export function createStillRunning(host: StillRunningHost) {
 
   const ask = async (threadId: string, stage: Stage): Promise<boolean> => {
     const botId = host.dog(threadId);
-    if (!botId || asking.has(threadId) || !host.request(threadId)) return false;
+    if (!botId || asking.has(threadId) || !host.request(threadId) || host.waitsOnPerson(botId, threadId)) return false;
     const due = items(threadId).filter((item) => !asked.has(`${stage}:${item.key}`)
       && (stage === "ended" ? item.atTurnEnd : now() - item.startedAt >= LONG_RUNNING_MS));
     if (!due.length || !(host.free(botId, threadId) || (stage === "long" && host.busy(botId, threadId)))) return false;
@@ -125,7 +126,7 @@ export function createStillRunning(host: StillRunningHost) {
       const left = await running(botId, due);
       if (!left.length) return false;
       const request = host.request(threadId);
-      if (!request) return false;
+      if (!request || host.waitsOnPerson(botId, threadId)) return false;
       const prompt = stillRunningNote(left, now());
       const free = host.free(botId, threadId);
       const steering = !free && stage === "long" && host.busy(botId, threadId) ? host.steer(botId, threadId, prompt) : null;

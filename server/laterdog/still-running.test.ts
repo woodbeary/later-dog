@@ -14,7 +14,7 @@ const report = (body: Record<string, unknown>) => ({ content: [{ type: "text", t
 const started = (command: string) => ({ action: "run_command" as const, command });
 
 function harness(over: Partial<StillRunningHost> = {}) {
-  const state = { now: 1_000_000, free: true, busy: false, macRunning: true as boolean, computer: "" as string | null };
+  const state = { now: 1_000_000, free: true, busy: false, waiting: false, macRunning: true as boolean, computer: "" as string | null };
   const asked: { threadId: string; prompt: string; how: "start" | "steer" }[] = [];
   const probes: string[] = [];
   const tracker = createStillRunning({
@@ -22,6 +22,7 @@ function harness(over: Partial<StillRunningHost> = {}) {
     request: () => "message",
     free: () => state.free,
     busy: () => state.busy,
+    waitsOnPerson: () => state.waiting,
     steer: (_bot, threadId, prompt) => { asked.push({ threadId, prompt, how: "steer" }); return Promise.resolve(); },
     start: async (_bot, threadId, prompt) => { asked.push({ threadId, prompt, how: "start" }); },
     runs: () => [],
@@ -75,6 +76,36 @@ describe("asking a dog about what it left running", () => {
     await tracker.ended("chat");
     expect(asked).toEqual([]);
     expect(probes).toEqual([]);
+  });
+
+  it("does not ask while the dog waits on the person, and asks once the person has answered", async () => {
+    const { tracker, state, asked, probes, leaveOnMac } = harness();
+    leaveOnMac();
+    state.waiting = true;
+    await tracker.ended("chat");
+    state.now += LONG_RUNNING_MS;
+    await tracker.sweep();
+    expect(asked).toEqual([]);
+    expect(probes).toEqual([]);
+    state.waiting = false;
+    await tracker.sweep();
+    expect(asked).toHaveLength(1);
+  });
+
+  it("does not steer into a running turn that waits on the person", async () => {
+    const { tracker, state, asked, leaveOnMac } = harness();
+    leaveOnMac();
+    Object.assign(state, { free: false, busy: true, waiting: true });
+    state.now += LONG_RUNNING_MS;
+    await tracker.sweep();
+    expect(asked).toEqual([]);
+  });
+
+  it("does not ask when a card opens while it is still looking", async () => {
+    const { tracker, state, asked, probe } = harness();
+    tracker.mac(mine, started("pnpm dev"), report({ command_id: MAC_ID, running: true }), async () => { state.waiting = true; return probe(); });
+    await tracker.ended("chat");
+    expect(asked).toEqual([]);
   });
 
   it("asks again only once, after an hour, about something the dog chose to keep", async () => {

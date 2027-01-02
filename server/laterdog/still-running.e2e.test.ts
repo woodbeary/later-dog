@@ -1,6 +1,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -12,11 +13,22 @@ import { readJsonLines } from "../testing/json-lines.ts";
 
 const ASKED = "things you started are still running";
 
-it.skipIf(process.platform === "win32")("asks a dog once, as its turn ends, about a command it left running on a lent Mac", async () => {
+it.skipIf(process.platform === "win32").each([
+  { when: "as its turn ends", card: false },
+  { when: "not while a take-over card waits on the person", card: true },
+])("asks a dog once, $when, about a command it left running on a lent Mac", async ({ card }) => {
   const scratch = mkdtempSync(join(tmpdir(), "laterdog-still-running-"));
   const promptsPath = join(scratch, "prompts.jsonl");
   const gate = join(scratch, "finish");
-  const fixture = await launchVerificationServer({ FAKE_CLAUDE_MODE: "slow", FAKE_CLAUDE_SLOW_FINISH_GATE: gate, FAKE_CLAUDE_PROMPTS: promptsPath });
+  const boat = createServer((req, res) => {
+    res.setHeader("content-type", "application/json");
+    res.end(JSON.stringify(req.method === "GET" && req.url?.split("?")[0] === "/boxes" ? { boxes: [] } : {}));
+  });
+  await new Promise<void>((resolve) => boat.listen(0, "127.0.0.1", resolve));
+  const fixture = await launchVerificationServer(
+    { FAKE_CLAUDE_MODE: "slow", FAKE_CLAUDE_SLOW_FINISH_GATE: gate, FAKE_CLAUDE_PROMPTS: promptsPath },
+    undefined, undefined, undefined, undefined, undefined, [], `http://127.0.0.1:${(boat.address() as { port: number }).port}`,
+  );
   const { url, dataDir } = fixture.info;
   let connector: ReturnType<typeof createComputerSharing> | undefined;
   let proxy: ChildProcess | undefined;
@@ -52,6 +64,7 @@ it.skipIf(process.platform === "win32")("asks a dog once, as its turn ends, abou
     const computerId = JSON.parse(readFileSync(grantFile, "utf8")).records[env.id].id;
 
     const { bot } = await api("POST", "/api/bots", { name: "Tidy" });
+    if (card) await api("PATCH", `/api/bots/${bot.id}`, { computer: "cloud" });
     const dump = join(dataDir, "fake-claude-dump.json");
     rmSync(dump, { force: true });
     await api("POST", `/api/bots/${bot.id}/messages`, { text: "Start the dev server on my Mac." }, auth);
@@ -67,21 +80,31 @@ it.skipIf(process.platform === "win32")("asks a dog once, as its turn ends, abou
       proxy!.stdin!.write(`${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`);
     });
     await rpc("initialize", { protocolVersion: "2024-11-05" });
-    const ran = await rpc("tools/call", { name: "shared_computer", arguments: { computer_id: computerId, folder_id: folder.id, action: "run_command", command: "sleep 40", wait_seconds: 0 } });
+    const ran = await rpc("tools/call", { name: "shared_computer", arguments: { computer_id: computerId, folder_id: folder.id, action: "run_command", command: "sleep 60", wait_seconds: 0 } });
     const started = JSON.parse(ran.content[0].text);
     expect(started).toMatchObject({ running: true });
     expect(asks()).toEqual([]);
 
+    const busy = async () => (await api("GET", "/api/bots?messages=0")).bots.find((entry: any) => entry.id === bot.id)?.busy === true;
+    if (card) expect((await rpc("tools/call", { name: "request_takeover", arguments: { step: "Sign in to the shop", reason: "sign-in" } })).isError).not.toBe(true);
     writeFileSync(gate, "");
+    if (card) {
+      await expect.poll(busy, { timeout: 20_000 }).toBe(false);
+      await new Promise((resolve) => setTimeout(resolve, 5_000));
+      expect(asks()).toEqual([]);
+      await api("POST", `/api/bots/${bot.id}/messages`, { text: "Never mind the sign-in." }, auth);
+    }
     await expect.poll(() => asks().length, { timeout: 30_000, interval: 250 }).toBe(1);
     expect(asks()[0]).toContain(started.command_id);
-    await expect.poll(async () => (await api("GET", "/api/bots?messages=0")).bots.find((entry: any) => entry.id === bot.id)?.busy === true, { timeout: 20_000 }).toBe(false);
+    await expect.poll(busy, { timeout: 20_000 }).toBe(false);
     await new Promise((resolve) => setTimeout(resolve, 2_000));
     expect(asks()).toHaveLength(1);
   } finally {
     proxy?.kill();
     connector?.close();
     await fixture.close();
+    boat.closeAllConnections();
+    await new Promise<void>((resolve) => boat.close(() => resolve()));
     rmSync(scratch, { recursive: true, force: true });
   }
 }, 120_000);
