@@ -57,14 +57,23 @@ export function takeLeftRunning(stderr: string, mark: string): { stderr: string;
   const closing = `\n${end(mark)}\n`;
   const at = stderr.lastIndexOf(opening);
   if (at < 0 || !stderr.endsWith(closing) || at + opening.length > stderr.length - closing.length) return { stderr, processes: [] };
+  return { stderr: stderr.slice(0, at), processes: processLines(stderr.slice(at + opening.length, stderr.length - closing.length)) };
+}
+
+export function processLines(text: string): LeftProcess[] {
   const processes: LeftProcess[] = [];
-  for (const line of stderr.slice(at + opening.length, stderr.length - closing.length).split("\n")) {
+  for (const line of text.split("\n")) {
     const tab = line.indexOf("\t");
     const pid = Number(line.slice(0, tab));
     const command = line.slice(tab + 1).trim().replace(ENCODED_VALUE, "printf %s ‹encoded›");
     if (tab > 0 && Number.isSafeInteger(pid) && pid > 1 && command) processes.push({ pid, command });
   }
-  return { stderr: stderr.slice(0, at), processes };
+  return processes;
+}
+
+export function stillRunningScript(pids: readonly number[]): string {
+  const list = pids.filter((pid) => Number.isSafeInteger(pid) && pid > 1).join(" ");
+  return `for p in ${list}; do c=$(tr '\\0\\t\\n\\r' '    ' < /proc/$p/cmdline 2>/dev/null | cut -c1-${COMMAND_CHARS}); [ -n "$c" ] && printf '%s\\t%s\\n' "$p" "$c"; done; true`;
 }
 
 const base = (word: string) => (word.split("/").at(-1) ?? "").replace(/[^A-Za-z0-9._+-]/g, "").slice(0, 40);
@@ -100,8 +109,17 @@ export function runLeftRunningNote(processes: readonly LeftProcess[]): string {
   return `The command finished but left ${processes.length === 1 ? "this" : "these"} running: ${listed(processes)}. ${SLEEPS} To keep one up, run it in the foreground with run_on_computer, not through a command that starts it and returns.`;
 }
 
+type LeftListener = (found: LeftRunning, who: { botId?: string; threadId?: string }) => void;
+const listeners = new Set<LeftListener>();
+
+export function onLeftRunning(listener: LeftListener): () => void {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+}
+
 export function noteLeftRunning(found: LeftRunning, who: { botId?: string; threadId?: string }): void {
   if (!found.processes.length) return;
+  for (const listener of listeners) listener(found, who);
   noteDiagnostic("computer.left-running", {
     ...(who.botId ? { botId: who.botId } : {}),
     ...(who.threadId ? { threadId: who.threadId } : {}),
