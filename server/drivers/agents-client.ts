@@ -39,7 +39,12 @@ export function createHarnessClient(baseUrl: string, tokenSource: string | (() =
   const token = typeof tokenSource === "string" ? () => tokenSource : tokenSource;
   async function api(path: string, init?: RequestInit): Promise<Json> {
     const { ok, status, body } = await apiResponse(path, init);
-    if (!ok) throw new Error(String(body.error ?? `HTTP ${status}`));
+    if (!ok) {
+      const detail = body.error
+        ?? (typeof body.text === "string" && body.text.trim() ? body.text : undefined)
+        ?? (Array.isArray(body.problems) && body.problems.length ? body.problems.map(String).join(" ") : undefined);
+      throw new Error(String(detail ?? `HTTP ${status}`));
+    }
     return body;
   }
 

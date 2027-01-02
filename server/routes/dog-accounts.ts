@@ -94,6 +94,11 @@ export function createDogAccountsRoute(deps: DogAccountsRouteDeps): InternalRout
       else problems.push(`${dog.name} stays where it is: ${done.error}`);
     }
     const lead = [moved.length ? `Put ${moved.join(", ")} on ${accountLabel(account)}, pinned.` : "", ...problems].filter(Boolean).join(" ");
-    return json(res, moved.length ? 200 : 409, { moved, problems, text: view(lead) });
+    return json(res, moved.length ? 200 : 409, {
+      ...(moved.length ? {} : { error: lead || "No dog was moved." }),
+      moved,
+      problems,
+      text: view(lead),
+    });
   };
 }

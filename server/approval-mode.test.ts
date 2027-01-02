@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -151,5 +153,52 @@ describe("approval support bound to a registry", () => {
         expect(supports({ driverKind }, mode)).toBe(supportsApprovalMode(driverKind, mode));
       }
     }
+  });
+});
+
+describe("validateModelProposal wiring in index.ts", () => {
+  const source = readFileSync(new URL("./index.ts", import.meta.url), "utf8").replace(/\r\n/g, "\n");
+  const start = source.indexOf("\nconst validateModelProposal = ");
+  const end = source.indexOf("\n};\n", start);
+  const block = source.slice(start + 1, end + 3);
+  const code = ts.transpileModule(block, { compilerOptions: { target: ts.ScriptTarget.ESNext } }).outputText;
+  const drivers: Record<string, string> = {
+    agy: "antigravityAgent",
+    claude: "claudeAgent",
+    codex: "codex",
+    pi: "piAgent",
+  };
+  const registry = {
+    cliTarget: (instanceId: string) => (drivers[instanceId] ? { driverKind: drivers[instanceId] } : null),
+  };
+  const supports = createApprovalModeSupport(registry);
+  const validate = new Function(
+    "checkedModelSelection",
+    "approvalModeFor",
+    "registry",
+    "supportsApprovalMode",
+    "modelSwitchNeedsAsk",
+    `${code}; return validateModelProposal;`,
+  )(
+    () => ({ ok: true }),
+    approvalModeFor,
+    registry,
+    supports,
+    modelSwitchNeedsAsk,
+  ) as (selection: { instanceId: string; model: string }, current?: { name: string; approvalMode?: string; modelSelection: { instanceId: string; model: string } }) => string | null;
+
+  it("allows cross-provider model proposals on full access when the target provider supports full", () => {
+    const loopie = { name: "loopie", approvalMode: "full", modelSelection: { instanceId: "agy", model: "gemini-4-neon" } };
+    expect(validate({ instanceId: "codex", model: "gpt-6.1-sol" }, loopie)).toBeNull();
+    expect(validate({ instanceId: "claude", model: "claude-opus-5-5" }, loopie)).toBeNull();
+  });
+
+  it("rejects genuinely incompatible cross-provider permission modes", () => {
+    const fullDog = { name: "loopie", approvalMode: "full", modelSelection: { instanceId: "agy", model: "gemini-4-neon" } };
+    expect(validate({ instanceId: "pi", model: "pi-model" }, fullDog)).toContain("incompatible with that provider");
+    const customDog = { name: "codex-dog", approvalMode: "custom", modelSelection: { instanceId: "codex", model: "gpt-6.1-sol" } };
+    expect(validate({ instanceId: "claude", model: "claude-opus-5-5" }, customDog)).toContain("incompatible with that provider");
+    const editsDog = { name: "claude-dog", approvalMode: "edits", modelSelection: { instanceId: "claude", model: "claude-opus-5-5" } };
+    expect(validate({ instanceId: "codex", model: "gpt-6.1-sol" }, editsDog)).toContain("incompatible with that provider");
   });
 });

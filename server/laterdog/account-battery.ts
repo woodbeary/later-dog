@@ -8,7 +8,7 @@ import { resetInstant } from "./usage-limit.ts";
 import type { ProviderSnapshot } from "../contracts.ts";
 import { checkUnknown } from "./cli-version.ts";
 import { NEARLY_EMPTY_PERCENT, roomTier } from "./account-spread.ts";
-import { choiceReadyAt, decideAccount, idleOn, paysPastPlan, shownRoute, type AccountChoice, type AccountChoiceInput, type Blocked, type Ran } from "./account-choice.ts";
+import { choiceReadyAt, decideAccount, idleOn, paysPastPlan, shownRoute, waitingOnExhaustedAccount, type AccountChoice, type AccountChoiceInput, type Blocked, type ExhaustedWait, type Ran } from "./account-choice.ts";
 import { modelFamily } from "../../shared/model-family.ts";
 import { SETUP_STOP, limitHit, modelLimitName, modelRestKey, restModel, restOwner, sameModel } from "./account-limits.ts";
 import { sameModelId } from "./model-change.ts";
@@ -802,7 +802,7 @@ const LIMIT_NAMES: ReadonlyMap<string, string> = new Map([
   ["session", "5-hour"], ["daily", "daily"], ["weekly", "weekly"], ["monthly", "monthly"],
 ]);
 
-function outOfUsage(name: string, rest: Rest | undefined, now: number, timeZone?: string): string {
+export function outOfUsage(name: string, rest: Rest | undefined, now: number, timeZone?: string): string {
   const limit = (rest && restModel(rest)) ?? (rest?.kind ? LIMIT_NAMES.get(rest.kind) : undefined);
   const known = rest && !rest.estimated && Date.parse(rest.until) > now ? rest.until : undefined;
   if (limit) return `${name} hit its ${limit} limit${known ? `, resets ${resetPhrase(known, now, timeZone)}` : ""}`;
@@ -940,6 +940,22 @@ export class AccountBattery {
 
   decide(selection: ModelSelection, accounts: readonly BatteryAccount[], threadId?: string): AccountChoice {
     return decideAccount(this.choiceInput(selection, accounts, threadId));
+  }
+
+  waitingOnLimit(
+    selection: ModelSelection,
+    accounts: readonly BatteryAccount[],
+    threadId?: string,
+    dog?: BatteryDog,
+    timeZone?: string,
+  ): (ExhaustedWait & { notice: string }) | undefined {
+    this.dropDisprovedRests();
+    const input = this.choiceInput(selection, accounts, threadId, dog);
+    const choice = decideAccount(input);
+    const wait = waitingOnExhaustedAccount(choice, accounts, input.resting, input.now);
+    if (!wait) return undefined;
+    const label = wait.account.displayName || wait.account.instanceId;
+    return { ...wait, notice: `${outOfUsage(label, wait.rest, input.now, timeZone)}.` };
   }
 
   private choiceInput(selection: ModelSelection, accounts: readonly BatteryAccount[], threadId: string | undefined, dog?: BatteryDog): AccountChoiceInput {

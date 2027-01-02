@@ -232,3 +232,23 @@ export function shownRoute(choice: AccountChoice, chosen: ModelSelection, ran: R
   const next = choice.kind !== "waiting" && choice.run.instanceId === chosen.instanceId;
   return { from: chosen.instanceId, on: ran.on, model: ran.model, ...(next ? { next: true as const } : {}) };
 }
+
+export interface ExhaustedWait {
+  account: BatteryAccount;
+  until: string;
+  rest: Rest;
+}
+
+export function waitingOnExhaustedAccount(
+  choice: AccountChoice,
+  accounts: readonly BatteryAccount[],
+  resting: Readonly<Record<string, Rest>>,
+  now: number,
+): ExhaustedWait | undefined {
+  if (choice.kind !== "waiting" || choice.blocked !== "limit" || !choice.until || !(Date.parse(choice.until) > now)) return undefined;
+  const account = accounts.find((candidate) => candidate.instanceId === choice.chosen);
+  if (!account) return undefined;
+  const rest = activeRest(account, choice.run.model, accounts, resting, now);
+  if (!rest || rest.kind === "setup" || !(Date.parse(rest.until) > now)) return undefined;
+  return { account, until: rest.until, rest };
+}

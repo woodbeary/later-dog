@@ -1,4 +1,7 @@
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
 import { describe, expect, it, vi } from "vitest";
+import { createHarnessClient } from "./agents-client.ts";
 import { MEMORY_MAX_LINES, readMemoryFile, readMemoryTopic, updateMemory, writeMemoryFile } from "../workspace.ts";
 import { callTool, macCommand, TOOL_USE_ID_META, withToolUseId, type ToolCallContext } from "./agents-call.ts";
 
@@ -475,5 +478,55 @@ describe("stop_all", () => {
       { path: "/api/internal/stop-all", body: { only: [] } },
       { path: "/api/internal/stop-all", body: {} },
     ]);
+  });
+});
+
+describe("dog_accounts", () => {
+  it("surfaces the structured server reason on 409 and other 4xx responses instead of bare HTTP 409", async () => {
+    const conflictText = "Loopie stays where it is: incompatible permissions.\n\nAccounts:\n- codex";
+    const conflict = await callTool("dog_accounts", { dogs: ["Loopie"], account: "codex" }, context({
+      client: {
+        api: async () => { throw new Error("should use apiResponse"); },
+        apiResponse: async () => ({ ok: false, status: 409, body: { moved: [], problems: ["Loopie stays where it is: incompatible permissions."], text: conflictText } }),
+      },
+    }));
+    expect(conflict).toEqual({ text: conflictText, isError: true });
+
+    const errorOnly = await callTool("dog_accounts", { dogs: ["Loopie"], account: "missing" }, context({
+      client: {
+        api: async () => { throw new Error("should use apiResponse"); },
+        apiResponse: async () => ({ ok: false, status: 404, body: { error: 'No account called "missing".' } }),
+      },
+    }));
+    expect(errorOnly).toEqual({ text: 'No account called "missing".', isError: true });
+
+    const problemsOnly = await callTool("dog_accounts", { dogs: ["Loopie"], account: "codex" }, context({
+      client: {
+        api: async () => { throw new Error("should use apiResponse"); },
+        apiResponse: async () => ({ ok: false, status: 409, body: { moved: [], problems: ["Loopie stays where it is: busy"] } }),
+      },
+    }));
+    expect(problemsOnly).toEqual({ text: "Loopie stays where it is: busy", isError: true });
+  });
+
+  it("falls back to structured text and problems in createHarnessClient.api on 409 without error field", async () => {
+    const servers: Server[] = [];
+    const serveBody = async (status: number, body: unknown) => {
+      const server = createServer((_req, res) => {
+        res.writeHead(status, { "content-type": "application/json" });
+        res.end(JSON.stringify(body));
+      });
+      servers.push(server);
+      await new Promise<void>((ready) => server.listen(0, "127.0.0.1", ready));
+      return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    };
+    try {
+      const withText = createHarnessClient(await serveBody(409, { moved: [], text: "Loopie stays where it is: blocked" }), "tok");
+      await expect(withText.api("/api/internal/dog-accounts", { method: "POST" })).rejects.toThrow("Loopie stays where it is: blocked");
+      const withProblems = createHarnessClient(await serveBody(409, { moved: [], problems: ["Loopie stays where it is: busy"] }), "tok");
+      await expect(withProblems.api("/api/internal/dog-accounts", { method: "POST" })).rejects.toThrow("Loopie stays where it is: busy");
+    } finally {
+      await Promise.all(servers.map((server) => new Promise((done) => { server.closeAllConnections(); server.close(done); })));
+    }
   });
 });
