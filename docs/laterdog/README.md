@@ -2,9 +2,9 @@
 
 later.dog is a free, open-source app for the Mac and the iPhone where AI agents, which we call dogs, do real work for
 you. Each dog is a contact in your sidebar with its own conversation, memory and computer. Sign in with your email and
-your dogs live in your Cloud home, one workspace that the Mac and the iPhone both open. Dogs start on the included free
-AI (Grok, with DeepSeek V4.1 Flash as backup), and you can bring the Claude, ChatGPT, Grok or Cursor plan you already
-have whenever you like. There are no API keys to paste.
+your dogs live in your Cloud home, one workspace that the Mac and the iPhone both open. For AI, sign in with the
+Claude, ChatGPT, Grok or Cursor plan you already have, or add your own API key. later.dog includes AI only with the
+$10-a-month plan, which is sold for a Mac used without an account; a Cloud home can't buy it yet.
 
 ## Install
 
@@ -23,11 +23,11 @@ On the iPhone, install the TestFlight beta linked from [later.dog](https://later
 ## First run
 
 later.dog asks for your email and sends you a code. Type it in and your Cloud home opens with your dogs: there is no
-setup checklist and nothing to pair. Your Mac and your iPhone show the same dogs and chats, and the Mac becomes a second
+setup checklist and nothing to pair. The first screen asks you to sign in to your AI or add your own API key. Your Mac and your iPhone show the same dogs and chats, and the Mac becomes a second
 computer your dogs can use while it is signed in.
 
-You can also choose **Use this Mac without an account**. Your dogs then live on this Mac only. After a quick check in
-your browser they chat on the free AI with a daily allowance, and the free trial includes one cloud computer for 30
+You can also choose **Use this Mac without an account**. Your dogs then live on this Mac only and use your own AI
+sign-in or API key. After a quick check in your browser, the free trial includes one cloud computer for 30
 minutes, to use within 7 days.
 
 ## Make a dog

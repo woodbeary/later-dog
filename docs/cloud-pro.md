@@ -9,21 +9,21 @@ stays free.
 `cloud.later.dog` knows three tiers (`Tier` in
 `deploy/laterdog/computers/src/gateway.ts`):
 
-- **trial**: no account. The included AI with a small daily allowance and one
+- **trial**: no account. No AI from later.dog beyond small checks, and one
   short cloud-computer trial.
-- **home**: a signed-in account's Cloud home. The full allowance: every dog
+- **home**: a signed-in account's Cloud home. The full computer allowance: every dog
   gets its own computer (`PLAN_HOURS` of computer time, granted for 90 days at
-  a time) and the included AI at the full daily limits.
+  a time). No AI beyond small checks: dogs use the person's own.
 - **plan**: the $10-a-month later.dog Cloud plan through Square
-  (`PLAN_PRICE_CENTS`). The same allowance as a home, for a key that has none:
+  (`PLAN_PRICE_CENTS`). A computer allowance that resets each billing month, plus included AI and voice:
   the app offers it when a trial runs low or ends. Whether the website shows
   the price is an open launch decision.
 
-Speech runs on Aura-2 for every tier. ElevenLabs voice is only for the plan:
+Only plan and owner keys get speech from later.dog. ElevenLabs voice is for them:
 when `ELEVENLABS_MODE` is `byok` or `secret` and `ELEVENLABS_CHARS_PER_DAY` is
 above 0, each plan key gets `ELEVENLABS_PLAN_CHARS_PER_DAY` (1,000 by default)
 ElevenLabs characters a day, then Aura-2. Trial and home keys never reach
-ElevenLabs. The defaults (`off`, `0`) keep every tier on Aura-2. See
+ElevenLabs. The defaults (`off`, `0`) keep plan and owner keys on Aura-2. See
 `deploy/laterdog/computers/README.md` for the budget.
 
 ## Today, on Cloudflare
@@ -39,18 +39,18 @@ The home runs on Cloudflare, not Fly. The pieces:
   sleeps 30 minutes after its person's last request. Its state is saved to
   R2 and restored when it wakes.
 - **cloud.later.dog** (`deploy/laterdog/computers/`): each dog's own cloud
-  computer, the included AI (Kimi K2.6 on Workers AI, with Grok as backup,
-  through AI Gateway), voice (Aura-2, or ElevenLabs when it is switched on)
-  and the plan. The home holds an included key for these, so every dog on
-  a home gets its own computer and the free AI works with no sign-in. The
-  person can also sign in to Claude, ChatGPT, Grok or Cursor on the home.
+  computer, the plan's included AI (DeepSeek V4.1 Flash and Grok, through AI
+  Gateway) and voice (Aura-2, or ElevenLabs when it is switched on), and the
+  plan itself. The home holds an included key for these, so every dog on
+  a home gets its own computer. For AI, a free account's home needs the
+  person's own sign-in to Claude, ChatGPT, Grok or Cursor, or their API key.
 
 The rest of this page is contract version 1, written when the home was a Fly
 machine. The boot variables, the loopback rule, pairing, lending the Mac and
 the security rules still describe the server in the `cloud-home` image. Read
 these parts as history: the Fly app, volume and `fly.dev` origin (the home is
 a Container with R2 state at `<id>-home.later.dog`), "includes no AI usage"
-(the home now has the included AI above), the Personal, Pro and Max plans
+(the plan now has the included AI above), the Personal, Pro and Max plans
 (there is one plan), and the published image (the image is built by
 `.github/workflows/cloud-home-image.yml`, run by hand, and pushed to
 Cloudflare's registry).
@@ -78,7 +78,7 @@ Contract version: `1` (`cloudContractVersion` on the wire).
 4. The first thing the Cloud shows is its engine sign-in
    (`src/components/CloudEngineSignIn.tsx`). It is the same list the desktop
    shows when no AI can run (`src/components/NoEngines.tsx`), from one place
-   (`src/components/AiChoices.tsx`): the free AI, then Claude, ChatGPT, Grok
+   (`src/components/AiChoices.tsx`): the included AI on a paid plan, then Claude, ChatGPT, Grok
    and Cursor. Each **Sign in** opens the same sign-in sheet as Settings →
    AI accounts → Add account; an engine this Cloud computer cannot run says
    **Not available here**. API keys stay in Settings.

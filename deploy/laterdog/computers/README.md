@@ -747,10 +747,10 @@ allowance per key and one for all keys together, reset at midnight UTC and kept 
   cannot overshoot the allowance.
 - Bodies over 1 MB get 413 `too_large`. Prompts over 100,000 tokens get 413 `prompt_too_large`, measured as the
   request's JSON size divided by 4 (inline images still 2,000 each): the same bytes-per-token the desktop uses before it
-  compacts a chat at 80% of the free models' 100,000-token window, so a chat compacts well before it reaches the cap. The
+  compacts a chat at 80% of the included models' 100,000-token window, so a chat compacts well before it reaches the cap. The
   reservation keeps the stricter divide-by-3. Output is capped at 32,000 tokens on the Workers AI models, enough to
   write a large file in one step, and at 8,000 tokens on Grok and Claude.
-- Each free model thinks as much as the person chose. `reasoning_effort` on the request is passed on when that model
+- Each included model thinks as much as the person chose. `reasoning_effort` on the request is passed on when that model
   takes the level (`shared/free-models.ts`, checked against Cloudflare's catalog): DeepSeek V4.1 Flash takes `none`,
   `low`, `high` and `max`, GPT-OSS 120B `low`, `medium` and `high`, and Qwen 3.8 27B
   `none`, `low`, `medium` and `xhigh`. Without one, DeepSeek answers without thinking and the others at their own
@@ -762,7 +762,7 @@ allowance per key and one for all keys together, reset at midnight UTC and kept 
   `invalid_request`, so no model fetches anything the estimate did not count. Every image counts as 2,000 tokens, so
   more than 50 images in one request get 413 `prompt_too_large`.
 - When no model answers, the Worker says which ones failed and why, in one plain line: 503 `busy` only when every
-  model that was tried was at capacity, otherwise 502 `upstream_failed`, for example "The free models did not answer:
+  model that was tried was at capacity, otherwise 502 `upstream_failed`, for example "The included models did not answer:
   Cloudflare retired @cf/… on 2026-11-20 (5028); Grok refused the request (400)." The home shows that line instead of
   calling the model busy. An answer carries `x-ai-engine` (`workers`, `grok` or `anthropic`), and one that came only
   after another model failed is logged as "chat answered by grok after: …".
@@ -771,7 +771,7 @@ allowance per key and one for all keys together, reset at midnight UTC and kept 
   groups is left out. The home still checks every tool call against the original schema.
 - `GET /v1/ai/models` (a key or a chat grant) answers whether the configured Workers AI models (the standing chat model, selectable chat choices, typing, speech, transcription and decisions) are still in Cloudflare's catalog and their planned retirement dates, if any: `{"workers":{"model":"…","listed":true,"retiresOn":null},"models":[…],"grok":true}`. Homes ask once a day and write a warning to their log when any model is gone or has a date.
 - Asking for a `grok…` model sends a home or plan key to Grok first, from its own allowance of 200,000 Grok tokens a day
-  (20,000,000 for all keys). When that is used up, the request goes to the Workers AI model. A free trial key's Grok pick goes to the Workers AI model;
+  (20,000,000 for all keys). When that is used up, the request goes to the Workers AI model. With `AI_FOR_FREE_KEYS` set to `1`, a free trial key's Grok pick goes to the Workers AI model;
   it reaches Grok only when the Workers AI model does not answer. `TRIAL_AI_FIRST` set to `xai` still puts Grok first for everyone.
   Grok used as the Workers AI model's fallback, or first through `TRIAL_AI_FIRST`, is charged to the chat allowance above, not to the
   Grok allowance, so the 20,000,000 Grok total covers only Grok picked by name.
@@ -807,14 +807,14 @@ allowance per key and one for all keys together, reset at midnight UTC and kept 
 - Speech (`POST /v1/voice/text-to-speech/:voice`) runs on Aura-2 (`@cf/deepgram/aura-2-en`), 10,000 characters a day
   per key and 400,000 for all keys. ElevenLabs (Flash v2.5) is used only when `ELEVENLABS_MODE` is `byok` (the AI
   Gateway adds its stored ElevenLabs key, so the Worker sends no `xi-api-key`) or `secret` (the Worker sends its
-  `ELEVENLABS_API_KEY` secret), and `ELEVENLABS_CHARS_PER_DAY` is above 0, and only for keys on the $10 plan: trial
-  and free home keys always get Aura-2. Each plan key gets `ELEVENLABS_PLAN_CHARS_PER_DAY` ElevenLabs characters a day
+  `ELEVENLABS_API_KEY` secret), and `ELEVENLABS_CHARS_PER_DAY` is above 0, and only for plan and owner keys. Trial
+  and free home keys get no speech unless `AI_FOR_FREE_KEYS` is `1`, and then only Aura-2. Each plan key gets `ELEVENLABS_PLAN_CHARS_PER_DAY` ElevenLabs characters a day
   (1,000 when unset; `0` or anything that is not a whole number turns ElevenLabs off), and `ELEVENLABS_CHARS_PER_DAY`
   stays one daily budget for all plan keys together on top of that. Both are reserved before each call and given back
   when ElevenLabs fails. When either is used up, or ElevenLabs answers anything but audio, the speech comes from
   Aura-2; the voice list shows the ElevenLabs labels only to plan and owner keys. `wrangler.jsonc` runs `secret` mode
   with a 100,000-character daily deployment cap (`$5/day`) and `1,000` characters per plan key (`$0.05/day`), while
-  free trial and free home keys stay on Aura-2. The ElevenLabs credit is a one-time balance, so its own quota stays the hard cap.
+  free trial and free home keys get no speech. The ElevenLabs credit is a one-time balance, so its own quota stays the hard cap.
 - Spoken audio is kept in the edge Cache API for 30 days, keyed by the SHA-256 of engine, voice, format and text, because
   the AI Gateway does not cache audio. A repeat is served from the cache with no model call and no ElevenLabs
   characters; it still counts against the key's own daily characters. Responses say which engine spoke in
@@ -890,7 +890,7 @@ Who gets one:
 | `DELETE /v1/trial` | `{ ended: true }`. Deletes the trial's computers and ends it now. Its network stays used until the window ends. |
 | `POST /v1/trials/start`, no key | Body `{ "claim": "<64 hex>", "turnstile": "<token>" }`. Starts a trial for an app that ran the Turnstile check itself, with the same checks as the page: the token must pass siteverify for this hostname, the action `trial` and this claim. 201 with `{ trial, included }`, 200 when that claim already has one, 403 `check_needed` without a token (the app then opens `/trial` instead), 403 `check_failed`, 429 when the network or the day is used up or the rate limiter is down, 502 when siteverify cannot be reached. |
 | `POST /v1/trials/grant`, owner's key | Body `{ "claim": "<64 hex>" }`, the claim from a trial link. Starts that trial without the browser check and without using a network's trial or the day's count, for gifting a trial or testing the whole flow. 201 with `{ trial }`, 200 when that claim already has one, 403 `owner_only` for a trial key. |
-| `POST /v1/complete`, a trial or plan key | Typing suggestions. Body `{ prefix, dog?, messages?: [{ role: "person" \| "dog", text }], phrasing?: string[] }`: the text typed so far, the dog's name, at most 6 recent messages (400 characters each) and at most 3 of the person's own phrases. It answers `{ completion, model }`, where `completion` is the next few words (empty when the model has nothing to add). It runs `TYPING_AI_MODEL` (default `@cf/ibm-granite/granite-4.0-h-micro`) on Workers AI through the AI Gateway with 20 output tokens and temperature 0.2, logs and stores no text, and counts one `completions` use per call against `COMPLETIONS_PER_DAY` (4,000) per installation. 401 without a live key, 403 with an `Origin`, 413 over 16 KB, 422 for a bad body, 429 over the day's allowance, 502 when the model does not answer, 503 without the `AI` binding. |
+| `POST /v1/complete`, a plan or owner key | Typing suggestions. Body `{ prefix, dog?, messages?: [{ role: "person" \| "dog", text }], phrasing?: string[] }`: the text typed so far, the dog's name, at most 6 recent messages (400 characters each) and at most 3 of the person's own phrases. It answers `{ completion, model }`, where `completion` is the next few words (empty when the model has nothing to add). It runs `TYPING_AI_MODEL` (default `@cf/ibm-granite/granite-4.0-h-micro`) on Workers AI through the AI Gateway with 20 output tokens and temperature 0.2, logs and stores no text, and counts one `completions` use per call against `COMPLETIONS_PER_DAY` (4,000) per installation. 401 without a live key, 403 with an `Origin`, 413 over 16 KB, 422 for a bad body, 429 over the day's allowance, 502 when the model does not answer, 503 without the `AI` binding. |
 | `GET /trial?claim=` | The page with the check (HTML). |
 | `POST /trial` | The form. It answers with a page: 200 when the trial started, else 400, 403, 413, 415, 429 (the network had a trial, or the day's trials are taken), 502 (siteverify could not be reached) or 503 (trials are off). |
 

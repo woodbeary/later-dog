@@ -100,7 +100,7 @@ Changes from the launch plan, on purpose:
 Every rule counts per address, so everyone behind one address shares a counter. The biggest case is Cloud homes: their
 containers reach `cloud.later.dog` over the public internet through Cloudflare's container egress, and many homes in one
 data centre may share an egress address (Cloudflare does not document this). Counted per address, a few busy homes would
-lock every home in that data centre out of the free AI and their cloud computers for a minute at a time. That is why R4
+lock every home in that data centre out of the included services and their cloud computers for a minute at a time. That is why R4
 leaves the included, computer, trial and plan routes alone. If a new route on `cloud.later.dog` is called from homes,
 leave it out of R4 too, and keep it limited per key in the Worker. A test fails if R4 ever matches those routes again.
 
@@ -150,7 +150,7 @@ no gateway logs (each request also sends `collectLog: false`), no cache, no rate
 Spend limits answer `429` once a provider's spend in the last 24 hours passes the limit. For the per-provider rules the
 Cloud Worker already falls back on any non-OK answer: Grok to Kimi, ElevenLabs to Aura-2, Claude to the next provider.
 `all-daily` has no provider filter, so it is the hard stop: once it trips, every call through the gateway gets `429`,
-Kimi included once Kimi goes through `laterdog`, and the free AI and voice go dark until the 24 hours roll over.
+Kimi included once Kimi goes through `laterdog`, and the included AI and voice go dark until the 24 hours roll over.
 
 | Rule | Provider | Limit per 24 h |
 | --- | --- | --- |

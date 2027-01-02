@@ -4,7 +4,7 @@
 
 <p align="center"><b>Super dog intelligence.</b><br>
 AI teammates you can give real work to, on your Mac and iPhone.<br>
-Start free, or use the Claude, ChatGPT, Grok or Cursor plan you already have.</p>
+Use the Claude, ChatGPT, Grok or Cursor plan you already have, or your own API key.</p>
 
 <p align="center">
   <a href="https://github.com/woodbeary/later-dog/releases/latest"><img src="https://img.shields.io/github/v/release/woodbeary/later-dog?label=Mac&color=57606a" alt="Latest Mac release"></a>
@@ -75,7 +75,7 @@ Start free, or use the Claude, ChatGPT, Grok or Cursor plan you already have.</p
 
 <h3 align="center">Use the AI you already have</h3>
 
-<p align="center">Start on the <b>free AI</b> that comes with later.dog. When you want more, sign in to <b>Claude</b>, <b>ChatGPT</b>, <b>Grok</b> or <b>Cursor</b> with the plan you already pay for. No API keys.</p>
+<p align="center">Sign in to <b>Claude</b>, <b>ChatGPT</b>, <b>Grok</b> or <b>Cursor</b> with the plan you already pay for, or add your own API key.</p>
 
 
 
@@ -84,16 +84,16 @@ Start free, or use the Claude, ChatGPT, Grok or Cursor plan you already have.</p
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/how-it-works-dark.svg">
-    <img src="docs/assets/readme/how-it-works-light.svg" width="484" alt="The Mac app and the iPhone app sign in once with your email and a code. They open your Cloud home, which keeps your dogs, chats, routines and memory and stays on when your Mac is closed. Each dog gets its own computer in the cloud. For AI, your dogs use the Claude, ChatGPT, Grok or Cursor plan you already have, or the free AI that comes with later.dog. Voice lets you talk to a dog and hear it answer.">
+    <img src="docs/assets/readme/how-it-works-light.svg" width="484" alt="The Mac app and the iPhone app sign in once with your email and a code. They open your Cloud home, which keeps your dogs, chats, routines and memory and stays on when your Mac is closed. Each dog gets its own computer in the cloud. For AI, your dogs use the Claude, ChatGPT, Grok or Cursor plan you already have, or your own API key. With your own voice key, you can talk to a dog and hear it answer.">
   </picture>
 </p>
 
-- **Sign in and go.** Type your email, enter the code, and your dogs are there. No keys, no setup.
+- **Sign in and go.** Type your email, enter the code, and your dogs are there. Then sign in to your AI or add your own API key.
 - **One home for everything.** Your dogs, chats, routines and memory live in your Cloud home, which is always on. The
   Mac and the iPhone are two windows onto the same place.
 - **Your Mac can help too.** While it is signed in, your dogs can use it as a second computer, for a file in Downloads
   or an app only you have. Without an account, the Mac runs your dogs on its own.
-- **Talk out loud.** Talk to a dog and hear it answer.
+- **Talk out loud.** Talk to a dog and hear it answer. A Cloud home needs your own voice key for this.
 
 ## Download
 
@@ -101,7 +101,7 @@ Start free, or use the Claude, ChatGPT, Grok or Cursor plan you already have.</p
   later.dog to Applications and open it. It is signed, checked by Apple, and keeps itself up to date.
 - **iPhone**: a free beta on [TestFlight](https://testflight.apple.com/join/UH46TVvC). Sign in with the same email.
 - **Free to start.** The app is free and open source. Signing in gives you a Cloud home with an included allowance of
-  computer time, AI and voice.
+  computer time. You bring the AI: your own sign-in or API key.
 
 More at [later.dog](https://later.dog), and the [user guide](docs/laterdog/README.md) covers every screen.
 
@@ -111,13 +111,14 @@ More at [later.dog](https://later.dog), and the [user guide](docs/laterdog/READM
 
 ### Under the hood
 
-<p align="center"><a href="docs/assets/architecture.svg"><img src="docs/assets/architecture.svg" width="900" alt="The Mac and the iPhone sign in at accounts.later.dog and open one Cloud home: a Worker, a Durable Object and a Container running the later.dog server. Your own Claude, ChatGPT, Grok or Cursor sign-ins run in that Container and talk straight to the provider. cloud.later.dog gives each dog its own computer, the included Grok with DeepSeek V4.1 Flash backup through AI Gateway, and voice (Aura-2 or ElevenLabs). The signed-in Mac is a second computer."></a></p>
+<p align="center"><a href="docs/assets/architecture.svg"><img src="docs/assets/architecture.svg" width="900" alt="The Mac and the iPhone sign in at accounts.later.dog and open one Cloud home: a Worker, a Durable Object and a Container running the later.dog server. Your own Claude, ChatGPT, Grok or Cursor sign-ins run in that Container and talk straight to the provider. cloud.later.dog gives each dog its own computer. Its $10-a-month plan, sold only for a Mac used without an account, adds Grok with DeepSeek V4.1 Flash as backup through AI Gateway, and voice (Aura-2 or ElevenLabs). The signed-in Mac is a second computer."></a></p>
 
 The Cloud home is a Cloudflare Worker with a Durable Object and a Container running the same later.dog server as the
 desktop app; your Claude, ChatGPT, Grok or Cursor sign-ins run in that Container and talk straight to the provider.
-`accounts.later.dog` handles email sign-in, and `cloud.later.dog` gives each dog its computer, the included AI (Grok
-with DeepSeek V4.1 Flash as backup, through AI Gateway) and voice (Aura-2, or ElevenLabs where it is switched on). Without an
-account, the Mac runs dogs on its own and the app can offer the same allowance as a $10-a-month plan.
+`accounts.later.dog` handles email sign-in, and `cloud.later.dog` gives each dog its computer. Without an
+account, the Mac runs dogs on its own and the app can offer a $10-a-month plan with computer time, AI (Grok with
+DeepSeek V4.1 Flash as backup, through AI Gateway) and voice (Aura-2, or ElevenLabs where it is switched on). A Cloud
+home can't buy that plan yet.
 
 ### Build from source
 
