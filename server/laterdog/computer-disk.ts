@@ -3,10 +3,11 @@ export interface DiskLimits {
   warnPercent: number;
   idleMinutes: number;
   urgentIdleMinutes: number;
+  fullPercent: number;
   savedBefore?: number;
 }
 
-export const DISK_LIMITS: DiskLimits = { tidyPercent: 75, warnPercent: 85, idleMinutes: 60, urgentIdleMinutes: 5 };
+export const DISK_LIMITS: DiskLimits = { tidyPercent: 75, warnPercent: 85, idleMinutes: 60, urgentIdleMinutes: 5, fullPercent: 95 };
 export const DISK_REPORT = "<<laterdog-disk>>";
 export const DISK_KEEP_MARKER = ".laterdog-keep";
 
@@ -18,19 +19,24 @@ export interface DiskReport {
 }
 
 const SOURCE = `
-import json, math, os, shutil, subprocess, sys, time
+
+import json, math, os, shutil, subprocess, sys, tempfile, time
 given = json.loads(sys.argv[1])
 tidy = float(sys.argv[2])
 idle = float(sys.argv[3]) * 60
 urgent = float(sys.argv[6])
 brief = float(sys.argv[7]) * 60
+full = float(sys.argv[8])
 home = os.path.realpath(os.path.expanduser("~"))
 keep = [os.path.realpath(os.path.join(home, path)) for path in given]
 locks = ("pnpm-lock.yaml", "package-lock.json", "yarn.lock", "bun.lock", "bun.lockb", "npm-shrinkwrap.json")
 outputs = ("node_modules", ".next", ".open-next", ".turbo", "target")
 downloads = (".npm/_cacache", ".cache/pip", ".cache/uv", ".cache/yarn", ".cache/go-build", ".cache/pnpm", ".cache/node-gyp", ".local/share/pnpm/store")
 scarce = (".cache/ms-playwright",)
+cloning = os.path.join(home, ".cache/uv")
 tools = (".git", ".cache", ".npm", ".nvm", ".rustup", ".cargo", ".local", ".config", ".venv", ".laterdog-engine")
+marker = ".laterdog-keep"
+writers = ("install", "i", "it", "ci", "ic", "install-test", "add", "update", "up", "upgrade", "dlx", "create", "fetch", "import", "store", "rebuild", "rb", "deploy", "link", "ln", "unlink", "remove", "rm", "uninstall", "un", "prune", "dedupe", "patch", "patch-commit", "patch-remove", "setup", "self-update", "env", "runtime")
 
 def disk():
     s = os.statvfs(home)
@@ -51,18 +57,37 @@ since = int(float(sys.argv[5])) if sys.argv[5] else booted()
 record = os.path.join(home, ".laterdog-disk-held")
 
 def held_before():
+    rows = []
     try:
-        with open(record) as stored:
-            rows = [[int(boot), int(size)] for boot, size in json.load(stored)]
-    except (OSError, ValueError, TypeError):
+        if not os.path.islink(record):
+            with open(record) as stored:
+                rows = [[int(boot), max(0, int(size))] for boot, size in json.load(stored)]
+    except (OSError, ValueError, TypeError, OverflowError, RecursionError):
         rows = []
     if not rows or rows[-1][0] != since:
         rows.append([since, 0])
     return rows[-2:]
 
+def hold(rows):
+    try:
+        handle, draft = tempfile.mkstemp(dir=home, prefix=".laterdog-disk-held.")
+    except OSError:
+        return
+    try:
+        with os.fdopen(handle, "w") as stored:
+            json.dump(rows, stored)
+        os.replace(draft, record)
+    except OSError:
+        pass
+    if os.path.lexists(draft):
+        os.unlink(draft)
+
 def weigh(folder):
     total = held = 0
-    for root, _, files in os.walk(folder):
+    kept = repository = False
+    for root, folders, files in os.walk(folder):
+        kept = kept or marker in files or marker in folders
+        repository = repository or ".git" in files or ".git" in folders
         for name in files:
             try:
                 s = os.lstat(os.path.join(root, name))
@@ -72,7 +97,7 @@ def weigh(folder):
                 total += s.st_blocks * 512
                 if s.st_ctime < since:
                     held += s.st_blocks * 512
-    return total, held
+    return total, held, kept, repository
 
 def saved(path):
     try:
@@ -82,6 +107,14 @@ def saved(path):
 
 def within(path, folder):
     return path == folder or path.startswith(folder + os.sep)
+
+def marked(folder):
+    while True:
+        if os.path.lexists(os.path.join(folder, marker)):
+            return True
+        if folder == home or folder == os.path.dirname(folder):
+            return False
+        folder = os.path.dirname(folder)
 
 def processes():
     mine = (str(os.getpid()), str(os.getppid()))
@@ -97,6 +130,20 @@ def arguments(process):
     except OSError:
         return []
 
+def named(process):
+    try:
+        cwd = os.readlink(process + "/cwd")
+    except OSError:
+        cwd = ""
+    paths = []
+    for part in arguments(process):
+        for value in (part, part.split("=", 1)[-1]):
+            if value.startswith("/") or (value and cwd):
+                path = os.path.normpath(os.path.join(cwd or "/", value))
+                if value.startswith("/") or os.path.exists(path):
+                    paths += [path, os.path.realpath(path)]
+    return paths
+
 def in_use(folder):
     for process in processes():
         links = [process + "/cwd", process + "/exe"]
@@ -104,7 +151,7 @@ def in_use(folder):
             links += [process + "/fd/" + name for name in os.listdir(process + "/fd")]
         except OSError:
             pass
-        paths = [part for part in arguments(process) if part.startswith("/")]
+        paths = named(process)
         for link in links:
             try:
                 paths.append(os.readlink(link))
@@ -120,13 +167,41 @@ def in_use(folder):
     return False
 
 def installing():
-    return any(os.path.basename(part).startswith("pnpm") for process in processes() for part in arguments(process)[:3])
+    for process in processes():
+        parts = [part for part in arguments(process) if part]
+        for at, part in enumerate(parts[:3]):
+            name = os.path.basename(part).split("@")[0].split(".")[0]
+            if name in ("pnpm", "pnpx"):
+                rest = parts[at + 1:]
+                if name == "pnpx" or all(word.startswith("-") for word in rest) or any(word in writers for word in rest):
+                    return True
+                break
+    return False
 
 def linked(store):
     try:
         return any(name == "links" or os.path.isdir(os.path.join(store, name, "links")) for name in os.listdir(store))
     except OSError:
         return True
+
+def links():
+    found, folders, deadline = [], [home], time.time() + 15
+    while folders:
+        if time.time() > deadline:
+            return None
+        try:
+            with os.scandir(folders.pop()) as entries:
+                for entry in entries:
+                    if entry.is_symlink():
+                        found.append((entry.path, os.path.realpath(entry.path)))
+                    elif entry.is_dir(follow_symlinks=False):
+                        folders.append(entry.path)
+        except OSError:
+            pass
+    return found
+
+def pointed(path, found):
+    return found is None or any(within(target, path) and not within(source, path) and os.path.lexists(source) for source, target in found)
 
 def checkout(folder):
     while folder != home and folder != os.path.dirname(folder):
@@ -143,7 +218,7 @@ def built(project, files):
             if "build" not in (json.load(given).get("scripts") or {}):
                 return False
         return subprocess.run(["git", "-C", project, "check-ignore", "-q", "dist"], capture_output=True, timeout=20).returncode == 0
-    except (OSError, ValueError, TypeError, AttributeError, subprocess.SubprocessError):
+    except (OSError, ValueError, TypeError, AttributeError, RecursionError, subprocess.SubprocessError):
         return False
 
 def locked(folder):
@@ -163,14 +238,22 @@ def rebuildable(project, name, files):
         return "Cargo.toml" in files
     return "package.json" in files
 
-def committed(project, name):
+def listed(folder, name, *which):
     try:
-        asked = subprocess.run(["git", "-C", project, "ls-files", "--", name], capture_output=True, timeout=20, env=dict(os.environ, LC_ALL="C"))
+        asked = subprocess.run(["git", "-C", folder, "--literal-pathspecs", "ls-files", *which, "--", name], capture_output=True, timeout=20, env=dict(os.environ, LC_ALL="C"))
     except (OSError, subprocess.SubprocessError):
         return True
     if asked.returncode == 0:
         return bool(asked.stdout.strip())
     return b"not a git repository" not in asked.stderr
+
+def tracked(path):
+    folder = path
+    while folder != home and folder != os.path.dirname(folder):
+        folder = os.path.dirname(folder)
+        if os.path.exists(os.path.join(folder, ".git")) and listed(folder, os.path.relpath(path, folder)):
+            return True
+    return False
 
 def top(project):
     folder = base = project
@@ -199,9 +282,8 @@ waiting = sum(row[1] for row in rows)
 later = 0
 freed = 0
 
-def remove(path):
+def remove(path, total, held):
     global freed, later
-    total, held = weigh(path)
     freed += total
     later += held
     shutil.rmtree(path, ignore_errors=True)
@@ -210,10 +292,11 @@ def remove(path):
 if percent >= tidy:
     excess = (percent - tidy) / 100.0 * size
     short_of = (percent - urgent) / 100.0 * size
+    over = (percent - full) / 100.0 * size
     found = []
     stores = [os.path.join(home, ".local/share/pnpm/store")]
     for root, folders, files in os.walk(home):
-        if ".laterdog-keep" in files:
+        if marker in files or marker in folders:
             folders[:] = []
             continue
         hidden = any(part.startswith(".") and part != "." for part in os.path.relpath(root, home).split(os.sep))
@@ -231,44 +314,49 @@ if percent >= tidy:
             elif name in tools:
                 folders.remove(name)
     caches = [os.path.join(home, relative) for relative in downloads + (scarce if percent >= urgent else ())]
-    for path in caches + stores[1:]:
-        if not os.path.isdir(path) or os.path.realpath(path) != path or in_use(path):
+    caches = [path for path in caches + stores[1:] if os.path.isdir(path) and os.path.realpath(path) == path]
+    pointing = links() if caches else []
+    for path in caches:
+        if marked(os.path.dirname(path)) or in_use(path) or (path in stores and (linked(path) or installing())):
             continue
-        if path in stores and (linked(path) or installing()):
+        if tracked(path) or pointed(path, pointing):
             continue
-        remove(path)
+        total, held, kept, repository = weigh(path)
+        if kept or (repository and path != cloning):
+            continue
+        remove(path, total, held)
     now = time.time()
     deadline = now + 30
     for stuck, used_at, project, name, path in sorted(found):
         if freed + (waiting if stuck else 0) >= excess or time.time() >= deadline:
             break
-        recent = now - used_at < idle
-        if recent and (now - used_at < brief or freed - later >= short_of):
-            continue
+        age = now - used_at
+        if age < idle:
+            wait, target = (brief, short_of) if age >= brief else (0, over)
+            if freed - later >= target:
+                continue
+        else:
+            wait, target = idle, excess
         if any(within(project, folder) or within(folder, project) for folder in keep):
             continue
-        if os.path.exists(os.path.join(path, ".laterdog-keep")) or committed(project, name):
+        if listed(project, name, "--cached", "--others", "--exclude-standard"):
             continue
-        total, held = weigh(path)
-        if held * 2 > total and (recent or freed + waiting >= excess):
+        total, held, kept, repository = weigh(path)
+        if kept or repository or (held * 2 > total and freed + waiting >= target):
             continue
-        if not os.path.isdir(path) or time.time() - os.path.getmtime(path) < (brief if recent else idle) or in_use(top(project)):
+        if not os.path.isdir(path) or (wait and time.time() - os.path.getmtime(path) < wait) or in_use(top(project)):
             continue
-        remove(path)
+        remove(path, total, held)
     percent, size = disk()
 rows[-1][1] += later
-try:
-    with open(record, "w") as stored:
-        json.dump(rows, stored)
-except OSError:
-    pass
+hold(rows)
 print(sys.argv[4], json.dumps({"percent": math.ceil(percent), "removed": removed, "later": later > 0}))
 `;
 
 const quoted = (value: string) => `'${value.replace(/'/g, `'\\''`)}'`;
 
 export function computerDiskScript(keep: string[], limits: DiskLimits = DISK_LIMITS): string {
-  const args = [JSON.stringify(keep), String(limits.tidyPercent), String(limits.idleMinutes), DISK_REPORT, String(limits.savedBefore ?? ""), String(limits.warnPercent), String(limits.urgentIdleMinutes)];
+  const args = [JSON.stringify(keep), String(limits.tidyPercent), String(limits.idleMinutes), DISK_REPORT, String(limits.savedBefore ?? ""), String(limits.warnPercent), String(limits.urgentIdleMinutes), String(limits.fullPercent)];
   return `python3 -I -c ${quoted(SOURCE)} ${args.map(quoted).join(" ")}`;
 }
 

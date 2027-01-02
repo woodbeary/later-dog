@@ -86,7 +86,7 @@ describe("a heavy command on the dog's own computer", () => {
     const dayAgo = new Date(Date.now() - 24 * 60 * 60_000);
     for (const path of ["package.json", "pnpm-lock.yaml", "node_modules/react/index.js", "node_modules/react", "node_modules", "."]) utimesSync(join(stale, path), dayAgo, dayAgo);
     const { box } = localBox(computer);
-    const runs = new ComputerRuns(state, { ...fast, diskLimits: { tidyPercent: 0, warnPercent: 101, idleMinutes: 60, urgentIdleMinutes: 5 } });
+    const runs = new ComputerRuns(state, { ...fast, diskLimits: { tidyPercent: 0, warnPercent: 101, idleMinutes: 60, urgentIdleMinutes: 5, fullPercent: 101 } });
 
     const result = await runs.run(box, { botId: "dog", folder, outputs: "remote", command: 'test -d "$HOME/old-copy/node_modules" && echo still-there || echo gone' });
 
@@ -384,7 +384,7 @@ describe("a heavy command on the dog's own computer", () => {
     mkdirSync(dirname(copy), { recursive: true });
     spawnSync("cp", ["-R", folder, copy]);
     const { box } = localBox(computer);
-    const runs = new ComputerRuns(state, { ...fast, diskLimits: { tidyPercent: 0, warnPercent: 101, idleMinutes: 60, urgentIdleMinutes: 5 } });
+    const runs = new ComputerRuns(state, { ...fast, diskLimits: { tidyPercent: 0, warnPercent: 101, idleMinutes: 60, urgentIdleMinutes: 5, fullPercent: 101 } });
     const install = "test -d node_modules/left-pad || (mkdir -p node_modules/left-pad && echo installed > node_modules/left-pad/index.js && echo INSTALLED)";
 
     await runs.run(box, { botId: "dog", folder, command: install });

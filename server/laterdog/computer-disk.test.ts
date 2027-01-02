@@ -39,7 +39,7 @@ function git(cwd: string, ...args: string[]) {
 }
 
 function run(home: string, keep: string[] = [], limits: Partial<DiskLimits> = {}) {
-  const done = spawnSync("bash", ["-c", computerDiskScript(keep, { ...DISK_LIMITS, tidyPercent: 0, ...limits })], { cwd: home, env: { ...process.env, HOME: home }, encoding: "utf8" });
+  const done = spawnSync("bash", ["-c", computerDiskScript(keep, { ...DISK_LIMITS, tidyPercent: 0, warnPercent: 101, fullPercent: 101, ...limits })], { cwd: home, env: { ...process.env, HOME: home }, encoding: "utf8" });
   expect(done.status, done.stderr).toBe(0);
   return readDiskReport(done.stdout)!;
 }
@@ -158,6 +158,7 @@ describe("making room on a filling cloud computer", () => {
   it("covers checkouts in hidden folders and ignored build output, and nothing else hidden", () => {
     const home = computer();
     project(home, ".worktrees/fix");
+    file(home, ".worktrees/fix/.gitignore", "node_modules\n");
     git(join(home, ".worktrees/fix"), "init", "-q");
     project(home, ".tool/plugin");
     project(home, "app");
@@ -204,6 +205,130 @@ describe("making room on a filling cloud computer", () => {
     } finally {
       server.kill();
     }
+  });
+
+  const copies = ["one", "two", "three", "four", "five", "six", "seven"];
+  const linux = process.platform === "linux";
+  const node = () => process.execPath;
+
+  it("leaves caches that are marked, tracked or hold a repository", () => {
+    const caches = [".cache/pnpm/notes", ".local/share/pnpm/store/v11/notes"];
+    const stocked = () => {
+      const home = computer();
+      for (const path of caches) file(home, path);
+      return home;
+    };
+    const marked = stocked();
+    file(marked, ".laterdog-keep", "");
+    expect(run(marked).removed).toEqual([]);
+    const inside = stocked();
+    file(inside, ".cache/.laterdog-keep", "");
+    file(inside, ".local/share/pnpm/store/v11/deep/.laterdog-keep", "");
+    expect(run(inside).removed).toEqual([]);
+    const versioned = stocked();
+    git(versioned, "init", "-q");
+    git(versioned, "add", "-f", ...caches);
+    expect(run(versioned).removed).toEqual([]);
+    const cloned = stocked();
+    for (const path of [".cache/pnpm", ".local/share/pnpm/store"]) git(join(cloned, path), "init", "-q");
+    expect(run(cloned).removed).toEqual([]);
+  });
+
+  it("keeps untracked files git does not ignore", () => {
+    const home = computer();
+    project(home, ".worktrees/app");
+    file(home, ".worktrees/app/.gitignore", "node_modules\n");
+    file(home, ".worktrees/app/.next/notes.md");
+    git(join(home, ".worktrees/app"), "init", "-q");
+    ageEverything(home);
+    expect(run(home).removed).toEqual([".worktrees/app/node_modules"]);
+    expect(existsSync(join(home, ".worktrees/app/.next/notes.md"))).toBe(true);
+  });
+
+  it("keeps a store that node_modules links point into", () => {
+    const home = computer();
+    file(home, ".local/share/pnpm/store/v11/files/react/index.js");
+    file(home, "work/.pnpm-store/v11/files/vue/index.js");
+    project(home, "app");
+    symlinkSync(join(home, ".local/share/pnpm/store/v11/files/react"), join(home, "app/node_modules/linked"));
+    symlinkSync(join(home, "work/.pnpm-store/v11/files/vue"), join(home, "app/node_modules/vue"));
+    file(home, "app/.laterdog-keep", "");
+    expect(run(home).removed).toEqual([]);
+  });
+
+  it("frees just-installed copies only when the disk is critically full", () => {
+    const home = computer();
+    for (const copy of [...copies, "running-now"]) project(home, copy);
+    expect(run(home, ["running-now"], { warnPercent: 0 }).removed).toEqual([]);
+    const { removed } = run(home, ["running-now"], { warnPercent: 0, fullPercent: 0 });
+    expect([...removed].sort()).toEqual(copies.map((copy) => `${copy}/node_modules`).sort());
+  });
+
+  it("removes recently used copies whose space is already saved", () => {
+    const home = computer();
+    for (const copy of copies) project(home, copy);
+    ageEverything(home, 10);
+    const savedBefore = Math.trunc(Date.now() / 1000) + 3600;
+    const report = run(home, [], { savedBefore, warnPercent: 0 });
+    expect(report.removed).toHaveLength(copies.length);
+    expect(report.later).toBe(true);
+  });
+
+  it("keeps a folder holding a keep marker or a repository of its own", () => {
+    const home = computer();
+    project(home, "marked");
+    file(home, "marked/node_modules/react/.laterdog-keep", "");
+    project(home, "edited");
+    git(join(home, "edited/node_modules/react"), "init", "-q");
+    project(home, "marked-by-folder");
+    mkdirSync(join(home, "marked-by-folder/.laterdog-keep"));
+    ageEverything(home);
+    expect(run(home).removed).toEqual([]);
+  });
+
+  it("does not write through a linked record, and survives a broken one", () => {
+    const home = computer();
+    const elsewhere = computer();
+    file(elsewhere, "notes", "precious");
+    symlinkSync(join(elsewhere, "notes"), join(home, ".laterdog-disk-held"));
+    run(home);
+    expect(readFileSync(join(elsewhere, "notes"), "utf8")).toBe("precious");
+    for (const broken of ["[[0,1e400]]", "[[0,-5]]", "{}", "nonsense"]) {
+      writeFileSync(join(home, ".laterdog-disk-held"), broken);
+      run(home);
+    }
+  });
+
+  it.runIf(linux)("leaves a project a process names by a relative path", async () => {
+    const home = computer();
+    project(home, "app");
+    file(home, "app/node_modules/pkg/worker.js", "setTimeout(() => {}, 30000)");
+    ageEverything(home);
+    const worker = spawn(node(), ["app/node_modules/pkg/worker.js"], { cwd: home });
+    try {
+      await new Promise((ready) => worker.once("spawn", ready));
+      expect(run(home).removed).toEqual([]);
+    } finally {
+      worker.kill();
+    }
+  });
+
+  it.runIf(linux)("keeps the store only while pnpm could be writing to it", async () => {
+    const home = computer();
+    file(home, ".local/share/pnpm/store/v11/files/aa/blob");
+    const bin = computer();
+    file(bin, "pnpm.cjs", "setTimeout(() => {}, 30000)");
+    const during = async (command: string) => {
+      const pnpm = spawn(node(), [join(bin, "pnpm.cjs"), command], { cwd: bin });
+      try {
+        await new Promise((ready) => pnpm.once("spawn", ready));
+        return run(home).removed;
+      } finally {
+        pnpm.kill();
+      }
+    };
+    expect(await during("install")).toEqual([]);
+    expect(await during("test")).toEqual([".local/share/pnpm/store"]);
   });
 
   it("says what was removed and warns only when nearly full", () => {
