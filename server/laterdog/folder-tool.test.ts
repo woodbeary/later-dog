@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { folderToolShell, runFolderCommand } from "./engine-folder-process.ts";
+import { guestFolderDir } from "./engine-folder-sync.ts";
+import { BUSY_PREFIX, FOLDER_TIMEOUT_PREFIX, pidAlive, writeHolder } from "./folder-lock-holder.ts";
 import { folderToolSwitchedOff, homeFolderTool } from "./folder-tool.ts";
 
 const dirs: string[] = [];
@@ -83,6 +85,52 @@ describe("a folder call on a dog's computer", () => {
     const { helper, calls } = place();
     await runFolderCommand("hydrate", binding, { entry: helper });
     expect(calls()).toEqual(["node hydrate /data/work"]);
+  });
+
+  it("bounds a wedged native folder command, kills its whole process group, and does not re-hang on node", async () => {
+    const { dir, script, helper, calls } = place();
+    const childPidFile = join(dir, "grandchild.pid");
+    const native = script("native", `cat >/dev/null; sleep 30 & echo $! > ${childPidFile}; wait`);
+    await expect(runFolderCommand("checkpoint", binding, { entry: helper, native, timeoutMs: 250, stallMs: 10_000 })).rejects.toThrow(FOLDER_TIMEOUT_PREFIX);
+    expect(calls()).toEqual(["native checkpoint /data/work"]);
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    const grandchildPid = Number(readFileSync(childPidFile, "utf8").trim());
+    expect(grandchildPid).toBeGreaterThan(1);
+    expect(pidAlive(grandchildPid)).toBe(false);
+  });
+
+  it("keeps a progressing folder command alive past stallMs and times it out once progress stops", async () => {
+    const { script, helper } = place();
+    const progressing = script("progressing", `cat >/dev/null; for i in 1 2 3; do echo folder-progress >&2; sleep 0.12; done; echo '{"revision":"ok","manifest":"m","changed":true}'`);
+    const receipt = await runFolderCommand("checkpoint", binding, { entry: helper, native: progressing, timeoutMs: 5_000, stallMs: 280 });
+    expect(receipt.revision).toBe("ok");
+
+    const stalled = script("stalled", `cat >/dev/null; echo folder-progress >&2; sleep 10`);
+    await expect(runFolderCommand("checkpoint", binding, { entry: helper, native: stalled, timeoutMs: 5_000, stallMs: 220 })).rejects.toThrow("without progress");
+  });
+
+  it("reclaims a stale lock after a busy error and retries once to succeed", async () => {
+    const { dir, script, helper, calls } = place();
+    const state = join(dir, "state");
+    const lockDir = guestFolderDir(binding.path, state);
+    mkdirSync(lockDir, { recursive: true });
+    writeHolder(lockDir, { pid: 55555, program: "helper-native", action: "locked", startedAt: Date.now() - 45 * 60_000 });
+    const marker = join(dir, "ran-once");
+    const native = script("native", `cat >/dev/null; if test ! -f ${marker}; then touch ${marker}; echo '${BUSY_PREFIX}/data/work; held by helper-native since 4:45 AM UTC (pid 55555, locked, 45 min)' >&2; exit 1; fi; echo '{"revision":"recovered","manifest":"m","changed":true}'`);
+    let callsToReclaim = 0;
+    const receipt = await runFolderCommand("hydrate", binding, {
+      entry: helper,
+      native,
+      state,
+      reclaim: async () => {
+        callsToReclaim += 1;
+        if (callsToReclaim === 1) return { status: "healthy", holder: { pid: 55555, program: "helper-native", action: "locked", startedAt: Date.now() } };
+        return { status: "reclaimed", holder: { pid: 55555, program: "helper-native", action: "locked", startedAt: 0 }, forced: false };
+      },
+    });
+    expect(receipt.revision).toBe("recovered");
+    expect(callsToReclaim).toBe(2);
+    expect(calls()).toEqual([`native hydrate /data/work ${state}`, `native hydrate /data/work ${state}`]);
   });
 });
 

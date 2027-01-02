@@ -11,10 +11,15 @@ import {
   CHECKOUT_LOCK,
   checkoutLockArgs,
   clockTime,
+  hasActiveApply,
+  isFolderHolderCommand,
+  isHolderStale,
   liveHolder,
   lockTrySeconds,
   readHolder,
+  reclaimStaleLock,
   removeHolder,
+  touchHolder,
   writeHolder,
 } from "./folder-lock-holder.ts";
 
@@ -213,4 +218,127 @@ describe("a checkout waiting on the folder", () => {
     expect(existsSync(join(dir, CHECKOUT_LOCK))).toBe(true);
     expect(existsSync(join(dir, CHECKOUT_HOLDER))).toBe(false);
   }, 30_000);
+});
+
+describe("stale checkout lock detection and safe recovery", () => {
+  it("touches a holder's updatedAt only when the same pid still owns the record", () => {
+    const dir = scratch();
+    const holder = { pid: process.pid, program: "node", action: "locked", startedAt: 1_000 };
+    writeHolder(dir, holder);
+    touchHolder(dir, holder, 5_000);
+    expect(readHolder(dir)).toEqual({ ...holder, updatedAt: 5_000 });
+    touchHolder(dir, { ...holder, pid: process.pid + 1 }, 9_000);
+    expect(readHolder(dir)?.updatedAt).toBe(5_000);
+  });
+
+  it("verifies folder helper command lines and rejects unrelated processes", () => {
+    const folder = "/data/.laterdog/task-workspaces/bot/chat";
+    const nativeHolder = { pid: 233, program: "helper-native", action: "locked", startedAt: 0 };
+    const nodeHolder = { pid: 444, program: "node", action: "save-locked", startedAt: 0 };
+    expect(isFolderHolderCommand(["/home/dog/.laterdog-engine/work-folders/helper-native", "locked", folder, "/state"], nativeHolder, folder)).toBe(true);
+    expect(isFolderHolderCommand(["/usr/bin/node", "/home/dog/.laterdog-engine/work-folders/helper.mjs", "save-locked", folder, "/state"], nodeHolder, folder)).toBe(true);
+    expect(isFolderHolderCommand(["flock", "--exclusive", "/w/checkout.lock", "sh", "-c", "sleep 20"], nativeHolder, folder)).toBe(false);
+    expect(isFolderHolderCommand(["/home/dog/.laterdog-engine/work-folders/helper-native", "locked", "/data/other", "/state"], nativeHolder, folder)).toBe(false);
+    expect(isFolderHolderCommand(["/home/dog/.laterdog-engine/work-folders/helper-native", "hydrate", folder, "/state"], { ...nativeHolder, action: "hydrate" }, folder)).toBe(false);
+  });
+
+  it("preserves healthy checkouts, active applies, and unverified pids without signaling them", async () => {
+    const dir = scratch();
+    const workParent = scratch();
+    const folder = join(workParent, "chat");
+    mkdirSync(folder);
+    const signaled: Array<[number, NodeJS.Signals]> = [];
+    const signal = (pid: number, sig: NodeJS.Signals) => { signaled.push([pid, sig]); };
+    const now = 1_000_000;
+    const healthy = { pid: 7777, program: "helper-native", action: "locked", startedAt: now - 30_000 };
+    writeHolder(dir, healthy);
+    expect(isHolderStale(healthy, now, 300_000)).toBe(false);
+    expect(await reclaimStaleLock(dir, folder, { now: () => now, maxHoldMs: 300_000, alive: () => true, verifyProcess: () => true, signal })).toEqual({ status: "healthy", holder: healthy });
+    const stale = { pid: 8888, program: "helper-native", action: "locked", startedAt: now - 600_000 };
+    writeHolder(dir, stale);
+    expect(await reclaimStaleLock(dir, folder, { now: () => now, maxHoldMs: 300_000, alive: () => true, verifyProcess: () => false, signal })).toEqual({ status: "unverified", holder: stale });
+    const staging = join(workParent, ".laterdog-work-update-abc");
+    mkdirSync(staging);
+    writeFileSync(join(staging, "recovery.json"), JSON.stringify({ folder, backups: {} }));
+    expect(hasActiveApply(folder, Date.now(), 60_000)).toBe(true);
+    expect(await reclaimStaleLock(dir, folder, { now: () => Date.now(), maxHoldMs: 1, alive: () => true, verifyProcess: () => true, signal })).toEqual({ status: "applying", holder: stale });
+    expect(signaled).toEqual([]);
+    expect(readHolder(dir)).toEqual(stale);
+  });
+
+  it("cleans up dead holder records and reclaims verified stale holders via SIGTERM or SIGKILL escalation", async () => {
+    const dir = scratch();
+    const dead = { pid: 9001, program: "helper-native", action: "locked", startedAt: 100 };
+    writeHolder(dir, dead);
+    expect(await reclaimStaleLock(dir, "/data/work", { alive: () => false })).toEqual({ status: "dead-record", holder: dead });
+    expect(readHolder(dir)).toBeNull();
+
+    const soft = { pid: 9002, program: "helper-native", action: "locked", startedAt: 100 };
+    writeHolder(dir, soft);
+    let softAlive = true;
+    const softSignals: NodeJS.Signals[] = [];
+    const softResult = await reclaimStaleLock(dir, "/data/work", {
+      now: () => 500_000,
+      maxHoldMs: 60_000,
+      graceMs: 100,
+      pollMs: 5,
+      alive: () => softAlive,
+      verifyProcess: () => true,
+      isApplying: () => false,
+      signal: (_pid, sig) => { softSignals.push(sig); if (sig === "SIGTERM") softAlive = false; },
+    });
+    expect(softResult).toEqual({ status: "reclaimed", holder: soft, forced: false });
+    expect(softSignals).toEqual(["SIGTERM"]);
+    expect(readHolder(dir)).toBeNull();
+
+    const wedged = { pid: 9003, program: "helper-native", action: "locked", startedAt: 100 };
+    writeHolder(dir, wedged);
+    let wedgedAlive = true;
+    const wedgedSignals: NodeJS.Signals[] = [];
+    const wedgedResult = await reclaimStaleLock(dir, "/data/work", {
+      now: () => 500_000,
+      maxHoldMs: 60_000,
+      graceMs: 30,
+      killWaitMs: 100,
+      pollMs: 5,
+      alive: () => wedgedAlive,
+      verifyProcess: () => true,
+      isApplying: () => false,
+      signal: (_pid, sig) => { wedgedSignals.push(sig); if (sig === "SIGKILL") wedgedAlive = false; },
+    });
+    expect(wedgedResult).toEqual({ status: "reclaimed", holder: wedged, forced: true });
+    expect(wedgedSignals).toEqual(["SIGTERM", "SIGKILL"]);
+    expect(readHolder(dir)).toBeNull();
+  });
+
+  it("releases a real flock lock held by a wedged child process after reclaiming it", async () => {
+    const state = scratch();
+    const folder = "/w/wedged-recovery";
+    const dir = guestFolderDir(folder, state);
+    mkdirSync(dir, { recursive: true });
+    const lock = join(dir, CHECKOUT_LOCK);
+    const sleeper = await new Promise<{ flockChild: ChildProcess; innerPid: number }>((done, fail) => {
+      const child = spawn(
+        "flock",
+        ["--exclusive", "--close", lock, process.execPath, "-e", "console.log(process.pid); setInterval(() => {}, 1000)"],
+        { stdio: ["ignore", "pipe", "ignore"] },
+      );
+      children.push(child);
+      child.once("error", fail);
+      child.stdout!.once("data", (bytes) => done({ flockChild: child, innerPid: Number(bytes.toString().trim()) }));
+    });
+    writeHolder(dir, { pid: sleeper.innerPid, program: "helper-native", action: "locked", startedAt: Date.now() - 46 * 60_000 });
+    const blocked = await run("flock", ["--exclusive", "--timeout", "0", "--conflict-exit-code", "74", lock, "true"]);
+    expect(blocked.code).toBe(74);
+    const result = await reclaimStaleLock(dir, folder, {
+      maxHoldMs: 5 * 60_000,
+      graceMs: 500,
+      verifyProcess: (pid) => pid === sleeper.innerPid,
+      isApplying: () => false,
+    });
+    expect(result.status).toBe("reclaimed");
+    const freed = await run("flock", ["--exclusive", "--timeout", "2", "--conflict-exit-code", "74", lock, "true"]);
+    expect(freed.code).toBe(0);
+    sleeper.flockChild.kill("SIGKILL");
+  });
 });

@@ -43,6 +43,8 @@ const stamp = (s: Stat) => [s.dev, s.ino, s.size, s.mode, s.mtimeNs, s.ctimeNs].
 const mode = (s: Stat) => Number(s.mode & 0o7777n);
 const socketOrFifo = (s: Stat) => s.isSocket() || s.isFIFO();
 const missing = (e: unknown) => (e as NodeJS.ErrnoException).code === "ENOENT";
+const vanished = (e: unknown) => ["ENOENT", "ENOTDIR", "ELOOP"].includes((e as NodeJS.ErrnoException)?.code ?? "");
+class FileVanished extends Error {}
 async function fileSha256(path: string): Promise<string> {
   const hash = createHash("sha256");
   for await (const chunk of createReadStream(path)) hash.update(chunk as Buffer);
@@ -132,8 +134,17 @@ async function scanFile(
   store?: FolderStore,
   progress = () => {},
 ): Promise<{ sha256: string; contents: string }> {
-  const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK),
-    hash = createHash("sha256"),
+  let handle: Awaited<ReturnType<typeof open>>;
+  try {
+    handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  } catch (error) {
+    if (vanished(error)) {
+      if (store) throw new Error("Working file changed during its checkpoint");
+      throw new FileVanished();
+    }
+    throw error;
+  }
+  const hash = createHash("sha256"),
     chunks: string[] = [];
   try {
     if (stamp(await handle.stat({ bigint: true })) !== stamp(expected))
@@ -156,10 +167,17 @@ async function scanFile(
       if (store) chunks.push(await store.put("blobs", bytes));
       pos += take;
     }
-    if (
-      stamp(await handle.stat({ bigint: true })) !== stamp(expected) ||
-      stamp(await statPhysical(path)) !== stamp(expected)
-    )
+    let resident: Stat;
+    try {
+      resident = await statPhysical(path);
+    } catch (error) {
+      if (vanished(error)) {
+        if (store) throw new Error("Working file changed during its checkpoint");
+        throw new FileVanished();
+      }
+      throw error;
+    }
+    if (stamp(await handle.stat({ bigint: true })) !== stamp(expected) || stamp(resident) !== stamp(expected))
       throw new Error("Working file changed while reading");
     return { sha256: hash.digest("hex"), contents: store ? await store.pages("chunks", chunks) : "" };
   } finally {
@@ -181,14 +199,26 @@ export async function visitFolder(
   const hardlinks = new Map<string, Extract<WorkFolderEntry, { kind: "file" }>[]>();
   const stamps = new Map<string, string>(),
     entries = new Map<string, WorkFolderEntry>();
-  async function walk(at: string): Promise<void> {
-    const directory = at ? await diskPath(folder, at) : folder;
-    const names = await readdir(directory, { encoding: "buffer" });
+  async function walk(at: string): Promise<boolean> {
+    let directory: string;
+    let names: Buffer[];
+    try {
+      directory = at ? await diskPath(folder, at) : folder;
+      names = await readdir(directory, { encoding: "buffer" });
+    } catch (error) {
+      if (at && vanished(error)) return false;
+      throw error;
+    }
     const found = await Promise.all(names.map(async (raw) => {
       const filename = raw.toString("utf8");
       const name = at ? at + "/" + filename : filename;
       if ((!at && aliases?.has(filename)) || !Buffer.from(filename).equals(raw) || !safeWorkFolderPath(name)) return undefined;
-      return statPhysical(join(directory, filename));
+      try {
+        return await statPhysical(join(directory, filename));
+      } catch (error) {
+        if (vanished(error)) return null;
+        throw error;
+      }
     }));
     for (const [index, raw] of names.entries()) {
       progress();
@@ -203,26 +233,45 @@ export async function visitFolder(
         throw new Error("The working folder has a filename that cannot be represented in UTF-8");
       const name = at ? at + "/" + filename : filename;
       if (!safeWorkFolderPath(name)) throw new Error("Invalid working folder path");
-      const path = join(directory, filename),
+      if (found[index] === null) continue;
+      const path = join(directory, filename);
+      let s: Stat;
+      try {
         s = found[index] ?? await statPhysical(path);
+      } catch (error) {
+        if (vanished(error)) continue;
+        throw error;
+      }
       if (socketOrFifo(s)) continue;
       let e: WorkFolderEntry;
       if (s.isDirectory()) {
         e = { path: name, kind: "dir", mode: mode(s) };
-        await walk(name);
+        if (!await walk(name)) continue;
       } else if (s.isSymbolicLink()) {
-        const bytes = await readlink(path, { encoding: "buffer" }),
-          target = bytes.toString("utf8");
+        let bytes: Buffer;
+        try {
+          bytes = await readlink(path, { encoding: "buffer" });
+        } catch (error) {
+          if (vanished(error)) continue;
+          throw error;
+        }
+        const target = bytes.toString("utf8");
         if (!Buffer.from(target).equals(bytes)) throw new Error("Working folder link cannot be represented in UTF-8");
         e = recordedLink(name, target, folder, known?.tree.entries.get(name) ?? reference?.entries.get(name));
         if (process.platform !== "linux" || e.mode === undefined) e.mode = mode(s);
         if (target !== linkFor(e)) rematerialize.add(name);
       } else if (s.isFile()) {
         const cached = known?.tree.entries.get(name);
-        const contents =
-          cached?.kind === "file" && known?.stamps.get(name) === stamp(s)
-            ? { sha256: cached.sha256, contents: cached.contents }
-            : await scanFile(path, s, undefined, progress);
+        let contents: { sha256: string; contents: string };
+        try {
+          contents =
+            cached?.kind === "file" && known?.stamps.get(name) === stamp(s)
+              ? { sha256: cached.sha256, contents: cached.contents }
+              : await scanFile(path, s, undefined, progress);
+        } catch (error) {
+          if (error instanceof FileVanished) continue;
+          throw error;
+        }
         e = { path: name, kind: "file", size: Number(s.size), mode: mode(s), ...contents };
         if (s.nlink > 1n) {
           const key = s.dev + ":" + s.ino,
@@ -235,6 +284,7 @@ export async function visitFolder(
       entries.set(name, e);
       stamps.set(name, stamp(s));
     }
+    return true;
   }
   await walk("");
   for (const group of hardlinks.values()) {
@@ -366,8 +416,15 @@ export async function uploadChanged(
       return;
     }
     const source = originalPaths?.get(entry.path) ?? entry.path;
-    const path = await diskPath(folder, source),
+    let path: string;
+    let s: Stat;
+    try {
+      path = await diskPath(folder, source);
       s = await statPhysical(path);
+    } catch (error) {
+      if (vanished(error)) throw new Error("Working file changed before its checkpoint: " + entry.path);
+      throw error;
+    }
     if (visit.stamps.get(source) !== stamp(s))
       throw new Error("Working file changed before its checkpoint: " + entry.path);
     const scanned = await scanFile(path, s, store);
