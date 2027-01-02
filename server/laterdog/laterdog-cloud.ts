@@ -6,6 +6,7 @@ import { MAX_TRACE_GZIP_BYTES, TRACE_COMMAND, captureTrace, parseTraceReport, ty
 import { claudeEffortArg } from "./effort-levels.ts";
 import { clampComputerSize, computerCeiling } from "./job-defaults.ts";
 import { ACTIVITY_SCRIPT, AUTO_SETUP_SCRIPT, SETUP_FAILED_NOTE, WATCH_SCRIPT } from "./cloud-task-files.ts";
+import { claudeUsageLimit, type UsageLimit } from "./usage-limit.ts";
 import { MAX_ACTIVITY_PAGE_BYTES, cloudTaskStep, parseCloudTaskSteps, type CloudTaskActivityPage, type CloudTaskStep } from "../../shared/cloud-task.ts";
 
 export const LATERDOG_CLOUD_CAPABILITIES: BackendCapabilities = {
@@ -66,7 +67,9 @@ export function laterdogCloudSettings(env: NodeJS.ProcessEnv, tokenEnv: string =
 
 export function shellQuote(value: string): string { return `'${value.replace(/'/g, `'\\''`)}'`; }
 
-export interface TaskInput { repository: string; sourceRef: string; baseSha: string; maxRunMinutes: number; setup?: SetupMode; model?: string; effort?: JobEffort }
+export interface TaskInput { repository: string; sourceRef: string; baseSha: string; maxRunMinutes: number; setup?: SetupMode; model?: string; effort?: JobEffort; resume?: boolean }
+
+export const RESUME_NOTE = "\n\nAn earlier run of this task stopped because the account reached its usage limit. Whatever it changed is still in this checkout, so carry on from there instead of starting over.";
 
 export function claudeOptions(input: Pick<TaskInput, "model" | "effort">): string {
   if (input.model !== undefined && !jobModel.safeParse(input.model).success) throw new Error("Invalid model for a later.dog Cloud job");
@@ -107,32 +110,37 @@ export function taskScript(input: TaskInput): string {
     "  export IS_SANDBOX=1 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 CLAUDE_CODE_DISABLE_AUTO_MEMORY=1",
     "  stage install",
     "  command -v claude >/dev/null 2>&1 || npm i -g @anthropic-ai/claude-code",
-    "  stage clone",
-    '  rm -rf "$WORK"',
-    '  git init -q "$WORK"',
-    '  cd "$WORK"',
-    '  git remote add origin "https://github.com/$REPOSITORY.git"',
-    '  if [ -n "${GH_TOKEN:-}" ]; then',
-    "    git -c credential.helper= -c 'credential.helper=!f() { test \"$1\" = get || exit 0; echo username=x-access-token; echo \"password=$GH_TOKEN\"; }; f' fetch -q --no-tags origin \"+refs/heads/$SOURCE_REF:refs/laterdog/input\"",
-    "  else",
-    '    git fetch -q --no-tags origin "+refs/heads/$SOURCE_REF:refs/laterdog/input"',
-    "  fi",
-    '  test "$(git rev-parse refs/laterdog/input)" = "$BASE_SHA"',
-    '  git checkout -q --detach "$BASE_SHA"',
-    "  git config user.name later.dog",
-    "  git config user.email laterdog@users.noreply.github.com",
-    "  printf '%s\\n' \"$BASE_SHA\" > \"$TASK/base\"",
-    "  stage setup",
-    '  if [ -f "$TASK/setup.sh" ]; then',
-    '    if [ "$SETUP_MODE" = auto ]; then',
-    `      bash "$TASK/setup.sh" || { touch "$TASK/setup-failed"; printf '%s' ${shellQuote(SETUP_FAILED_NOTE)} >> "$TASK/prompt.md"; }`,
-    "    else",
-    '      bash "$TASK/setup.sh"',
-    "    fi",
-    "  fi",
+    ...(input.resume ? [
+      `  printf '%s' ${shellQuote(RESUME_NOTE)} >> "$TASK/prompt.md"`,
+      '  cd "$WORK"',
+    ] : [
+      "  stage clone",
+      '  rm -rf "$WORK"',
+      '  git init -q "$WORK"',
+      '  cd "$WORK"',
+      '  git remote add origin "https://github.com/$REPOSITORY.git"',
+      '  if [ -n "${GH_TOKEN:-}" ]; then',
+      "    git -c credential.helper= -c 'credential.helper=!f() { test \"$1\" = get || exit 0; echo username=x-access-token; echo \"password=$GH_TOKEN\"; }; f' fetch -q --no-tags origin \"+refs/heads/$SOURCE_REF:refs/laterdog/input\"",
+      "  else",
+      '    git fetch -q --no-tags origin "+refs/heads/$SOURCE_REF:refs/laterdog/input"',
+      "  fi",
+      '  test "$(git rev-parse refs/laterdog/input)" = "$BASE_SHA"',
+      '  git checkout -q --detach "$BASE_SHA"',
+      "  git config user.name later.dog",
+      "  git config user.email laterdog@users.noreply.github.com",
+      "  printf '%s\\n' \"$BASE_SHA\" > \"$TASK/base\"",
+      "  stage setup",
+      '  if [ -f "$TASK/setup.sh" ]; then',
+      '    if [ "$SETUP_MODE" = auto ]; then',
+      `      bash "$TASK/setup.sh" || { touch "$TASK/setup-failed"; printf '%s' ${shellQuote(SETUP_FAILED_NOTE)} >> "$TASK/prompt.md"; }`,
+      "    else",
+      '      bash "$TASK/setup.sh"',
+      "    fi",
+      "  fi",
+    ]),
     "  unset GH_TOKEN",
     "  stage claude",
-    `  timeout --kill-after=60 "$MAX_RUN_SECONDS" claude -p --dangerously-skip-permissions --output-format stream-json --verbose${options ? ` ${options}` : ""} < "$TASK/prompt.md" | tee "$TASK/out.jsonl" | { node "$TASK/activity.mjs" || cat > /dev/null; }`,
+    `  timeout --kill-after=60 "$MAX_RUN_SECONDS" claude -p --dangerously-skip-permissions --output-format stream-json --verbose${options ? ` ${options}` : ""} < "$TASK/prompt.md" | tee -a "$TASK/out.jsonl" | { node "$TASK/activity.mjs" || cat > /dev/null; }`,
     "  stage done",
     "}",
     'main "$@"',
@@ -293,6 +301,7 @@ export class LaterdogCloudAdapter implements ExecutionAdapter {
   private readonly sleep: (ms: number) => Promise<void>;
   private readonly maxRunMinutes: number;
   private readonly failures = new Map<string, string>();
+  private readonly limits = new Map<string, UsageLimit>();
   private readonly progressById = new Map<string, { stage?: string; lastStep?: CloudTaskStep }>();
   constructor(profile: Profile, options: LaterdogCloudAdapterOptions = {}) {
     this.profile = profile; this.fetchImpl = options.fetch ?? fetch; this.env = options.env ?? process.env;
@@ -322,6 +331,30 @@ export class LaterdogCloudAdapter implements ExecutionAdapter {
 
   failure(taskId: string): string | undefined { return this.failures.get(taskId); }
 
+  limit(taskId: string): UsageLimit | undefined { return this.limits.get(taskId); }
+
+  async resume(taskId: string, context: JobContext): Promise<boolean> {
+    const id = LaterdogCloudAdapter.id(taskId);
+    if (!context.sourceRef || !context.baseSha) throw new Error("Resuming a later.dog Cloud job needs the job context with its pinned starting commit");
+    const script = taskScript({ repository: context.repository, sourceRef: context.sourceRef, baseSha: context.baseSha, maxRunMinutes: this.maxRunMinutes, model: context.model, effort: context.effort, resume: true });
+    const { computers, settings } = this.client();
+    const computer = await computers.get(id);
+    if (!computer) return false;
+    if (computer.state === "error") await computers.wake(id);
+    if (computer.state !== "running") await this.waitRunning(computers, id);
+    const status = await computers.exec(id, STATUS_COMMAND, 30_000);
+    if (status.exitCode !== 0) throw new Error(`Reading job status on computer ${id} exited ${status.exitCode ?? "without a code"}`);
+    if (!status.stdout.trimStart().startsWith("running")) {
+      await computers.put(id, "task/run.sh", script);
+      const mark = `"$HOME/task/resumed-${context.round ?? 1}"`;
+      const launched = await computers.exec(id, `[ -d ${mark} ] && [ -f "$HOME/task/exit" ] && exit 0\nrm -rf "$HOME/task/exit" "$HOME/task/pid" "$HOME/task/launched"\nmkdir -p ${mark}\n${launchCommand(true)}`, 60_000, { CLAUDE_CODE_OAUTH_TOKEN: settings.claudeToken });
+      if (launched.exitCode !== 0) throw new Error(`Starting the task again on computer ${id} exited ${launched.exitCode ?? "without a code"}`);
+    }
+    this.limits.delete(id);
+    this.failures.delete(id);
+    return true;
+  }
+
   private async waitRunning(computers: LaterdogComputers, id: string): Promise<void> {
     const deadline = Date.now() + this.bootTimeoutMs;
     for (;;) {
@@ -329,6 +362,7 @@ export class LaterdogCloudAdapter implements ExecutionAdapter {
       if (!computer) throw new Error(`Computer ${id} disappeared while starting`);
       if (computer.state === "running") return;
       if (computer.state === "error") throw new Error(`Computer ${id} failed to start${computer.error ? `: ${computer.error.slice(0, 300)}` : ""}`);
+      if (computer.state === "sleeping") await computers.wake(id);
       if (Date.now() >= deadline) throw new Error(`Computer ${id} was not running after ${Math.round(this.bootTimeoutMs / 1000)} s (state ${computer.state})`);
       await this.sleep(this.pollMs);
     }
@@ -397,6 +431,8 @@ export class LaterdogCloudAdapter implements ExecutionAdapter {
     if (word === "vanished") return this.failed(id, `The job's process on computer ${id} stopped without recording an exit code during ${code ?? "an unknown stage"}; see ~/task/log on that computer.`);
     if (word === "exit" && code === "0") { this.failures.delete(id); return "ready"; }
     if (word === "exit") {
+      const limit = stage === "claude" && lastStep?.k === "done" && !lastStep.ok ? claudeUsageLimit({ error: "result" }, lastStep.text ?? "", lastStep.t || Date.now()) : null;
+      if (limit) this.limits.set(id, limit); else this.limits.delete(id);
       const why = code === "124" || code === "137" ? `ran past its ${this.maxRunMinutes}-minute limit` : `exited ${code}`;
       return this.failed(id, `The job ${why} during ${stage ?? "an unknown stage"} on computer ${id}; see ~/task/log and ~/task/out.jsonl on that computer, which was kept for inspection.`);
     }

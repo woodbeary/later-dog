@@ -2,6 +2,7 @@ import { Container, ContainerProxy } from "@cloudflare/containers";
 import { placedObject, reportPlacement } from "../../../../shared/placement";
 import { DOG_BOT_ID, DOG_HEADER, dogToken } from "./dog-token";
 import { WAKEUP_BOTS_HEADER, mayHaveWakeups } from "./wakeup-hint";
+import { RESUME_WAKE_ENV, resumeDue } from "./resume-hint";
 import { TRACE_PREFIX, handleTrace, sweepIfDue } from "./traces";
 
 export { ContainerProxy };
@@ -35,6 +36,7 @@ export class SupervisorHost extends Container<Env> {
       LATERDOG_TOKEN: env.LATERDOG_TOKEN,
       LATERDOG_BACKUP_KEY: env.LATERDOG_BACKUP_KEY,
       LATERDOG_STATE_URL: `http://${STATE_HOST}`,
+      ...RESUME_WAKE_ENV,
     };
     if (env.GH_TOKEN) envVars.GH_TOKEN = env.GH_TOKEN;
     if (env.CLAUDE_CODE_OAUTH_TOKEN) envVars.CLAUDE_CODE_OAUTH_TOKEN = env.CLAUDE_CODE_OAUTH_TOKEN;
@@ -65,6 +67,14 @@ export class SupervisorHost extends Container<Env> {
   }
   async isActive(): Promise<boolean> {
     return (await this.ctx.storage.get<boolean>("laterdog:active")) ?? false;
+  }
+
+  async noteResume(at: string | undefined): Promise<void> {
+    if (at) await this.ctx.storage.put("laterdog:resume-at", at);
+    else await this.ctx.storage.delete("laterdog:resume-at");
+  }
+  async resumeAt(): Promise<string | undefined> {
+    return this.ctx.storage.get<string>("laterdog:resume-at");
   }
 
   async noteWakeups(report: string): Promise<void> {
@@ -179,15 +189,17 @@ function json(value: unknown, status = 200): Response {
 
 async function watchdog(env: Env): Promise<void> {
   const container = supervisorHost(env);
-  if (!(await container.isActive())) return;
+  if (resumeDue(await container.resumeAt(), Date.now())) await container.markActive(true);
+  else if (!(await container.isActive())) return;
   const headers = { authorization: `Bearer ${env.LATERDOG_TOKEN.trim()}` };
   const workspace = await remember(container, await container.fetch(new Request("https://laterdog-supervisor/v1/workspace", { headers })));
   if (!workspace.ok) {
     console.error(`laterdog watchdog: supervisor returned ${workspace.status}`);
     return;
   }
-  const snapshot = (await workspace.json().catch(() => null)) as { active?: number } | null;
-  if (snapshot && snapshot.active === 0) {
+  const snapshot = (await workspace.json().catch(() => null)) as { active?: number; resumeAt?: string } | null;
+  if (snapshot) await container.noteResume(snapshot.resumeAt);
+  if (snapshot && snapshot.active === 0 && !resumeDue(snapshot.resumeAt, Date.now())) {
     await container.markActive(false);
     console.log("laterdog watchdog: no active jobs; the container may sleep");
   }

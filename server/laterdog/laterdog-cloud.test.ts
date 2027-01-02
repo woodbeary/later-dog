@@ -10,9 +10,10 @@ import { configSchema } from "./config.ts";
 import { SubmissionUnknown, type JobContext } from "./codex-cloud.ts";
 import { GitHubPublisher } from "./github.ts";
 import { WorkspaceStore } from "./store.ts";
-import { Supervisor } from "./supervisor.ts";
+import { Supervisor, wakesItself, type SupervisorOptions } from "./supervisor.ts";
+import { RESUME_WAKE_ENV } from "../../deploy/laterdog/cloudflare/src/resume-hint.ts";
 import { AUTO_SETUP_SCRIPT, SETUP_FAILED_NOTE } from "./cloud-task-files.ts";
-import { StateTraceStore, jobTraceStoreFromEnv } from "./job-trace.ts";
+import { LocalTraceStore, StateTraceStore, jobTraceStoreFromEnv } from "./job-trace.ts";
 import { FakeTraceState, slurp } from "./trace-state-fake.ts";
 import {
   COMPUTER_PREFIX, ComputerSubmissionUnknown, MAX_PATCH_BYTES, claudeOptions, INTERNAL_COMPUTERS_API, LATERDOG_CLOUD_CAPABILITIES, LaterdogCloudAdapter, laterdogCloudSettings, shellQuote, taskScript,
@@ -101,7 +102,12 @@ class FakeComputersApi {
       child.on("close", (code, signal) => resolve({ exitCode: code, stdout, stderr, timedOut: signal === "SIGTERM" }));
     });
   }
+  hook?: (method: string, path: string, next: () => Promise<Response>, body: string) => Promise<Response>;
   readonly fetch = (async (input: string | URL | Request, init: RequestInit = {}) => {
+    const next = () => this.serve(input, init);
+    return this.hook ? this.hook(init.method ?? "GET", new URL(String(input)).pathname.replace(/^\/v1/, ""), next, typeof init.body === "string" ? init.body : "") : next();
+  }) as unknown as typeof fetch;
+  private async serve(input: string | URL | Request, init: RequestInit = {}): Promise<Response> {
     const url = new URL(String(input)); const method = init.method ?? "GET";
     const headers = Object.fromEntries(Object.entries((init.headers ?? {}) as Record<string, string>).map(([name, value]) => [name.toLowerCase(), value]));
     const body = init.body === undefined || init.body === null ? "" : typeof init.body === "string" ? init.body : Buffer.from(init.body as Uint8Array).toString("utf8");
@@ -146,7 +152,7 @@ class FakeComputersApi {
       if (method === "GET") return existsSync(file) ? new Response(readFileSync(file), { status: 200 }) : this.refuse(404, "file_not_found", "no such file");
     }
     return this.refuse(405, "method_not_allowed", "no");
-  }) as unknown as typeof fetch;
+  }
   sleepState(id: string, state: string, error?: string) { const computer = this.computers.get(id)!; computer.state = state; computer.error = error; }
   file(id: string, path: string) { return readFileSync(join(this.computers.get(id)!.home, path), "utf8"); }
 }
@@ -687,4 +693,379 @@ describe("retained failed cloud source", () => {
     expect(f.api.requests.some(r => r.method === "DELETE")).toBe(false);
   });
 
+});
+
+describe("later.dog Cloud at a usage limit", () => {
+  const SPARE_TOKEN = `sk-ant-oat01-fixture_spare_secret_${"y".repeat(80)}`;
+  const spare: Profile = { id: "spare", label: "Spare account", backend: "laterdog-cloud", claudeTokenEnv: "CLAUDE_CODE_OAUTH_TOKEN_SPARE" };
+  const OUT_OF_USAGE = JSON.stringify({ type: "result", is_error: true, result: "You've hit your weekly limit · resets 10pm (UTC)", num_turns: 1 });
+  const LIMITED_CLAUDE = [
+    'cat > "$HOME/task/prompt.seen"',
+    'echo run >> "$HOME/task/runs"',
+    "mkdir -p src",
+    'if [ ! -f "$HOME/task/limited-once" ] && [[ "$CLAUDE_CODE_OAUTH_TOKEN" != *spare* ]]; then',
+    '  touch "$HOME/task/limited-once"',
+    "  printf 'new\\n' > src/a.ts",
+    `  echo ${shellQuote(OUT_OF_USAGE)}`,
+    "  exit 1",
+    "fi",
+    "printf 'more\\n' > src/b.ts",
+    `echo '{"type":"result","is_error":false,"result":"Done."}'`,
+  ].join("\n");
+
+  const UNTIMED_CLAUDE = [
+    'cat > "$HOME/task/prompt.seen"',
+    `echo ${shellQuote(JSON.stringify({ type: "result", is_error: true, result: "You've reached your usage limit.", num_turns: 1 }))}`,
+    "exit 1",
+  ].join("\n");
+  function gate() {
+    let open!: () => void; let arrive!: () => void;
+    const opened = new Promise<void>(resolve => { open = resolve; }); const reached = new Promise<void>(resolve => { arrive = resolve; });
+    return { reached, open, hold: async <T>(next: () => Promise<T>) => { arrive(); await opened; return next(); } };
+  }
+  const unavailable = (status: number, code = "unavailable") => Promise.resolve(new Response(JSON.stringify({ error: { code, message: "The computer did not start" } }), { status }));
+
+  function rig(profiles: Profile[] = [profile], options: { claude?: string; concurrency?: number; bootTimeoutMs?: number; wakesItself?: boolean; traces?: SupervisorOptions["traces"] } = {}) {
+    const api = new FakeComputersApi(options.claude ?? LIMITED_CLAUDE);
+    const env = { LATERDOG_COMPUTERS_URL: API, LATERDOG_COMPUTERS_KEY: COMPUTERS_KEY, CLAUDE_CODE_OAUTH_TOKEN: CLAUDE_TOKEN, CLAUDE_CODE_OAUTH_TOKEN_SPARE: SPARE_TOKEN };
+    const dir = mkdtempSync(join(tmpdir(), "laterdog-limit-")); roots.push(dir);
+    const store = new WorkspaceStore(":memory:"); cleanups.push(() => store.close());
+    store.saveRepository(repositorySchema.parse({ slug: "fixture/repo", environmentId: "none" }));
+    const publisher = new GitHubPublisher(join(dir, "checkouts"));
+    vi.spyOn(publisher, "prepare").mockImplementation(async job => { api.inputBranch(job.id); return { baseSha: api.baseSha, sourceRef: `laterdog/input/${job.id}` }; });
+    const supervisor = new Supervisor(store, { dataDir: dir, profiles, concurrency: options.concurrency ?? 1, publishingHost: "local", publisher, wakesItself: options.wakesItself, traces: options.traces,
+      adapter: p => new LaterdogCloudAdapter(p, { fetch: api.fetch, env, pollMs: 0, bootTimeoutMs: options.bootTimeoutMs }) });
+    cleanups.push(() => supervisor.stop());
+    const request = (writeScope = "src") => ({ requestKey: randomUUID(), repository: "fixture/repo", title: "Limited", brief: "Change src/a.ts", writeScopes: [writeScope], profileId: "cloud", botId: "dog-a", conversationId: "thread-1" });
+    const until = async (id: string, done: () => boolean) => {
+      const deadline = Date.now() + 20_000;
+      while (!done()) {
+        if (Date.now() > deadline) throw new Error(`job stayed ${store.job(id).state}: ${store.job(id).blocker ?? ""}`);
+        await supervisor.tick(); await new Promise(resolve => setTimeout(resolve, 50));
+      }
+    };
+    const launches = () => api.execs.filter(exec => exec.env).map(exec => exec.env!.CLAUDE_CODE_OAUTH_TOKEN);
+    const wakeups = () => store.pendingWakeups(new Set(["dog-a"])).map(wakeup => wakeup.text);
+    const types = (id: string) => store.events(id).map(event => event.type);
+    const park = async () => {
+      const { id } = supervisor.create(request());
+      await until(id, () => store.job(id).blocker !== undefined);
+      return { id, taskId: store.job(id).taskId! };
+    };
+    const reset = () => store.hold("CLAUDE_CODE_OAUTH_TOKEN", new Date(Date.now() - 600_000).toISOString(), "weekly");
+    const retryNow = (id: string) => store.touch(id, { resumeAt: new Date(Date.now() - 1_000).toISOString() });
+    return { api, store, supervisor, request, until, launches, wakeups, types, park, reset, retryNow };
+  }
+
+  it("waits for the reset, says why in the person's time zone, and carries on in the same computer", async () => {
+    const r = rig();
+    const { id } = r.supervisor.create(r.request(), { timeZone: "America/Los_Angeles" });
+    await r.until(id, () => r.store.job(id).blocker !== undefined);
+    const waiting = r.store.job(id);
+    expect(waiting.state).toBe("queued");
+    expect(waiting.blocker).toMatch(/^Claude's weekly limit is used up\. This starts again by itself on \w{3}, \w{3} \d{1,2}(,| at) [23]:00.PM P[SD]T\.$/);
+    expect(new Date(waiting.resumeAt!).getUTCHours()).toBe(22);
+    expect(r.supervisor.summaries({ ids: [id] })[0]).toMatchObject({ state: "queued", resumeAt: waiting.resumeAt, blocker: waiting.blocker });
+    expect(r.supervisor.snapshot().resumeAt).toBe(waiting.resumeAt);
+    await r.supervisor.tick();
+    expect(r.launches()).toHaveLength(1);
+    expect(r.wakeups()).toHaveLength(1);
+    expect(r.wakeups()[0]).toContain(`later.dog job ${id}: limit_wait. ${waiting.blocker}`);
+    expect(r.wakeups()[0]).toContain("do not delegate it again");
+    expect(r.wakeups()[0]).not.toMatch(/needs_attention|exited 1|~\/task/);
+
+    r.api.sleepState(waiting.taskId!, "sleeping");
+    r.store.hold("CLAUDE_CODE_OAUTH_TOKEN", new Date(Date.now() - 600_000).toISOString(), "weekly");
+    await r.until(id, () => r.store.job(id).state === "ready");
+    const done = r.store.job(id);
+    expect(done.resumeAt).toBeUndefined();
+    const patch = readFileSync(done.patchArtifact!, "utf8");
+    expect(patch).toContain("+new"); expect(patch).toContain("+more");
+    expect(r.api.requests.filter(request => request.method === "POST" && request.url.endsWith("/computers"))).toHaveLength(1);
+    expect(r.api.requests.some(request => request.url.endsWith("/wake"))).toBe(true);
+    const scripts = r.api.requests.filter(request => request.method === "PUT" && request.url.includes("run.sh")).map(request => request.body);
+    expect(scripts).toHaveLength(2);
+    expect(scripts[1]).toContain("carry on from there");
+    expect(scripts[1]).not.toContain("stage clone");
+    expect(r.launches()).toEqual([CLAUDE_TOKEN, CLAUDE_TOKEN]);
+    expect(r.types(id)).toContain("resumed");
+    expect(r.types(id)).not.toContain("provider_failed");
+    await r.supervisor.drain();
+  });
+
+  it("moves to another signed-in account with room", async () => {
+    const r = rig([profile, spare]);
+    const request = r.request();
+    const { id } = r.supervisor.create(request);
+    await r.until(id, () => r.store.job(id).state === "ready");
+    expect(r.store.job(id)).toMatchObject({ profileId: "spare", askedProfileId: "cloud" });
+    expect(r.store.events(id).find(event => event.type === "account_moved")!.detail).toBe("Claude's weekly limit is used up on later.dog Cloud, so this moved to Spare account");
+    expect(r.launches()).toEqual([CLAUDE_TOKEN, SPARE_TOKEN]);
+    expect(r.wakeups().some(text => /limit_wait|provider_failed/.test(text))).toBe(false);
+    expect(r.supervisor.create(request).id).toBe(id);
+    const next = r.supervisor.create(r.request()).id;
+    await r.until(next, () => r.store.job(next).state === "ready");
+    expect(r.launches()).toEqual([CLAUDE_TOKEN, SPARE_TOKEN, SPARE_TOKEN]);
+    await r.supervisor.drain();
+  });
+
+  it("boots nothing for an account that is already out, and stopping a waiting task deletes its computer", async () => {
+    const r = rig();
+    const first = r.supervisor.create(r.request()).id;
+    await r.until(first, () => r.store.job(first).blocker !== undefined);
+    const second = r.supervisor.create(r.request()).id;
+    await r.supervisor.tick();
+    expect(r.store.job(second)).toMatchObject({ state: "queued", blocker: r.store.job(first).blocker });
+    expect(r.store.job(second).blocker).toMatch(/starts again by itself on .* UTC\.$/);
+    expect(r.store.job(second).taskId).toBeUndefined();
+    expect(r.api.computers.size).toBe(1);
+    expect((await r.supervisor.stopJob(first)).state).toBe("cancelled");
+    expect(r.api.computers.size).toBe(0);
+    await r.supervisor.drain();
+  });
+
+  it("stops a task whose waiting computer is being woken", async () => {
+    const r = rig();
+    const { id, taskId } = await r.park();
+    r.api.sleepState(taskId, "sleeping"); r.reset();
+    const wake = gate();
+    r.api.hook = (_method, path, next) => path.endsWith("/wake") ? wake.hold(next) : next();
+    const ticking = r.supervisor.tick();
+    await wake.reached;
+    await r.supervisor.stopJob(id);
+    wake.open(); await ticking;
+    expect(r.store.job(id).state).toBe("cancelled");
+    expect(r.api.computers.size).toBe(0);
+    await r.supervisor.drain();
+  });
+
+  it("leaves a finished or stopped task alone when a slow wake overlaps the next tick", async () => {
+    for (const stop of [false, true]) {
+      const r = rig([profile], { concurrency: 3 });
+      const first = r.supervisor.create(r.request("src/a")).id;
+      const second = r.supervisor.create(r.request("src/b")).id;
+      await r.until(first, () => [first, second].every(id => r.store.job(id).state === "queued" && r.store.job(id).blocker !== undefined));
+      for (const id of [first, second]) r.api.sleepState(r.store.job(id).taskId!, "sleeping");
+      r.reset();
+      const wake = gate();
+      const slow = `/computers/${r.store.job(first).taskId}/wake`;
+      r.api.hook = (_method, path, next) => path === slow ? wake.hold(next) : next();
+      const ticking = r.supervisor.tick();
+      await wake.reached;
+      if (stop) expect((await r.supervisor.stopJob(second)).state).toBe("cancelled");
+      else await r.until(second, () => r.store.job(second).state === "ready");
+      wake.open(); await ticking;
+      expect(r.store.job(second).state).toBe(stop ? "cancelled" : "ready");
+      expect(r.wakeups().some(text => text.includes("preparation_blocked"))).toBe(false);
+      await r.supervisor.drain();
+    }
+  });
+
+  it("does not bring back a queued task stopped while an earlier one was starting", async () => {
+    const r = rig([profile], { concurrency: 3 });
+    const first = r.supervisor.create(r.request("src/a")).id;
+    const second = r.supervisor.create(r.request("src/b")).id;
+    const create = gate();
+    r.api.hook = (method, path, next) => method === "POST" && path === "/computers" ? create.hold(next) : next();
+    const ticking = r.supervisor.tick();
+    await create.reached;
+    await r.supervisor.stopJob(second);
+    create.open(); await ticking;
+    expect(r.store.job(second).state).toBe("cancelled");
+    expect(r.store.job(first).state).toBe("running");
+    expect(r.api.computers.size).toBe(1);
+    await r.supervisor.drain();
+  });
+
+  it("stops a task whose computer is still being created", async () => {
+    const r = rig();
+    const { id } = r.supervisor.create(r.request());
+    const create = gate();
+    r.api.hook = (method, path, next) => method === "POST" && path === "/computers" ? create.hold(next) : next();
+    const ticking = r.supervisor.tick();
+    await create.reached;
+    await r.supervisor.stopJob(id);
+    create.open(); await ticking;
+    expect(r.store.job(id).state).toBe("cancelled");
+    expect(r.api.computers.size).toBe(0);
+    await r.supervisor.drain();
+  });
+
+  it("keeps a task whose computer fails to start once, and tries again", async () => {
+    const r = rig();
+    const { id, taskId } = await r.park();
+    r.api.sleepState(taskId, "sleeping"); r.reset();
+    let refused = false;
+    r.api.hook = (_method, path, next) => {
+      if (refused || !path.endsWith("/wake")) return next();
+      refused = true; r.api.sleepState(taskId, "error", "boot failed");
+      return unavailable(502, "start_failed");
+    };
+    await r.supervisor.tick();
+    await r.supervisor.tick();
+    expect(r.store.job(id)).toMatchObject({ state: "queued", resumeTries: 1 });
+    expect(r.store.job(id).blocker).toContain("Could not start its computer again yet (try 1 of 8). later.dog tries again by itself.");
+    expect(r.supervisor.summaries({ ids: [id] })[0].resumeAt).toBeUndefined();
+    r.retryNow(id);
+    await r.until(id, () => r.store.job(id).state === "ready");
+    const patch = readFileSync(r.store.job(id).patchArtifact!, "utf8");
+    expect(patch).toContain("+new"); expect(patch).toContain("+more");
+    await r.supervisor.drain();
+  });
+
+  it("wakes a computer that was still going to sleep when the reset came", async () => {
+    const r = rig([profile], { bootTimeoutMs: 3_000 });
+    const { id, taskId } = await r.park();
+    r.api.sleepState(taskId, "stopping"); r.reset();
+    let reads = 0;
+    r.api.hook = (method, path, next) => {
+      if (method === "GET" && path === `/computers/${taskId}` && ++reads === 3) r.api.sleepState(taskId, "sleeping");
+      return next();
+    };
+    await r.supervisor.tick();
+    expect(r.store.job(id).state).toBe("running");
+    expect(r.api.requests.some(request => request.url.endsWith("/wake"))).toBe(true);
+    await r.supervisor.drain();
+  });
+
+  it("backs off while the computers service keeps failing, then stops and says so", async () => {
+    const r = rig();
+    const { id, taskId } = await r.park();
+    r.api.sleepState(taskId, "sleeping"); r.reset();
+    let wakes = 0;
+    r.api.hook = (_method, path, next) => path.endsWith("/wake") ? (wakes++, unavailable(503)) : next();
+    for (let i = 0; i < 30; i++) await r.supervisor.tick();
+    expect(wakes).toBe(1);
+    expect(Date.parse(r.store.job(id).resumeAt!) - Date.now()).toBeGreaterThan(50_000);
+    r.retryNow(id); await r.supervisor.tick();
+    expect(Date.parse(r.store.job(id).resumeAt!) - Date.now()).toBeGreaterThan(110_000);
+    for (let i = 0; i < 20 && r.store.job(id).state === "queued"; i++) { r.retryNow(id); await r.supervisor.tick(); }
+    for (let i = 0; i < 3; i++) await r.supervisor.tick();
+    expect(wakes).toBe(8);
+    expect(r.store.job(id).state).toBe("needs_attention");
+    expect(r.store.job(id).blocker).toContain("tried 8 times to start its computer again");
+    expect(r.store.job(id).resumeAt).toBeUndefined();
+    expect(r.types(id).filter(type => type === "poll_failed")).toHaveLength(7);
+    expect(r.api.computers.size).toBe(1);
+    await r.supervisor.drain();
+  });
+
+  it("tells the dog once, however the reset time moves", async () => {
+    const r = rig();
+    const { id } = await r.park();
+    const first = r.store.job(id).blocker;
+    r.store.hold("CLAUDE_CODE_OAUTH_TOKEN", new Date(Date.now() + 49 * 3_600_000).toISOString(), "weekly");
+    await r.supervisor.tick();
+    expect(r.store.job(id).blocker).not.toBe(first);
+    expect(r.wakeups().filter(text => text.includes("limit_wait"))).toHaveLength(1);
+    await r.supervisor.drain();
+  });
+
+  it("stops trying after a limit that never says when it resets", async () => {
+    const r = rig([profile], { claude: UNTIMED_CLAUDE });
+    const { id } = await r.park();
+    for (let round = 0; round < 10 && r.store.job(id).state === "queued"; round++) {
+      const runs = r.launches().length;
+      r.reset();
+      await r.until(id, () => r.store.job(id).state === "needs_attention" || (r.launches().length > runs && r.store.job(id).state === "queued" && r.store.job(id).blocker !== undefined));
+    }
+    for (let i = 0; i < 3; i++) { r.reset(); await r.supervisor.tick(); }
+    expect(r.store.job(id).state).toBe("needs_attention");
+    expect(r.store.job(id).blocker).toContain("without saying when it resets");
+    expect(r.launches()).toHaveLength(6);
+    await r.supervisor.drain();
+  });
+
+  it("does not run a finished task again after a lost launch answer and an outage", async () => {
+    const r = rig();
+    const { id, taskId } = await r.park();
+    const home = r.api.computers.get(taskId)!.home;
+    r.reset();
+    let lost = false; let down = false;
+    r.api.hook = async (_method, path, next, body) => {
+      if (down) return unavailable(503);
+      if (lost || !path.endsWith("/exec") || !JSON.parse(body).env) return next();
+      lost = true; down = true;
+      await next();
+      return unavailable(502);
+    };
+    await r.supervisor.tick();
+    await vi.waitFor(() => expect(existsSync(join(home, "task/exit"))).toBe(true), { timeout: 10_000 });
+    r.retryNow(id); await r.supervisor.tick();
+    down = false; r.retryNow(id);
+    await r.until(id, () => r.store.job(id).state === "ready");
+    await new Promise(resolve => setTimeout(resolve, 500));
+    expect(readFileSync(join(home, "task/runs"), "utf8")).toBe("run\nrun\n");
+    await r.supervisor.drain();
+  });
+
+  it("keeps the progress log and trace of a task stopped while it waits", async () => {
+    const r = rig();
+    const { id, taskId } = await r.park();
+    r.api.sleepState(taskId, "sleeping");
+    const stopped = await r.supervisor.stopJob(id);
+    expect(stopped.state).toBe("cancelled");
+    expect(stopped.activityArtifact).toBeDefined();
+    expect(stopped.trace).toBeDefined();
+    expect(r.types(id)).not.toContain("trace_not_kept");
+    await r.supervisor.drain();
+  });
+
+  it("replaces what it kept while waiting with the finished run's log and trace", async () => {
+    const r = rig();
+    const { id } = await r.park();
+    const parked = r.store.job(id).trace!;
+    r.reset();
+    await r.supervisor.tick();
+    expect(r.store.job(id)).toMatchObject({ state: "running" });
+    expect(r.store.job(id).activityArtifact).toBeUndefined();
+    expect(r.store.job(id).trace).toBeUndefined();
+    await r.until(id, () => r.store.job(id).state === "ready");
+    expect(r.store.job(id).trace!.bytes).toBeGreaterThan(parked.bytes);
+    await r.supervisor.drain();
+  });
+
+  it("ignores a waiting run's trace upload that lands after the task carried on", async () => {
+    const upload = gate();
+    const dir = mkdtempSync(join(tmpdir(), "laterdog-traces-")); roots.push(dir);
+    const remote = { where: "r2" as const, open: async () => null, put: (_jobId: string, gz: Buffer) => upload.hold(async () => ({ where: "r2" as const, bytes: gz.length, storedAt: new Date(0).toISOString(), expiresAt: new Date(Date.now() + 86_400_000).toISOString(), truncated: false })) };
+    const r = rig([profile], { traces: { primary: remote, local: new LocalTraceStore(dir) } });
+    const { id } = await r.park();
+    r.reset();
+    await r.supervisor.tick();
+    expect(r.store.job(id).state).toBe("running");
+    upload.open();
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(r.store.job(id).trace).toBeUndefined();
+    await r.supervisor.drain();
+  });
+
+  it("keeps trying to delete the computer of a stopped task, even with every slot busy", async () => {
+    const r = rig();
+    const { id } = await r.park();
+    r.store.update(r.supervisor.create(r.request()).id, { state: "submission_unknown" });
+    let failing = true;
+    r.api.hook = (method, _path, next) => failing && method === "DELETE" ? unavailable(503) : next();
+    await expect(r.supervisor.stopJob(id)).rejects.toThrow();
+    await r.supervisor.tick();
+    expect(r.store.job(id)).toMatchObject({ state: "queued", cancelRequested: true });
+    expect(r.store.job(id).blocker).toContain("Could not delete its computer yet");
+    failing = false; r.retryNow(id);
+    await r.supervisor.tick();
+    expect(r.store.job(id).state).toBe("cancelled");
+    expect(r.api.computers.size).toBe(0);
+    await r.supervisor.drain();
+  });
+
+  it("promises no restart when nothing will wake the supervisor at the reset", async () => {
+    const r = rig([profile], { wakesItself: false });
+    const { id } = await r.park();
+    expect(r.store.job(id).blocker).toMatch(/^Claude's weekly limit is used up and resets on .*\. This carries on the next time cloud tasks are used after that\.$/);
+    expect(r.wakeups()[0]).not.toMatch(/by itself/);
+    const hosted = { LATERDOG_STATE_URL: "http://state.r2" };
+    expect(wakesItself(hosted)).toBe(false);
+    expect(wakesItself({ ...hosted, ...RESUME_WAKE_ENV })).toBe(true);
+    expect(wakesItself({})).toBe(true);
+    await r.supervisor.drain();
+  });
 });

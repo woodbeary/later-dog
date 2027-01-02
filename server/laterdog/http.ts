@@ -77,7 +77,8 @@ export function createSupervisorServer(supervisor: Supervisor, token: string): S
         if (profileDefaulted) (body as Record<string, unknown>).profileId = supervisor.preferredProfile(typeof (body as Record<string, unknown>).account === "string" ? (body as Record<string, string>).account : undefined);
         const request = scope.jobRequest(body);
         await supervisor.ensureRepository(request);
-        return json(res,202,supervisor.create(request,{ profileDefaulted }));
+        const timeZone = req.headers["x-laterdog-time-zone"];
+        return json(res,202,supervisor.create(request,{ profileDefaulted, ...(typeof timeZone === "string" ? { timeZone } : {}) }));
       }
       if (url.pathname === "/v1/jobs" && method === "GET") {
         const ids = url.searchParams.get("ids");

@@ -6,6 +6,7 @@ import { randomUUID } from "node:crypto";
 import { activeJob, repositorySchema, type BackendId, type CreateJob, type Job, type JobEvent, type Repository, type Wakeup, type WakeupSettlement } from "../../shared/laterdog.ts";
 
 const ENDED = new Set<Job["state"]>(["cancelled", "needs_attention", "submission_unknown"]);
+const HOLD_GRACE_MS = 2 * 60_000;
 
 export class WorkspaceStore {
   readonly db: DatabaseSync;
@@ -22,6 +23,7 @@ export class WorkspaceStore {
       CREATE TABLE IF NOT EXISTS pairing (hash TEXT PRIMARY KEY, expires INTEGER NOT NULL, roots TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS observations (request_key TEXT PRIMARY KEY, document TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS outbox (id INTEGER PRIMARY KEY, job_id TEXT NOT NULL, document TEXT NOT NULL, delivered INTEGER NOT NULL DEFAULT 0);
+      CREATE TABLE IF NOT EXISTS holds (key TEXT PRIMARY KEY, until TEXT NOT NULL, kind TEXT NOT NULL);
     `);
     if (file !== ":memory:") chmodSync(file, 0o600);
   }
@@ -44,7 +46,8 @@ export class WorkspaceStore {
       if (existing) {
         const job = JSON.parse(existing.document) as Job;
         const keys = Object.keys(input) as (keyof CreateJob)[];
-        if (keys.some((key) => JSON.stringify(job[key]) !== JSON.stringify(input[key]))) throw Object.assign(new Error("requestKey already belongs to a different request"), { status: 409 });
+        const asked: Job = { ...job, profileId: job.askedProfileId ?? job.profileId };
+        if (keys.some((key) => JSON.stringify(asked[key]) !== JSON.stringify(input[key]))) throw Object.assign(new Error("requestKey already belongs to a different request"), { status: 409 });
         return job;
       }
       this.repository(input.repository);
@@ -79,11 +82,11 @@ export class WorkspaceStore {
   }
   event(id: string, type: string, detail: string): void {
     const event = this.db.prepare("INSERT INTO events(job_id,at,type,detail) VALUES(?,?,?,?)").run(id, new Date().toISOString(), type, detail.slice(0,10_000));
-    if (["collected","published","verified","reviewed","provider_failed","preparation_blocked","publication_blocked","submission_unknown","merged","collection_blocked"].includes(type)) {
+    if (["collected","published","verified","reviewed","provider_failed","preparation_blocked","publication_blocked","submission_unknown","merged","collection_blocked","limit_wait"].includes(type)) {
       const job = this.job(id);
       if (job.botId && job.conversationId) this.db.prepare("INSERT INTO outbox(id,job_id,document) VALUES(?,?,?)").run(Number(event.lastInsertRowid),id,
         JSON.stringify({ botId: job.botId, threadId: job.conversationId, sendId: `laterdog_${id.replaceAll("-","")}_${event.lastInsertRowid}`,
-          text: `later.dog job ${id}: ${type}. ${detail}\nState: ${job.state}. ${job.prUrl ?? job.taskUrl ?? ""}\n${job.blocker ?? ""}\nInspect this job through laterdog tools, then decide the next useful action under the standing repository authority. Cloud completion alone is not verification.` }));
+          text: `later.dog job ${id}: ${type}. ${detail}\nState: ${job.state}. ${job.prUrl ?? job.taskUrl ?? ""}\n${type === "limit_wait" ? "Nothing to do: later.dog keeps this job and its work, so do not delegate it again." : `${job.blocker ?? ""}\nInspect this job through laterdog tools, then decide the next useful action under the standing repository authority. Cloud completion alone is not verification.`}` }));
     }
   }
   events(id: string): JobEvent[] {
@@ -123,6 +126,13 @@ export class WorkspaceStore {
       if (settlement.outcome === "dropped") this.event(row.jobId, "wakeup_dropped", settlement.reason);
       return true;
     });
+  }
+  hold(key: string, until: string, kind: string): void {
+    this.db.prepare("INSERT INTO holds VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET until=excluded.until,kind=excluded.kind").run(key, until, kind);
+  }
+  held(key: string, now = Date.now()): { until: string; kind: string } | undefined {
+    const row = this.db.prepare("SELECT until,kind FROM holds WHERE key=?").get(key) as { until: string; kind: string } | undefined;
+    return row && Date.parse(row.until) + HOLD_GRACE_MS > now ? { until: row.until, kind: row.kind } : undefined;
   }
   lease(owner: string, now = Date.now()): boolean {
     return this.transaction(() => {

@@ -51,6 +51,38 @@ the supervisor chose the profile. A request that named its `profileId` ran on ex
 The job record keeps all four, and the job card and panel show them: the model and effort beside the project, and the
 account, model, effort and computer size in the panel.
 
+## When the account runs out
+
+A job that stops on Claude's usage limit does not fail and does not ask for you. It goes back to queued, and:
+
+- if another later.dog Cloud profile with its own token is not at a limit, the job moves there and records
+  `account_moved`;
+- otherwise it waits for the reset and starts again by itself. The card says which limit ran out and when it starts again,
+  and the dog is told once (`limit_wait`).
+
+It carries on in the same computer, so the changes it already made are kept. The token's limit is remembered until the
+reset, so other queued jobs on it wait without booting a computer. If Claude did not say when the limit resets, the job
+tries again after an hour, at most five times in a row; after that it asks for you. The time is written in the zone of
+whoever delegated the job, and in UTC if none was sent. The progress log and trace are kept when a job starts waiting,
+and replaced by the finished run's. Stopping a waiting job deletes its computer.
+
+If the computer cannot be started again (a failed boot, or the computers service answering with an error), the job stays
+waiting and tries again after 1, 2, 4, 8, 16 and then 30 minutes. The eighth failure asks for you, and the computer is
+kept. A stopped job whose computer could not be deleted is retried the same way.
+
+### Releasing it
+
+The hosted supervisor's Worker remembers the next reset and wakes the container for it, so the supervisor image and the
+Worker have to go out together. `deploy/laterdog/cloudflare/wrangler.jsonc` pins the image by digest, so a deploy ships
+new supervisor code only after that digest changes:
+
+1. Build `deploy/laterdog/Dockerfile` for `linux/amd64` and push it to Cloudflare's registry.
+2. Put the new digest in `deploy/laterdog/cloudflare/wrangler.jsonc`.
+3. Run `pnpm exec wrangler deploy` in `deploy/laterdog/cloudflare`.
+
+The Worker tells the container it will be woken (`LATERDOG_RESUME_WAKE`). A new image behind an older or rolled-back
+Worker does not get that, so it says the job carries on the next time cloud tasks are used, not by itself.
+
 ## The trace
 
 Before a job's computer is deleted, the supervisor packs the computer's full event stream (`~/task/out.jsonl`, the
