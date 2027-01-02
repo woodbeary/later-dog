@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, lutimesSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lutimesSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
@@ -23,11 +23,11 @@ function file(home: string, path: string, body = "x".repeat(8192)) {
   writeFileSync(join(home, path), body);
 }
 
-function ageEverything(folder: string) {
-  const old = new Date(Date.now() - 24 * 60 * 60_000);
+function ageEverything(folder: string, minutes = 24 * 60) {
+  const old = new Date(Date.now() - minutes * 60_000);
   for (const entry of readdirSync(folder, { withFileTypes: true })) {
     const path = join(folder, entry.name);
-    if (entry.isDirectory()) ageEverything(path);
+    if (entry.isDirectory()) ageEverything(path, minutes);
     lutimesSync(path, old, old);
   }
   lutimesSync(folder, old, old);
@@ -137,6 +137,70 @@ describe("making room on a filling cloud computer", () => {
     try {
       await new Promise((ready) => server.once("spawn", ready));
       expect(run(home).removed).toEqual([]);
+    } finally {
+      server.kill();
+    }
+  });
+
+  it("frees copies used minutes ago once the disk is nearly full", () => {
+    const home = computer();
+    const copies = ["one", "two", "three", "four", "five", "six", "seven"];
+    for (const copy of copies) project(home, copy);
+    ageEverything(home, 10);
+    project(home, "just-installed");
+
+    expect(run(home, [], { warnPercent: 101 }).removed).toEqual([]);
+    expect([...run(home, [], { warnPercent: 0 }).removed].sort()).toEqual(copies.map((copy) => `${copy}/node_modules`).sort());
+    expect(existsSync(join(home, "just-installed/node_modules"))).toBe(true);
+    expect(existsSync(join(home, "one/src/page.ts"))).toBe(true);
+  });
+
+  it("covers checkouts in hidden folders and ignored build output, and nothing else hidden", () => {
+    const home = computer();
+    project(home, ".worktrees/fix");
+    git(join(home, ".worktrees/fix"), "init", "-q");
+    project(home, ".tool/plugin");
+    project(home, "app");
+    file(home, "app/package.json", JSON.stringify({ scripts: { build: "vite build" } }));
+    file(home, "app/.gitignore", "node_modules\ndist\n");
+    file(home, "app/dist/bundle.js");
+    git(join(home, "app"), "init", "-q");
+    project(home, "shipped");
+    file(home, "shipped/package.json", JSON.stringify({ scripts: { build: "vite build" } }));
+    file(home, "shipped/dist/only-copy.js");
+    git(join(home, "shipped"), "init", "-q");
+    ageEverything(home);
+
+    const { removed } = run(home);
+
+    expect(removed).toContain(".worktrees/fix/node_modules");
+    expect(removed).toContain("app/dist");
+    expect(existsSync(join(home, ".tool/plugin/node_modules"))).toBe(true);
+    expect(existsSync(join(home, "shipped/dist/only-copy.js"))).toBe(true);
+  });
+
+  it("removes package stores and download caches, but not a store that installs link into", () => {
+    const home = computer();
+    file(home, ".local/share/pnpm/store/v11/files/aa/blob");
+    file(home, ".cache/pnpm/metadata/react.json");
+    file(home, ".cache/ms-playwright/chromium/chrome");
+    const linked = computer();
+    file(linked, ".local/share/pnpm/store/v11/links/react/index.js");
+
+    expect(run(home, [], { warnPercent: 101 }).removed).toEqual([".cache/pnpm", ".local/share/pnpm/store"]);
+    expect(run(home, [], { warnPercent: 0 }).removed).toEqual([".cache/ms-playwright"]);
+    expect(run(linked).removed).toEqual([]);
+  });
+
+  it.runIf(process.platform === "linux")("leaves what a process elsewhere has open", async () => {
+    const home = computer();
+    project(home, "served");
+    file(home, ".cache/pip/wheel");
+    ageEverything(home);
+    const server = spawn("sleep", ["30"], { stdio: ["ignore", openSync(join(home, "served/node_modules/react/index.js"), "r"), openSync(join(home, ".cache/pip/wheel"), "r")] });
+    try {
+      await new Promise((ready) => server.once("spawn", ready));
+      expect(run(home, [], { warnPercent: 0 }).removed).toEqual([]);
     } finally {
       server.kill();
     }
