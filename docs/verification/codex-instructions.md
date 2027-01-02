@@ -46,6 +46,10 @@ system enforcement or model quality. Contract tests additionally reject absent
 or conflicting resolved policies before submitting a user turn, and cover named
 permission profiles and older-server fallback.
 
+On December 23 this probe did not pass on macOS with either Codex 0.163.0 or
+0.180.0: the first turn passed and the second failed with `already has an active
+writer`. The cause has not been established.
+
 ## Checks
 
 ```sh
@@ -65,8 +69,9 @@ evidence paths. A native configured rule is checked through bot-rule edits,
 removal and compaction. Synthetic replies and summaries prove protocol behavior, not
 model quality, semantic compaction fidelity, or token/cost savings.
 
-Verified on macOS with Codex 0.147.0 and 0.153.4. Older releases have not been
-runtime-tested. Five identical 49-character instruction blocks produce 1, 2,
+Verified on macOS with Codex 0.147.0 and 0.153.4, and on December 23 with 0.163.0
+and 0.180.0 (both commands, including the two compactions). Releases older than
+0.147.0 have not been runtime-tested. Five identical 49-character instruction blocks produce 1, 2,
 3, 4, 5 copies in the original approach and one copy in each request after the
 fix: 245 versus 49 instruction characters on request five. These are actual
 fixture marker/character counts, not measured tokens. Changed blocks append an
