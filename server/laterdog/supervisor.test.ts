@@ -159,6 +159,8 @@ describe("durable cloud orchestration",() => {
   it("records unsupported native cancellation truthfully",async () => {
     const f = fixture(); const job = f.create(); await f.supervisor.tick(); const result = f.supervisor.cancel(job.id);
     expect(result.cancelRequested).toBe(true); expect(result.state).toBe("running"); expect(f.store.events(job.id)[0].detail).toContain("unavailable");
+    f.inspect.mockResolvedValue("failed"); await f.supervisor.tick();
+    expect(f.store.job(job.id).state).toBe("cancelled"); expect(f.store.events(job.id)[0].detail).toBe("Stopped; the provider task ended");
   });
   it("ties an independent review manifest to the exact parent commit",async () => {
     const f = fixture({ remote: true }); const job = f.create(); await f.supervisor.tick(); f.inspect.mockResolvedValue("ready"); await f.supervisor.tick(); await f.supervisor.publish(job.id);
@@ -201,6 +203,15 @@ it("retains the result of an uncancellable cloud task but stops further publicat
 it("blocks unauthenticated profiles before preparing or submitting any cloud task",async () => {
   const f=fixture();f.adapter.doctor=async()=>({version:"fixture",authenticated:false,cloudCommands:"fixture"});const job=f.create();await f.supervisor.tick();
   expect(f.store.job(job.id).state).toBe("needs_attention");expect(f.submit).not.toHaveBeenCalled();expect(f.publisher.prepare).not.toHaveBeenCalled();expect(f.store.job(job.id).blocker).toContain("needs your ChatGPT account");
+});
+it("keeps deleting a stopped published task's computer when its PR is closed meanwhile",async () => {
+  const f=fixture({remote:true});f.adapter.cancel=async()=>{throw new Error("computers service is down");};const job=f.create();
+  f.store.update(job.id,{state:"ready",taskId:"task_left",prNumber:1,headSha:SHA});
+  let answer!:()=>void;
+  vi.mocked(f.publisher.inspectPublished).mockImplementation(()=>new Promise(resolve=>{answer=()=>resolve({headSha:SHA,state:"CLOSED"});}));
+  const ticking=f.supervisor.tick();await vi.waitFor(()=>expect(f.publisher.inspectPublished).toHaveBeenCalledTimes(1));
+  await expect(f.supervisor.stopJob(job.id)).rejects.toThrow(/service is down/);answer();await ticking;
+  expect(f.store.job(job.id)).toMatchObject({state:"queued",cancelRequested:true,resumeTries:1});
 });
 it("records a merge performed on GitHub without claiming the harness performed it",async () => {
  const f=fixture({remote:true});const job=f.create();f.store.update(job.id,{state:"ready",prUrl:"https://github.com/fixture/first/pull/1",prNumber:1,headSha:SHA});vi.mocked(f.publisher.inspectPublished).mockResolvedValue({headSha:SHA,state:"MERGED"});

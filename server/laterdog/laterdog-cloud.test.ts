@@ -1103,20 +1103,6 @@ describe("later.dog Cloud at a usage limit", () => {
     await r.supervisor.drain();
   });
 
-  it("deletes the computer after a restart that cut short the stop of a running or collecting task", async () => {
-    for (const state of ["running", "collecting"] as const) {
-      const r = rig([profile], { claude: UNENDING_CLAUDE });
-      const id = await r.running();
-      r.store.update(id, { state, cancelRequested: true });
-      await r.supervisor.drain();
-      const restarted = r.start();
-      await restarted.tick();
-      expect(r.store.job(id).state).toBe("cancelled");
-      expect(r.api.computers.size).toBe(0);
-      await restarted.drain();
-    }
-  });
-
   async function finishClaude(r: ReturnType<typeof rig>, id: string) {
     const home = r.api.computers.get(r.store.job(id).taskId!)!.home;
     writeFileSync(join(home, "task/stop"), "");
@@ -1154,27 +1140,257 @@ describe("later.dog Cloud at a usage limit", () => {
   });
 
   it("keeps deleting the computer of a task cancelled while its diff is being collected", async () => {
-    for (const collectFails of [false, true]) {
-      const r = rig([profile], { claude: UNENDING_CLAUDE });
+    const r = rig([profile], { claude: UNENDING_CLAUDE });
+    const id = await r.running();
+    await finishClaude(r, id);
+    const collection = gate();
+    let failing = true;
+    r.api.hook = (method, _path, next, body) => {
+      if (failing && method === "DELETE") return unavailable(503);
+      return body.includes("patch.diff") ? collection.hold(next) : next();
+    };
+    const ticking = r.supervisor.tick();
+    await collection.reached;
+    expect(r.store.job(id).state).toBe("collecting");
+    await r.supervisor.stopJob(id);
+    collection.open(); await ticking;
+    expect(r.store.job(id)).toMatchObject({ state: "queued", cancelRequested: true, resumeTries: 1 });
+    expect(r.api.computers.size).toBe(1);
+    failing = false; r.retryNow(id);
+    await r.supervisor.tick();
+    expect(r.store.job(id).state).toBe("cancelled");
+    expect(r.api.computers.size).toBe(0);
+    await r.supervisor.drain();
+  });
+
+  const WORKING_CLAUDE = 'cat > /dev/null\nmkdir -p src && printf \'new\\n\' > src/a.ts\nwhile [ -d "$HOME/task" ] && [ ! -f "$HOME/task/stop" ]; do sleep 0.1; done';
+  const hang = () => new Promise<Response>(() => {});
+  const restart = (r: ReturnType<typeof rig>) => { r.supervisor.stop(); r.store.release(r.supervisor.owner); return r.start(); };
+
+  it("collects the diff before deleting when a restart cuts off the collection of a stopped task", async () => {
+    for (const asleep of [false, true]) {
+      const r = rig([profile], { claude: WORKING_CLAUDE });
+      const id = await r.running();
+      await finishClaude(r, id);
+      let reached = false;
+      r.api.hook = (_method, _path, next, body) => { if (!body.includes("patch.diff")) return next(); reached = true; return hang(); };
+      void r.supervisor.tick();
+      await vi.waitFor(() => expect(reached).toBe(true), { timeout: 20_000 });
+      await r.supervisor.stopJob(id);
+      expect(r.store.job(id).state).toBe("collecting");
+      r.api.hook = undefined;
+      if (asleep) r.api.sleepState(r.store.job(id).taskId!, "sleeping");
+      const restarted = restart(r);
+      await restarted.tick();
+      expect(r.store.job(id).state).toBe("cancelled");
+      expect(readFileSync(r.store.job(id).patchArtifact!, "utf8")).toContain("+new");
+      expect(r.api.computers.size).toBe(0);
+      await restarted.drain();
+    }
+  });
+
+  it("keeps the collected diff when a restart cuts off deleting the computer after collection", async () => {
+    const r = rig([profile], { claude: WORKING_CLAUDE });
+    const id = await r.running();
+    await finishClaude(r, id);
+    const collection = gate(); let removals = 0; let reached = false;
+    r.api.hook = (method, _path, next, body) => {
+      if (method === "DELETE" && ++removals === 2) { reached = true; return hang(); }
+      return body.includes("patch.diff") ? collection.hold(next) : next();
+    };
+    void r.supervisor.tick();
+    await collection.reached;
+    await r.supervisor.stopJob(id);
+    collection.open();
+    await vi.waitFor(() => expect(reached).toBe(true), { timeout: 20_000 });
+    r.api.hook = undefined;
+    const restarted = restart(r);
+    await restarted.tick();
+    expect(r.store.job(id).state).toBe("cancelled");
+    expect(readFileSync(r.store.job(id).patchArtifact!, "utf8")).toContain("+new");
+    expect(r.api.computers.size).toBe(0);
+    await restarted.drain();
+  });
+
+  it("keeps the computer and asks once when collecting fails after a stop", async () => {
+    for (const cutShort of [false, true]) {
+      const r = rig([profile], { claude: WORKING_CLAUDE });
       const id = await r.running();
       await finishClaude(r, id);
       const collection = gate();
-      let failing = true;
+      let held = false; let removals = 0;
       r.api.hook = (method, _path, next, body) => {
-        if (failing && method === "DELETE") return unavailable(503);
-        if (body.includes("patch.diff")) return collection.hold(() => collectFails ? unavailable(503) : next());
-        return next();
+        if (method === "DELETE") removals++;
+        if (!body.includes("patch.diff")) return next();
+        if (held) return unavailable(503);
+        held = true;
+        return collection.hold(() => unavailable(503));
       };
       const ticking = r.supervisor.tick();
       await collection.reached;
-      expect(r.store.job(id).state).toBe("collecting");
       await r.supervisor.stopJob(id);
-      collection.open(); await ticking;
-      expect(r.store.job(id)).toMatchObject({ state: "queued", cancelRequested: true, resumeTries: 1 });
+      let supervisor = r.supervisor;
+      if (cutShort) { supervisor = restart(r); await supervisor.tick(); }
+      else { collection.open(); await ticking; }
+      expect(r.store.job(id)).toMatchObject({ state: "needs_attention", cancelRequested: true });
+      for (let i = 0; i < 3; i++) await supervisor.tick();
+      expect((await supervisor.stopJob(id)).state).toBe("cancelled");
+      await supervisor.tick();
+      expect(removals).toBe(0);
       expect(r.api.computers.size).toBe(1);
+      expect(r.wakeups().filter(text => text.includes("collection_blocked"))).toHaveLength(1);
+      await supervisor.drain();
+    }
+  });
+
+  it("leaves uncollected work alone when a stop is repeated after a restart", async () => {
+    for (const unreadable of [true, false]) {
+      const r = rig([profile], { claude: WORKING_CLAUDE });
+      const id = await r.running();
+      await finishClaude(r, id);
+      let reached = false;
+      r.api.hook = (_method, _path, next, body) => { if (!body.includes("patch.diff")) return next(); reached = true; return hang(); };
+      void r.supervisor.tick();
+      await vi.waitFor(() => expect(reached).toBe(true), { timeout: 20_000 });
+      await r.supervisor.stopJob(id);
+      const restarted = restart(r);
+      const status = gate(); let held = false; let removals = 0;
+      r.api.hook = (method, path, next) => {
+        if (method === "DELETE") removals++;
+        if (held || !path.endsWith("/exec")) return next();
+        held = true;
+        return status.hold(() => unreadable ? unavailable(503) : next());
+      };
+      const ticking = restarted.tick();
+      await status.reached;
+      await restarted.stopJob(id);
+      expect(removals).toBe(0);
+      status.open(); await ticking;
+      if (unreadable) {
+        expect(r.store.job(id)).toMatchObject({ state: "needs_attention", cancelRequested: true });
+        expect((await restarted.stopJob(id)).state).toBe("cancelled");
+        expect(removals).toBe(0);
+        expect(r.api.computers.size).toBe(1);
+      } else {
+        expect(r.store.job(id).state).toBe("cancelled");
+        expect(readFileSync(r.store.job(id).patchArtifact!, "utf8")).toContain("+new");
+        expect(r.api.computers.size).toBe(0);
+      }
+      await restarted.drain();
+    }
+  });
+
+  it("deletes the computer after a restart that cut short the stop of a running task or of one it had given up on", async () => {
+    for (const givenUp of [false, true]) {
+      const r = rig([profile], givenUp ? {} : { claude: UNENDING_CLAUDE });
+      const id = givenUp ? (await giveUpStarting(r)).id : await r.running();
+      let reached = false;
+      r.api.hook = (method, _path, next) => { if (method !== "DELETE") return next(); reached = true; return hang(); };
+      void r.supervisor.stopJob(id);
+      await vi.waitFor(() => expect(reached).toBe(true), { timeout: 20_000 });
+      r.api.hook = undefined;
+      const restarted = restart(r);
+      await restarted.tick();
+      expect(r.store.job(id).state).toBe("cancelled");
+      expect(r.store.job(id).blocker).toBeUndefined();
+      expect(r.api.computers.size).toBe(0);
+      await restarted.drain();
+    }
+  });
+
+  it("deletes the computer after a restart that cut short a stop made while it was being created", async () => {
+    const r = rig([profile], { claude: UNENDING_CLAUDE });
+    const { id } = r.supervisor.create(r.request());
+    const create = gate(); let reached = false;
+    r.api.hook = (method, path, next) => {
+      if (method === "DELETE") { reached = true; return hang(); }
+      return method === "POST" && path === "/computers" ? create.hold(next) : next();
+    };
+    void r.supervisor.tick();
+    await create.reached;
+    await r.supervisor.stopJob(id);
+    create.open();
+    await vi.waitFor(() => expect(reached).toBe(true), { timeout: 20_000 });
+    r.api.hook = undefined;
+    const restarted = restart(r);
+    await restarted.tick();
+    expect(r.store.job(id).state).toBe("cancelled");
+    expect(r.api.computers.size).toBe(0);
+    await restarted.drain();
+  });
+
+  it("does not call the computer deleted while a stop is still deleting it", async () => {
+    for (const cutShort of [false, true]) {
+      const r = rig([profile], { claude: UNENDING_CLAUDE });
+      const id = await r.running();
+      r.api.sleepState(r.store.job(id).taskId!, "sleeping");
+      const deletion = gate(); let failing = true;
+      r.api.hook = (method, _path, next) => failing && method === "DELETE" ? deletion.hold(() => unavailable(503)) : next();
+      const stopping = r.supervisor.stopJob(id).catch((error: unknown) => error);
+      await deletion.reached;
+      await r.supervisor.tick();
+      expect(r.store.job(id).state).toBe("queued");
+      expect(r.types(id)).not.toContain("cancelled");
+      let supervisor = r.supervisor;
+      if (cutShort) { supervisor = restart(r); failing = false; }
+      else {
+        deletion.open(); await stopping;
+        expect(r.store.job(id)).toMatchObject({ state: "queued", resumeTries: 1 });
+        failing = false; r.retryNow(id);
+      }
+      await supervisor.tick();
+      expect(r.store.job(id).state).toBe("cancelled");
+      expect(r.api.computers.size).toBe(0);
+      await supervisor.drain();
+    }
+  });
+
+  it("deletes the computer when a task it gave up deleting is attached again while asleep", async () => {
+    const r = rig();
+    const { id, taskId } = await r.park();
+    r.api.hook = (method, _path, next) => method === "DELETE" ? unavailable(503) : next();
+    await expect(r.supervisor.stopJob(id)).rejects.toThrow();
+    for (let i = 0; i < 20 && r.store.job(id).state === "queued"; i++) { r.retryNow(id); await r.supervisor.tick(); }
+    expect(r.store.job(id).state).toBe("needs_attention");
+    r.api.hook = undefined;
+    r.api.sleepState(taskId, "sleeping");
+    await r.supervisor.reconcile(id, taskId);
+    await r.supervisor.tick();
+    expect(r.store.job(id).state).toBe("cancelled");
+    expect(r.api.computers.size).toBe(0);
+    await r.supervisor.drain();
+  });
+
+  it("deletes the computer attached to an uncertain submission that was stopped", async () => {
+    const r = rig([profile], { claude: UNENDING_CLAUDE });
+    const id = await r.running();
+    const taskId = r.store.job(id).taskId!;
+    r.store.update(id, { state: "submission_unknown", taskId: undefined, cancelRequested: true });
+    await r.supervisor.reconcile(id, taskId);
+    await r.supervisor.tick();
+    expect(r.store.job(id).state).toBe("cancelled");
+    expect(r.api.computers.size).toBe(0);
+    await r.supervisor.drain();
+  });
+
+  it("deletes a computer that outlived collection when its finished task is stopped", async () => {
+    for (const blocked of [false, true]) {
+      const r = rig([profile], { claude: WORKING_CLAUDE });
+      const id = await r.running();
+      await finishClaude(r, id);
+      let failing = true;
+      r.api.hook = (method, _path, next) => failing && method === "DELETE" ? unavailable(503) : next();
+      await r.supervisor.tick();
+      expect(r.store.job(id).state).toBe("ready");
+      expect(r.api.computers.size).toBe(1);
+      if (blocked) r.store.update(id, { state: "needs_attention" });
+      const finishedAt = r.store.job(id).finishedAt;
+      await expect(r.supervisor.stopJob(id)).rejects.toThrow();
+      expect(r.store.job(id)).toMatchObject({ state: "queued", cancelRequested: true, resumeTries: 1 });
       failing = false; r.retryNow(id);
       await r.supervisor.tick();
       expect(r.store.job(id).state).toBe("cancelled");
+      expect(r.store.job(id)).toMatchObject({ finishedAt, patchArtifact: expect.any(String) });
       expect(r.api.computers.size).toBe(0);
       await r.supervisor.drain();
     }
