@@ -208,7 +208,7 @@ export class Supervisor {
     const adapter = this.adapter(job);
     const taskUrl = adapter.describeTask?.(taskId).taskUrl ?? "";
     await adapter.inspect(taskId, this.context(job));
-    return this.store.update(id, { taskId, taskUrl, state: "running", blocker: undefined, finishedAt: undefined }, "reconciled", "Explicit provider task identity attached; no resubmission");
+    return this.store.update(id, { taskId, taskUrl, state: "running", blocker: undefined, finishedAt: undefined, resumeTries: undefined }, "reconciled", "Explicit provider task identity attached; no resubmission");
   }
   cancel(id: string, acknowledgeUnknown = false): Job {
     const job = this.store.job(id);
@@ -252,7 +252,7 @@ export class Supervisor {
     const tries = (current.resumeTries ?? 0) + 1;
     const what = current.cancelRequested ? "delete its computer" : "start its computer again";
     if (tries >= MAX_RESUME_TRIES) {
-      this.store.update(job.id, { state: "needs_attention", blocker: `later.dog tried ${tries} times to ${what} and stopped trying. ${message(error)}`, resumeAt: undefined, resumeTries: undefined }, "preparation_blocked");
+      this.store.update(job.id, { state: "needs_attention", blocker: `later.dog tried ${tries} times to ${what} and stopped trying. ${message(error)}`, resumeAt: undefined, resumeTries: tries }, "preparation_blocked");
       return;
     }
     const words = `Could not ${what} yet (try ${tries} of ${MAX_RESUME_TRIES}). later.dog tries again ${this.wakes ? "by itself" : "the next time cloud tasks are used"}. ${message(error)}`;
@@ -381,8 +381,13 @@ export class Supervisor {
   private async collect(job: Job): Promise<void> {
     const patch = await this.adapter(job).collect(job.taskId!, this.context(job));
     const patchArtifact = join(this.artifactDir, `${job.id}.patch`); writeFileSync(patchArtifact, patch, { mode: 0o600 });
+    const changes = patchChanges(patch);
     const cancelled = this.store.job(job.id).cancelRequested;
-    this.store.update(job.id, { state: cancelled ? "cancelled" : "ready", patchArtifact, changes: patchChanges(patch), finishedAt: new Date().toISOString(), blocker: patch.trim() ? undefined : "Cloud task finished without a diff; inspect it before deciding the next step" }, "collected", "Provider diff retained; completion is not verification");
+    if (cancelled) {
+      try { await this.adapter(job).cancel?.(job.taskId!); }
+      catch (error) { this.store.update(job.id, { patchArtifact, changes }); this.retryResume(job, error); return; }
+    }
+    this.store.update(job.id, { state: cancelled ? "cancelled" : "ready", patchArtifact, changes, finishedAt: new Date().toISOString(), blocker: patch.trim() ? undefined : "Cloud task finished without a diff; inspect it before deciding the next step" }, "collected", "Provider diff retained; completion is not verification");
     if (cancelled) return;
     if (job.kind === "review" && job.parentId) {
       const files = [...patch.matchAll(/^diff --git a\/(.+) b\/(.+)$/gm)];
@@ -458,9 +463,9 @@ export class Supervisor {
     if (!this.recovered) {
       for (const job of this.store.jobs()) {
         if (job.state === "submitting" && !job.taskId) this.store.update(job.id, { state: "submission_unknown", blocker: "Supervisor restarted during submission; reconcile before retrying" }, "recovered");
+        else if ((job.state === "running" || job.state === "collecting") && job.cancelRequested && job.taskId && this.adapters.get(job.profileId)?.cancel) this.store.update(job.id, { state: "queued" }, "recovered");
         else if (job.state === "collecting") this.store.update(job.id, { state: "running" }, "recovered");
         else if (job.state === "publishing" || job.state === "verifying") this.store.update(job.id, { state: "needs_attention", blocker: "Supervisor restarted during a repository operation; retained checkout and evidence need reconciliation" }, "recovered");
-        else if (job.state === "running" && job.cancelRequested && job.taskId && this.adapters.get(job.profileId)?.cancel) this.store.update(job.id, { state: "queued" }, "recovered");
       }
       this.recovered = true;
     }
@@ -514,7 +519,10 @@ export class Supervisor {
           }
         }
         else if (state === "ready") {
-          this.lastPolled.delete(job.id); collecting = true;
+          this.lastPolled.delete(job.id);
+          const current = this.store.job(job.id);
+          if (current.state !== "running" || current.taskId !== job.taskId || current.attempt !== job.attempt || current.updatedAt !== job.updatedAt) continue;
+          collecting = true;
           this.store.update(job.id, { state: "collecting" }, "collecting");
           await this.keepActivity(job);
           await this.keepTrace(job);
@@ -522,7 +530,8 @@ export class Supervisor {
         }
       } catch (error) {
         const blocker = message(error);
-        if (collecting) this.store.update(job.id, { state: "needs_attention", blocker }, "collection_blocked");
+        if (collecting && this.store.job(job.id).cancelRequested && this.adapters.get(job.profileId)?.cancel) this.store.update(job.id, { state: "queued", blocker }, "cancel_requested", "Deleting the task's computer");
+        else if (collecting) this.store.update(job.id, { state: "needs_attention", blocker }, "collection_blocked");
         else if (this.store.job(job.id).blocker !== blocker) this.store.update(job.id, { blocker }, "poll_failed", "Task identity retained; no duplicate submission");
       } finally { this.inFlight.delete(job.id); }
     }
@@ -643,8 +652,8 @@ export class Supervisor {
   async stopJob(id: string, acknowledgeUnknown = false): Promise<Job> {
     const job = this.store.job(id);
     const adapter = this.adapters.get(job.profileId);
-    const undeleted = job.state === "needs_attention" && job.cancelRequested;
-    if ((job.state !== "running" && job.state !== "queued" && !undeleted) || !job.taskId || !adapter?.cancel) return this.cancel(id, acknowledgeUnknown);
+    const kept = job.state === "needs_attention" && (job.cancelRequested || job.resumeTries);
+    if ((job.state !== "running" && job.state !== "queued" && !kept) || !job.taskId || !adapter?.cancel) return this.cancel(id, acknowledgeUnknown);
     this.store.update(id, { cancelRequested: true, resumeAt: undefined, resumeTries: undefined, finishedAt: undefined }, "cancel_requested", "Deleting the task's computer");
     await this.keepStopped(job);
     try { await adapter.cancel(job.taskId); }

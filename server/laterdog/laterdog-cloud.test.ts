@@ -1103,16 +1103,107 @@ describe("later.dog Cloud at a usage limit", () => {
     await r.supervisor.drain();
   });
 
-  it("deletes the computer after a restart that cut short the stop of a running task", async () => {
-    const r = rig([profile], { claude: UNENDING_CLAUDE });
-    const id = await r.running();
-    r.store.update(id, { cancelRequested: true });
-    await r.supervisor.drain();
-    const restarted = r.start();
-    await restarted.tick();
-    expect(r.store.job(id).state).toBe("cancelled");
+  it("deletes the computer after a restart that cut short the stop of a running or collecting task", async () => {
+    for (const state of ["running", "collecting"] as const) {
+      const r = rig([profile], { claude: UNENDING_CLAUDE });
+      const id = await r.running();
+      r.store.update(id, { state, cancelRequested: true });
+      await r.supervisor.drain();
+      const restarted = r.start();
+      await restarted.tick();
+      expect(r.store.job(id).state).toBe("cancelled");
+      expect(r.api.computers.size).toBe(0);
+      await restarted.drain();
+    }
+  });
+
+  async function finishClaude(r: ReturnType<typeof rig>, id: string) {
+    const home = r.api.computers.get(r.store.job(id).taskId!)!.home;
+    writeFileSync(join(home, "task/stop"), "");
+    await vi.waitFor(() => expect(existsSync(join(home, "task/exit"))).toBe(true), { timeout: 20_000 });
+  }
+
+  it("keeps a stop that lands while a poll is reading the task as finished", async () => {
+    for (const deleteFails of [true, false]) {
+      const r = rig([profile], { claude: UNENDING_CLAUDE });
+      const id = await r.running();
+      await finishClaude(r, id);
+      const poll = gate();
+      let failing = deleteFails; let held = false;
+      r.api.hook = async (method, path, next) => {
+        if (failing && method === "DELETE") return unavailable(503);
+        if (held || !path.endsWith("/exec")) return next();
+        held = true;
+        const answer = await next();
+        return poll.hold(async () => answer);
+      };
+      const ticking = r.supervisor.tick();
+      await poll.reached;
+      if (deleteFails) await expect(r.supervisor.stopJob(id)).rejects.toThrow();
+      else await r.supervisor.stopJob(id);
+      poll.open(); await ticking;
+      if (deleteFails) {
+        expect(r.store.job(id)).toMatchObject({ state: "queued", cancelRequested: true, resumeTries: 1 });
+        failing = false; r.retryNow(id);
+      }
+      await r.supervisor.tick();
+      expect(r.store.job(id).state).toBe("cancelled");
+      expect(r.api.computers.size).toBe(0);
+      await r.supervisor.drain();
+    }
+  });
+
+  it("keeps deleting the computer of a task cancelled while its diff is being collected", async () => {
+    for (const collectFails of [false, true]) {
+      const r = rig([profile], { claude: UNENDING_CLAUDE });
+      const id = await r.running();
+      await finishClaude(r, id);
+      const collection = gate();
+      let failing = true;
+      r.api.hook = (method, _path, next, body) => {
+        if (failing && method === "DELETE") return unavailable(503);
+        if (body.includes("patch.diff")) return collection.hold(() => collectFails ? unavailable(503) : next());
+        return next();
+      };
+      const ticking = r.supervisor.tick();
+      await collection.reached;
+      expect(r.store.job(id).state).toBe("collecting");
+      await r.supervisor.stopJob(id);
+      collection.open(); await ticking;
+      expect(r.store.job(id)).toMatchObject({ state: "queued", cancelRequested: true, resumeTries: 1 });
+      expect(r.api.computers.size).toBe(1);
+      failing = false; r.retryNow(id);
+      await r.supervisor.tick();
+      expect(r.store.job(id).state).toBe("cancelled");
+      expect(r.api.computers.size).toBe(0);
+      await r.supervisor.drain();
+    }
+  });
+
+  async function giveUpStarting(r: ReturnType<typeof rig>) {
+    const parked = await r.park();
+    r.api.sleepState(parked.taskId, "sleeping"); r.reset();
+    r.api.hook = (_method, path, next) => path.endsWith("/wake") ? unavailable(503) : next();
+    await r.supervisor.tick();
+    for (let i = 0; i < 20 && r.store.job(parked.id).state === "queued"; i++) { r.retryNow(parked.id); await r.supervisor.tick(); }
+    expect(r.store.job(parked.id).blocker).toContain("tried 8 times to start its computer again");
+    return parked;
+  }
+
+  it("deletes the computer of a task cancelled after later.dog gave up starting it again", async () => {
+    const r = rig();
+    const { id } = await giveUpStarting(r);
+    expect(r.api.computers.size).toBe(1);
+    expect((await r.supervisor.stopJob(id)).state).toBe("cancelled");
     expect(r.api.computers.size).toBe(0);
-    await restarted.drain();
+    await r.supervisor.drain();
+  });
+
+  it("forgets the used-up tries when a given-up task is attached again", async () => {
+    const r = rig();
+    const { id, taskId } = await giveUpStarting(r);
+    expect((await r.supervisor.reconcile(id, taskId)).resumeTries).toBeUndefined();
+    await r.supervisor.drain();
   });
 
   it("promises no restart when nothing will wake the supervisor at the reset", async () => {
