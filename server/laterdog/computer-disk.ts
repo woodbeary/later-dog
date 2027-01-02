@@ -62,7 +62,7 @@ def locked(folder):
     while True:
         if any(os.path.isfile(os.path.join(folder, name)) for name in locks):
             return True
-        if folder == home or folder == os.path.dirname(folder):
+        if folder == home or folder == os.path.dirname(folder) or os.path.exists(os.path.join(folder, ".git")):
             return False
         folder = os.path.dirname(folder)
 
@@ -83,12 +83,14 @@ def committed(project, name):
     return b"not a git repository" not in asked.stderr
 
 def top(project):
-    folder = project
+    folder = base = project
     while folder != home and folder != os.path.dirname(folder):
-        if os.path.exists(os.path.join(folder, ".git")) or any(os.path.isfile(os.path.join(folder, name)) for name in locks):
+        if any(os.path.isfile(os.path.join(folder, name)) for name in locks):
+            base = folder
+        if os.path.exists(os.path.join(folder, ".git")):
             return folder
         folder = os.path.dirname(folder)
-    return project
+    return base
 
 def touched(project, path):
     latest = 0.0
@@ -136,7 +138,7 @@ if percent >= tidy:
         if os.path.exists(os.path.join(path, ".laterdog-keep")) or committed(project, name):
             continue
         weight = weigh(path)
-        if any(within(folder, top(project)) for folder in busy()):
+        if not os.path.isdir(path) or time.time() - os.path.getmtime(path) < idle or any(within(folder, top(project)) for folder in busy()):
             continue
         freed += weight
         shutil.rmtree(path, ignore_errors=True)

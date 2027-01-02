@@ -421,7 +421,7 @@ export class ComputerRuns {
     let reusedSetup = false;
     if (setup) {
       const inner = quote(`${subdir ? `${subdir}/` : ""}node_modules`);
-      const seed = `src=$(cat runs/.setup/${setup} 2>/dev/null); if printf %s "$src" | grep -Eqx '[0-9a-f]{16}' && [ "$src" != ${key} ] && [ -d "runs/$src"/${inner} ] && [ ! -e ${quote(`${workDir}/node_modules`)} ]; then cp -a "runs/$src"/${inner} ${quote(`${workDir}/node_modules`)} && echo reused; fi; true`;
+      const seed = `src=$(cat runs/.setup/${setup} 2>/dev/null); if printf %s "$src" | grep -Eqx '[0-9a-f]{16}' && [ "$src" != ${key} ] && [ -d "runs/$src"/${inner} ] && [ ! -e ${quote(`${workDir}/node_modules`)} ]; then touch "runs/$src"/${inner}; cp -a "runs/$src"/${inner} ${quote(`${workDir}/node_modules`)} && echo reused; fi; true`;
       reusedSetup = (await box.exec(seed, EXEC_MS)).stdout.trim() === "reused";
     }
     const remember = setup

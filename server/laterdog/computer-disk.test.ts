@@ -65,6 +65,9 @@ describe("making room on a filling cloud computer", () => {
     file(home, "no-lockfile/node_modules/hand-made/index.js");
     file(home, "notes/target/plan.txt");
     file(home, "notes/build/report.pdf");
+    file(home, "copy/vendored/.git/HEAD", "ref: refs/heads/main");
+    file(home, "copy/vendored/package.json", "{}");
+    file(home, "copy/vendored/node_modules/b/index.js");
     project(home, "held");
     file(home, "held/.laterdog-keep", "");
     project(home, "running-now");
@@ -81,6 +84,7 @@ describe("making room on a filling cloud computer", () => {
     expect(existsSync(join(home, "copy/src/page.ts"))).toBe(true);
     expect(existsSync(join(home, "copy/node_modules"))).toBe(false);
     for (const kept of ["no-lockfile", "held", "running-now", "committed", "just-installed"]) expect(existsSync(join(home, kept, "node_modules")), kept).toBe(true);
+    expect(existsSync(join(home, "copy/vendored/node_modules"))).toBe(true);
     expect(existsSync(join(home, "notes/target/plan.txt"))).toBe(true);
     expect(existsSync(join(home, "notes/build/report.pdf"))).toBe(true);
   });
@@ -107,6 +111,7 @@ describe("making room on a filling cloud computer", () => {
     const home = computer();
     project(home, "served");
     file(home, "served/packages/cli/package.json", "{}");
+    file(home, "served/packages/cli/pnpm-lock.yaml", "");
     file(home, "served/packages/cli/node_modules/a/index.js");
     ageEverything(home);
     const server = spawn("sleep", ["30"], { cwd: join(home, "served/src") });
