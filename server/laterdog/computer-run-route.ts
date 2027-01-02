@@ -4,6 +4,7 @@ import { lstatSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, normalize, relative, resolve } from "node:path";
 import { COMPUTER_COMMAND_MAX_CHARS, tooLongCommand } from "./computer-command.ts";
+import { diskNote } from "./computer-disk.ts";
 import { COMPUTER_UNCHECKED_TEXT, computerForJob, runEnd, type ComputerJob, type ComputerJobLedger } from "./computer-jobs.ts";
 import { completedRemoteRun, START_UNCONFIRMED, type ComputerRuns, type RunBox, type RunOutcome, type RunRecord } from "./computer-runs.ts";
 import type { DogCommands } from "./unanswered-commands.ts";
@@ -101,6 +102,7 @@ export function outcomeText(outcome: RunOutcome): string {
   else if (outcome.broughtBack.length) lines.push(`Brought back ${outcome.broughtBack.length} file(s): ${outcome.broughtBack.slice(0, 20).join(", ")}${outcome.broughtBack.length > 20 ? ", …" : ""}.`);
   else if (outcome.state === "finished") lines.push("It changed no files here.");
   if (outcome.note) lines.push(outcome.note);
+  if (outcome.disk) lines.push(diskNote(outcome.disk));
   const stillGoing = outcome.state === "running" && outcome.exitCode === null;
   lines.push("", "Output (end):", (stillGoing ? stillRunningTail(outcome.output.trim()) : outcome.output.trim()) || "(none)");
   return lines.join("\n");

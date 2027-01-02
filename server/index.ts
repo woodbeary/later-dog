@@ -167,6 +167,7 @@ import { makeSpace } from "./laterdog/space-maker.ts";
 import { liveStepsFrom } from "./laterdog/live-step.ts";
 import { ReplyTyping } from "./laterdog/reply-typing.ts";
 import { createDiskBreakdown } from "./laterdog/disk-breakdown.ts";
+import { DISK_LIMITS } from "./laterdog/computer-disk.ts";
 import { bringBackRoom, ComputerRuns, ROOM_FOR_EVERYTHING } from "./laterdog/computer-runs.ts";
 import { openUnansweredCommands } from "./laterdog/unanswered-commands.ts";
 import { createScreenChecks } from "./laterdog/screen-checks.ts";
@@ -15895,6 +15896,7 @@ const computerRuns = new ComputerRuns(join(DATA_DIR, "computer-runs"), {
   syncFolder: assignedJobFolders?.sync,
   bringBackRoom: () => CLOUD_HOME ? bringBackRoom(homeSpace()) : ROOM_FOR_EVERYTHING,
   mask: maskRunOutput((name) => vaultStore.secret(name)),
+  diskLimits: DISK_LIMITS,
 });
 const checkComputerJobs = () => void computerJobs.check({
   computer: (botId) => boat.jobComputer(botId),

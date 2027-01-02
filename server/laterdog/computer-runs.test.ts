@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { removeTempDir } from "../testing/cleanup.ts";
 import { type ComputerJob, ComputerJobs, JOB_CHECK_MS } from "./computer-jobs.ts";
+import { outcomeText } from "./computer-run-route.ts";
 import { bringBackList, bringBackRoom, changesSince, ComputerRuns, computerRunPollMs, LEAST_POLL_MS, MAX_BRING_BACK_BYTES, parts, POLL_MS, refusedBeforeRunning, ROOM_FOR_EVERYTHING, type RunBox, type RunRecord, runKey, setupKey, stampFolder } from "./computer-runs.ts";
 import { IMAGE_BYTES, spaceFrom } from "./disk-budget.ts";
 
@@ -75,6 +76,24 @@ describe("a heavy command on the dog's own computer", () => {
     expect(await later.finish(offline, record)).toMatchObject({ id: result.id, state: "finished", outputs: "remote", exitCode: 7, output: "done\n" });
     const another = await later.run(box, { botId: "dog", folder, outputs: "remote", command: "cat report.txt" });
     expect(another).toMatchObject({ state: "finished", sentFiles: 0, output: "scratch\n" });
+  });
+
+  it("makes room before a command on a filling computer and says what it removed", async () => {
+    const { folder, computer, state } = project();
+    const stale = join(computer, "old-copy");
+    mkdirSync(join(stale, "node_modules/react"), { recursive: true });
+    for (const path of ["package.json", "pnpm-lock.yaml", "node_modules/react/index.js"]) writeFileSync(join(stale, path), "x".repeat(4096));
+    const dayAgo = new Date(Date.now() - 24 * 60 * 60_000);
+    for (const path of ["package.json", "pnpm-lock.yaml", "node_modules/react/index.js", "node_modules/react", "node_modules", "."]) utimesSync(join(stale, path), dayAgo, dayAgo);
+    const { box } = localBox(computer);
+    const runs = new ComputerRuns(state, { ...fast, diskLimits: { tidyPercent: 0, warnPercent: 101, idleMinutes: 60 } });
+
+    const result = await runs.run(box, { botId: "dog", folder, outputs: "remote", command: 'test -d "$HOME/old-copy/node_modules" && echo still-there || echo gone' });
+
+    expect(result).toMatchObject({ state: "finished", output: "gone\n" });
+    expect(result.disk?.removed).toContain("old-copy/node_modules");
+    expect(outcomeText(result)).toContain("old-copy/node_modules");
+    expect(existsSync(join(stale, "package.json"))).toBe(true);
   });
 
   const losingTheAnswerTo = (box: RunBox, wanted: (command: string) => boolean, after: (command: string) => Promise<void>): RunBox => ({
