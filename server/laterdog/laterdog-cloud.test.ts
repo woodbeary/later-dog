@@ -718,6 +718,7 @@ describe("later.dog Cloud at a usage limit", () => {
     `echo ${shellQuote(JSON.stringify({ type: "result", is_error: true, result: "You've reached your usage limit.", num_turns: 1 }))}`,
     "exit 1",
   ].join("\n");
+  const UNENDING_CLAUDE = 'cat > /dev/null\nwhile [ -d "$HOME/task" ] && [ ! -f "$HOME/task/stop" ]; do sleep 0.1; done';
   function gate() {
     let open!: () => void; let arrive!: () => void;
     const opened = new Promise<void>(resolve => { open = resolve; }); const reached = new Promise<void>(resolve => { arrive = resolve; });
@@ -733,9 +734,13 @@ describe("later.dog Cloud at a usage limit", () => {
     store.saveRepository(repositorySchema.parse({ slug: "fixture/repo", environmentId: "none" }));
     const publisher = new GitHubPublisher(join(dir, "checkouts"));
     vi.spyOn(publisher, "prepare").mockImplementation(async job => { api.inputBranch(job.id); return { baseSha: api.baseSha, sourceRef: `laterdog/input/${job.id}` }; });
-    const supervisor = new Supervisor(store, { dataDir: dir, profiles, concurrency: options.concurrency ?? 1, publishingHost: "local", publisher, wakesItself: options.wakesItself, traces: options.traces,
-      adapter: p => new LaterdogCloudAdapter(p, { fetch: api.fetch, env, pollMs: 0, bootTimeoutMs: options.bootTimeoutMs }) });
-    cleanups.push(() => supervisor.stop());
+    const start = () => {
+      const started = new Supervisor(store, { dataDir: dir, profiles, concurrency: options.concurrency ?? 1, publishingHost: "local", publisher, wakesItself: options.wakesItself, traces: options.traces,
+        adapter: p => new LaterdogCloudAdapter(p, { fetch: api.fetch, env, pollMs: 0, bootTimeoutMs: options.bootTimeoutMs }) });
+      cleanups.push(() => started.stop());
+      return started;
+    };
+    const supervisor = start();
     const request = (writeScope = "src") => ({ requestKey: randomUUID(), repository: "fixture/repo", title: "Limited", brief: "Change src/a.ts", writeScopes: [writeScope], profileId: "cloud", botId: "dog-a", conversationId: "thread-1" });
     const until = async (id: string, done: () => boolean) => {
       const deadline = Date.now() + 20_000;
@@ -754,7 +759,12 @@ describe("later.dog Cloud at a usage limit", () => {
     };
     const reset = () => store.hold("CLAUDE_CODE_OAUTH_TOKEN", new Date(Date.now() - 600_000).toISOString(), "weekly");
     const retryNow = (id: string) => store.touch(id, { resumeAt: new Date(Date.now() - 1_000).toISOString() });
-    return { api, store, supervisor, request, until, launches, wakeups, types, park, reset, retryNow };
+    const running = async () => {
+      const { id } = supervisor.create(request());
+      await until(id, () => store.job(id).state === "running");
+      return id;
+    };
+    return { api, store, supervisor, start, request, until, launches, wakeups, types, park, running, reset, retryNow };
   }
 
   it("waits for the reset, says why in the person's time zone, and carries on in the same computer", async () => {
@@ -1055,6 +1065,54 @@ describe("later.dog Cloud at a usage limit", () => {
     expect(r.store.job(id).state).toBe("cancelled");
     expect(r.api.computers.size).toBe(0);
     await r.supervisor.drain();
+  });
+
+  it("keeps trying to delete the computer when stopping a running task fails", async () => {
+    const r = rig([profile], { claude: UNENDING_CLAUDE });
+    const id = await r.running();
+    let failing = true;
+    r.api.hook = (method, _path, next) => failing && method === "DELETE" ? unavailable(503) : next();
+    await expect(r.supervisor.stopJob(id)).rejects.toThrow();
+    expect(r.store.job(id)).toMatchObject({ state: "queued", cancelRequested: true, resumeTries: 1 });
+    expect(r.store.job(id).blocker).toContain("Could not delete its computer yet");
+    expect(Date.parse(r.store.job(id).resumeAt!)).toBeGreaterThan(Date.now());
+    failing = false; r.retryNow(id);
+    await r.supervisor.tick();
+    expect(r.store.job(id).state).toBe("cancelled");
+    expect(r.store.job(id).blocker).toBeUndefined();
+    expect(r.api.computers.size).toBe(0);
+    await r.supervisor.drain();
+  });
+
+  it("deletes the computer when a task is stopped again after later.dog gave up deleting it", async () => {
+    const r = rig();
+    const { id } = await r.park();
+    let failing = true;
+    r.api.hook = (method, _path, next) => failing && method === "DELETE" ? unavailable(503) : next();
+    await expect(r.supervisor.stopJob(id)).rejects.toThrow();
+    for (let i = 0; i < 20 && r.store.job(id).state === "queued"; i++) { r.retryNow(id); await r.supervisor.tick(); }
+    expect(r.store.job(id)).toMatchObject({ state: "needs_attention", cancelRequested: true });
+    await expect(r.supervisor.stopJob(id)).rejects.toThrow();
+    expect(r.store.job(id)).toMatchObject({ state: "queued", resumeTries: 1 });
+    for (let i = 0; i < 20 && r.store.job(id).state === "queued"; i++) { r.retryNow(id); await r.supervisor.tick(); }
+    failing = false;
+    const stopped = await r.supervisor.stopJob(id);
+    expect(stopped.state).toBe("cancelled");
+    expect(stopped.blocker).toBeUndefined();
+    expect(r.api.computers.size).toBe(0);
+    await r.supervisor.drain();
+  });
+
+  it("deletes the computer after a restart that cut short the stop of a running task", async () => {
+    const r = rig([profile], { claude: UNENDING_CLAUDE });
+    const id = await r.running();
+    r.store.update(id, { cancelRequested: true });
+    await r.supervisor.drain();
+    const restarted = r.start();
+    await restarted.tick();
+    expect(r.store.job(id).state).toBe("cancelled");
+    expect(r.api.computers.size).toBe(0);
+    await restarted.drain();
   });
 
   it("promises no restart when nothing will wake the supervisor at the reset", async () => {
