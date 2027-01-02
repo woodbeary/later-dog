@@ -30,11 +30,11 @@ export type { BoatIdentityInspection, BoatTurnLifecycleAction, ManagedBoatInvent
 const BOAT_STATE: Record<string, string> = { running: "running", sleeping: "archived", starting: "starting", stopping: "archiving", error: "error" };
 const asBoatState = (state: string) => BOAT_STATE[state] ?? "unknown";
 const STATE_WORDS: Record<string, string> = { archived: "asleep", archiving: "going to sleep", starting: "starting", error: "in an error state" };
-interface OwnComputer { durableJobs?: boolean; id: string; name: string; state: string; generation?: number }
+interface OwnComputer { durableJobs?: boolean; id: string; name: string; state: string; generation?: number; patient?: true }
 const own = (computer: Computer): OwnComputer => {
   const state = asBoatState(computer.state);
   if (state === "running") starts.settled(computer.id);
-  return { id: computer.id, name: computer.name, state, ...(computer.durableJobs === undefined ? {} : { durableJobs: computer.durableJobs }), ...(computer.lastStart?.generation !== undefined ? { generation: computer.lastStart.generation } : {}) };
+  return { id: computer.id, name: computer.name, state, ...(computer.durableJobs === undefined ? {} : { durableJobs: computer.durableJobs }), ...(computer.lastStart?.generation !== undefined ? { generation: computer.lastStart.generation } : {}), ...(state === "starting" && computer.lastStart?.patient ? { patient: true as const } : {}) };
 };
 export const wantedSize = (cfg: AppConfig): string | undefined => cfg.box?.size ?? undefined;
 export function needsResize(computer: { size?: string }, wanted: string | undefined): boolean {
@@ -612,28 +612,28 @@ export async function heavyRunBox(botId: string, options: { repository?: string;
     : options.expectedId ? await findOwn(client, botId) : await workComputer(client, botId, options.repository);
   if (!computer || options.expectedId && computer.id !== options.expectedId) throw new Error("The computer which started this job is no longer assigned to its dog.");
   const entry = computer.state;
-  const refusedStart = entry === "running" ? undefined : starts.failure(computer.id);
+  const refusedStart = entry === "running" || computer.patient ? undefined : starts.failure(computer.id);
   if (refusedStart !== undefined) throw didNotStart(refusedStart);
   if (entry === "error") {
     const current = await client.get(computer.id).catch(() => null);
     if (startFailed(current) && starts.holdFailedBoot(computer.id, current?.error ?? "", failedAt(current))) throw didNotStart(current?.error);
   }
   if (entry === "unknown") throw new Error("your cloud computer is in a state later.dog does not know, so it was not woken and nothing was run");
-  if (entry === "starting" && starts.spent(computer.id)) {
+  if (entry === "starting" && !computer.patient && starts.spent(computer.id)) {
     const current = await client.get(computer.id).catch(() => null);
     throw startFailed(current) ? didNotStart(current?.error) : didNotStart();
   }
   if (entry === "archived") starts.waking(computer.id);
   else if (entry === "starting") starts.starting(computer.id, computer.generation);
   const startBudgetMs = cloudComputerStartBudgetMs();
-  const budgetMs = Math.max(1, Math.min(options.budgetMs ?? startBudgetMs, startBudgetMs, starts.leftMs(computer.id)));
+  const budgetMs = Math.max(1, Math.min(options.budgetMs ?? startBudgetMs, startBudgetMs, computer.patient ? startBudgetMs : starts.leftMs(computer.id)));
   const wanted = options.wanted ?? (() => true);
   const ready = await waitRunning(client, computer.id, budgetMs, options.repository, { wanted });
   if (!ready) {
     const current = wanted() ? await client.get(computer.id).catch(() => null) : null;
     const state = current ? asBoatState(current.state) : "unknown";
     if (current && state === "starting") starts.starting(computer.id, current.lastStart?.generation);
-    if (state === "starting" && !starts.spent(computer.id)) throw Object.assign(new Error("your cloud computer is still starting, so nothing was run yet"), { code: "still_starting" });
+    if (state === "starting" && (current?.lastStart?.patient || !starts.spent(computer.id))) throw Object.assign(new Error("your cloud computer is still starting, so nothing was run yet"), { code: "still_starting" });
     if (state === "starting" || state === "error") throw didNotStart(current?.error);
     throw new Error(`your cloud computer did not start within ${Math.round(budgetMs / 1000)} seconds; try again in a minute`);
   }

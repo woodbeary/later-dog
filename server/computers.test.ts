@@ -9,7 +9,7 @@ import { RETRY_FAILED_START_AFTER_MS } from "./laterdog/computer-start.ts";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 type State = "starting" | "running" | "sleeping" | "stopping" | "error";
-type FakeComputer = { id: string; name: string; state: State; size?: string; error?: string; lastStart?: { generation: number; outcome: string; at?: string; ms?: number } };
+type FakeComputer = { id: string; name: string; state: State; size?: string; error?: string; lastStart?: { generation: number; outcome: string; at?: string; ms?: number; patient?: boolean } };
 type Recorded = { method: string; path: string; headers: IncomingMessage["headers"]; body: string };
 
 const KEY = `ldc_${"f".repeat(48)}`;
@@ -902,6 +902,26 @@ describe("the cloud computer facade", () => {
       expect(await computers.readyBoat(noBoat, "dog-heavy-woken-elsewhere", 30_000)).toBeNull();
       expect(fleet.get(computer.id)?.state).toBe("starting");
       await expect(computers.heavyRunBox("dog-heavy-woken-elsewhere", { budgetMs: 60_000 })).rejects.toMatchObject({ code: "still_starting" });
+    });
+
+    it("keeps saying still starting through a longer second start, past the usual start budget, until it is up", async () => {
+      const computer = add("dog-heavy-patient", "starting");
+      computer.lastStart = { generation: 2, outcome: "starting", patient: true };
+      pollStepMs = 10_000;
+      runsAt = Date.now() + 900_000;
+      for (let call = 0; call < 3; call += 1) {
+        await expect(computers.heavyRunBox("dog-heavy-patient", { budgetMs: 240_000 })).rejects.toMatchObject({ code: "still_starting" });
+      }
+      expect(await computers.heavyRunBox("dog-heavy-patient", { budgetMs: 290_000 })).toMatchObject({ box: expect.anything() });
+      expect(wakes()).toBe(0);
+    });
+
+    it("says still starting, not did not start, when its own wake turns out to be a longer second start", async () => {
+      const computer = sleeping("dog-heavy-patient-wake");
+      computer.lastStart = { generation: 3, outcome: "starting", patient: true };
+      runsAt = Date.now() + 3_600_000;
+      await expect(computers.heavyRunBox("dog-heavy-patient-wake", { budgetMs: 400_000 })).rejects.toMatchObject({ code: "still_starting" });
+      expect(wakes()).toBe(1);
     });
 
     it("wakes once for adjacent calls and leaves the computer running for the service's idle policy, even when one call is abandoned", async () => {

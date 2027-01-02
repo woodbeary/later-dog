@@ -1,6 +1,6 @@
 
 import { DETACHED_JOB_PROBE } from "./detached-jobs";
-import { PATIENT_BOOT_MS, bootLimit } from "./boot-limit";
+import { BOOT_TIMEOUT_MS, PATIENT_BOOT_MS, bootLimit } from "./boot-limit";
 import { type RetireClaim, claimLine, claimRetire } from "./retire-claim";
 import { DurableObject } from "cloudflare:workers";
 import type { Refusal } from "./auth";
@@ -78,6 +78,7 @@ export interface StartRecord {
   generation: number;
   from: "snapshot" | "environment" | "image";
   awake?: true;
+  patient?: true;
   restoreBytes?: number;
   outcome: "starting" | "ready" | "failed";
   ms?: number;
@@ -1496,11 +1497,15 @@ export class DogComputer extends DurableObject<Env> {
       const kept = awakeSave(r);
       const resume = kept ?? r.snapshot;
       const from = resume ? "snapshot" : r.environment?.pending ? "environment" : "image";
+      const last = r.lastStart;
+      const slow = (last?.ms ?? 0) >= BOOT_TIMEOUT_MS && !(last?.patient && last.outcome === "failed");
+      if (slow && !r.trial) r.bootWaitMs = PATIENT_BOOT_MS;
       r.lastStart = {
         at: now,
         generation: r.generation,
         from,
         ...(kept ? { awake: true as const } : {}),
+        ...(r.bootWaitMs ? { patient: true as const } : {}),
         ...(resume ? { restoreBytes: resume.size } : {}),
         outcome: "starting",
       };

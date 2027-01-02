@@ -75,6 +75,7 @@ export const REFUSED_START_SPACING_MS = 15_000;
 export const DID_NOT_START_CODE = "did_not_start" as const;
 
 const BOOT_FAILURES: ReadonlyArray<readonly [RegExp, string]> = [
+  [/did not become ready within 30 minutes/i, "It did not finish starting within 30 minutes."],
   [/did not become ready/i, "It did not finish starting within 5 minutes."],
   [/did not finish starting/i, "It did not finish starting."],
   [/stopped while restoring its snapshot/i, "It stopped while bringing back its saved files."],
@@ -88,10 +89,11 @@ export function bootFailure(reason: string | undefined): string | null {
 }
 
 export const RESET_WHERE = "Settings → Computer → Cloud computers";
+export const NOT_THE_MAC = "Do not move that work to a lent Mac.";
 
 export function didNotStartText(reason?: string): string {
   return `Your cloud computer did not start. ${bootFailure(reason) ?? UNKNOWN_START_FAILURE} Nothing was run, and waiting longer will not help. `
-    + `Carry on without it: do light work in your folder here, and tell the person what you could not do. If the work needs the computer, ask them to reset it in ${RESET_WHERE}.`;
+    + `Carry on without it: do light work in your folder here, and tell the person what you could not do. ${NOT_THE_MAC} If the work needs the computer, ask them to reset it in ${RESET_WHERE}.`;
 }
 
 export function didNotStart(reason?: string): Error & { code: typeof DID_NOT_START_CODE } {
@@ -103,7 +105,7 @@ export function carryingOnRow(dog: string): string {
 }
 
 export const SCREEN_DID_NOT_START_TEXT = "Your cloud computer did not start, so this call was not performed, and its screen tools will not work in this turn; waiting longer will not help. "
-  + "Carry on without it: do light work in your folder here, and tell the person what you could not do. "
+  + `Carry on without it: do light work in your folder here, and tell the person what you could not do. ${NOT_THE_MAC} `
   + `If the work needs the computer, ask them to reset it in ${RESET_WHERE}.`;
 
 export function cloudDidNotStart(failure: unknown): boolean {

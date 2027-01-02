@@ -20,6 +20,8 @@ it.each([
   "blender -b shot.blend -a", "blender --background shots/scene.blend -f 12",
   "/Applications/Blender.app/Contents/MacOS/Blender -b scene.blend -f 1",
   "cd ~/repo && pnpm install && pnpm test && pnpm build",
+  "pnpm test 2>&1", "pnpm test | tail -40", "cd app && pnpm test 2>&1 | tail -n 5", "pnpm typecheck | head -50",
+  "pnpm build 2>&1 | tail -20 && pnpm test 2>&1 | tail -n40", "pnpm lint | head", "ffmpeg -i in.mov out.mp4 2>&1 | tail -3",
 ])("allows exactly the known local work: %s", command => {
   expect(portable.runsElsewhere(command)).toBe(true);
 });
@@ -44,6 +46,9 @@ it.each([
   "blender -b scene.blend -P script.py", "blender -b scene.blend -f x", "blender -b scene.blend -a extra",
   "/other/Blender.app/Contents/MacOS/Blender -b scene.blend -a", '"/Applications/Blender.app/Contents/MacOS/Blender" -b scene.blend -a',
   "/Applications/Blender.app/Contents/MacOS/Blender -b keychain.blend -a", "make", "node --test", "pnpm test > out.log",
+  "pnpm test 2> err.log", "pnpm test > out.log 2>&1", "pnpm test 2>&1 > out.log", "pnpm test 2>&1 | tee out.log",
+  "pnpm test | tail -f app.log", "pnpm test | tail -40 ~/.zshrc", "pnpm test | head -5 > out.log",
+  "pnpm test | tail -40 | pbcopy", "pnpm test 2>&1 | grep FAIL", "pnpm test || tail -5", "git push 2>&1 | tail -5",
 ])("keeps unknown or machine-specific work on the Mac: %s", command => {
   expect(portable.runsElsewhere(command)).toBe(false);
 });

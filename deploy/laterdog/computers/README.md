@@ -514,6 +514,10 @@ A background app that keeps the command's output open is killed when the command
 
 ## Waking and readiness
 
+A start has 5 minutes. A start that follows one which needed all of them has 30, from the same save, so a restore that
+is only slow gets to finish, and its `lastStart` says `patient: true`. If the longer start fails too, the next has 5 again.
+A free trial computer always has 5.
+
 A computer goes `starting` → `running` → `desktopAvailable: true`:
 
 1. **`starting`**: the container was placed. The Durable Object's alarm polls every 250 ms. A poll opens a WebSocket to

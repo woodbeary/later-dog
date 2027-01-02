@@ -100,7 +100,7 @@ export function macQueueResult(report: Record<string, unknown>): unknown {
 }
 
 export function portableNote(): string {
-  return "Not run on the Mac: this looks like a build, test, install, render or video conversion that does not need macOS, so it runs on your own cloud computer (run_on_computer) by default, which keeps the person's Mac free for what only it can do. If you have no computer of your own, or this step really needs this Mac (its files, apps, sign-ins, graphics chip or signing), send the same command again and it runs here.";
+  return "Not run on the Mac: this looks like a build, test, install, render or video conversion that does not need macOS, so it runs on your own cloud computer (run_on_computer) by default, which keeps the person's Mac free for what only it can do. If you have no computer of your own, or this step really needs this Mac (its files, apps, sign-ins, graphics chip or signing), send the same command again and it runs here. A computer that is still starting or did not start is not a reason to run it here: try it again later, or tell the person.";
 }
 
 function shortCommand(command: string): string {

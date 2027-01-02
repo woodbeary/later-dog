@@ -91,9 +91,11 @@ describe("the answer when a computer did not start", () => {
   it("says it once, plainly, with a plain sentence for each known reason and no internal words", () => {
     expect(didNotStartText("The desktop did not become ready within 5 minutes.")).toBe(
       "Your cloud computer did not start. It did not finish starting within 5 minutes. Nothing was run, and waiting longer will not help. "
-      + "Carry on without it: do light work in your folder here, and tell the person what you could not do. "
+      + "Carry on without it: do light work in your folder here, and tell the person what you could not do. Do not move that work to a lent Mac. "
       + "If the work needs the computer, ask them to reset it in Settings → Computer → Cloud computers.",
     );
+    expect(SCREEN_DID_NOT_START_TEXT).toContain("Do not move that work to a lent Mac.");
+    expect(didNotStartText("The desktop did not become ready within 30 minutes.")).toMatch(/^Your cloud computer did not start\. It did not finish starting within 30 minutes\. /);
     expect(SCREEN_DID_NOT_START_TEXT).toMatch(/^Your cloud computer did not start, so this call was not performed.* ask them to reset it in Settings → Computer → Cloud computers\.$/);
     for (const told of [didNotStartText(), SCREEN_DID_NOT_START_TEXT]) expect(told).not.toMatch(/fresh|new cloud computer|set aside|put it back/);
     expect(didNotStartText("The computer stopped while restoring its snapshot.")).toMatch(/^Your cloud computer did not start\. It stopped while bringing back its saved files\. /);
